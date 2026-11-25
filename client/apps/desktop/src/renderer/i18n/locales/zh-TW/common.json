@@ -795,13 +795,13 @@
         "classic": "經典",
         "failed": "無法更換 Dock 圖示。"
       },
-      "conversationWidth": "對話寬度",
-      "conversationWidthOptions": {
-        "default": "預設",
+      "chatLayout": {
+        "label": "對話版面",
         "standard": "標準",
-        "wide": "寬版"
+        "wide": "寬螢幕",
+        "width": "內容寬度",
+        "hint": "依對話區扣除兩側留白後的寬度計算。窄欄會自動調整。"
       },
-      "conversationWidthReset": "恢復預設",
       "wallpaper": {
         "motionHint": "預設靜態；動態在視窗隱藏時暫停，並遵循系統減少動態效果設定。",
         "options": {
@@ -6234,6 +6234,8 @@
       "endedEarly": "未完成即結束"
     },
     "runningStatus": {
+      "lastRequestRate": "上次請求均速",
+      "thinkingShare": "推理占比",
       "observedPeak": "峰值",
       "waitingSample": "取樣中",
       "tokenRateDescription": "最近一段生成速度，不含工具執行與等待。",
@@ -7024,6 +7026,12 @@
         "title": "開始一個面板"
       },
       "sideChat": {
+        "origin": "這段對話來自側邊追問。",
+        "originNamed": "這段對話來自「{{title}}」的側邊追問。",
+        "originUnavailable": "這段對話來自側邊追問，原任務目前無法開啟。",
+        "returnToSideChat": "回到側邊追問",
+        "reopenSideChat": "重新開啟側邊追問",
+        "reopenFailed": "開啟側邊追問失敗，請稍後重試。",
         "creating": "正在開啟輔助對話…",
         "needsHostMessage": "主任務送出第一則訊息後，才能開啟輔助對話",
         "derivedFrom": "承接自：{{title}}",
@@ -8339,6 +8347,15 @@
       "heading": "正在建立 worktree · 輸入已停用",
       "subtitle": "目標分支 {{branch}} · 完成後自動解鎖"
     },
+    "sendDelivery": {
+      "menuAria": "這條訊息的傳送方式",
+      "queueHint": "等這一輪結束",
+      "steerHint": "下一步就處理",
+      "setDefault": "設為預設",
+      "nowDefault": "已設為預設",
+      "switchToSteer": "預設改為插話",
+      "switchToQueue": "預設改為排隊"
+    },
     "sendButton": {
       "steer": "插話",
       "steerTooltip": "點擊插話，或按 {{shortcut}} 傳送。",
@@ -8793,6 +8810,7 @@
     "usedPercent": "已用 {{percent}}%",
     "waiting": "等待配額資料更新。",
     "extraUsageUtilization": "額外用量已使用 {{percent}}%",
+    "extraUsageCredits": "已使用額外額度 {{credits}}",
     "extraUsageUnused": "尚未使用額外額度",
     "extraUsageEnabled": "額外用量已啟用",
     "modelWeeklyLabel": "{{model}} 週限",
@@ -11141,6 +11159,10 @@
     "retry": "重試"
   },
   "usageDetails": {
+    "traceChartLabel": "本輪生成速度與每次請求的推理用量",
+    "traceRequests": "本輪請求 {{requests}} 次",
+    "traceThinkingShare": "推理占比 {{share}}",
+    "traceThinkingTokens": "推理 {{thinking}} tokens",
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",
     "durationHoursMinutes": "{{hours}} 小時 {{minutes}} 分",

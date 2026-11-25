@@ -1,4 +1,6 @@
-import { findTurnRateHistory } from '@cindy/maker-shared/usage-format';
+import { traceHasChart } from '@cindy/maker-shared/usage-format';
+import { TurnGenerationTrace } from '@/components/status/TurnGenerationTrace';
+import { UsageCostPopover } from '@/components/status/UsageCostPopover';
 /**
  * MessageActionBar
  * ---------------------------------------------------------------------------
@@ -117,7 +119,7 @@ interface MessageActionBarProps {
   userTurnCostIsEstimate?: boolean;
   /** Per-turn token/cache 明细。旧消息没有时 tooltip 保持旧文案。 */
   turnUsageDetails?: TurnUsageDetails;
-  traceSessionId?: string;
+  usageMessageId?: string;
 }
 
 // Total time the bar lingers after hover-leave before opacity drops to 0.
@@ -156,7 +158,7 @@ export function MessageActionBar({
   userTurnCostUsd,
   userTurnCostIsEstimate = false,
   turnUsageDetails,
-  traceSessionId,
+  usageMessageId,
 }: MessageActionBarProps) {
   const { t } = useTranslation();
   const conversationBackend = useConversationMessageBackend();
@@ -428,30 +430,26 @@ export function MessageActionBar({
   // 用量格默认显示 token 总量,金额只进 tooltip。只有旧消息缺 token 明细时才显示金额。
   // 估算值(Codex 折算)在 tooltip 里表达为 token 价值。
   const [traceOpen, setTraceOpen] = useState(false);
-  const trace = hasTokens && traceSessionId && createdAt
-    ? findTurnRateHistory(traceSessionId, Date.parse(createdAt)) : undefined;
-  const tokenLabel = hasTokens
-    ? t('chat.messageActionBar.turnTokens', { tokens: formatCompactTokens(turnUsageDetails!.totalTokens) })
-    : null;
-  const usageText = trace && tokenLabel ? (
-    <div className="relative inline-flex" key="usage">
-      <button type="button" aria-expanded={traceOpen} className={cn(metaTextClassName, 'cursor-pointer hover:underline')}
-        onClick={() => setTraceOpen((open) => !open)}>{tokenLabel}</button>
-      {traceOpen && <div role="region" aria-label={t('chat.runningStatus.rateHistory')}
-        className="absolute bottom-full z-20 mb-1 flex w-52 flex-col gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--content-area)] p-3 text-xs"
-        onKeyDown={(event) => { if (event.key === 'Escape') setTraceOpen(false); }}>
-        <span>{t('chat.runningStatus.rateHistory')}</span>
-        <svg viewBox="0 0 160 50" className="w-full" role="img" aria-label={t('chat.runningStatus.rateHistory')}>
-          {trace.samples.map((sample, i) => {
-            const max = Math.max(1, trace.peak);
-            const x = 4 + i * 152 / Math.max(1, trace.samples.length - 1);
-            return <line key={sample.durationMs + ':' + i} x1={x} x2={x} y1={48}
-              y2={48 - 44 * sample.rate / max} stroke="currentColor" strokeWidth="2" />;
-          })}
-        </svg>
-        <span>{buildTurnUsageTooltipLines({ details: turnUsageDetails!, t }).join(' · ')}</span>
+  const trace = turnUsageDetails?.trace;
+  const usageText = turnUsageDetails && trace && traceHasChart(trace) ? (
+    <UsageCostPopover
+      key="usage"
+      clientId={usageMessageId}
+      onOpenChange={setTraceOpen}
+      className={cn(metaTextClassName, 'cursor-pointer')}
+      label={t('chat.messageActionBar.turnTokens', {
+        tokens: formatCompactTokens(turnUsageDetails.totalTokens),
+      })}
+      header={<TurnGenerationTrace trace={trace} />}
+      fallback={<div className="whitespace-pre-line text-12 text-[var(--text-secondary)]">
+        {buildTurnUsageTooltipLines({
+          details: turnUsageDetails,
+          t,
+          ...(hasMoney ? { money: displayedMoney, isEstimate: displayedCostIsEstimate } : {}),
+          ...(hasMoney && isUserTurnTotal ? { title: t('chat.messageActionBar.userTurnCostDetailsTitle') } : {}),
+        }).join('\n')}
       </div>}
-    </div>
+    />
   ) : (hasTokens || hasMoney) && (
     <Tooltip.Root key="usage">
       <Tooltip.Trigger asChild>

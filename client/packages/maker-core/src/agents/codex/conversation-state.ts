@@ -65,6 +65,7 @@ export function captureCodexDoneUsage(
   const segments = tracker.getTurnUsageSegments();
   finalizeCodexGenerationTurn(rt, turn.id);
   const duration = codexGenerationDurationMs(rt);
+  const generationTrace = rt.generationTimingReliable ? rt.generationSpeed.trace() : undefined;
   return {
     promptTokens: usage.input,
     completionTokens: usage.output,
@@ -72,6 +73,7 @@ export function captureCodexDoneUsage(
     cachedTokens: usage.cacheRead,
     cacheCreationTokens: usage.cacheCreate,
     segments,
+    ...(generationTrace ? { generationTrace } : {}),
     ...(duration !== undefined ? {
       durationMs: usage.output > 0 ? rt.generationOutputDurationMs || undefined : duration,
     } : {}),

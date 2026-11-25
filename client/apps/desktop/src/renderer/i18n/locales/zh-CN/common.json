@@ -636,13 +636,13 @@
         "classic": "经典",
         "failed": "无法更换 Dock 图标。"
       },
-      "conversationWidth": "对话宽度",
-      "conversationWidthOptions": {
-        "default": "默认",
+      "chatLayout": {
+        "label": "对话布局",
         "standard": "标准",
-        "wide": "宽版"
+        "wide": "宽屏",
+        "width": "内容宽度",
+        "hint": "按对话区扣除两侧留白后的宽度计算。窄栏会自动调整。"
       },
-      "conversationWidthReset": "恢复默认",
       "title": "外观",
       "modeLabel": "显示模式",
       "sidebarAndPanels": "侧边栏与面板",
@@ -4969,6 +4969,7 @@
     "limitRejected": "已触发套餐限额，请求可能被拒绝",
     "limitWarning": "接近套餐限额",
     "extraUsageUtilization": "额外用量已使用 {{percent}}%",
+    "extraUsageCredits": "已使用额外额度 {{credits}}",
     "extraUsageUnused": "尚未使用额外额度",
     "extraUsageEnabled": "额外用量已启用",
     "sharedNodeNote": "节点共享订阅",
@@ -4995,6 +4996,10 @@
     "weekly": "周 {{percent}}%"
   },
   "usageDetails": {
+    "traceChartLabel": "本轮生成速度与每次请求的推理用量",
+    "traceRequests": "本轮请求 {{requests}} 次",
+    "traceThinkingShare": "推理占比 {{share}}",
+    "traceThinkingTokens": "推理 {{thinking}} tokens",
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",
     "durationHoursMinutes": "{{hours}} 小时 {{minutes}} 分",
@@ -5148,6 +5153,12 @@
         "sideChat": "辅助对话"
       },
       "sideChat": {
+        "origin": "这条对话来自侧边追问。",
+        "originNamed": "这条对话来自「{{title}}」的侧边追问。",
+        "originUnavailable": "这条对话来自侧边追问，原任务当前无法打开。",
+        "returnToSideChat": "回到侧边追问",
+        "reopenSideChat": "重新打开侧边追问",
+        "reopenFailed": "打开侧边追问失败，请稍后重试。",
         "derivedFrom": "承接自：{{title}}",
         "derivedFromUnknown": "承接自当前任务",
         "saveToSidebar": "保存到左侧栏",
@@ -6095,6 +6106,15 @@
       "connect": "去设置",
       "sendBlocked": "来源已断开，无法发送 — 请切换或重新连接来源"
     },
+    "sendDelivery": {
+      "menuAria": "这条消息的发送方式",
+      "queueHint": "等这一轮结束",
+      "steerHint": "下一步就处理",
+      "setDefault": "设为默认",
+      "nowDefault": "已设为默认",
+      "switchToSteer": "默认改为插话",
+      "switchToQueue": "默认改为排队"
+    },
     "sendButton": {
       "steer": "插话",
       "steerTooltip": "点击插话，或按 {{shortcut}} 发送。",
@@ -6898,6 +6918,8 @@
       }
     },
     "runningStatus": {
+      "lastRequestRate": "上次请求均速",
+      "thinkingShare": "推理占比",
       "currentRate": "最近速度",
       "waitingSample": "采样中",
       "averageRate": "本轮平均",

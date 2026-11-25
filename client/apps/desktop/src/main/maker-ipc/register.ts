@@ -5149,6 +5149,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               };
               modelUsage?: Record<string, unknown>;
               usageSegments?: unknown;
+              generationTrace?: unknown;
               modelUsageCumulativeStartsAtZero?: unknown;
               assistant_message_id?: unknown;
               is_error?: unknown;
@@ -5323,6 +5324,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 perModel,
                 claudeGenerationDurationMs,
                 claudeTurnDurationMs,
+                doneData?.generationTrace,
               );
               writeUsageIfCurrent(recordTurnSpend, turnMoney);
               writeUsageIfCurrent(recordSessionTurnSpend, session.id, turnMoney);
@@ -5376,6 +5378,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 perModel,
                 claudeGenerationDurationMs,
                 claudeTurnDurationMs,
+                doneData?.generationTrace,
               );
               if (turnEstimatedValue && turnEstimatedValue.amount > 0) {
                 const changedScheduleId = await writeUsageIfCurrent(recordSchedulerTurnCost, {
@@ -5416,6 +5419,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               undefined,
               claudeGenerationDurationMs,
               claudeTurnDurationMs,
+              doneData?.generationTrace,
             );
             // 本分支有三个"记不了钱"的出口(本轮 cost 未增长 / 订阅直连 / 订阅与网关路由),
             // 账本口径一个字不改,但都把本轮 token 明细落下来 —— 钱算不出来不代表用量
@@ -5455,7 +5459,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               await recordUsageOnly();
               return;
             }
-            if (route === 'subscription' || route === 'xd-gateway') {
+            if (rawDelta === 0 || route === 'subscription' || route === 'xd-gateway') {
               await recordUsageOnly();
               return;
             }
@@ -5472,6 +5476,20 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             });
             if (changedScheduleId) writeUsageIfCurrent(broadcastSchedulerChanged, changedScheduleId);
           })();
+        } else if (turnAssistantPersistId && doneData?.generationTrace) {
+          void writeUsageIfCurrent(recordTurnUsageOnMessage, {
+            sessionId: session.id,
+            clientId: turnAssistantPersistId,
+            turnUsageDetails: buildClaudeTurnUsageDetails(
+              doneData.usage,
+              undefined,
+              'unknown',
+              undefined,
+              claudeGenerationDurationMs,
+              claudeTurnDurationMs,
+              doneData.generationTrace,
+            ),
+          });
         }
         // 与 spend 记账并列的另一个 turn-done side-effect: 刷新 Claude 账号月度配额
         // (LiteLLM /v2/user/info)。fire-and-forget, 模块内 2s 超时 + 10s 节流。
@@ -5525,6 +5543,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             cacheCreationTokens?: number;
             durationMs?: number;
             turnDurationMs?: number;
+            generationTrace?: unknown;
           };
           const promptTokens = Number(u.promptTokens) || 0;
           const completionTokens = Number(u.completionTokens) || 0;
@@ -5679,6 +5698,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               model: turnModel,
               durationMs: u.durationMs,
               turnDurationMs: u.turnDurationMs,
+              trace: u.generationTrace,
             });
             const recordCodexUsageOnly = async () => {
               if (!turnAssistantPersistId) return;

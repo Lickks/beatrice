@@ -26,7 +26,7 @@ import {
   type QuickAction,
   type QuickActionComment,
 } from './model';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { TeamTip } from '../components/TeamTip';
 
 export function QuickActionsSection({ spaceId, issueId, compact = false }: { spaceId: string; issueId: string; compact?: boolean }) {
@@ -99,15 +99,24 @@ export function QuickActionsSection({ spaceId, issueId, compact = false }: { spa
   return (
     <section aria-label={t('section.title')}>
       {compact ? (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button type="button" aria-label={t('section.title')} title={t('section.title')}
-              className="flex size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" aria-label={t('section.title')} title={t('section.title')} disabled={running.size > 0}
+              className="flex size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)] disabled:opacity-60">
               <Zap className="size-3.5" />
             </button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="max-h-80 overflow-y-auto p-2">{actionList}</PopoverContent>
-        </Popover>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-80 min-w-48 overflow-y-auto">
+            {actions.map((action) => (
+              <DropdownMenuItem key={action.id} onSelect={() => void run(action)}>
+                <span className="min-w-0 flex-1 truncate">{action.name}</span>
+                {action.target_type && action.target_name && (
+                  <ActorFace size="sm" type={action.target_type} id={action.target_id} name={action.target_name} />
+                )}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       ) : (
         <>
           <SidebarSectionHeader title={t('section.title')} open={open} onToggle={() => setOpen(!open)} />

@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Activity, ArrowDown, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip } from '@/components/ui/tooltip';
+import { GenerationTraceChart } from '@/components/status/GenerationTraceChart';
+import { formatThinkingShare, traceRateMarks } from '@cindy/maker-shared/usage-format';
 import { RunningTokenCount } from './RunningTokenCount';
 import { formatRecentOutputTokenRate, formatRunningTokenCount } from './lib/runningTokenUsage';
 import {
@@ -64,7 +66,7 @@ export function useRunningTokenRateHistory(input: {
     ? { ...history, latestRate: null } : history;
   return startedAt === null || history.startedAt === startedAt
     ? visibleHistory
-    : { ...history, startedAt, baseline: null, latestRate: null, peak: 0 };
+    : { ...history, startedAt, baseline: null, latestRate: null, peak: 0, trace: undefined };
 }
 
 export function RunningTokenRatePopover({
@@ -97,15 +99,19 @@ export function RunningTokenRatePopover({
     (sample) => sample.turnStartedAt === undefined || sample.turnStartedAt === history.startedAt,
   );
   const peak = history.peak;
-  const firstTime = samples[0]?.durationMs ?? 0;
-  const span = (samples.at(-1)?.durationMs ?? 0) - firstTime;
-  const ceiling = Math.max(1, ...samples.map((sample) => sample.rate));
-  const points = samples.map((sample) => ({
-    x: span > 0 ? 4 + ((sample.durationMs - firstTime) / span) * 108 : 112,
-    y: 44 - (sample.rate / ceiling) * 36,
-  }));
-  const line = points.map((point, index) => `${index ? 'L' : 'M'}${point.x},${point.y}`).join(' ');
-  const last = points.at(-1);
+  const trace = history.trace;
+  const marks = trace ? traceRateMarks(trace) : [];
+  const firstTime = trace ? 0 : samples[0]?.durationMs ?? 0;
+  const points = trace?.speed.length
+    ? trace.speed.map(([at, rate]) => ({ at, rate, settled: trace.requestRateTimes?.includes(at) }))
+    : trace ? [] : samples.map((sample) => ({ at: sample.durationMs, rate: sample.rate }));
+  const lastTime = Math.max(trace?.durationMs ?? 0, marks.at(-1)?.durationMs ?? 0, points.at(-1)?.at ?? 0);
+  const thinkingShare = trace
+    ? formatThinkingShare(
+        marks.reduce((sum, mark) => sum + (mark.thinkingTokens ?? 0), 0),
+        trace.reportedOutputTokens,
+      )
+    : null;
   const card = (
     <div
       aria-description={t('chat.runningStatus.tokenRateDescription')}
@@ -124,28 +130,22 @@ export function RunningTokenRatePopover({
             </span>
           </div>
         </div>
-        <svg
-          viewBox="0 0 120 48"
-          className="col-start-2 row-start-1 h-12 w-32 self-center text-[var(--text-primary)]"
-          role="img"
-          aria-label={t('chat.runningStatus.rateHistory')}
-        >
-          <path d="M4 44H112" stroke="currentColor" opacity="0.12" />
-          {points.length > 1 && (
-            <>
-              <path d={`${line} L112,44 L${points[0].x},44 Z`} fill="currentColor" opacity="0.08" />
-              <path
-                d={line}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinejoin="round"
-              />
-            </>
-          )}
-          {last && <circle cx={last.x} cy={last.y} r="2.5" fill="currentColor" />}
-        </svg>
-        <dl className="col-span-2 col-start-1 row-start-2 grid grid-cols-3 gap-2 text-12 tabular-nums [&>div]:flex-col [&>div]:items-start [&>div]:gap-1">
+        <GenerationTraceChart
+          points={points}
+          marks={marks}
+          fromMs={firstTime}
+          toMs={lastTime}
+          width={120}
+          speedHeight={44}
+          strokeHeight={14}
+          keepSpeedHeight
+          fixedSize
+          label={t('chat.runningStatus.rateHistory')}
+          className="col-start-2 row-start-1 self-center justify-self-center"
+        />
+        <dl className={`col-span-2 col-start-1 row-start-2 grid gap-2 text-12 tabular-nums [&>div]:flex-col [&>div]:items-start [&>div]:gap-1 ${
+          thinkingShare === null ? 'grid-cols-3' : 'grid-cols-[repeat(4,minmax(0,auto))] justify-between'
+        }`}>
           <div className="flex items-center gap-2">
             <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.averageRate')}</dt>
             <dd className="font-medium">
@@ -170,6 +170,12 @@ export function RunningTokenRatePopover({
                 : '—'}
             </dd>
           </div>
+          {thinkingShare !== null && (
+            <div className="flex items-center gap-2">
+              <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.thinkingShare')}</dt>
+              <dd className="font-medium">{thinkingShare}</dd>
+            </div>
+          )}
         </dl>
       </div>
     </div>

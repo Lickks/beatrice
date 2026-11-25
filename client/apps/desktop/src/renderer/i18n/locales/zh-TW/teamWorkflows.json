@@ -107,7 +107,6 @@
     "instructionsPlaceholder": "這一步要做什麼？",
     "next": "完成時改為",
     "back": "需要返工時改為",
-    "nextHint": "處理人會按這裡的設定更新任務狀態。",
     "notSet": "不指定",
     "nextDefault": "下一列（{{status}}）",
     "previewBrief": "預覽數字員工收到的說明",

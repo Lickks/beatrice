@@ -4,6 +4,7 @@ import {
   aggregateTurnUsageDetails,
   buildTurnUsageDetails,
   mergeTurnUsageDetailsForMessage,
+  normalizeTurnUsageDetails,
 } from '../turnUsageDetails';
 import { DEFAULT_USAGE_CURRENCY, gatewayMoney, usdMoney } from '../regionalMoney';
 
@@ -190,4 +191,19 @@ describe('mergeTurnUsageDetailsForMessage', () => {
       turnDurationMs: 6_500,
     });
   });
+});
+
+it('round-trips a finished trace and carries it into the same round’s aggregate', () => {
+  const trace = {
+    durationMs: 2300,
+    requests: 2,
+    speed: [[1200, 50], [2300, 24]],
+    marks: [[1200, 0, 1], [2300, 40, 1]],
+    reportedOutputTokens: 100,
+  };
+  const details = buildTurnUsageDetails({ outputTokens: 100, trace });
+  expect(normalizeTurnUsageDetails(JSON.parse(JSON.stringify(details)))?.trace).toEqual(trace);
+  expect(aggregateTurnUsageDetails([details, buildTurnUsageDetails({ inputTokens: 15 })])?.trace).toEqual(trace);
+  expect(normalizeTurnUsageDetails({ outputTokens: 1, trace: { ...trace, marks: Array(513).fill([1, 0, 1]) } }))
+    .not.toHaveProperty('trace');
 });

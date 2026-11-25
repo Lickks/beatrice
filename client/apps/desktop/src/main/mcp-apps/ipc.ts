@@ -1,6 +1,6 @@
 import { awbAttachmentWorkdir } from '../../shared/awbProfile.js';
 import { awbUploadSourceWithContext, captureBoundAwbFsContext, getAwbUploadMaxBytes } from '../awb/fsBridge.js';
-import { ipcMain, shell } from 'electron';
+import { ipcMain, shell, webContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { InteractionRequest, InteractionDecision } from '@cindy/maker-core';
@@ -46,6 +46,12 @@ export function registerMcpAppsIpc(
       throw new Error('MCP_APP_SESSION_UNAVAILABLE');
     return { owner, session };
   };
+  const pendingComposerAdds = new Map<string, {
+    caller: string;
+    sessionId: string;
+    owner: ReturnType<typeof currentOwner>;
+    finish: (added: boolean) => void;
+  }>();
   const host = new McpAppsHost({
     owner: currentOwner,
     config: readAppServer,
@@ -156,6 +162,28 @@ export function registerMcpAppsIpc(
         throw new Error('MCP_APP_TOOL_DENIED');
     },
     sendMessage: send,
+    addComposerAttachment: async (caller, sessionId, ticket, resourceKey) => {
+      const senderId = /^renderer:(\d+)$/.exec(caller)?.[1];
+      const sender = senderId ? webContents.fromId(Number(senderId)) : undefined;
+      if (!sender || sender.isDestroyed()) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
+      const owner = currentOwner();
+      await new Promise<void>((resolve, reject) => {
+        const finish = (added: boolean) => {
+          clearTimeout(timeout);
+          pendingComposerAdds.delete(ticket);
+          sender.removeListener('destroyed', destroyed);
+          if (added && owner === currentOwner()) resolve();
+          else reject(new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID'));
+        };
+        const destroyed = () => finish(false);
+        const timeout = setTimeout(destroyed, 45_000);
+        timeout.unref();
+        pendingComposerAdds.set(ticket, { caller, sessionId, owner, finish });
+        sender.once('destroyed', destroyed);
+        try { sender.send('maker:mcp-app-composer-add', { sessionId, ticket, resourceKey }); }
+        catch { finish(false); }
+      });
+    },
     disposeDocument: removeMcpAppDocument,
     audit: (method) => createLogger('mcp-apps').debug('App request', { method }),
   });
@@ -167,6 +195,11 @@ export function registerMcpAppsIpc(
     const caller = `renderer:${event.sender.id}`;
     try {
       return await handleMcpAppOperation(host, caller, sessionId, raw, {
+        finishComposerFile: (currentSessionId, ticket, added) => {
+          const pending = pendingComposerAdds.get(ticket);
+          if (pending?.caller === caller && pending.sessionId === currentSessionId &&
+              pending.owner === currentOwner()) pending.finish(added);
+        },
         saveComposerFile: async (currentSessionId, ticket) => {
           const { session, owner } = await assertSession(currentSessionId);
           const workdir = awbAttachmentWorkdir(session.workingDir, session.remoteHostId);

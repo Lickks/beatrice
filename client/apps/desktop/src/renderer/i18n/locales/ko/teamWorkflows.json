@@ -112,7 +112,6 @@
     "instructionsPlaceholder": "이 단계에서 무엇을 해야 하나요?",
     "next": "완료 시 설정할 상태",
     "back": "재작업 시 설정할 상태",
-    "nextHint": "담당자가 이 설정에 따라 작업 상태를 업데이트합니다.",
     "notSet": "지정 안 함",
     "nextDefault": "다음 열({{status}})",
     "previewBrief": "디지털 직원이 받는 브리프 미리보기",

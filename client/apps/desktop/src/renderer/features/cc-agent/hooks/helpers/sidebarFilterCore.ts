@@ -985,3 +985,15 @@ function arraysEqual(a: readonly string[], b: readonly unknown[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((value, index) => value === b[index]);
 }
+
+
+export const INBOX_PROJECTS_KEY = 'cc-agent.solo-inbox.filter.projects';
+export const INBOX_PROJECTS_CHANGED = 'beatrice:inbox-projects-changed';
+
+export function removeInboxProjectSelection(owner: string | null, keys: readonly string[]): void {
+  const previous = loadProjects(owner, INBOX_PROJECTS_KEY);
+  const next = removeProjectsFromFilter(previous, new Set(keys), window.electronAPI.platform);
+  if (next === previous) return;
+  persistProjects(next, owner, INBOX_PROJECTS_KEY);
+  window.dispatchEvent(new CustomEvent(INBOX_PROJECTS_CHANGED, { detail: { owner, projects: next } }));
+}

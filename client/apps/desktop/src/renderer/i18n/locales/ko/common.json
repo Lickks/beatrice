@@ -636,13 +636,13 @@
         "classic": "클래식",
         "failed": "Dock 아이콘을 변경할 수 없습니다."
       },
-      "conversationWidth": "대화 너비",
-      "conversationWidthOptions": {
-        "default": "기본",
+      "chatLayout": {
+        "label": "채팅 레이아웃",
         "standard": "표준",
-        "wide": "넓게"
+        "wide": "넓게",
+        "width": "콘텐츠 너비",
+        "hint": "채팅 영역의 양쪽 여백을 뺀 너비를 기준으로 합니다. 좁은 패널에서는 자동으로 조정됩니다."
       },
-      "conversationWidthReset": "기본값 복원",
       "title": "외관",
       "modeLabel": "표시 모드",
       "sidebarAndPanels": "사이드바 및 패널",
@@ -4968,6 +4968,7 @@
     "limitRejected": "플랜 한도에 도달하여 요청이 거부될 수 있습니다",
     "limitWarning": "플랜 한도에 근접했습니다",
     "extraUsageUtilization": "추가 사용량 {{percent}}% 사용",
+    "extraUsageCredits": "추가 사용량: {{credits}} 크레딧",
     "extraUsageUnused": "아직 추가 사용량 없음",
     "extraUsageEnabled": "추가 사용량 활성화됨",
     "sharedNodeNote": "노드 공유 구독",
@@ -4994,6 +4995,10 @@
     "weekly": "주 {{percent}}%"
   },
   "usageDetails": {
+    "traceChartLabel": "이번 턴의 생성 속도와 요청별 추론량",
+    "traceRequests": "이번 턴 요청 {{requests}}회",
+    "traceThinkingShare": "추론이 출력의 {{share}}",
+    "traceThinkingTokens": "추론 {{thinking}} tokens",
     "durationSeconds": "{{value}}초",
     "durationMinutesSeconds": "{{minutes}}분 {{seconds}}초",
     "durationHoursMinutes": "{{hours}}시간 {{minutes}}분",
@@ -5147,6 +5152,12 @@
         "sideChat": "사이드 대화"
       },
       "sideChat": {
+        "origin": "이 대화는 사이드바의 추가 질문에서 시작되었습니다.",
+        "originNamed": "이 대화는 「{{title}}」의 사이드바 추가 질문에서 시작되었습니다.",
+        "originUnavailable": "이 대화는 사이드바의 추가 질문에서 시작되었습니다. 원래 작업은 열 수 없습니다.",
+        "returnToSideChat": "사이드바의 추가 질문으로 돌아가기",
+        "reopenSideChat": "사이드바의 추가 질문 다시 열기",
+        "reopenFailed": "사이드 채팅을 열지 못했습니다. 다시 시도해 주세요.",
         "derivedFrom": "이어받은 작업: {{title}}",
         "derivedFromUnknown": "현재 작업에서 이어짐",
         "saveToSidebar": "사이드바에 저장",
@@ -6094,6 +6105,15 @@
       "connect": "설정 열기",
       "sendBlocked": "소스 연결이 끊어져 보낼 수 없습니다. 소스를 전환하거나 다시 연결하세요"
     },
+    "sendDelivery": {
+      "menuAria": "이 메시지를 보내는 방법",
+      "queueHint": "이번 응답이 끝난 후",
+      "steerHint": "다음 단계에서 처리",
+      "setDefault": "기본값으로 설정",
+      "nowDefault": "기본값으로 설정됨",
+      "switchToSteer": "기본값을 끼어들기로",
+      "switchToQueue": "기본값을 대기열 추가로"
+    },
     "sendButton": {
       "steer": "현재 턴에 추가",
       "steerTooltip": "클릭하거나 {{shortcut}} 키를 눌러 현재 턴에 추가합니다.",
@@ -6897,6 +6917,8 @@
       }
     },
     "runningStatus": {
+      "lastRequestRate": "최근 요청 평균",
+      "thinkingShare": "추론 비중",
       "currentRate": "최근 속도",
       "waitingSample": "측정 중",
       "averageRate": "이번 턴 평균",

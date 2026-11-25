@@ -434,6 +434,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       {/* 流式期间保留操作栏高度但不挂载操作(V1.2「流式期间不挂载」),
           避免完成时才出现的一行把消息流整体顶跳;非 turn 收尾正文同样只有高度。 */}
       {backend && messageClientId ? backend.renderAttachments?.(messageClientId) : null}
+      {!isStreaming && backend && messageClientId ? backend.renderAssistantFooter?.(messageClientId) : null}
       <div className="-mt-1.5">
         <Collapse open={isStreaming || showActionBar}>
           <div className="pt-1.5">
@@ -456,8 +457,8 @@ export const AssistantMessage = memo(function AssistantMessage({
                   userTurnMoney={userTurnMoney}
                   userTurnCostUsd={userTurnCostUsd}
                   userTurnCostIsEstimate={userTurnCostIsEstimate}
-                  traceSessionId={currentSessionId}
                   turnUsageDetails={userTurnUsageDetails ?? turnUsageDetails}
+                  usageMessageId={messageClientId}
                 />
               )}
             </div>

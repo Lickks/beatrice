@@ -1907,6 +1907,12 @@ function handleStreamEvent(
     if (!parentToolUseId) pauseClaudeGenerationForCurrentRequestTools(ctx);
     const usage = event.usage;
     if (usage) {
+      if (!parentToolUseId) {
+        const details = (usage as Record<string, unknown>).output_tokens_details as { thinking_tokens?: unknown } | undefined;
+        if (typeof details?.thinking_tokens === 'number') {
+          ctx.rt.generation.requestThinkingTokens = details.thinking_tokens;
+        }
+      }
       const dIn = usage.input_tokens ?? 0;
       const dOut = usage.output_tokens ?? 0;
       const dCacheRead = usage.cache_read_input_tokens ?? 0;
@@ -1969,7 +1975,9 @@ function handleStreamEvent(
 
   if (event.type === 'message_stop') {
     if (!parentToolUseId) {
-      ctx.rt.generation.speed.settle(mainTurnOutputTokens(ctx.tracker));
+      const generation = ctx.rt.generation;
+      generation.speed.settle(mainTurnOutputTokens(ctx.tracker), Date.now(), generation.requestThinkingTokens);
+      generation.requestThinkingTokens = undefined;
       settleMainRequest(ctx);
     }
     return;
@@ -1980,6 +1988,7 @@ function handleStreamEvent(
     // message_start 内 message.model 是这一 API call 真实用的模型,
     // setModel 切换后这里会先反映出来 —— 打日志方便排查"为什么这一轮跑了别的模型"。
     ctx.rt.currentThinking = null;
+    if (!parentToolUseId) ctx.rt.generation.requestThinkingTokens = undefined;
     ctx.turn.apiCalls += 1;
 
     // 第三方 proxy(如 litellm)或官方端点通常在 message_start 给出 input_tokens
@@ -2306,6 +2315,7 @@ function handleResult(
   const liveGeneration = ctx.rt.generation;
   liveGeneration.speed.stop(liveTurnOutput);
   const finalTokenSpeed = liveGeneration.reliable ? liveGeneration.speed.snapshot() ?? null : null;
+  const generationTrace = liveGeneration.reliable ? liveGeneration.speed.trace() : undefined;
 
   // turn end usage 锁定: Claude Code result.usage 语义对 SDK 是 session aggregate,
   // 但某些第三方网关(如 AWB deepseek 网关)报的是本轮上下文; 统一按"兜底"对待:
@@ -2652,6 +2662,7 @@ function handleResult(
     usageSegments: turnUsageSegments,
     usageSegmentsComplete,
     modelUsageCumulativeStartsAtZero: ctx.modelUsageCumulativeStartsAtZero?.() === true,
+    ...(generationTrace ? { generationTrace } : {}),
   };
   finalizeClaudeTurn(queue, ctx,
     {

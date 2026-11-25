@@ -5,6 +5,7 @@ const CLAUDE_GENERATION_SUSPEND_GAP_MS = 30_000;
 
 export interface ClaudeGenerationState {
   speed: CalibratedTokenSpeedMeter;
+  requestThinkingTokens?: number;
   startedAt: number | null;
   durationMs: number;
   /** Model time sampled with the latest parent output usage. */
@@ -88,6 +89,7 @@ export function resetClaudeGenerationTiming(state: ClaudeGenerationState): void 
   state.pendingToolIds.clear();
   state.settledPauseIds.clear();
   state.speed.reset();
+  state.requestThinkingTokens = undefined;
   state.durationMs = 0;
   state.outputDurationMs = 0;
   state.reliable = true;

@@ -389,6 +389,7 @@ export function buildClaudeTurnUsageDetails(
   perModel?: ResolvedModelCost[],
   durationMs?: number,
   turnDurationMs?: number,
+  trace?: unknown,
 ): TurnUsageDetails | null {
   const hasModelUsageDeltas = Boolean(deltas && deltas.length > 0);
   const perModelCost = perModel
@@ -423,5 +424,6 @@ export function buildClaudeTurnUsageDetails(
     perModelCost: perModelCost && perModelCost.length > 0 ? perModelCost : undefined,
     durationMs,
     turnDurationMs,
+    trace,
   });
 }

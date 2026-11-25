@@ -1,11 +1,36 @@
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
+export const appearanceChatSettings = {
+  chatLayout: {
+    id: 'appearance.chatLayout',
+    tab: 'appearance',
+    targetId: 'settings-chat-layout',
+    titleKey: 'settings.appearance.chatLayout.label',
+    sectionKey: 'settings.appearance.sidebarAndPanels',
+    aliases: ['conversationWidth', 'conversation-width'],
+    options: [
+      { value: 'standard', labelKey: 'settings.appearance.chatLayout.standard' },
+      { value: 'wide', labelKey: 'settings.appearance.chatLayout.wide' },
+    ],
+  },
+  chatWidth: {
+    id: 'appearance.chatWidth',
+    tab: 'appearance',
+    targetId: 'settings-chat-width',
+    fallbackTargetId: 'settings-chat-layout',
+    titleKey: 'settings.appearance.chatLayout.width',
+    descriptionKey: 'settings.appearance.chatLayout.hint',
+    sectionKey: 'settings.appearance.sidebarAndPanels',
+  },
+} as const;
+
 /** Search entries owned by the Appearance tab (AppearanceSection + StreamFadeSection). */
 export default {
   id: 'AppearanceSection',
   order: 30,
   entries: [
-    { id: 'conversationWidth', tab: 'appearance', targetId: 'conversation-width', titleKey: 'settings.appearance.conversationWidth', sectionKey: 'settings.tabs.appearance' },
+    appearanceChatSettings.chatLayout,
+    appearanceChatSettings.chatWidth,
     // 'general.appearance' / 'personalization.streamFade' 是拆分前的旧 id,保留为别名供旧深链解析(含旧具体锚点 targetId)。
     { id: 'appearance', tab: 'appearance', targetId: 'settings-panel-appearance', titleKey: 'settings.tabs.appearance', sectionKey: 'settings.tabs.appearance', aliases: ['general.appearance', 'settings-search-target-general-appearance'] },
     { id: 'appearance.fonts', tab: 'appearance', targetId: 'settings-search-target-appearance-fonts', titleKey: 'settings.appearance.font.title', sectionKey: 'settings.appearance.font.title' },

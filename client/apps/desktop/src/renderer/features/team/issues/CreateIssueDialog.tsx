@@ -29,7 +29,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
+import { ChevronDown, ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -169,7 +169,7 @@ function CreateRunHint({ spaceId, draft }: { spaceId: string; draft: IssueDraft 
 }
 
 /** 选哪位数字员工 / 哪个小队来建（只列能让它干活的；小队按 leader 判断） */
-function QuickActorPicker({ value, onChange }: { value: QuickActor | null; onChange: (a: QuickActor) => void }) {
+function QuickActorPicker({ value, onChange, showSelected }: { value: QuickActor | null; onChange: (a: QuickActor) => void; showSelected: boolean }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const options = [
@@ -206,9 +206,8 @@ function QuickActorPicker({ value, onChange }: { value: QuickActor | null; onCha
       }}
       trigger={
         <PropertyButton
-          icon={value ? <ActorFace name={name} type={value.type} id={value.id} /> : undefined}
-          label={name || undefined}
-          placeholder={t('quick.pickActor')}
+          icon={showSelected && value ? <><ActorFace name={name} type={value.type} id={value.id} /><ChevronDown size={13} /></> : <ChevronDown size={13} />}
+          label={showSelected ? name || undefined : undefined}
         />
       }
     />
@@ -1010,30 +1009,35 @@ export function CreateIssueDialog({
               <CreateHandoffHint spaceId={spaceId} projectId={draft.project_id} status={draft.status} />
             ))}
           {agent ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
-              <QuickActorPicker value={actor} onChange={pickQuickActor} />
-              {recentActors.map((option, index) => (
-                <Button key={option.value} size="sm" variant="secondary" compact disabled={busy}
-                  aria-pressed={option.value === `${actor?.type}:${actor?.id}`} aria-keyshortcuts={`Alt+${index + 1}`}
-                  onClick={() => pickRecentActor(option.value)}>
-                  {option.icon}<span className="max-w-28 truncate">{option.label}</span>
-                  <kbd className="text-10 text-muted-foreground">{window.electronAPI?.platform === 'darwin' ? '⌥' : 'Alt+'}{index + 1}</kbd>
-                </Button>
-              ))}
-              {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
-              {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
-              {shown('due_date') && (
-                <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
-              )}
-              {draft.parent_id && (
-                <span className="flex max-w-full items-center gap-1 rounded-md bg-[var(--surface-hover-soft)] px-2 py-1 text-xs text-[var(--text-secondary)]" title={parent?.title}>
-                  <GitBranch className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t('field.parent')}</span>
-                  {parent && <span className="min-w-0 truncate">{parent.identifier}</span>}
-                </span>
-              )}
-              {moreFields}
-            </div>
+            <>
+              <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
+                <span className="mr-1 text-xs text-muted-foreground">{t('field.creator')}</span>
+                {recentActors.map((option, index) => (
+                  <Button key={option.value} size="sm" variant="secondary" compact disabled={busy}
+                    aria-pressed={option.value === `${actor?.type}:${actor?.id}`} aria-keyshortcuts={`Alt+${index + 1}`}
+                    onClick={() => pickRecentActor(option.value)}>
+                    {option.icon}<span className="max-w-28 truncate">{option.label}</span>
+                    <kbd className="text-10 text-muted-foreground">{window.electronAPI?.platform === 'darwin' ? '⌥' : 'Alt+'}{index + 1}</kbd>
+                  </Button>
+                ))}
+                <QuickActorPicker value={actor} onChange={pickQuickActor} showSelected={!recentActors.some((option) => option.value === `${actor?.type}:${actor?.id}`)} />
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1 px-5 pb-2">
+                {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
+                {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
+                {shown('due_date') && (
+                  <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
+                )}
+                {draft.parent_id && (
+                  <span className="flex max-w-full items-center gap-1 rounded-md bg-[var(--surface-hover-soft)] px-2 py-1 text-xs text-[var(--text-secondary)]" title={parent?.title}>
+                    <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('field.parent')}</span>
+                    {parent && <span className="min-w-0 truncate">{parent.identifier}</span>}
+                  </span>
+                )}
+                {moreFields}
+              </div>
+            </>
           ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
               {shown('status') && (

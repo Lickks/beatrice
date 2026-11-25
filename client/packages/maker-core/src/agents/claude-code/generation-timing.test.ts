@@ -1904,3 +1904,33 @@ describe('claude generation pause boundaries', () => {
     vi.useRealTimers();
   });
 });
+
+it('carries explicitly reported Claude reasoning through message stop to the completed trace', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(1_000);
+    const ctx = createTranslatorCtx();
+    const queue = createAsyncQueue<AgentEvent>();
+    const stream = (event: object) => translateSdkMessage({ type: 'stream_event', event }, queue, ctx);
+    stream({ type: 'message_start', message: { model: 'claude-sonnet-4.5', usage: { input_tokens: 12 } } });
+    stream({ type: 'content_block_start', content_block: { type: 'text' }, index: 0 });
+    vi.setSystemTime(2_500);
+    stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Visible answer' } });
+    stream({ type: 'message_delta', usage: { output_tokens: 100, output_tokens_details: { thinking_tokens: 40 } } });
+    stream({ type: 'message_stop' });
+    translateSdkMessage(
+      { type: 'result', stop_reason: 'end_turn', total_cost_usd: 0, num_turns: 1,
+        usage: { input_tokens: 12, output_tokens: 100 } },
+      queue,
+      ctx,
+    );
+    queue.end();
+    const events: AgentEvent[] = [];
+    for await (const event of queue) events.push(event);
+    expect(events.find((event) => event.type === 'done')?.data).toMatchObject({
+      generationTrace: { requests: 1, marks: [[expect.any(Number), 40, 1]], reportedOutputTokens: 100 },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});

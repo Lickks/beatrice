@@ -87,8 +87,7 @@ export const matches = (label: string, q: string) =>
 
 export function shownPickerOptions(options: PickerOption[], query: string): PickerOption[] {
   if (query) return options.filter((option) => !option.recent && matches(option.label, query));
-  const recent = new Set(options.filter((option) => option.recent).map((option) => option.value));
-  return options.filter((option) => option.recent || !recent.has(option.value));
+  return options;
 }
 
 export function OptionsPicker({
@@ -206,7 +205,7 @@ export function OptionsPicker({
             onSearchChange?.(e.target.value);
             // 打字后高亮第一个真正命中的行（清空值那行不算）
             const q = e.target.value.trim().toLowerCase();
-            const next = (q ? options.filter((o) => matches(o.label, q)) : options).filter(
+            const next = shownPickerOptions(options, q).filter(
               (o) => !o.disabled,
             );
             setHi(q ? next.findIndex((o) => !o.empty) : -1);
@@ -665,7 +664,11 @@ export function useAssigneeOptions({ allowNone = true, squads = true, members = 
   }
   const eligible = new Map(options.filter((option) => !option.disabled).map((option) => [option.value, option]));
   const recent = recentOrder.flatMap(([key]) => eligible.get(key) ?? []).slice(0, 3);
-  return [...recent.map((option) => ({ ...option, group: t('assignee.recent'), recent: true })), ...options];
+  return [
+    ...options.filter((option) => option.empty),
+    ...recent.map((option) => ({ ...option, group: t('assignee.recent'), recent: true })),
+    ...options.filter((option) => !option.empty),
+  ];
 }
 
 function AssigneePickerImpl({

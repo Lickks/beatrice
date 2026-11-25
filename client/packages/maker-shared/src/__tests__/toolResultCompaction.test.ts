@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  extractToolResultDiagnostics,
   formatToolResultCompactionBytes,
   parseToolResultCompactionMarker,
 } from '../toolResultCompaction.js';
@@ -41,4 +42,16 @@ describe('tool result compaction marker', () => {
     expect(formatToolResultCompactionBytes(50.49 * 1024 * 1024)).toBe('50.5 MB');
     expect(formatToolResultCompactionBytes(1024 * 1024 * 1023.6)).toBe('1023.6 MB');
   });
+});
+
+it('keeps approved fields from structured tool results and ignores code-shaped text', () => {
+  const payload = { ok: false, errorCode: 'ACT_INVALID_REQUEST', output: 'BROWSER_UNAVAILABLE',
+    observation: { ok: false, errorCode: 'target_focus_unconfirmed' } };
+  expect(extractToolResultDiagnostics(JSON.stringify({ content: [
+    { type: 'text', text: JSON.stringify(payload) },
+  ] }))).toEqual({
+    ok: false, errorCode: 'ACT_INVALID_REQUEST',
+    observationOk: false, observationErrorCode: 'target_focus_unconfirmed',
+  });
+  expect(extractToolResultDiagnostics(JSON.stringify({ output: 'BROWSER_NOT_CONNECTED' }))).toBeUndefined();
 });

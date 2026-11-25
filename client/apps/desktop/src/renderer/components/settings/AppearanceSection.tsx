@@ -1,6 +1,6 @@
-import { setChatWidthPreference, useChatWidthPreference, type ChatWidthPreference } from '@/hooks/useChatWidthPreference';
 import { DOCK_ICON_KEY } from '@/hooks/useMacDockIcon';
 import { SettingsPageHeader } from './SettingsPageHeader';
+import { ChatLayoutSettings } from './ChatLayoutSettings';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as Select from '@radix-ui/react-select';
@@ -463,7 +463,6 @@ function FamilyDropdown({
 }
 
 export function AppearanceSection() {
-  const conversationWidth = useChatWidthPreference();
   const { theme, setTheme, familyId, setFamily } = useTheme();
   const [macMaterial, setMacMaterial] = useState(() =>
     localStorage.getItem('appearance.macDesktopMaterial') ?? 'hud',
@@ -687,27 +686,6 @@ export function AppearanceSection() {
     <div className="flex flex-col gap-6">
       {/* 页面标题与设置窗口其他页共用规格 */}
       <SettingsPageHeader title={t('settings.appearance.title')} />
-      <section className={SETTINGS_CARD_CLASS}>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <label htmlFor="conversation-width" className={SETTINGS_ROW_LABEL_CLASS}>
-            {t('settings.appearance.conversationWidth')}
-          </label>
-          <div className="flex items-center gap-2">
-            <select id="conversation-width"
-              className="rounded-md border border-[var(--border-default)] bg-[var(--settings-background)] px-2 py-1 text-sm"
-              value={conversationWidth}
-              onChange={(event) => setChatWidthPreference(event.currentTarget.value as ChatWidthPreference)}>
-              {(['default', 'standard', 'wide'] as const).map((mode) => (
-                <option key={mode} value={mode}>{t(`settings.appearance.conversationWidthOptions.${mode}`)}</option>
-              ))}
-            </select>
-            <button type="button" className="rounded-md px-2 py-1 text-xs hover:bg-[var(--cmd-palette-item-hover)]"
-              disabled={conversationWidth === 'default'} onClick={() => setChatWidthPreference('default')}>
-              {t('settings.appearance.conversationWidthReset')}
-            </button>
-          </div>
-        </div>
-      </section>
 
       <div className="flex flex-col gap-[36px]">
         <section
@@ -1198,6 +1176,9 @@ export function AppearanceSection() {
             <div className={SETTINGS_ROW_DIVIDER_CLASS} />
 
             <LayoutResetControl />
+
+            <div className={SETTINGS_ROW_DIVIDER_CLASS} />
+            <ChatLayoutSettings />
           </div>
         </section>
       </div>

@@ -1,5 +1,6 @@
 {
   "guest": {
+    "participating": "参与的任务",
     "archiveOnComment": "发评论后归档该任务通知",
     "employeeWorking": "{{name}} 正在处理",
     "unsubscribeSubtree": "退订任务及子任务",

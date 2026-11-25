@@ -83,6 +83,8 @@ test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作�
 test(acc.case('D-326', '空项目的「待办」列写着「在这里新建第一条任务」，带「新建任务」按钮，其余列也是展开的'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await openProject(project);
+  await page.getByRole('button', { name: '概览', exact: true }).and(page.locator('[aria-current=page]')).waitFor();
+  await press(page.getByRole('button', { name: '任务', exact: true }));
   const todo = page.getByRole('region', { name: '待办', exact: true });
   await todo.getByText('在这里新建第一条任务', { exact: true }).waitFor();
   await page.getByRole('region', { name: '进行中', exact: true }).waitFor();

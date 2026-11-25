@@ -68,6 +68,7 @@ export function WhenAsideHidden({ children }: { children: ReactNode }) {
 
 export function TeamPage({
   title,
+  afterTitle,
   icon: Icon,
   headerVariant = 'detail',
   count,
@@ -91,6 +92,7 @@ export function TeamPage({
   children,
 }: {
   title: ReactNode;
+  afterTitle?: ReactNode;
   icon?: LucideIcon;
   /** 列表页使用大页头；详情页使用紧凑页头，与是否显示图标无关。 */
   headerVariant?: 'list' | 'detail';
@@ -253,7 +255,10 @@ export function TeamPage({
             </div>
           </div>
         ) : (
-          <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+          <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
+            <h1 className={cn("min-w-0 truncate text-sm font-medium", afterTitle ? "max-w-[45%]" : "flex-1")}>{title}</h1>
+            {afterTitle}
+          </div>
         )}
         {(actions || showToggle) && (
           <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>

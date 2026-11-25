@@ -344,6 +344,17 @@ describe('QuotaHoverCard', () => {
     expect(screen.queryByText('quotaCard.noWindows')).toBeNull();
   });
 
+  it('keeps extra use visible when the only other quota is personal', () => {
+    const t = ((key: string) => key) as ReturnType<typeof useTranslation>['t'];
+    const myQuota = { used: 1, limit: 10, utilization: 10, resetsAt: null };
+    expect(buildClaudeUsageCard(makeSnapshot({
+      fiveHour: null, sevenDay: null, scoped: [], extraUsage: { isEnabled: true, usedCredits: 12 },
+    }), t, null, myQuota).details).toContain('quotaCard.extraUsageCredits');
+    expect(buildClaudeUsageCard(makeSnapshot({
+      fiveHour: null, sevenDay: null, scoped: [], extraUsage: { isEnabled: true, utilization: 31 },
+    }), t, null, myQuota).details).toContain('quotaCard.extraUsageUtilization');
+  });
+
   it('hides present-but-disabled extra usage and its undocumented numbers', () => {
     render(
       <QuotaHoverCard

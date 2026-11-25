@@ -347,4 +347,7 @@ def test_squad_roster_rollup_follows_run_lineage_without_including_independent_r
         session.get(tm.TeamRun, second).delegated_from_run_id = first
     report = e.call("GET", f"/spaces/{e.space}/usage/overview")
     assert [(row["squad_id"], row["run_count"], row["cost_usd"]) for row in report["by_squad"]] == [(squad["id"], 2, 3)]
+    assert {(row["employee_id"], row["run_count"], row["cost_usd"]) for row in report["by_squad"][0]["members"]} == {
+        (emp, 1, 1), (member, 1, 2),
+    }
     assert sum(row["run_count"] for row in report["by_employee"]) == 3

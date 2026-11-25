@@ -598,6 +598,7 @@
     "selectionFailed": "선택한 텍스트를 가져오지 못했습니다. 댓글 또는 설명 하나 안에서 다시 선택한 후 시도하세요."
   },
   "blocked": {
+    "waiting": "대기 중",
     "addDependency": "차단 작업 추가",
     "removeDependency": "{{id}} 제거",
     "onOwner": "{{name}} 대기 중: {{ask}}",

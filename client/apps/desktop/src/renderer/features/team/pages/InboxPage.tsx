@@ -1,3 +1,4 @@
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 /**
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
  * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。详情打开即标已读；「标为未读」后即使开着也保持未读。
@@ -863,9 +864,9 @@ function InboxBody() {
   const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView; reason?: 'agent_triggered' | 'issue_status_terminal'; index?: number } | null>(null);
   const preserveTabNavigation = useRef(false);
   const undoLatest = useRef<(() => void) | null>(null);
-  const undoTimer = useRef<number | undefined>(undefined);
-  const [canUndo, setCanUndo] = useState(false);
-  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
+  const undoKey = useAppShortcutDisplay('team-undo-inbox');
+  const [undoItem, setUndoItem] = useState<string | null>(null);
+  const canUndo = undoItem !== null;
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
   const [snoozeMenuKey, setSnoozeMenuKey] = useState('');
@@ -873,6 +874,9 @@ function InboxBody() {
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const { key: navKey, pathname } = useLocation();
   const scope = `${spaceId}:${view}:${navKey}`;
+  const undoScope = `${viewerId}:${scope}`;
+  const currentUndoScope = useRef(undoScope);
+  useLayoutEffect(() => { currentUndoScope.current = undoScope; }, [undoScope]);
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useInboxIssuePrefetch(scope, viewerId);
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
   useLayoutEffect(() => {
@@ -885,9 +889,8 @@ function InboxBody() {
     setSnoozeMenuKey('');
     setRetained(null);
     undoLatest.current = null;
-    window.clearTimeout(undoTimer.current);
-    setCanUndo(false);
-  }, [spaceId, urlIssue, navKey]);
+    setUndoItem(null);
+  }, [spaceId, urlIssue, navKey, viewerId]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -915,7 +918,7 @@ function InboxBody() {
   const pinnedIdleKey = effectiveFilters.idleOnly ? keptKey : '';
   const query = inboxFilterQuery(effectiveFilters, pinnedIdleKey, view === 'archived');
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
-  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup } = useInboxList(
+  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup, snoozedSummary } = useInboxList(
     spaceId,
     view,
     query,
@@ -1114,6 +1117,24 @@ function InboxBody() {
     setRequestedKey((current) => current === key ? (next ? groupKey(next) : '') : current);
   };
 
+  const rememberUndo = (item: InboxItem, reverse: () => void) => {
+    let used = false;
+    const undo = () => {
+      if (used) return;
+      used = true;
+      if (undoLatest.current === undo) {
+        undoLatest.current = null;
+        setUndoItem(null);
+      }
+      reverse();
+    };
+    if (currentUndoScope.current === undoScope) {
+      undoLatest.current = undo;
+      setUndoItem(item.title);
+    }
+    return undo;
+  };
+
   const changeSnooze = async (item: InboxItem, until: string | null, undo = false) => {
     if (!item.issue_id) return;
     try {
@@ -1121,9 +1142,11 @@ function InboxBody() {
         `/team/v1/issues/${encodeURIComponent(item.issue_id)}/inbox/snooze`, { until });
       if ((view === 'snoozed') !== Boolean(until)) selectAdjacent(item);
       if (!undo) {
+        const reverse = () => void changeSnooze(item, result.previous_until, true);
+        const undoAction = view === 'inbox' && until ? rememberUndo(item, reverse) : reverse;
         toast.info(t(until ? 'snooze.snoozed' : 'snooze.returned'), {
           duration: TOAST_ACTION_MS,
-          action: { label: t('toast.undo'), onClick: () => void changeSnooze(item, result.previous_until, true) },
+          action: { label: t('toast.undo'), onClick: undoAction },
         });
       }
     } catch {
@@ -1144,14 +1167,10 @@ function InboxBody() {
           const result = await teamApi.post<{ unsubscribed_at: string | null }>(path, { scope });
           selectAdjacent(item);
           patch((items) => items.filter((row) => groupKey(row) !== groupKey(item)));
+          const undo = scope === 'issue' ? rememberUndo(item, () => void undoUnsubscribeArchive(path, result.unsubscribed_at)) : undefined;
           toast.info(t('toast.unsubscribed_archived'), {
             duration: TOAST_ACTION_MS,
-            ...(scope === 'issue' && { action: {
-              label: t('toast.undo'),
-              onClick: async () => {
-                await undoUnsubscribeArchive(path, result.unsubscribed_at);
-              },
-            } }),
+            ...(undo && { action: { label: t('toast.undo'), onClick: undo } }),
           });
         } catch (error) {
           toast.error(decodeTeamError(error).message);
@@ -1178,25 +1197,9 @@ function InboxBody() {
         return;
       }
       const archived = run(`/team/v1/inbox/${id}/archive`, 'errors.archive_failed');
-      const expires = Date.now() + TOAST_ACTION_MS;
-      let used = false;
-      const undo = () => {
-        if (used || Date.now() >= expires) return;
-        used = true;
-        if (undoLatest.current === undo) {
-          undoLatest.current = null;
-          window.clearTimeout(undoTimer.current);
-          setCanUndo(false);
-        }
+      const undo = rememberUndo(item, () => {
         void archived.then((saved) => saved && run(`/team/v1/inbox/${id}/unarchive`, 'errors.unarchive_failed'));
-      };
-      undoLatest.current = undo;
-      window.clearTimeout(undoTimer.current);
-      setCanUndo(true);
-      undoTimer.current = window.setTimeout(() => {
-        undoLatest.current = null;
-        setCanUndo(false);
-      }, TOAST_ACTION_MS);
+      });
       toast.info(t('toast.archived'), {
         duration: TOAST_ACTION_MS,
         action: { label: t('toast.undo'), onClick: undo },
@@ -1290,21 +1293,19 @@ function InboxBody() {
       <EmptyState icon={Archive} title={t('list.archived_empty')} />
     ) : view === 'snoozed' ? (
       <EmptyState icon={Clock3} title={t('snooze.empty')} />
-    ) : (
+    ) : !narrow ? null : (
       <EmptyState
         icon={Inbox}
         title={t('list.empty')}
-        action={
-          canUndo ? (
-            <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
-              {t('toast.undo')}
-            </Button>
-          ) : (
-            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
-              <Settings className="h-3.5 w-3.5" />
-              {t('list.notification_settings')}
-            </Button>
-          )
+        action={narrow && canUndo ? (
+          <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
+            {t('toast.undo')}
+          </Button>
+        ) : (
+          <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
+            <Settings className="h-3.5 w-3.5" />{t('list.notification_settings')}
+          </Button>
+        )
         }
       />
     );
@@ -1531,7 +1532,24 @@ function InboxBody() {
         ) : detailFailed && !shown ? null : (
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
-            {/* 收件箱 / 已归档整个是空的：空状态只在列表栏里放一份，这里留白 */}
+            {blank && !loadError && view === 'inbox' && !narrow && (
+              <EmptyState icon={Inbox} title={t('list.empty')} action={
+                <div className="flex flex-col items-center gap-2">
+                  {canUndo && <div className="flex min-w-0 items-center gap-2 text-xs">
+                    <span className="max-w-60 truncate" title={undoItem ?? undefined}>{undoItem}</span>
+                    <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
+                      {t('toast.undo')} {undoKey && <kbd>{undoKey}</kbd>}
+                    </Button>
+                  </div>}
+                  {snoozedSummary?.count ? (
+                    <Button variant="secondary" tone="quiet" size="sm" compact onClick={() => switchView('snoozed')}>
+                      {t('snooze.view')} · {snoozedSummary.count}
+                      {snoozedSummary.next && <time dateTime={snoozedSummary.next}>{new Date(snoozedSummary.next).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}</time>}
+                    </Button>
+                  ) : null}
+                </div>
+              } />
+            )}
             {!blank && (
               <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]">
                 <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-60" />

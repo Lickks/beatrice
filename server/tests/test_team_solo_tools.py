@@ -525,12 +525,16 @@ def test_guest_project_scope_applies_to_http_notices_and_solo() -> None:
     assert e.call(guest, "issue_list").status_code == 404
     assert [row["id"] for row in e.ok(guest, "guest_project_list")] == [one["id"]]
     assert [row["id"] for row in e.ok(guest, "guest_issue_list")] == [first["id"]]
+    assert e.ok(guest, "guest_issue_list", {"participating": True}) == []
     assert e.call(guest, "guest_issue_get", {"issue_id": second["id"]}).status_code == 404
     assert e.h.client.get(f"/team/v1/issues/{first['id']}", headers=e.bob["headers"]).status_code == 404
     assert e.h.client.get(f"{workspace}/members", headers=e.bob["headers"]).status_code == 404
     base = f"{workspace}/guest/issues/{first['id']}"
     assert e.h.client.put(f"{base}/subscription", json={"action": "subscribe"}, headers=e.bob["headers"]).status_code == 200
     assert e.ok(guest, "guest_issue_comment", {"issue_id": first["id"], "content": "Looks good"})["author"] == "Bob"
+    assert [row["id"] for row in e.ok(guest, "guest_issue_list", {"participating": True})] == [first["id"]]
+    participating = e.h.client.get(f"{workspace}/guest/issues?participating=true", headers=e.bob["headers"]).json()["result"]
+    assert [row["id"] for row in participating] == [first["id"]]
     assert e.call(guest, "guest_issue_comment", {
         "issue_id": first["id"], "content": f"[@Eve](mention://employee/{e.emp})",
     }).status_code == 403

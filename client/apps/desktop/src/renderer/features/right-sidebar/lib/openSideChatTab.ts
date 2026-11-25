@@ -9,12 +9,58 @@
  * 会话的空页签。
  */
 
+import type { NavigateFunction } from 'react-router-dom';
 import type { ChatQuote } from '@/lib/chatQuotes';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
+import * as sessionService from '@/lib/sessionService';
 
-import { addTab, ensureHydrated } from '../store';
+import { addTab, ensureHydrated, getBucket, setActiveTab } from '../store';
+import { mergeSidebarWindowBack } from './mergeSidebarWindowBack';
+import { hydrateSideChatState } from '../plugins/side-chat/state';
 import { routeSidebarCommand } from './detachedSidebarRouting';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
+
+export function findLinkedSideChatTab(parentId: string, childId: string) {
+  return getBucket(parentId).tabs.find((tab) =>
+    tab.kind === 'side-chat' && hydrateSideChatState(tab.state).sessionId === childId);
+}
+
+/** Return to the original parent's tab or reopen the same promoted follow-up there. */
+export async function reopenLinkedSideChat(
+  parentId: string,
+  childId: string,
+  navigate: NavigateFunction,
+  isViewCurrent: () => boolean,
+): Promise<void> {
+  const owner = getDataOwnerGeneration();
+  const current = () => isViewCurrent() && isDataOwnerGenerationCurrent(owner);
+  const [parent, child] = await Promise.all([sessionService.get(parentId), sessionService.get(childId)]);
+  if (!current()) return;
+  if (parent?.id !== parentId || parent.status === 'deleted' || parent.hiddenAt) {
+    throw new Error('Side chat parent unavailable');
+  }
+  if (child?.id !== childId || child.parentSessionId !== parentId
+      || child.status !== 'active' || child.source !== 'orca-side-chat') {
+    throw new Error('Linked follow-up is no longer active');
+  }
+  if ((await window.electronAPI.rightSidebarWindow.getState())?.detached) {
+    if (!current()) return;
+    await mergeSidebarWindowBack(parentId);
+  }
+  if (!current()) return;
+  await ensureHydrated(parentId);
+  const route = await resolveSessionRoute(parentId, parent);
+  if (!current()) return;
+  const existing = findLinkedSideChatTab(parentId, childId);
+  if (existing) await setActiveTab(parentId, existing.id);
+  else await addTab(parentId, 'side-chat', { sessionId: childId });
+  if (!current()) return;
+  yieldSidebarToTabs();
+  requestRightSidebarVisibility('open', { sessionId: parentId, userInitiated: false });
+  navigate(route);
+}
 
 export async function openSideChatTab(
   sessionId: string,

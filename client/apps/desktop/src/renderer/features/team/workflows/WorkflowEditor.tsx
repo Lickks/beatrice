@@ -731,7 +731,6 @@ export function HandoffFields({
               );
             })}
           </div>
-          <p className="text-12 text-muted-foreground">{t('handoff.nextHint')}</p>
           {onPreview && (
             <p className="text-12 text-muted-foreground">
               <button type="button" onClick={onPreview} className="underline-offset-2 hover:underline">

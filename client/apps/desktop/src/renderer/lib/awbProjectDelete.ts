@@ -1,3 +1,6 @@
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { projectIdentityKey } from '@/features/cc-agent/lib/projectGrouping';
+import { removeInboxProjectSelection } from '@/features/cc-agent/hooks/helpers/sidebarFilterCore';
 /**
  * awbProjectDelete —— 删除 AWB 项目（Server 工作区）。
  *
@@ -102,7 +105,15 @@ export async function deleteAwbProject(workspaceName: string): Promise<DeleteAwb
 
   // Server 先删（不可恢复）；随后本地批量软删：一条事务，无数量上限。DB 行由
   // Main 逐行广播 sessions:patched 并调度 worktree 回收（与单条删除同副作用）。
+  const owner = getDataOwnerGeneration();
   await api.workspaceDelete({ name, confirmName: name });
+  if (isDataOwnerGenerationCurrent(owner)) {
+    const path = `awb://${name}`;
+    removeInboxProjectSelection(owner.dataOwnerId, [
+      projectIdentityKey('remote', path, AWB_REMOTE_HOST_ID),
+      projectIdentityKey('local', path, null),
+    ]);
+  }
 
   let deletedSessionIds: string[];
   try {

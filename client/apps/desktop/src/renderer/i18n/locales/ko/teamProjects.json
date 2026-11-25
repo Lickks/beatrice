@@ -22,6 +22,12 @@
     "project_changed": "이동"
   },
   "insights": {
+    "onDeadline": "마감일에 완료",
+    "daysEarly_one": "{{count}}일 일찍 완료",
+    "daysEarly_other": "{{count}}일 일찍 완료",
+    "daysLate_one": "{{count}}일 지연",
+    "daysLate_other": "{{count}}일 지연",
+
     "deadline": "마감 {{date}}",
     "descriptionContext": "디지털 직원에게 공유",
     "summary": "완료 {{completed}}, 진행 중 {{started}}, 대기 {{pending}}, 취소 {{cancelled}}",

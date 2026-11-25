@@ -338,16 +338,15 @@ function UsageTab({ data, onShowAll }: { data: UsagePageData; onShowAll: () => v
         ) : empty ? (
           <p className="text-12 text-[var(--text-tertiary)]">{t('empty.title')}</p>
         ) : (
-          <Leaderboard rows={data.byEmployee} unpriced={unpriced} />
+          <Leaderboard data={data} unpriced={unpriced} />
         )}
       </Card>
-      <SquadUsageCard rows={data.bySquad} />
     </>
   );
 }
 
 type SortKey = 'cost' | 'tokens' | 'time' | 'runs';
-const SORT_VALUE: Record<SortKey, (r: EmployeeUsage) => number> = {
+const SORT_VALUE: Record<SortKey, (r: UsageTotals) => number> = {
   cost: (r) => r.cost_usd,
   tokens: totalTokens,
   time: (r) => r.total_seconds,
@@ -379,52 +378,20 @@ function EmployeeName({ id, name, archived }: { id: string; name: string; archiv
  * 按数字员工：沿用 Multica 的排行榜结构，但使用 Beatrice 现有 Card / SegmentedControl / 主题 token。
  * 当前排序指标同时决定行顺序、独立占比条和高亮列；默认只展示前 10 名，窄窗口保留横向滚动。
  */
-function SquadUsageCard({ rows }: { rows: UsagePageData['bySquad'] }) {
+function Leaderboard({ data, unpriced }: { data: UsagePageData; unpriced: boolean }) {
   const { t } = useTranslation('teamUsage');
   const catalog = useIssueCatalog();
-  return (
-    <Card title={t('leaderboard.squads')}>
-      {rows.length === 0 ? <p className="text-xs text-[var(--text-tertiary)]">{t('leaderboard.empty')}</p> : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead><tr>
-              <th scope="col" className="py-2 pr-3">{t('leaderboard.squad')}</th>
-              <th scope="col" className="px-2 text-right">{t('leaderboard.runs')}</th>
-              <th scope="col" className="px-2 text-right">{t('leaderboard.tokens')}</th>
-              <th scope="col" className="px-2 text-right">{t('leaderboard.cost')}</th>
-            </tr></thead>
-            <tbody>{rows.map((row) => {
-              const name = catalog.actorName('squad', row.squad_id) || t('leaderboard.deleted');
-              return <tr key={row.squad_id} className="border-t border-[var(--border-default)]">
-                <td className="max-w-48 py-2 pr-3">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ActorFace type="squad" id={row.squad_id} name={name} />
-                    <span className="truncate" title={name}>{name}</span>
-                  </span>
-                </td>
-                <td className="px-2 text-right tabular-nums">{row.run_count}</td>
-                <td className="px-2 text-right tabular-nums">{fmtTokens(totalTokens(row))}</td>
-                <td className="px-2 text-right tabular-nums">{row.cost_usd > 0 ? fmtCost(row.cost_usd) : '—'}</td>
-              </tr>;
-            })}</tbody>
-          </table>
-        </div>
-      )}
-    </Card>
-  );
-}
-
-function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: boolean }) {
-  const { t } = useTranslation('teamUsage');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const [kind, setKind] = useState<'employees' | 'squads'>('employees');
   const [sort, setSort] = useState<SortKey>('tokens');
   const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const rows = kind === 'employees' ? data.byEmployee : data.bySquad;
   const sorted = useMemo(() => {
     const value = SORT_VALUE[sort];
     return [...rows].sort((a, b) => value(b) - value(a));
   }, [rows, sort]);
-  if (rows.length === 0) return <p className="text-12 text-[var(--text-tertiary)]">{t('leaderboard.empty')}</p>;
   const keys: SortKey[] = unpriced ? ['tokens', 'time', 'runs'] : ['cost', 'tokens', 'time', 'runs'];
   const showCost = !unpriced;
   const max = Math.max(0, ...rows.map((r) => SORT_VALUE[sort](r)));
@@ -432,7 +399,13 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <SegmentedControl aria-label={t('leaderboard.title')} value={kind} onValueChange={(value) => setKind(value as typeof kind)}
+        options={[
+          { value: 'employees', label: t('leaderboard.employee') },
+          { value: 'squads', label: t('leaderboard.squad') },
+        ]} />
+      {rows.length === 0 && <p className="mt-2 text-xs text-muted-foreground">{t('leaderboard.empty')}</p>}
+      <div className="mb-3 mt-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-12 text-[var(--text-secondary)]">{t('leaderboard.sortLabel')}</span>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl aria-label={t('leaderboard.sortLabel')} value={sort} onValueChange={(value) => setSort(value as SortKey)}
@@ -448,35 +421,61 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
         <table className="w-full table-fixed border-collapse" style={{ minWidth: unpriced ? 620 : 700 }}>
           <thead>
             <tr>
-              <th className="w-[180px] border-b border-[var(--border-default)] pb-2 text-left text-12 font-medium text-[var(--text-secondary)]">{t('leaderboard.employee')}</th>
+              <th className="w-[180px] border-b border-[var(--border-default)] pb-2 text-left text-12 font-medium text-[var(--text-secondary)]">{t(kind === 'employees' ? 'leaderboard.employee' : 'leaderboard.squad')}</th>
               <th className="min-w-[160px] border-b border-[var(--border-default)] pb-2 pl-3 text-left text-12 font-medium text-[var(--text-secondary)]">{t('leaderboard.relative')}</th>
               {keys.map((key) => <th key={key} className={cn(NUM_TH, key === sort ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t(`leaderboard.${key}`)}{key === sort && <ArrowDown size={12} className="ml-0.5 inline" />}</th>)}
             </tr>
           </thead>
           <tbody>
-          {visible.map((r) => {
-            const share = max > 0 ? SORT_VALUE[sort](r) / max : 0;
-            const open = r.employee_id === RESTRICTED || !r.name
-              ? undefined
-              : () => navigate(teamPath(spaceId, `employees/${encodeURIComponent(r.employee_id)}`));
-            return (
-              <tr key={r.employee_id} onClick={open} title={open ? t('leaderboard.openEmployee') : undefined}
-                tabIndex={open ? 0 : undefined} onKeyDown={open ? (ev) => ev.key === 'Enter' && open() : undefined}
-                className={cn(open && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
-                <td className="border-b border-[var(--border-default)] py-2 text-13">
-                  <EmployeeName id={r.employee_id} name={r.name} archived={r.archived} />
-                </td>
-                <td className="border-b border-[var(--border-default)] py-2 pl-3"><div className="flex items-center gap-2"><div className="h-1.5 min-w-[90px] flex-1 overflow-hidden rounded-full bg-[var(--surface-chip)]"><div className="h-full rounded-full bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} /></div><span className="w-9 text-right text-11 tabular-nums text-[var(--text-tertiary)]">{Math.round(share * 100)}%</span></div></td>
-                {showCost && (
-                  <td className={NUM_TD} title={unpriced ? t('kpi.unpricedHint') : undefined}>
-                    {unpriced ? <span className="text-[var(--text-tertiary)]">—</span> : fmtCost(r.cost_usd)}
+          {visible.flatMap((row) => {
+            const renderRow = (r: UsageTotals, id: string, name: ReactNode, click?: () => void, opened?: boolean, title?: string) => {
+              const share = max > 0 ? SORT_VALUE[sort](r) / max : 0;
+              return (
+                <tr key={id} onClick={click} aria-expanded={opened} title={title}
+                  tabIndex={click ? 0 : undefined} onKeyDown={click ? (ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); click(); }
+                  } : undefined}
+                  className={cn(click && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
+                  <td className="border-b border-[var(--border-default)] py-2 text-13">{name}</td>
+                  <td className="border-b border-[var(--border-default)] py-2 pl-3">
+                    <div className="flex items-center gap-2">
+                      <div className="h-1.5 min-w-[90px] flex-1 overflow-hidden rounded-full bg-[var(--surface-chip)]">
+                        <div className="h-full rounded-full bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} />
+                      </div>
+                      <span className="w-9 text-right text-11 tabular-nums text-[var(--text-tertiary)]">{Math.round(share * 100)}%</span>
+                    </div>
                   </td>
-                )}
-                <td className={NUM_TD}>{totalTokens(r) > 0 ? fmtTokens(totalTokens(r)) : <Dash />}</td>
-                <td className={NUM_TD}>{r.total_seconds > 0 ? fmtDuration(t, r.total_seconds) : <Dash />}</td>
-                <td className={NUM_TD}>{r.run_count}</td>
-              </tr>
-            );
+                  {showCost && <td className={NUM_TD}>{fmtCost(r.cost_usd)}</td>}
+                  <td className={NUM_TD}>{totalTokens(r) > 0 ? fmtTokens(totalTokens(r)) : <Dash />}</td>
+                  <td className={NUM_TD}>{r.total_seconds > 0 ? fmtDuration(t, r.total_seconds) : <Dash />}</td>
+                  <td className={NUM_TD}>{r.run_count}</td>
+                </tr>
+              );
+            };
+            if ('employee_id' in row) {
+              const open = row.employee_id === RESTRICTED || !row.name ? undefined
+                : () => navigate(teamPath(spaceId, `employees/${encodeURIComponent(row.employee_id)}`));
+              return [renderRow(row, row.employee_id,
+                <EmployeeName id={row.employee_id} name={row.name} archived={row.archived} />, open, undefined, open ? t('leaderboard.openEmployee') : undefined)];
+            }
+            const name = catalog.actorName('squad', row.squad_id) || t('leaderboard.deleted');
+            const opened = expanded.has(row.squad_id);
+            const members = [...(row.members ?? [])].sort((a, b) => SORT_VALUE[sort](b) - SORT_VALUE[sort](a));
+            return [
+              renderRow(row, row.squad_id, <span className="flex min-w-0 items-center gap-1.5">
+                <ChevronRight aria-hidden className={cn('size-3 shrink-0', opened && 'rotate-90')} />
+                <ActorFace type="squad" id={row.squad_id} name={name} />
+                <span className="truncate">{name}</span>
+              </span>, () => setExpanded((current) => {
+                const next = new Set(current);
+                if (next.has(row.squad_id)) next.delete(row.squad_id);
+                else next.add(row.squad_id);
+                return next;
+              }), opened),
+              ...(opened ? members.map((member) => renderRow(member, `${row.squad_id}:${member.employee_id}`,
+                <span className="block pl-5"><EmployeeName id={member.employee_id}
+                  name={catalog.actorName('employee', member.employee_id)} archived={false} /></span>)) : []),
+            ];
           })}
           </tbody>
         </table>

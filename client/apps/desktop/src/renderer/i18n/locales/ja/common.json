@@ -636,13 +636,13 @@
         "classic": "クラシック",
         "failed": "Dock アイコンを変更できませんでした。"
       },
-      "conversationWidth": "会話の幅",
-      "conversationWidthOptions": {
-        "default": "既定",
+      "chatLayout": {
+        "label": "チャットのレイアウト",
         "standard": "標準",
-        "wide": "ワイド"
+        "wide": "ワイド",
+        "width": "コンテンツの幅",
+        "hint": "チャット欄の左右の余白を除いた幅に対する割合です。狭い欄では自動で調整されます。"
       },
-      "conversationWidthReset": "既定に戻す",
       "title": "外観",
       "modeLabel": "表示モード",
       "sidebarAndPanels": "サイドバーとパネル",
@@ -4968,6 +4968,7 @@
     "limitRejected": "プランの上限に到達しました。リクエストが拒否される可能性があります",
     "limitWarning": "プランの上限に近づいています",
     "extraUsageUtilization": "追加使用量 {{percent}}% を使用",
+    "extraUsageCredits": "追加使用量：{{credits}} クレジット",
     "extraUsageUnused": "追加使用量はまだありません",
     "extraUsageEnabled": "追加使用量が有効です",
     "sharedNodeNote": "ノード共有サブスクリプション",
@@ -4994,6 +4995,10 @@
     "weekly": "週 {{percent}}%"
   },
   "usageDetails": {
+    "traceChartLabel": "このターンの生成速度とリクエストごとの推論量",
+    "traceRequests": "このターンのリクエスト {{requests}} 回",
+    "traceThinkingShare": "推論は出力の {{share}}",
+    "traceThinkingTokens": "推論 {{thinking}} tokens",
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",
     "durationHoursMinutes": "{{hours}}時間{{minutes}}分",
@@ -5147,6 +5152,12 @@
         "sideChat": "サイドチャット"
       },
       "sideChat": {
+        "origin": "この会話はサイドの追加質問から始まりました。",
+        "originNamed": "この会話は「{{title}}」のサイドの追加質問から始まりました。",
+        "originUnavailable": "この会話はサイドの追加質問から始まりました。元のタスクは開けません。",
+        "returnToSideChat": "サイドの追加質問に戻る",
+        "reopenSideChat": "サイドの追加質問を開き直す",
+        "reopenFailed": "サイドチャットを開けませんでした。もう一度お試しください。",
         "derivedFrom": "元のタスク：{{title}}",
         "derivedFromUnknown": "現在のタスクから",
         "saveToSidebar": "サイドバーに保存",
@@ -6094,6 +6105,15 @@
       "connect": "設定を開く",
       "sendBlocked": "ソースが切断されているため送信できません。ソースを切り替えるか再接続してください"
     },
+    "sendDelivery": {
+      "menuAria": "このメッセージの送信方法",
+      "queueHint": "この返信の完了後",
+      "steerHint": "次のステップで処理",
+      "setDefault": "デフォルトにする",
+      "nowDefault": "デフォルトにしました",
+      "switchToSteer": "デフォルトを割り込みにする",
+      "switchToQueue": "デフォルトをキューに追加にする"
+    },
     "sendButton": {
       "steer": "割り込み",
       "steerTooltip": "クリックして割り込むか、{{shortcut}} で送信します。",
@@ -6897,6 +6917,8 @@
       }
     },
     "runningStatus": {
+      "lastRequestRate": "直近のリクエストの平均",
+      "thinkingShare": "推論の割合",
       "currentRate": "直近の速度",
       "waitingSample": "計測中",
       "averageRate": "このターンの平均",

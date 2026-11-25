@@ -4,6 +4,9 @@ import { SmilePlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
+import { IssueDetailContent, IssueDiscussion } from '../issues/detail/IssueDetailContent';
+import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
@@ -45,6 +48,8 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
   const navigate = useNavigate();
   const { dataOwnerId } = useAuth();
   const { pathname } = useLocation();
+  const participating = pathname.endsWith('/participating');
+  const showNotices = pathname.endsWith('/inbox');
   const issueId = pathname.match(/\/issues\/([^/]+)$/)?.[1] ?? '';
   const projectId = pathname.match(/\/projects\/([^/]+)$/)?.[1] ?? '';
   const projectsPath = teamPath(space.id, 'projects');
@@ -56,11 +61,10 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
   const [before, setBefore] = useState('');
   const [activityPage, setActivityPage] = useState<'issues' | 'activity'>('issues');
   const [busy, setBusy] = useState(false);
-  const [showNotices, setShowNotices] = useState(false);
   const projects = useQuery({ queryKey: [...key, 'projects'], queryFn: () =>
     teamApi.get<{ id: string; title: string; description: string }[]>(`${base}/projects`) }, teamQueryClient);
-  const issues = useQuery({ queryKey: [...key, 'issues', projectId, query], enabled: !issueId, queryFn: () =>
-    teamApi.get<GuestIssue[]>(`${base}/issues${qs({ project_id: projectId, q: query })}`) }, teamQueryClient);
+  const issues = useQuery({ queryKey: [...key, 'issues', projectId, query, participating], enabled: !issueId && !showNotices, queryFn: () =>
+    teamApi.get<GuestIssue[]>(`${base}/issues${qs({ project_id: projectId, q: query, ...(participating && { participating: 'true' }) })}`) }, teamQueryClient);
   const detail = useQuery({ queryKey: [...key, 'detail', issueId], enabled: !!issueId,
     queryFn: () => teamApi.get<GuestIssueDetail>(`${base}/issues/${issueId}`) }, teamQueryClient);
   const notices = useQuery({ queryKey: [...key, 'notices'], queryFn: () =>
@@ -107,15 +111,31 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
   const stopEditing = () => { setComment(''); setEditing(null); };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-auto p-5 text-sm">
-      <header className="mb-5 flex flex-wrap items-center gap-3">
-        <Link to={projectsPath} className="max-w-full truncate text-base font-semibold">{space.name}</Link>
-        <span className="text-muted-foreground">{t('roles.guest')}</span>
-        <Button size="sm" variant="secondary" aria-pressed={showNotices} onClick={() => setShowNotices((on) => !on)}>
+    <div className="flex h-full min-h-0 w-full text-sm">
+      <aside aria-label={t('roles.guest')} className="flex w-52 max-w-[36%] shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--border-default)] px-2 py-3">
+        <div className="mb-2 flex items-center gap-1.5 px-2">
+          <span className="min-w-0 flex-1 truncate font-medium" title={space.name}>{space.name}</span>
+          <ModeSwitcher compact current={teamMode(space.id)} state={spaces} />
+        </div>
+        <Link to={teamPath(space.id, 'participating')} aria-current={participating ? 'page' : undefined}
+          className="rounded px-2 py-1.5 hover:bg-sidebar-item-hover aria-[current=page]:bg-sidebar-item-hover">{t('guest.participating')}</Link>
+        <Link to={teamPath(space.id, 'inbox')} aria-current={showNotices ? 'page' : undefined}
+          className="rounded px-2 py-1.5 hover:bg-sidebar-item-hover aria-[current=page]:bg-sidebar-item-hover">
           {t('guest.notifications')}{unread ? ` (${unread})` : ''}
-        </Button>
-        <ModeSwitcher compact current={teamMode(space.id)} state={spaces} />
-      </header>
+        </Link>
+        <Link to={projectsPath} aria-current={!issueId && !projectId && !showNotices && !participating ? 'page' : undefined}
+          className="rounded px-2 py-1.5 hover:bg-sidebar-item-hover aria-[current=page]:bg-sidebar-item-hover">{t('guest.projects')}</Link>
+        {projects.data?.map((project) => (
+          <Link key={project.id} to={teamPath(space.id, `projects/${encodeURIComponent(project.id)}`)}
+            aria-current={project.id === projectId ? 'page' : undefined}
+            className="truncate rounded px-2 py-1.5 pl-4 hover:bg-sidebar-item-hover aria-[current=page]:bg-sidebar-item-hover"
+            title={project.title}>{project.title}</Link>
+        ))}
+      </aside>
+      <TeamPage title={<TeamBreadcrumb segments={[{ label: space.name, to: projectsPath }]}
+        leaf={issue?.identifier ?? selected?.title ?? t(showNotices ? 'guest.notifications' : participating ? 'guest.participating' : 'guest.projects')} />}
+        embedded windowInset={false}>
+      <div className={issueId ? undefined : 'mx-auto w-full max-w-4xl px-5 py-4'}>
       {showNotices && <section className="mb-4 grid gap-1 rounded border border-[var(--border-default)] p-3">
         {prefs.data && <label className="flex items-center gap-2">
           <input type="checkbox" checked={prefs.data.archive_on_comment} disabled={busy}
@@ -128,23 +148,21 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
             <button type="button" className="truncate rounded p-1.5 text-left hover:bg-sidebar-item-hover" key={notice.id}
               onClick={() => {
                 navigate(teamPath(space.id, `issues/${encodeURIComponent(notice.issue_id)}`));
-                setShowNotices(false);
                 if (!notice.read) void act(() => teamApi.post(`${base}/notices/${encodeURIComponent(notice.id)}/read`));
               }}>{notice.title}</button>
           )) : <p className="text-muted-foreground">{t('guest.noNotices')}</p>}
       </section>}
-      {issueId ? (
+      {showNotices ? null : issueId ? (
         <>
-          <Link to={projectsPath} className="mb-3 text-muted-foreground hover:underline">{t('guest.projects')}</Link>
           {detail.isError ? <LoadFailed message={t('guest.loadFailed')} onRetry={() => void detail.refetch()} />
             : !issue ? <SkeletonDetail /> : (
-              <section className="max-w-4xl">
-                <h1 className="break-words text-xl font-semibold">{issue.identifier} {issue.title}</h1>
+              <IssueDetailContent>
+                <h2 className="break-words text-xl font-semibold">{issue.title}</h2>
                 <p className="my-3 whitespace-pre-wrap break-words">{issue.description}</p>
                 {issue.active_employee && <p className="mb-2 text-muted-foreground">
                   {t('guest.employeeWorking', { name: issue.active_employee.name })}
                 </p>}
-                <div className="flex flex-wrap gap-2">
+                <IssueDiscussion actions={<div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => subscribe(issue.subscribed ? 'unsubscribe' : 'subscribe')}>
                     {t(issue.subscribed ? 'guest.unsubscribe' : 'guest.subscribe')}
                   </Button>
@@ -154,7 +172,7 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                   {issue.can_undo_unsubscribe && <Button size="sm" variant="ghost" disabled={busy} onClick={() => subscribe('undo')}>
                     {t('guest.undoUnsubscribe')}
                   </Button>}
-                </div>
+                </div>}>
                 <ul className="my-4 divide-y divide-[var(--border-default)]">
                   {issue.comments.map((entry) => (
                     <li key={entry.id} className="py-3">
@@ -222,20 +240,12 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                     stopEditing();
                   })}>{t(editing ? 'guest.save' : 'guest.send')}</Button>
                 </div>
-              </section>
+              </IssueDiscussion>
+              </IssueDetailContent>
             )}
         </>
       ) : projects.isError ? <LoadFailed message={t('guest.loadFailed')} onRetry={() => void projects.refetch()} /> : (
         <>
-          <nav aria-label={t('guest.projects')} className="mb-4 flex flex-wrap gap-2">
-            <Link to={projectsPath} aria-current={!projectId ? 'page' : undefined}
-              className="rounded border border-[var(--border-default)] px-3 py-1.5">{t('guest.projects')}</Link>
-            {projects.data?.map((project) => (
-              <Link key={project.id} to={teamPath(space.id, `projects/${encodeURIComponent(project.id)}`)}
-                aria-current={project.id === projectId ? 'page' : undefined}
-                className="max-w-full truncate rounded border border-[var(--border-default)] px-3 py-1.5">{project.title}</Link>
-            ))}
-          </nav>
           {selected?.description && <p className="mb-3 whitespace-pre-wrap break-words">{selected.description}</p>}
           {selected && <>
             {progress.data && <div className="mb-4 max-w-4xl"><ProjectProgress data={progress.data} dueDate={null} /></div>}
@@ -284,6 +294,8 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
           </>}
         </>
       )}
+      </div>
+      </TeamPage>
     </div>
   );
 }

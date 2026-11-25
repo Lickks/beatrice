@@ -1,4 +1,8 @@
-import { compactToolDiagnosticsSql } from '../compactToolDiagnosticsSql.js';
+import {
+  compactToolCardResult, createToolResultTextCap,
+  TOOL_RESULT_PERSIST_CONTENT_LIMIT, TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX,
+} from '../../../shared/toolResultPersistCap.js';
+import { extractToolResultDiagnostics, sanitizeToolResultDiagnostics } from '@cindy/maker-shared/tool-result-compaction';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -23,12 +27,19 @@ import {
 import { isBackgroundDbRpc } from './rpcAdmission.js';
 
 const WORKER_CODE = `
+const sanitizeToolResultDiagnostics = ${sanitizeToolResultDiagnostics.toString()};
+const extractToolResultDiagnostics = ${extractToolResultDiagnostics.toString()};
 // 旧版 inline worker fallback。默认运行时走 .vite/build/dbWorker.js；
 // 这段只作为打包路径回滚口保留，后续验证 macOS / Windows packaged 后删除。
 const runTaskTagsTransaction = ${runTaskTagsTransaction.toString()};
 const viewStateCardSql = ${viewStateCardSql.toString()};
 const assertViewStateCard = ${assertViewStateCard.toString()};
 const saveMcpAppViewState = ${saveMcpAppViewState.toString()};
+const TOOL_RESULT_PERSIST_CONTENT_LIMIT = ${TOOL_RESULT_PERSIST_CONTENT_LIMIT};
+const TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX = ${JSON.stringify(TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX)};
+const compactToolCardResult = ${compactToolCardResult.toString()};
+const createToolResultTextCap = ${createToolResultTextCap.toString()};
+const capToolResultTextForPersist = createToolResultTextCap(extractToolResultDiagnostics);
 const { parentPort, workerData } = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -918,11 +929,15 @@ function compactSessionToolResults(readyDb, args) {
     "AND json_extract(content, '$.compactedAt') >= 0 THEN 0",
     'ELSE 1 END',
   ].join(' ');
+  readyDb.function('tool_result_diagnostics', { deterministic: true }, (content) => {
+    const diagnostics = extractToolResultDiagnostics(content);
+    return diagnostics ? JSON.stringify(diagnostics) : null;
+  });
   const summarizeCandidates = readyDb.prepare(
     "SELECT COALESCE(SUM(octet_length(content)), 0) AS originalBytes FROM messages WHERE session_id = ? AND role = 'tool_result' AND (" + uncompactedContentPredicate + ') = 1',
   );
   const compactMessages = readyDb.prepare(
-    "UPDATE messages SET content = json_object('type', 'tool_result_compacted', 'version', 1, 'originalBytes', octet_length(content), 'compactedAt', ?, 'diagnosticCodes', json(" + ${JSON.stringify(compactToolDiagnosticsSql)} + ")) WHERE session_id = ? AND role = 'tool_result' AND (" + uncompactedContentPredicate + ') = 1',
+    "UPDATE messages SET content = json_patch(json_object('type', 'tool_result_compacted', 'version', 1, 'originalBytes', octet_length(content), 'compactedAt', ?), json_object('diagnostics', json(tool_result_diagnostics(content)))) WHERE session_id = ? AND role = 'tool_result' AND (" + uncompactedContentPredicate + ') = 1',
   );
 
   return readyDb.transaction(() => {
@@ -2129,16 +2144,6 @@ function truncate(value, max) {
 function stringifyContent(value) {
   const json = JSON.stringify(value);
   return json === undefined ? 'null' : json;
-}
-
-function capToolResultTextForPersist(text) {
-  var limit = 8 * 1024;
-  var suffix = '\\n\\n[tool result truncated: stored first 8KB]';
-  if (text.length <= limit) return text;
-  var cut = Math.max(0, limit - suffix.length);
-  var lastKept = text.charCodeAt(cut - 1);
-  if (cut > 0 && lastKept >= 0xd800 && lastKept <= 0xdbff) cut -= 1;
-  return text.slice(0, cut) + suffix;
 }
 
 function stringifyImportedContent(role, content) {

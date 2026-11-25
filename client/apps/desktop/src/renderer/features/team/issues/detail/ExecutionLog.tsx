@@ -1,7 +1,7 @@
 /**
  * 执行日志（照 Multica execution-log-section + issue-runs-dialog）：
  * 头部是「执行日志」（点了收起）、进行中的运行数、「N 次运行 · $费用」（点了打开「运行记录」弹窗：RunsDialog）；
- * 正文先列进行中的运行（用时每秒走；排队中的两条以上折成一行「谁 · N 个排队中」，点开逐条列），再是已花费 / Token / 数字员工工作三项合计、每次运行的迷你费用柱（RunCostBars），
+ * 正文先列进行中的运行（用时每秒走；排队中的两条以上折成一行「谁 · N 个排队中」，点开逐条列），再是已花费 / Token / 数字员工工作三项合计，
  * 最近 3 次已结束的运行压成一行（员工 · 触发来源 + 费用，失败写原因，细节在悬停提示里），更早的写「打开时间线 · 还有 N 次」。进行中的运行每行两行字，悬停时右侧换成 查看记录 / 停止 / 重试 三个图标。
  * 停止任何成员都能按（ADR-0007，公开留痕），先二次确认；失败 / 已停止的可重试；「查看记录」打开执行记录弹窗。
  * 最近一次运行失败时，任务标题下方显示红色状态条（FailedRunBanner）。
@@ -351,10 +351,11 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
  * 正文：进行中的运行在上；下面 已花费 / Token / 数字员工工作 三项合计、每次运行的迷你费用柱、最近 3 次已结束的运行，
  * 还有更早的写「打开时间线 · 还有 N 次」。最近一次运行失败时它就在最上面，不用再点开。
  */
-export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, issueLabel, onChanged }: {
+export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasChildren = false, issueLabel, onChanged, compact = false }: {
   runs: TeamRun[];
   issueId?: string;
   hasChildren?: boolean;
+  compact?: boolean;
   issueLabel?: string;
   onChanged: () => void;
 }) {
@@ -448,7 +449,7 @@ export function ExecutionLog({ runs: ownRuns, issueId: currentIssueId = '', hasC
                 <Stat label={t('statSpent')} value={timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—'} />
                 <Stat label={t('statAgentTime')} value={timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—'} />
               </dl>
-              <RunCostBars timeline={timeline} onOpen={openRuns} />
+              {!compact && <RunCostBars timeline={timeline} onOpen={openRuns} />}
               <p className="mt-2 text-[10px] text-[var(--text-tertiary)]">{t('latest')}</p>
               {latest.map((r) => (
                 <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} compact />

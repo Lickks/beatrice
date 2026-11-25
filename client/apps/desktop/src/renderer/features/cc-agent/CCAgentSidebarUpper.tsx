@@ -828,6 +828,7 @@ function ExpandedView({
   const { mode } = useTaskListMode();
   const showSoloInbox = mode === 'inbox';
   const inboxFilter = useInboxFilter(sidebarSettingsSnapshot.dataOwnerId, filter);
+  const removeInboxProjects = inboxFilter.removeProjects;
 
   // 自动化任务本身仍在顶部 Automations 入口管理；自动化任务 fire 后创建出的
   // session 是普通会话,按 project/dialogue 与普通排序/红点逻辑进入 sidebar。
@@ -2878,6 +2879,7 @@ function ExpandedView({
         return;
       }
       filter.removeProjects([targetProjectKey]);
+      removeInboxProjects([targetProjectKey]);
       await refreshKnownAwbProjects();
       await refreshSessions();
       emitRefresh();
@@ -2886,6 +2888,7 @@ function ExpandedView({
       confirmDialog,
       displayRunningSessionIds,
       filter.removeProjects,
+      removeInboxProjects,
       patchLocal,
       refreshSessions,
       runningSessionIds,
@@ -2918,7 +2921,10 @@ function ExpandedView({
       try {
         const { removedSessionIds } = await deleteAwbProject(workspaceName);
         const project = awbDeleteTarget;
-        if (project) filter.removeProjects([project.projectKey]);
+        if (project) {
+          filter.removeProjects([project.projectKey]);
+          removeInboxProjects([project.projectKey]);
+        }
         const removed = new Set(removedSessionIds);
         handleClearSelection();
         railPanelStore.closeAll();
@@ -2944,6 +2950,7 @@ function ExpandedView({
     [
       awbDeleteTarget,
       filter.removeProjects,
+      removeInboxProjects,
       handleClearSelection,
       navigate,
       refreshSessions,

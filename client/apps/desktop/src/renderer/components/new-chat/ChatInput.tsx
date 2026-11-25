@@ -173,6 +173,7 @@ import { useIsSideChatSession } from '@/features/cc-agent/embeddedSessionNavigat
 import { PendingQueuePanel } from './PendingQueuePanel';
 import { resolveSoleSteerableQueuedMessage } from './pendingQueueRowPresentation';
 import { SendButton } from './SendButton';
+import { SendDeliveryTip } from './SendDeliveryTip';
 import { FolderPickerPopover, addRecentFolder } from './FolderPickerPopover';
 import { SlashCommandPalette } from './SlashCommandPalette';
 import {
@@ -635,7 +636,7 @@ interface ChatInputProps {
     attachments: AttachedFile[];
     hasAttachments: boolean;
     addFiles: (fileList: FileList | readonly File[]) => Promise<void>;
-    addClipboardImage: (blob: Blob) => Promise<void>;
+    addClipboardImage: (blob: Blob, resource?: { name: string; resourceKey?: string; onAdded(): void }) => Promise<void>;
     rejections: { id: string; message: string }[];
     dismissRejection: (id: string) => void;
     clearRejections: () => void;
@@ -878,6 +879,9 @@ function deriveSyntheticAtQuery(editor: Editor, anchor: number, rangeEnd: number
   return text;
 }
 
+// A window can render the same session in both the split pane and quick chat.
+const claimedMcpComposerAdds = new Set<string>();
+
 export function ChatInput({
   onSend,
   modelPickerOpenRequest,
@@ -960,7 +964,8 @@ export function ChatInput({
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { preference: composerSendShortcutPreference } = useComposerSendShortcutPreference();
-  const { preference: followUpBehavior } = useComposerFollowUpPreference();
+  const { preference: followUpBehavior, setPreference: setFollowUpBehavior } =
+    useComposerFollowUpPreference();
   const runningFollowUpMode = onQueueSteer ? followUpBehavior : 'queue';
   const runningFollowUpModeRef = useRef(runningFollowUpMode);
   runningFollowUpModeRef.current = runningFollowUpMode;
@@ -1062,10 +1067,12 @@ export function ChatInput({
   }, [sessionId, t]);
   // F-QUEUE-1 — preserve prior semantics
   const showStopButton = isAgentBusy ?? isStreaming;
-  const [showDeliveryMenu, setShowDeliveryMenu] = useState(false);
+  const [alternateSendPreview, setAlternateSendPreview] = useState(false);
+  const [sendTooltipOpen, setSendTooltipOpen] = useState(false);
   const canChooseDeliveryRef = useRef(false);
   canChooseDeliveryRef.current = Boolean(onQueueSteer);
   const defaultDeliveryMode = showStopButton ? runningFollowUpMode : 'queue';
+  const alternateDeliveryMode = runningFollowUpMode === 'steer' ? 'queue' : 'steer';
   const { confirm: confirmDialog } = useConfirmDialog();
 
   // ── ESC / history ref bridges for Tiptap handleKeyDown ────────────
@@ -2049,6 +2056,50 @@ export function ChatInput({
   const composerTypingLocked = disabled || (sendDispatchInFlight && !allowTypeDuringSend);
   const composerMutationLockedRef = useRef(composerTypingLocked);
   composerMutationLockedRef.current = composerTypingLocked;
+
+  const mcpAttachmentReceiver = useRef(false);
+  useEffect(() => {
+    mcpAttachmentReceiver.current = true;
+    return () => { mcpAttachmentReceiver.current = false; };
+  }, []);
+  const redeemMcpAppAttachment = useCallback(async (ticket: string, resourceKey?: string): Promise<boolean> => {
+    if (!sessionId || storageKeyForDraftRef.current !== sessionId || composerEditorLocked || deviceLinkDeviceId)
+      return false;
+    const owner = getDataOwnerGeneration();
+    const file = await window.electronAPI.maker.mcpApps(sessionId, { op: 'take-composer-attachment', ticket }) as
+      { name: string; mimeType: string } & (
+        { bytes: Uint8Array<ArrayBuffer> } | { relPath: string; size: number }
+      );
+    if (!mcpAttachmentReceiver.current || storageKeyForDraftRef.current !== sessionId ||
+        composerMutationLockedRef.current || !isDataOwnerGenerationCurrent(owner)) return false;
+    if ('relPath' in file) {
+      restoreFiles([{ ...buildAttachedFromRemote(file.relPath, file.size, file.name), mimeType: file.mimeType,
+        ...(resourceKey ? { mcpAppResourceKey: resourceKey } : {}) }]);
+      return true;
+    }
+    let added = false;
+    await addClipboardImage(new Blob([file.bytes], { type: file.mimeType }), {
+      name: file.name,
+      resourceKey,
+      onAdded: () => { added = true; },
+    });
+    return added && isDataOwnerGenerationCurrent(owner);
+  }, [sessionId, composerEditorLocked, deviceLinkDeviceId, restoreFiles, addClipboardImage]);
+
+  useEffect(() => {
+    return window.electronAPI.maker.onMcpAppComposerAdd?.(({ sessionId: target, ticket, resourceKey }) => {
+      if (target !== sessionId || storageKeyForDraftRef.current !== target ||
+          composerEditorLocked || deviceLinkDeviceId || claimedMcpComposerAdds.has(ticket)) return;
+      claimedMcpComposerAdds.add(ticket);
+      const finish = (added: boolean) => window.electronAPI.maker.mcpApps(target, {
+        op: 'finish-composer-attachment', ticket, added,
+      }).catch(() => undefined);
+      const result = attachments.some(file => file.mcpAppResourceKey === resourceKey)
+        ? Promise.resolve(true)
+        : redeemMcpAppAttachment(ticket, resourceKey);
+      void result.then(finish, () => finish(false)).finally(() => claimedMcpComposerAdds.delete(ticket));
+    });
+  }, [sessionId, attachments, composerEditorLocked, deviceLinkDeviceId, redeemMcpAppAttachment]);
 
   useEffect(() => {
     setWorkingDir(initialWorkingDir ?? null);
@@ -7342,6 +7393,9 @@ export function ChatInput({
   const showSecondaryStop =
     !queueEditActive &&
     showStopButton && canSend && !sendDispatchInFlight;
+  const deliveryChoiceAvailable =
+    showStopButton && Boolean(onQueueSteer) && !queueEditActive && !mainSlotIsStop && !sendButtonDisabled;
+  const modifierSendsAlternate = composerSendShortcutPreference === 'enter';
   useEffect(() => {
     composerCanSubmitRef.current = !sendButtonDisabled;
   }, [sendButtonDisabled]);
@@ -7568,19 +7622,9 @@ export function ChatInput({
               if (Array.from(e.dataTransfer.types).includes(attachmentMime)) {
                 const ticket = e.dataTransfer.getData(attachmentMime);
                 if (!sessionId || !ticket || ticket.length > 36) return;
-                const currentOwner = getDataOwnerGeneration();
-                void window.electronAPI.maker.mcpApps(sessionId, { op: 'take-composer-attachment', ticket })
-                  .then(async (value) => {
-                    if (storageKeyForDraftRef.current !== sessionId ||
-                        !isDataOwnerGenerationCurrent(currentOwner)) return;
-                    const file = value as { name: string; mimeType: string } & (
-                      { bytes: Uint8Array<ArrayBuffer> } | { relPath: string; size: number }
-                    );
-                    if ('relPath' in file) {
-                      restoreFiles([{ ...buildAttachedFromRemote(file.relPath, file.size, file.name), mimeType: file.mimeType }]);
-                    } else {
-                      await attachComposerFiles([new File([file.bytes], file.name, { type: file.mimeType })]);
-                    }
+                void redeemMcpAppAttachment(ticket)
+                  .then((added) => {
+                    if (!added) throw new Error('MCP_APP_COMPOSER_ATTACHMENT_INVALID');
                   })
                   .catch(() => toast.error(t('extraDirs.awbUploadFailed', { message: 'MCP App attachment unavailable' })));
                 return;
@@ -8149,95 +8193,69 @@ export function ChatInput({
                       </button>
                     </Tip>
                   )}
-                  <span ref={sendButtonRef} className="relative inline-flex rounded-full"
-                    onMouseEnter={() => {
-                      if (showStopButton && onQueueSteer && !sendButtonDisabled && !mainSlotIsStop && !queueEditActive) {
-                        setShowDeliveryMenu(true);
-                      }
+                  <span
+                    ref={sendButtonRef}
+                    className="inline-flex rounded-full"
+                    onMouseDown={(event) => {
+                      if (editor?.isFocused) event.preventDefault();
                     }}
-                    onMouseLeave={() => setShowDeliveryMenu(false)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape' && showDeliveryMenu) setShowDeliveryMenu(false);
-                    }}
-                    onContextMenu={(event) => {
-                      if (!showStopButton || !onQueueSteer || sendButtonDisabled || mainSlotIsStop || queueEditActive) return;
-                      event.preventDefault();
-                      setShowDeliveryMenu((open) => !open);
-                    }}>
-                    {showDeliveryMenu && showStopButton && onQueueSteer && !sendButtonDisabled && !queueEditActive && (
-                      <span role="group" className="absolute bottom-full right-0 z-20 flex gap-1 rounded-md border border-[var(--border-default)] bg-[var(--content-area)] p-1"
-                        aria-label={t('newChat.sendButton.send')}>
-                        {(['queue', 'steer'] as const).map((mode) => (
-                          <button key={mode} type="button" className="whitespace-nowrap rounded-md px-2 py-1 text-xs hover:bg-[var(--cmd-palette-item-hover)]"
-                            onClick={() => {
-                              setShowDeliveryMenu(false);
-                              void handleClickSend(mode);
-                            }}>
-                            {t(`newChat.sendButton.${mode}`)}
-                          </button>
-                        ))}
-                      </span>
-                    )}
-                    {mainSlotIsStop ? (
-                      <SendButton
-                        disabled={false}
-                        onClick={handleStop}
-                        isStreaming
-                        visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
-                      />
-                    ) : (
+                  >
+                    <SendDeliveryTip
+                      enabled={deliveryChoiceAvailable}
+                      defaultMode={runningFollowUpMode}
+                      modifierSendsAlternate={modifierSendsAlternate}
+                      platform={window.electronAPI?.platform}
+                      onSend={(mode) => void handleClickSend(mode)}
+                      onDefaultChange={setFollowUpBehavior}
+                      onAlternatePreviewChange={setAlternateSendPreview}
+                    >
                       <Tip
                         text={
-                          showDeliveryMenu
-                            ? null
+                          mainSlotIsStop
+                            ? t('newChat.sendButton.stop')
                             : queueEditActive
                             ? t('newChat.pendingQueue.editSaveAria')
                             : showStopButton
-                              ? defaultDeliveryMode === 'steer'
-                                ? t('newChat.sendButton.steerTooltip', { shortcut: composerSendShortcutLabel })
-                                : !onQueueSteer || composerSendShortcutPreference === 'modifier-enter'
-                                ? t('newChat.sendButton.queueTooltipSendMode', {
-                                    shortcut: composerSendShortcutLabel,
-                                  })
-                                : t('newChat.sendButton.queueTooltip', {
-                                    shortcut: steerShortcutLabel,
-                                  })
-                              : !sendButtonDisabled
-                                ? `${t('newChat.sendButton.send')} · ${composerSendShortcutLabel}`
-                                : selectedSourceDisconnected
-                                  ? t('newChat.sourceDisconnected.sendBlocked')
-                                  : null
+                              ? `${t(`newChat.sendButton.${runningFollowUpMode}`)} · ${composerSendShortcutLabel}`
+                              : selectedSourceDisconnected
+                                ? t('newChat.sourceDisconnected.sendBlocked')
+                                : `${t('newChat.sendButton.send')} · ${composerSendShortcutLabel}`
                         }
                         side="top"
+                        controlledOpen={!deliveryChoiceAvailable && sendTooltipOpen}
+                        onOpenChange={(open) => setSendTooltipOpen(!deliveryChoiceAvailable && open)}
                       >
-                        {/* Tip 的 trigger 放在稳定 wrapper 上，而不是 button 本身。
-                            disabled button 不会可靠地产生 hover/focus 事件；曾经因此让
-                            running 时“排队/快捷键插话”提示完全不出现。 */}
                         <span className="inline-flex rounded-full">
                           <SendButton
-                            disabled={sendButtonDisabled}
+                            disabled={!mainSlotIsStop && sendButtonDisabled}
+                            isStreaming={mainSlotIsStop}
                             action={queueEditActive ? 'save' : 'send'}
                             visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                             ariaLabel={
-                              queueEditActive
+                              mainSlotIsStop
+                                ? undefined
+                                : queueEditActive
                                 ? t('newChat.pendingQueue.editSaveAria')
                                 : showStopButton
-                                  ? t(defaultDeliveryMode === 'steer' ? 'newChat.sendButton.steer' : 'newChat.sendButton.queue')
+                                  ? t(`newChat.sendButton.${runningFollowUpMode}`)
                                   : t('newChat.sendButton.send')
                             }
+                            alternateGlyph={
+                              deliveryChoiceAvailable && alternateSendPreview ? alternateDeliveryMode : null
+                            }
                             onClick={(event) => {
-                              setShowDeliveryMenu(false);
-                              const alternate = showStopButton && onQueueSteer &&
-                                composerSendShortcutPreference === 'enter' &&
-                                hasComposerModifier(event, window.electronAPI?.platform);
-                              void handleClickSend(alternate
-                                ? (defaultDeliveryMode === 'steer' ? 'queue' : 'steer')
-                                : defaultDeliveryMode);
+                              if (mainSlotIsStop) handleStop();
+                              else if (
+                                deliveryChoiceAvailable &&
+                                modifierSendsAlternate &&
+                                hasComposerModifier(event, window.electronAPI?.platform)
+                              ) void handleClickSend(alternateDeliveryMode);
+                              else void handleClickSend(defaultDeliveryMode);
                             }}
                           />
                         </span>
                       </Tip>
-                    )}
+                    </SendDeliveryTip>
                   </span>
                 </div>
               </div>

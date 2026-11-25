@@ -30,7 +30,6 @@ import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
-import { Collapse } from '@/components/ui/collapse';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 
@@ -63,11 +62,11 @@ import { CommentFocusContext, commentLandingTarget, useCommentLanding } from '..
 import { revealThread } from '../issues/detail/reveal';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
-import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
 import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { ArchivedLine } from '../issues/detail/ArchivedLine';
-import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
+import { IssueDetailContent, IssueDiscussion } from '../issues/detail/IssueDetailContent';
+import { AddBlockerDialog, BlockersSection, BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { ParentLine } from '../issues/detail/ParentLine';
 import { StatusIcon } from '../issues/icons';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton, type IssueOpeningSummary } from '../issues/detail/IssueDetailSkeleton';
@@ -76,7 +75,6 @@ import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../is
 import { JumpToLatest } from '../issues/detail/JumpToLatest';
 import { AssigneeField, IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
 import { IssueSidebarLayout } from '../issues/detail/IssueSidebarLayout';
-import { SidebarSubIssues } from '../issues/detail/SidebarSubIssues';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SourceContextBadge } from '../issues/detail/SourceContext';
 import { expandSubIssues, SubIssues } from '../issues/detail/SubIssues';
@@ -106,56 +104,27 @@ function shortDate(iso: string, locale: string): string {
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
-/** 右栏「详情」区（照 Multica）：创建者（头像 + 名字）、创建时间、更新时间；可折叠 */
+/** 侧栏末尾的创建信息。 */
 function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const [open, setOpen] = useState(true);
   const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
   const requesterId = issue.creator_type === 'employee' ? issue.requester_id : null;
   const requester = requesterId ? catalog.actorName('member', requesterId) : '';
-  const requestedOnBehalfOf = requester ? t('field.requestedOnBehalfOf', { name: requester }) : '';
-  const when = (iso: string) => (
-    <TeamTip text={new Date(iso).toLocaleString(locale)}>
-      <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
-    </TeamTip>
-  );
-  const row = (label: string, value: ReactNode, multiline = false) => (
-    <div className={cn('col-span-2 -mx-2 grid min-h-8 grid-cols-subgrid rounded-md px-2', multiline ? 'items-start py-1.5' : 'items-center')}>
-      <span className="min-w-0 text-xs text-[var(--text-secondary)]">{label}</span>
-      <div className={cn('flex min-w-0 gap-1.5 truncate text-xs', multiline ? 'items-start' : 'items-center')}>{value}</div>
-    </div>
-  );
+  const creation = `${t('field.creator')} · ${creator} · ${t('field.createdAt')} ${new Date(issue.created_at).toLocaleString(locale)}`;
   return (
-    <section aria-label={t('detail.details')} data-testid="issue-details">
-      <SidebarSectionHeader title={t('detail.details')} open={open} onToggle={() => setOpen((v) => !v)} />
-      <Collapse open={open}>
-        <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
-          {row(
-            t('field.creator'),
-            <>
-              <ActorAvatar name={creator} type={issue.creator_type} id={issue.creator_id} hoverCard />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{creator}</span>
-                {requesterId && requestedOnBehalfOf && (
-                  <MemberHoverCard userId={requesterId}>
-                    <Link
-                      to={memberPath(issue.space_id, requesterId)}
-                      title={requestedOnBehalfOf}
-                      className="block truncate text-11 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    >
-                      {requestedOnBehalfOf}
-                    </Link>
-                  </MemberHoverCard>
-                )}
-              </div>
-            </>,
-            !!requestedOnBehalfOf,
-          )}
-          {row(t('field.createdAt'), when(issue.created_at))}
-          {row(t('field.updatedAt'), when(issue.updated_at))}
-        </div>
-      </Collapse>
+    <section aria-label={t('detail.details')} data-testid="issue-details"
+      className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-[var(--border-default)] px-2 py-2 text-xs text-muted-foreground">
+      <ActorAvatar name={creator} type={issue.creator_type} id={issue.creator_id} hoverCard size="sm" />
+      <span className="max-w-full truncate" title={creation}>{creator}</span>
+      <time dateTime={issue.created_at} title={creation}>{shortDate(issue.created_at, locale)}</time>
+      {requesterId && requester && (
+        <MemberHoverCard userId={requesterId}>
+          <Link to={memberPath(issue.space_id, requesterId)} className="max-w-full truncate hover:underline">
+            {t('field.requestedOnBehalfOf', { name: requester })}
+          </Link>
+        </MemberHoverCard>
+      )}
     </section>
   );
 }
@@ -362,6 +331,7 @@ export function IssueDetailBody({
     return () => setAskDockOpen(false);
   }, [chatOpen]);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
+  const [addingBlocker, setAddingBlocker] = useState(false);
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
   const widths = useWidths();
   const [scroller, setScroller] = useScrollParent<HTMLDivElement>();
@@ -530,28 +500,43 @@ export function IssueDetailBody({
 
   const pinAction = () => void togglePin().catch((e) => toast.error(decodeTeamError(e).message));
   const sidebarUser = catalog.me?.user_id ?? '';
+  const wakeupProps = {
+    issueId: issue.id,
+    closed: category === 'done' || category === 'closed',
+    defaultEmployeeId: issue.assignee_type === 'employee' ? issue.assignee_id ?? undefined : undefined,
+  };
   const aside = (
     <IssueSidebarLayout key={sidebarUser} userId={sidebarUser} reveal={params.has('deliverable') ? 'deliverables' : undefined}
+      emptyActions={[
+        { id: 'wakeups', content: <WakeupsSection {...wakeupProps} emptyMode="only" /> },
+        { id: 'pullRequests', content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} emptyMode="only" /> },
+      ]}
       sections={[
         { id: 'properties', label: t('detail.properties'), content: (
           <IssueProperties issue={issue} runFailed={Boolean(latestFailedRun(detail.runs))}
             onChange={changeProps} onEditUnblock={() => setBlocking({ patch: {} })} />
         ) },
         { id: 'quickActions', label: t('sidebar.quickActions'), content: <QuickActionsSection spaceId={spaceId} issueId={issue.id} /> },
-        { id: 'wakeups', label: t('sidebar.wakeups'), content: (
-          <WakeupsSection issueId={issue.id} closed={category === 'done' || category === 'closed'}
-            defaultEmployeeId={issue.assignee_type === 'employee' ? (issue.assignee_id ?? undefined) : undefined} />
+        { id: 'waiting', label: t('blocked.waiting'), content: (
+          <BlockersSection issue={issue}
+            onAdd={() => setAddingBlocker(true)}
+            onRemove={(id) => {
+              const remaining = issue.unblock?.issues?.filter((item) => item.issue_id !== id).map((item) => item.issue_id) ?? [];
+              void change({ unblock: remaining.length ? { issue_ids: remaining } : null, expected_revision: issue.revision });
+            }} />
         ) },
         { id: 'parent', label: t('field.parent'), content: <ParentSection issue={issue} parent={parent} onChange={changeProps} /> },
-        { id: 'children', label: t('detail.subIssues'), content: <SidebarSubIssues key={issue.id} data={detail.children} /> },
         { id: 'duplicates', label: t('relations.duplicates'), content: <DuplicatesSection issue={issue} onChange={change} /> },
-        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} /> },
+        { id: 'wakeups', label: t('sidebar.wakeups'), content: (
+          <WakeupsSection {...wakeupProps} emptyMode="hide" />
+        ) },
+        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} emptyMode="hide" /> },
         { id: 'deliverables', label: t('sidebar.deliverables'), content: (
           <DeliverablesSection key={issue.id} issueId={issue.id} identifier={issue.identifier} requested={params.get('deliverable')}
             onLocate={(commentId) => navigate(`${teamPath(spaceId, `issues/${issue.id}`)}?comment=${encodeURIComponent(commentId)}`)} />
         ) },
         { id: 'execution', label: t('sidebar.execution'), content: (
-          <ExecutionLog key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
+          <ExecutionLog compact key={issue.id} issueId={issue.id} issueLabel={`${issue.identifier} · ${issue.title}`} hasChildren={detail.children.groups.some((g) => g.total > 0)}
             runs={detail.runs} onChanged={detail.loadRuns} />
         ) },
         { id: 'details', label: t('detail.details'), content: <DetailsSection issue={issue} locale={i18n.language} /> },
@@ -577,11 +562,13 @@ export function IssueDetailBody({
     <TeamPage
       title={breadcrumb}
       aside={peek ? undefined : aside}
-      collapsedAsideActions={!tight && (
+      collapsedAsideActions={!peek && (
         <>
-          <StatusPicker value={issue.status} projectId={issue.project_id} issue={issue}
-            onChange={(status, handoff) => void changeProps({ status }, handoff)} />
-          <AssigneeField issue={issue} onChange={changeProps} className="max-w-28" />
+          {!tight && <>
+            <StatusPicker value={issue.status} projectId={issue.project_id} issue={issue}
+              onChange={(status, handoff) => void changeProps({ status }, handoff)} />
+            <AssigneeField issue={issue} onChange={changeProps} className="max-w-28" />
+          </>}
           <QuickActionsSection spaceId={spaceId} issueId={issue.id} compact />
         </>
       )}
@@ -704,7 +691,7 @@ export function IssueDetailBody({
     >
       <FindQueryProvider find={find}>
         <div ref={setFindRoot} className="min-h-full">
-          <div className="mx-auto max-w-3xl px-6 py-4">
+          <IssueDetailContent>
             <div data-outline="overview">
               <IssueTitleField issue={issue} onMerge={mergeIssue} />
             </div>
@@ -718,17 +705,12 @@ export function IssueDetailBody({
             {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
             {parent && !issue.source_context && <ParentLine parent={parent} />}
             <ArchivedLine issue={issue} onUnarchive={() => changeProps({ archived: false })} />
-            <BlockedOnLine issue={issue} />
+            <BlockedOnLine issue={issue} taskDependencies={false} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
             <PreviewSequenceProvider items={attachmentSequence}>
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
-            <section className="mt-8" aria-label={t('detail.activity')} data-timeline-end data-timeline-find>
-              {/* 照 Multica：订阅按钮和订阅者头像在「动态」标题右边 */}
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-medium">{t('detail.activity')}</h2>
-                <SubscribeButton issueId={issue.id} />
-              </div>
+            <IssueDiscussion timeline actions={<SubscribeButton issueId={issue.id} />}>
               {detail.olderError ? <LoadFailed onRetry={detail.loadOlder} /> : detail.hasOlder && (
                 <Button type="button" size="sm" variant="secondary" className="mb-2"
                   disabled={detail.loadingOlder} onClick={detail.loadOlder}>
@@ -754,7 +736,7 @@ export function IssueDetailBody({
                 )}
                 {!detail.timelineLoaded && <TimelineSkeleton />}
               </CommentFocusContext.Provider>
-            </section>
+            </IssueDiscussion>
             </PreviewSequenceProvider>
             <CreateIssueDialog
               spaceId={spaceId}
@@ -787,9 +769,13 @@ export function IssueDetailBody({
                 }}
               />
             </div>
-          </div>
+          </IssueDetailContent>
         </div>
       </FindQueryProvider>
+      {addingBlocker && <AddBlockerDialog issue={issue} onClose={() => setAddingBlocker(false)} onAdd={(id) => {
+        const ids = [...(issue.unblock?.issues ?? []).map((item) => item.issue_id), id];
+        void change({ status: 'blocked', unblock: { issue_ids: ids }, expected_revision: issue.revision });
+      }} />}
       <UnblockDialog
         issue={issue}
         open={blocking !== null}

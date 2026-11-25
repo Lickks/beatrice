@@ -1,3 +1,4 @@
+import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 /**
  * 对话窗（照 Multica chat-window）：头部两行（第一行标题，点一下原地改名；第二行「数字员工 · 简介」）+「···」→ 消息列表（虚拟滚动，只画看得见的前后一屏；
  * 消息、在跑 / 排队、待恢复输入都是 react-query 缓存（query/chatDetail.ts），实时事件由 query/chatSync.ts 写进去；
@@ -683,11 +684,16 @@ export function ChatWindow({
       }
       return false;
     },
+    renderAssistantFooter: (clientId) => {
+      const metadata = metadataById.get(clientId);
+      return metadata && !metadata.failure_reason
+        ? <ReplyTime value={metadata.created_at} elapsedMs={metadata.elapsed_ms} />
+        : null;
+    },
     renderAssistantPrefix: (clientId) => {
       const metadata = metadataById.get(clientId);
       if (!metadata) return null;
       return <>
-        {!metadata.failure_reason && <ReplyTime value={metadata.created_at} />}
         {metadata.run_id && !native.events.some((entry) => entry.runId === metadata.run_id) && (
           <ReplySteps runId={metadata.run_id} durationMs={metadata.elapsed_ms ?? undefined} reply={metadata.content} failed={Boolean(metadata.failure_reason)} onDetails={openDetails} />
         )}
@@ -723,7 +729,7 @@ export function ChatWindow({
     },
     renderFailure: (clientId) => {
       const metadata = metadataById.get(clientId);
-      return metadata ? <><ReplyTime value={metadata.created_at} /><RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /></> : null;
+      return metadata ? <><RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /><ReplyTime value={metadata.created_at} elapsedMs={metadata.elapsed_ms} failed /></> : null;
     },
     turnChangeSets,
     turnChangeActions: {
@@ -1159,11 +1165,15 @@ export function ChatWindow({
   );
 }
 
-function ReplyTime({ value }: { value: string }) {
-  const { i18n } = useTranslation('teamChat');
+function ReplyTime({ value, elapsedMs, failed = false }: { value: string; elapsedMs?: number | null; failed?: boolean }) {
+  const { t, i18n } = useTranslation('teamChat');
+  const { t: common } = useTranslation();
   const time = formatTeamReplyTime(value, i18n?.language || undefined);
   if (!time) return null;
-  return <time dateTime={value} className="mb-1 block text-xs tabular-nums text-[var(--text-tertiary)]">
-    {time}
-  </time>;
+  return (
+    <div className="flex items-center gap-1.5 text-xs tabular-nums text-[var(--text-tertiary)]">
+      {elapsedMs != null && <span>{failed ? formatSessionDuration(elapsedMs, common) : t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
+      <time dateTime={value}>{time}</time>
+    </div>
+  );
 }

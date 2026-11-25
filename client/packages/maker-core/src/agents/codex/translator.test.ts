@@ -39,6 +39,8 @@ import {
 import type { CodexRuntimeState } from './translator.js';
 import type { CodexErrorInfo } from './app-server/protocol.js';
 import { createAsyncQueue } from '../shared/async-queue.js';
+import { captureCodexDoneUsage } from './conversation-state.js';
+import { UsageTracker } from '../shared/usage-tracker.js';
 import type { AsyncQueue } from '../shared/async-queue.js';
 import type { AgentEvent } from '../../types/events.js';
 import { makeGhostManual64KiBFixture } from '../shared/ghost-manual-fixture.js';
@@ -2853,3 +2855,17 @@ describe('Beatrice 额度叫停(节点推的 error 通知)', () => {
   });
 });
 
+
+it('includes the bounded generation trace in completed Codex usage', () => {
+  const rt = newCodexRuntimeState();
+  const tracker = new UsageTracker();
+  beginCodexGenerationTurn(rt, 'turn', 0);
+  rt.generationSpeed.settle(100, 1_000, 25, 1_000);
+  rt.generationSpeed.settle(200, 2_000, 0, 1_000);
+  for (let i = 3; i <= 100; i++) rt.generationSpeed.settle(i * 100, i * 1_000, undefined, 1_000);
+  const final = captureCodexDoneUsage(tracker, rt, { id: 'turn' });
+  expect(final.generationTrace?.requests).toBe(100);
+  expect(final.generationTrace?.reportedOutputTokens).toBe(200);
+  expect(final.generationTrace?.marks.length).toBeLessThanOrEqual(48);
+  expect(final.generationTrace?.marks.reduce((sum, mark) => sum + Math.max(0, mark[1]), 0)).toBe(25);
+});

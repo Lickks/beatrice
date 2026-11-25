@@ -129,7 +129,10 @@ describe('UsagePage', () => {
       ], failures_daily: [
         { date: today, status: 'completed', failure_reason: '', run_count: 3 },
         { date: today, status: 'failed', failure_reason: 'agent_error.unknown', run_count: 1 },
-      ], failures_by_employee: [
+      ], by_squad: [{
+        squad_id: 'q1', ...totals({ run_count: 1, input_tokens: 510 }),
+        members: [{ employee_id: 'e1', ...totals({ run_count: 1, input_tokens: 510 }) }],
+      }], failures_by_employee: [
         { employee_id: RESTRICTED, name: '', status: 'failed', failure_reason: 'agent_error.unknown', run_count: 1 },
       ] });
       throw new Error(`unexpected ${path}`);
@@ -150,6 +153,14 @@ describe('UsagePage', () => {
     fireEvent.click(within(leaderboardSort).getByRole('radio', { name: 'leaderboard.cost' }));
     const names = () => within(board).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
     expect(names()).toEqual(['Coder', 'leaderboard.restricted']);
+    fireEvent.click(within(board).getByRole('radio', { name: 'leaderboard.squad' }));
+    expect(within(leaderboardSort).getByRole('radio', { name: 'leaderboard.cost' }).getAttribute('aria-checked')).toBe('true');
+    const squadRow = within(board).getAllByRole('row')[1];
+    expect(squadRow.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(squadRow);
+    expect(within(board).getAllByRole('row')).toHaveLength(3);
+    expect(squadRow.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(within(board).getByRole('radio', { name: 'leaderboard.employee' }));
 
     // 趋势默认看 Tokens（照 Multica）；悬停柱子即时出浮层
     expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');

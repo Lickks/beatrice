@@ -66,9 +66,9 @@ function openExternal(url: string) {
   if (url) void window.electronAPI.openExternal(url);
 }
 
-export function PullRequestsSection({ issueId, identifier }: { issueId: string; identifier: string }) {
+export function PullRequestsSection({ issueId, identifier, emptyMode }: { issueId: string; identifier: string; emptyMode?: "hide" | "only" }) {
   const { t } = useTranslation('teamVcs');
-  const { data = null } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
+  const { data = null, isError } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
   const [open, setOpen] = useState(true);
   const base = `/team/v1/issues/${encodeURIComponent(issueId)}`;
   const spaceId = useTeamSpaceId();
@@ -119,7 +119,9 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
 
   const prs = data?.pull_requests ?? [];
   const showRepo = new Set(prs.map((p) => p.repo)).size > 1;
+  if (emptyMode === 'only' && ((!data && !isError) || prs.length)) return null;
   if (!prs.length) {
+    if (emptyMode === 'hide') return null;
     return <div className="flex min-w-0 items-center gap-1">
       <LinkPopover base={base} onLinked={setData} compact />
       <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />
@@ -177,19 +179,19 @@ function PullRequestRow({
           <span className="shrink-0 tabular-nums">
             {showRepo ? `${pr.repo_name}!${pr.number}` : `!${pr.number}`}
           </span>
+            {pr.line_stats && <span className="flex shrink-0 gap-1 tabular-nums" aria-label={t('pr.lineStats', pr.line_stats)}>
+              <span aria-hidden className="text-[var(--card-status-done)]">+{pr.line_stats.additions}</span>
+              <span aria-hidden className="text-[var(--error-fg)]">−{pr.line_stats.deletions}</span>
+            </span>}
           {pr.author_login && <span className="min-w-0 truncate">{pr.author_login}</span>}
           <span className={cn('ml-auto shrink-0 rounded px-1.5 py-px text-[11px] font-medium', STATE_CLASS[pr.state])}>
             {t(`pr.state.${pr.state}`)}
           </span>
         </div>
-        {(pr.line_stats || ((pr.state === 'open' || pr.state === 'draft') && (pr.changed_files || pr.merge_status))) && (
+        {((pr.state === 'open' || pr.state === 'draft') && (pr.changed_files || pr.merge_status)) && (
           <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]" data-testid="pr-merge">
             {pr.changed_files && <span>{t('pr.files', { n: pr.changed_files })}</span>}
-            {pr.line_stats && <span className="flex shrink-0 gap-1 tabular-nums" aria-label={t('pr.lineStats', pr.line_stats)}>
-              <span aria-hidden className="text-[var(--card-status-done)]">+{pr.line_stats.additions}</span>
-              <span aria-hidden className="text-[var(--error-fg)]">−{pr.line_stats.deletions}</span>
-            </span>}
-            {(pr.changed_files || pr.line_stats) && pr.merge_status && <span aria-hidden>·</span>}
+            {pr.changed_files && pr.merge_status && <span aria-hidden>·</span>}
             {pr.merge_status && <span className={MERGE_CLASS[pr.merge_status]}>{t(`pr.merge.${pr.merge_status}`)}</span>}
           </div>
         )}

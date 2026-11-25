@@ -23,7 +23,6 @@ export const NOTIFICATION_GROUPS = [
   'assignments',
   'status_changes',
   'comments',
-  'squad_handoffs',
   'mentions',
   'updates',
   'agent_activity',
@@ -31,7 +30,7 @@ export const NOTIFICATION_GROUPS = [
   'new_issues',
 ] as const;
 
-type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications' | 'chat_replies' | 'auto_archive_completed' | 'auto_archive_agent_trigger';
+type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'squad_handoffs' | 'system_notifications' | 'chat_replies' | 'auto_archive_completed' | 'auto_archive_agent_trigger';
 const isEnabled = (prefs: NotificationPrefs, key: PrefKey) =>
   (prefs[key] ?? (key === 'status_changes' || key === 'auto_archive_agent_trigger' ? 'muted' : 'all')) === 'all';
 
@@ -70,6 +69,21 @@ export function NotificationsSettings() {
   const toggle = (key: PrefKey, enabled: boolean) =>
     save(key, enabled ? (key === 'status_changes' || key === 'auto_archive_agent_trigger' ? 'all' : undefined) : 'muted');
 
+  const renderGroup = (key: (typeof NOTIFICATION_GROUPS)[number] | 'squad_handoffs', nested = false) => (
+    <div className={cn("flex items-center gap-4 px-4 py-3", nested && "pl-8")}>
+      <div className="min-w-0 flex-1">
+        <div className="text-13 font-medium">{t(`settings.groups.${key}.label`)}</div>
+        <div className="mt-0.5 text-12 text-muted-foreground">{t(`settings.groups.${key}.description`)}</div>
+      </div>
+      <Switch
+        checked={isEnabled(prefs ?? {}, key)}
+        disabled={!prefs}
+        aria-label={t(`settings.groups.${key}.label`)}
+        onCheckedChange={(checked) => void toggle(key, checked)}
+      />
+    </div>
+  );
+
   return (
     <SettingsTab>
       <SettingsSection title={t('settings.title')}>
@@ -94,17 +108,9 @@ export function NotificationsSettings() {
             />
           </div>
           {NOTIFICATION_GROUPS.map((key) => (
-            <div key={key} className="flex items-center gap-4 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-13 font-medium">{t(`settings.groups.${key}.label`)}</div>
-                <div className="mt-0.5 text-12 text-muted-foreground">{t(`settings.groups.${key}.description`)}</div>
-              </div>
-              <Switch
-                checked={isEnabled(prefs ?? {}, key)}
-                disabled={!prefs}
-                aria-label={t(`settings.groups.${key}.label`)}
-                onCheckedChange={(checked) => void toggle(key, checked)}
-              />
+            <div key={key}>
+              {renderGroup(key)}
+              {key === 'comments' && prefs && isEnabled(prefs, key) && renderGroup('squad_handoffs', true)}
             </div>
           ))}
         </div>
