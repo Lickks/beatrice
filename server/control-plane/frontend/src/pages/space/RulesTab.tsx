@@ -77,13 +77,13 @@ export default function RulesTab({
       {error && <ErrorBar>{error}</ErrorBar>}
       <Section
         title="清理规则"
-        desc="启用的规则每 5 分钟检查一次触发条件。没保存过规则时用内置的那一条：节点磁盘超过 85% 时删除低风险项目。规则触发后直接删除，不能恢复。"
         plain
         actions={<button type="button" disabled={busy} onClick={() => setEditing(blank())}>新建规则</button>}
       >
+        {rules.length > 0 && <p className="resource-warning">运行规则会永久删除匹配的文件。</p>}
         <div className="ltable">
           <table className="mp-t">
-            <thead><tr><th>启用</th><th>名称</th><th>什么时候</th><th>清谁</th><th>清什么</th><th /></tr></thead>
+            <thead><tr><th>启用</th><th>名称</th><th title="启用的规则每 5 分钟检查一次触发条件">触发条件</th><th>清谁</th><th>清什么</th><th /></tr></thead>
             <tbody>
               {rules.map((rule) => (
                 <tr key={rule.id}>
@@ -248,6 +248,7 @@ function RuleModal({
           ))}
         </fieldset>
         <label className="space-item"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /><span>启用</span></label>
+        {draft.enabled && <p className="resource-warning">保存后，满足条件时会自动永久删除匹配的文件。</p>}
       </form>
     </Modal>
   );

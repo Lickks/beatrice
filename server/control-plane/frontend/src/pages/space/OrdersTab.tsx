@@ -11,6 +11,8 @@ import Drawer from "../models/Drawer";
 import "../../styles/settings.css";
 import { errorText, ORDER_SOURCE, ORDER_STATUS, orderSummary, SKIP_REASON } from "./shared";
 
+const RECENT_ORDERS_LIMIT = 100;
+
 export default function OrdersTab({
   token,
   operators,
@@ -30,7 +32,7 @@ export default function OrdersTab({
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     try {
-      setOrders((await spaceApi.orders(token)).orders);
+      setOrders((await spaceApi.orders(token, RECENT_ORDERS_LIMIT)).orders);
       setError("");
     } catch (e) {
       setError(errorText(e));
@@ -50,7 +52,7 @@ export default function OrdersTab({
   return (
     <>
       {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
-      <Section title="清理记录" desc="最近 100 条" plain actions={<button type="button" className="secondary sm" onClick={() => void load()}><IconRefresh />刷新</button>}>
+      <Section title="清理记录" desc={orders?.length === RECENT_ORDERS_LIMIT ? `仅显示最近 ${RECENT_ORDERS_LIMIT} 条` : undefined} plain actions={<button type="button" className="secondary sm" onClick={() => void load()}><IconRefresh />刷新</button>}>
         <div className="ltable">
           <table className="mp-t">
             <thead><tr><th>发起时间</th><th>来源</th><th>目标</th><th>状态</th><th className="r">腾出</th><th className="r">清掉 / 跳过 / 失败</th></tr></thead>

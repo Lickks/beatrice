@@ -176,7 +176,7 @@ function SpaceCompare({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: 
   const maxRuns = Math.max(1, ...rows.map((r) => r.runs_7d));
   const maxTok = Math.max(1, ...rows.map((r) => r.tokens_7d));
   return (
-    <Section title="近 7 天对比" desc="绿色成功，红色失败">
+    <Section title="近 7 天对比">
       <div className="team-cmp">
         <div className="team-cmp-row th"><span>空间</span><span>运行</span><span className="r">次数</span><span>Token</span><span className="r">费用</span></div>
         {rows.map((r) => (

@@ -36,7 +36,6 @@ export default function SessionsTab({ ctx }: { ctx: DetailCtx }) {
     <div className="acc-pane">
       <Section
         title="会话"
-        desc={`共 ${total} 条，第 ${Math.floor(offset / PAGE) + 1} 页，每页 ${PAGE} 条`}
         plain
         actions={
           <>
@@ -48,6 +47,7 @@ export default function SessionsTab({ ctx }: { ctx: DetailCtx }) {
         {error && <p className="resource-warning">{error}</p>}
         <SessionTable rows={rows.map((s) => fromNodeSession(s, operator.username))} empty={all ? "节点未返回会话" : "这个账号还没有跑过的会话"} />
         <div className="acc-pager">
+          <span className="toolbar-count">共 {total} 条{total > PAGE && ` · 第 ${Math.floor(offset / PAGE) + 1} 页`}</span>
           <button type="button" className="secondary sm" disabled={loading || offset <= 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>上一页</button>
           <button type="button" className="secondary sm" disabled={loading || offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>下一页</button>
         </div>

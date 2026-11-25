@@ -196,9 +196,6 @@ export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
   return (
     <Section
       title={onNode ? "节点数据目录" : "空间浏览"}
-      desc={onNode
-        ? "可删除日志、旧引擎和已删账号遗留目录；认证、密钥和在用引擎受保护。现有账号目录按账号规则清理。"
-        : "会话记录、凭证和 home 下的 .claude / .codex / .agents 受保护。删除工作区内容会清空文件，保留工作区和会话。"}
       plain
       actions={<button type="button" className="secondary sm" disabled={busy || loading.size > 0} onClick={() => void reload(true)}><IconRefresh />刷新</button>}
     >

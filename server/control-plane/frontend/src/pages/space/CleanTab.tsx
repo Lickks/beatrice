@@ -107,7 +107,9 @@ export default function CleanTab({
     }
   };
 
-  const allShownPicked = !!shown.length && shown.every((op) => picked.has(op.id));
+  const shownPicked = shown.filter((op) => picked.has(op.id)).length;
+  const hiddenPicked = picked.size - shownPicked;
+  const allShownPicked = shown.length > 0 && shownPicked === shown.length;
   return (
     <>
       {error && <ErrorBar>{error}</ErrorBar>}
@@ -117,9 +119,8 @@ export default function CleanTab({
         const total = ranked.reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0);
         if (!ranked.length) return null;
         const top = ranked.slice(0, 8);
-        const topShare = (top.slice(0, 3).reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0) / total) * 100;
         return (
-          <Section title="磁盘占用" desc={`账号目录合计 ${bytes(total)}；占用最多的 3 个账号占了 ${Math.round(topShare)}%`}>
+          <Section title={`账号磁盘占用（合计 ${bytes(total)}）`}>
             <ul className="sp-where">
               {top.map((op) => {
                 const v = op.disk_used_bytes ?? 0;
@@ -137,8 +138,8 @@ export default function CleanTab({
           </Section>
         );
       })()}
-      <Section title="1. 选账号" desc="仅列出已分配节点的账号，筛选后保留已选账号。" plain>
-        <Toolbar end={<span className="toolbar-count">已选 {picked.size} 个 · 筛出 {shown.length} / {operators.length}</span>}>
+      <Section title="1. 选账号" plain>
+        <Toolbar end={<span className="toolbar-count">显示 {shown.length} 个 · 已选 {picked.size} 个{hiddenPicked > 0 && `（其中 ${hiddenPicked} 个不在当前列表）`}</span>}>
           <label className="input"><IconSearch /><input aria-label="搜索账号" placeholder="搜索账号" value={filters.q} onChange={(e) => setF({ q: e.target.value })} /></label>
           <select aria-label="节点" value={filters.node} onChange={(e) => setF({ node: e.target.value })}>
             <option value="">全部节点</option>
@@ -185,7 +186,7 @@ export default function CleanTab({
         </div>
       </Section>
 
-      <Section title="2. 清什么" desc="会话记录、恢复 / 回退要用的文件、凭证不在清单里，任何时候都删不掉。">
+      <Section title="2. 清什么">
         <div className="space-items">
           {groupedCatalog(catalog).map(([group, list]) => (
             <div key={group} className="space-item-group">
@@ -214,8 +215,7 @@ export default function CleanTab({
 
       {scan && (
         <Section
-          title="3. 预览"
-          desc="数值为预计释放的空间。执行时会跳过已修改或正在使用的文件。"
+          title="3. 清理预览"
           plain
           actions={
             <button type="button" className="danger" disabled={busy || !targets.length} onClick={() => setConfirm(true)}>
@@ -260,7 +260,7 @@ export default function CleanTab({
       <ConfirmDialog
         open={confirm}
         title={`删除 ${targets.length} 个账号的所选文件？`}
-        body={`预计释放 ${bytes(total)}。删除后无法恢复。已修改或正在使用的文件会跳过。`}
+        body={`预计释放 ${bytes(total)}。删除后无法恢复。会话记录、恢复和回退所需文件、凭证会保留。已修改或正在使用的文件会跳过。`}
         confirmLabel="删除"
         danger
         busy={busy}
