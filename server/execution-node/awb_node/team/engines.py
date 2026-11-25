@@ -850,29 +850,43 @@ class CodexTurn(NativeConversation):
         self._user_agent = ""
 
     def _send(self, payload: dict[str, Any]) -> None:
+        from websockets.exceptions import ConnectionClosed
+
         with self._send_lock:
+            if self._connection_closed.is_set():
+                raise EngineError("codex connection closed", "runtime_recovery")
             if payload.get("method") == "turn/start" and self._stopping.is_set():
                 raise EngineError("stopped", "cancelled")
-            self._ws.send(json_codec.dump_text(payload))
+            try:
+                self._ws.send(json_codec.dump_text(payload))
+            except (OSError, ConnectionClosed) as error:
+                raise EngineError("codex connection closed", "runtime_recovery") from error
         if "method" not in payload and payload.get("id") in self._native_server_requests:
             self._native_server_requests.discard(payload["id"])
             self._raw(payload, "outbound")
 
     def _call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
-        with self._send_lock:
-            self._next_id += 1
-            req_id = self._next_id
         event = threading.Event()
         box: dict[str, Any] = {}
-        self._pending[req_id] = (event, box)
+        with self._send_lock:
+            if self._connection_closed.is_set():
+                raise EngineError("codex connection closed", "runtime_recovery")
+            self._next_id += 1
+            req_id = self._next_id
+            self._pending[req_id] = (event, box)
         frame = {"id": req_id, "method": method, "params": params}
-        if method.startswith(("thread/", "turn/")) and method != "thread/unarchive":
-            self._raw_calls[req_id] = method
-            self._raw(_conversation_frame(frame), "outbound")
-        self._send(frame)
-        if not event.wait(timeout):
-            self._pending.pop(req_id, None)
-            raise EngineError(f"codex {method} timed out", "timeout")
+        try:
+            if method.startswith(("thread/", "turn/")) and method != "thread/unarchive":
+                self._raw_calls[req_id] = method
+                self._raw(_conversation_frame(frame), "outbound")
+            self._send(frame)
+            if not event.wait(timeout):
+                raise EngineError(f"codex {method} timed out", "timeout")
+        finally:
+            with self._send_lock:
+                self._pending.pop(req_id, None)
+        if box.get("disconnected"):
+            raise EngineError("codex connection closed", "runtime_recovery")
         if box.get("error"):
             err = box["error"]
             raise EngineError(str(err.get("message") or method), classify_error(str(err.get("message") or "")))
@@ -895,10 +909,16 @@ class CodexTurn(NativeConversation):
             pass
         with self._send_lock:
             self._connection_closed.set()
-            if self._stopping.is_set():
-                self._finish_stopped()
-            else:
-                self._fail("codex connection closed", "runtime_recovery")
+            try:
+                if self._stopping.is_set():
+                    self._finish_stopped()
+                else:
+                    self._fail("codex connection closed", "runtime_recovery")
+            finally:
+                for event, box in self._pending.values():
+                    box["disconnected"] = True
+                    event.set()
+                self._pending.clear()
         with self._descendant_changed:
             self._descendant_changed.notify_all()
 
@@ -942,10 +962,11 @@ class CodexTurn(NativeConversation):
                     self._raw(_conversation_frame(msg))
             finally:
                 # 回包要先唤醒等它的 _call；转发给会话的旁路出错（只记日志）不能让请求白等到超时
-                entry = self._pending.pop(msg.get("id"), None)
-                if entry is not None:
-                    entry[1].update(msg)
-                    entry[0].set()
+                with self._send_lock:
+                    entry = self._pending.pop(msg.get("id"), None)
+                    if entry is not None:
+                        entry[1].update(msg)
+                        entry[0].set()
             return
         method = msg.get("method")
         params = msg.get("params") or {}

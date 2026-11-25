@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from awb_node.team.engines import ClaudeTurn, CodexTurn, SelectedSkill, SkillContextPackage, TurnRequest, classify_error
+from awb_node.team.engines import ClaudeTurn, CodexTurn, EngineError, SelectedSkill, SkillContextPackage, TurnRequest, classify_error
 
 
 class Sink:
@@ -269,6 +269,21 @@ def test_codex_empty_final_answer_is_not_commentary() -> None:
     turn._handle_item(progress)
     turn._finish()
     assert turn._result.output == ""
+
+
+def test_codex_disconnect_wakes_turn_start_request(monkeypatch) -> None:
+    def closed() -> None:
+        raise ConnectionError("connection closed")
+
+    turn = CodexTurn(codex=SimpleNamespace(), operator=SimpleNamespace(id="op"),
+                     req=req(), sink=Sink(), shell_env={})
+    monkeypatch.setattr(turn, "_ws", SimpleNamespace(recv=closed))
+    # The peer drops the connection after the request is registered, before any reply.
+    monkeypatch.setattr(turn, "_send", lambda payload: turn._reader())
+    with pytest.raises(EngineError, match="codex connection closed") as caught:
+        turn._call("turn/start", {"threadId": "th"}, timeout=0)
+    assert caught.value.reason == "runtime_recovery"
+    assert not turn._pending
 
 
 def test_codex_stop_wins_over_transport_closing_during_interrupt(monkeypatch) -> None:

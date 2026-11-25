@@ -3618,6 +3618,7 @@ export class AgentInputCoordinator {
     sessionId: string,
     opts?: {
       preserveInputBoundary?: boolean;
+      retiredBeforeDispatch?: boolean;
       preserveAutoResumeIntent?: boolean;
       wakeQueuedInput?: boolean;
     },
@@ -3640,7 +3641,7 @@ export class AgentInputCoordinator {
         // The old runtime can close while its replacement is still preparing this input.
         const plannedCloseBeforeVendor = opts?.preserveInputBoundary &&
           active.item !== null &&
-          (!active.persisted || active.dispatchLifecycle === 'awaiting-dispatch-hooks');
+          (opts?.retiredBeforeDispatch || !active.persisted || active.dispatchLifecycle === 'awaiting-dispatch-hooks');
         if (!plannedCloseBeforeVendor) this.recordActiveTurnClosedBeforeSendOutcome(state, active);
       } else {
         this.handleActiveTurnClosedBeforeDispatch(sessionId, state, active);
