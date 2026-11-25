@@ -42,7 +42,7 @@
         {
           "id": "team-desktop-tools",
           "category": "feature",
-          "title": "让数字员工在发起运行的设备执行本机命令，可在员工能力中单独关闭"
+          "title": "数字员工可在发起运行且已授权的在线电脑上执行本机命令，也可按员工关闭"
         },
         {
           "id": "team-merge-request-stats",
@@ -55,11 +55,6 @@
           "title": "在文件浏览器直接预览工作区 HTML，也可以切回源码"
         },
         {
-          "id": "generation-trace",
-          "category": "feature",
-          "title": "从有记录的 Claude Code 和 Codex 回复回看生成轨迹及模型提供的推理用量"
-        },
-        {
           "id": "mcp-card-attachments",
           "category": "feature",
           "title": "从支持添加附件的交互卡片把文件放进当前会话的输入框"
@@ -67,17 +62,27 @@
         {
           "id": "mac-native-entrypoints",
           "category": "feature",
-          "title": "在 Mac 使用菜单栏、开机启动、Dock 图标和本机文件夹导入"
+          "title": "从 Mac 菜单栏打开任务面板，设置登录启动和 Dock 图标，并通过终端导入文件夹"
         },
         {
           "id": "mac-screen-capture",
           "category": "feature",
-          "title": "在 Mac 截取滚动画面或录制选区，保存后可将录屏加入当前任务"
+          "title": "在 Mac 拼接滚动截图、录制选区为 MOV 或 GIF，也可从任务输入框录制并添加附件"
         },
         {
           "id": "mac-usage-widget",
           "category": "feature",
           "title": "在 macOS 14 或更新版本添加桌面用量小组件，查看今日 Token 和剩余额度"
+        },
+        {
+          "id": "mac-agent-island",
+          "category": "feature",
+          "title": "在 Mac 灵动岛查看个人任务运行状态，并选择显示器、角色和提示音"
+        },
+        {
+          "id": "generation-trace",
+          "category": "improvement",
+          "title": "在 Solo 回复的用量详情回看已记录的生成轨迹和模型上报的推理用量"
         },
         {
           "id": "team-quick-actions-solo",
@@ -227,7 +232,7 @@
         {
           "id": "team-original-images",
           "category": "improvement",
-          "title": "从评论缩略图复制图片时保留原图尺寸"
+          "title": "团队评论的缩略图加载小图，打开、复制和下载时使用原图"
         },
         {
           "id": "team-operation-confirmations",
@@ -422,7 +427,7 @@
         {
           "id": "team-desktop-tools",
           "category": "feature",
-          "title": "Let digital employees run local commands on the initiating device, with a per-employee toggle"
+          "title": "Let digital employees run local commands on the authorized online desktop that started the run, with a per-employee toggle"
         },
         {
           "id": "team-merge-request-stats",
@@ -435,11 +440,6 @@
           "title": "Preview workspace HTML directly in the file browser or switch back to source"
         },
         {
-          "id": "generation-trace",
-          "category": "feature",
-          "title": "Review recorded response generation traces and reported reasoning usage for Claude Code and Codex"
-        },
-        {
           "id": "mcp-card-attachments",
           "category": "feature",
           "title": "Add files to the current conversation’s composer from interactive cards that support attachments"
@@ -447,17 +447,27 @@
         {
           "id": "mac-native-entrypoints",
           "category": "feature",
-          "title": "Use the menu bar, launch at login, Dock icons, and local folder import on Mac"
+          "title": "Open the task panel from the Mac menu bar, set launch at login and the Dock icon, and import folders from Terminal"
         },
         {
           "id": "mac-screen-capture",
           "category": "feature",
-          "title": "Capture scrolling screenshots or record a selected area on Mac and attach saved recordings to the current task"
+          "title": "On Mac, stitch scrolling screenshots, record an area as MOV or GIF, or attach a recording made from the task composer"
         },
         {
           "id": "mac-usage-widget",
           "category": "feature",
           "title": "Add a desktop widget on macOS 14 or later to see today’s token use and remaining quota"
+        },
+        {
+          "id": "mac-agent-island",
+          "category": "feature",
+          "title": "See Solo task status in the Mac Agent Island and choose its display, character, and sounds"
+        },
+        {
+          "id": "generation-trace",
+          "category": "improvement",
+          "title": "Review recorded generation traces and reported reasoning usage in Solo reply usage details"
         },
         {
           "id": "team-quick-actions-solo",
@@ -607,7 +617,7 @@
         {
           "id": "team-original-images",
           "category": "improvement",
-          "title": "Copy images from comment thumbnails at their original size"
+          "title": "Load smaller thumbnails in Team comments while opening, copying, and downloading the originals"
         },
         {
           "id": "team-operation-confirmations",
