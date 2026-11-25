@@ -1557,6 +1557,7 @@ class TeamRunner:
                         target_chat_id=command["target_chat_id"], source_mappings=command["history_media"]) if command.get("history_media") else []
                 req = self.build_scoped_request(op, payload, cwd=source_cwd,
                     node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"))
+                self.migrate_control_history(op, payload, req, envelope)
                 req.chat_id = None
                 req.session_key = f"team-control-{command_id}"
                 turn = make_turn(payload["engine"], ccmgr=self.ccmgr, codex=self.codex, operator=op,
@@ -1992,6 +1993,29 @@ class TeamRunner:
         if prior.get("legacy_history") and req.resume_id and prior.get("work_dir") == cwd:
             transfer(op, payload["engine"], req.resume_id, Path(op.home_dir), Path(cwd), scope.home, scope.cwd, legacy=True)
         return req
+
+    @staticmethod
+    def migrate_control_history(op, payload, req, envelope):
+        from awb_node.team.native_history import transfer
+
+        command = envelope["command"]
+        previous = command.get("legacy_native_history")
+        if previous is None:
+            return
+        anchor = command["anchor"]
+        if payload["engine"] == "codex" and anchor.get("thread_start"):
+            return
+        scope = req.runtime_scope
+        prior_anchor = (payload.get("resume") or {}).get("resume_anchor") or {}
+        spec = prior_anchor.get("workspace_spec") or payload.get("workspace") or {}
+        if (previous["project_id"] != spec.get("project_id")
+                or previous["run_id"] != anchor["run_id"] or previous["run_id"] != envelope["run_id"]
+                or previous["run_id"] != payload.get("run_id") or payload["chat_id"] != envelope["chat_id"]
+                or previous["session_id"] != anchor["session_id"] or previous["work_dir"] != str(scope.cwd)):
+            raise EngineError("legacy conversation history does not belong to this workspace", "invalid_anchor")
+        if not transfer(op, payload["engine"], previous["session_id"], Path(op.home_dir), scope.cwd,
+                        scope.home, scope.cwd, legacy=True):
+            raise EngineError("could not migrate the selected conversation history", "invalid_anchor")
 
     def transfer_fork_history(self, op, payload, req, prepared, command, result):
         from awb_node.session.runtime_scope import TeamRuntimeScope
