@@ -228,6 +228,11 @@ def test_labels_properties_and_space_reads() -> None:
     assert [l["name"] for l in labels] == ["bug"]
     assert e.ok(token, "issue_label_list", {"issue_id": issue["id"]})["labels"][0]["name"] == "bug"
     assert e.ok(token, "issue_label_remove", {"issue_id": issue["id"], "label": "bug"})["labels"] == []
+    tagged = e.issue(title="Tagged")
+    e.ok(token, "label_create", {"name": "none", "color": "#123456"})
+    e.ok(token, "issue_label_add", {"issue_id": tagged["id"], "label": "none"})
+    assert [r["id"] for r in e.ok(token, "issue_list", {"label": "none"})["issues"]] == [tagged["id"]]
+    assert [r["id"] for r in e.ok(token, "issue_list", {"unlabeled": True})["issues"]] == [issue["id"]]
     space = e.ok(token, "space_get")
     assert space["issue_prefix"] == "ACM" and "in_review" in [s["key"] for s in space["statuses"]]
     assert [m["user_id"] for m in e.ok(token, "space_member_list")["members"]] == [e.alice["id"]]

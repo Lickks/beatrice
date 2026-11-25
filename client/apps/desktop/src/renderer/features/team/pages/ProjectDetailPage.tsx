@@ -468,6 +468,8 @@ export function ProjectDetailPage() {
         resources={resources}
         failedRuns={projectFailed}
         focus={focusResource}
+        onEditFocused={(request) => setFocusResource((current) =>
+          current?.n === request ? { ...current, edit: false } : current)}
         canManageSsh={canManageSshMachine(space?.role, project, myId)}
         onChanged={reload}
         onError={toast.error}

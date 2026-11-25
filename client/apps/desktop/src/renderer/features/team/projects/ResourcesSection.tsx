@@ -30,6 +30,7 @@ export function ResourcesSection({
   resources,
   failedRuns,
   focus,
+  onEditFocused,
   canManageSsh,
   onChanged,
   onError,
@@ -43,6 +44,7 @@ export function ResourcesSection({
   failedRuns: TeamRun[];
   /** 要定位的资源；n 变了就再定位一次；edit 时直接打开它的编辑弹窗 */
   focus?: { id: string; n: number; edit?: boolean } | null;
+  onEditFocused?: (request: number) => void;
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
@@ -61,7 +63,10 @@ export function ResourcesSection({
   useEffect(() => {
     if (!focus) return;
     const target = resources.find((r) => r.id === focus.id);
-    if (focus.edit && target && canEdit(target)) setEditing(target);
+    if (focus.edit && target && canEdit(target)) {
+      setEditing(target);
+      onEditFocused?.(focus.n);
+    }
     scrollPending.current = true;
     setOpen(true);
     setFlash(focus.id);

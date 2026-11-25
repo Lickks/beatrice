@@ -962,6 +962,13 @@ describe('ProjectDetailPage', () => {
       await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
       fireEvent.click(screen.getByTestId('aside-scrim'));
       expect(screen.queryByTestId('project-resource')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
+      const distribution = await screen.findByRole('button', { name: 'insights.distribution' });
+      fireEvent.click(screen.getByRole('button', { name: 'settings.properties' }));
+      expect(screen.getAllByRole('complementary').at(-1)?.textContent).not.toContain('insights.distribution');
+      expect(distribution.closest('[inert]')).not.toBeNull();
+      fireEvent.click(screen.getByTestId('aside-scrim'));
+      expect(distribution.closest('[inert]')).toBeNull();
     } finally {
       g.ResizeObserver = saved;
     }
@@ -1028,7 +1035,7 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByTestId('where-search').textContent).toBe('?fix=repo');
   });
 
-  it('?fix=repo opens the editor once: closing it and refreshing resources does not reopen it', async () => {
+  it('?fix=repo opens the editor once even when changing tabs and refreshing resources', async () => {
     respond('member');
     // 刷新拿到的是新数组（和真接口一样），页面会重新算一遍
     const routed = api.get.getMockImplementation()!;
@@ -1040,6 +1047,11 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1?fix=repo');
     fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
+    await screen.findAllByTestId('project-resource');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'tabs.issues' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     const loads = () => api.get.mock.calls.filter(([path]) => path === '/team/v1/projects/p1/resources').length;
     const before = loads();
     // `project_resource:*` 事件由缓存规则失效 projects 前缀（pageRealtime.test 覆盖映射）
