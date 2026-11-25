@@ -109,7 +109,7 @@ export function IssueActionsMenu({
   ctx?: ContextMenuState;
   trigger?: ReactNode;
   onDeleted?: () => void;
-  variant?: 'full' | 'sidebar' | 'relations';
+  variant?: 'full' | 'sidebar';
   onStopRun?: (run: TeamRun) => void;
 }) {
   const { t } = useTranslation('teamIssues');
@@ -134,8 +134,6 @@ export function IssueActionsMenu({
   const items =
     variant === 'sidebar' ? (
       <SidebarMenuItems issue={issue} change={change} onStatus={onStatus} onStopRun={onStopRun} />
-    ) : variant === 'relations' ? (
-      <IssueRelationItems issue={issue} change={change} open={open} />
     ) : (
       <IssueMenuItems issue={issue} change={change} open={open} onStatus={onStatus} onDeleted={onDeleted} />
     );

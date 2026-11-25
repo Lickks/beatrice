@@ -50,8 +50,8 @@ function LayoutRow({ section, shown, onShown }: { section: Section; shown: boole
   );
 }
 
-export function IssueSidebarLayout({ userId, sections, reveal, additions }: {
-  userId: string; sections: Section[]; reveal?: string; additions?: ReactNode;
+export function IssueSidebarLayout({ userId, sections, reveal }: {
+  userId: string; sections: Section[]; reveal?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const key = 'team.issueSidebar:' + userId;
@@ -110,7 +110,6 @@ export function IssueSidebarLayout({ userId, sections, reveal, additions }: {
       {ordered.filter(({ id }) => id === reveal || !layout.hidden.includes(id)).map(({ id, content }) => (
         <div key={id} data-issue-sidebar-section={id} className="empty:hidden">{content}</div>
       ))}
-      {additions}
     </div>
   );
 }
