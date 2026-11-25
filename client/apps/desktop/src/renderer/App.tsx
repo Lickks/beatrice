@@ -9,6 +9,8 @@ import { ThemeProvider } from '@/hooks/useTheme';
 import { WallpaperSettingsProvider } from '@/hooks/useWallpaperSettings';
 import { FontSettingsProvider } from '@/hooks/useFontSettings';
 import { LocaleProvider } from '@/hooks/useLocale';
+import { useApplyStoredMacDockIcon } from '@/hooks/useMacDockIcon';
+import { useResyncAgentIslandSettingsAfterLogin } from '@/hooks/useAgentIslandSettings';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { AppShellCoverProvider, useAppShellCover } from '@/contexts/AppShellCoverContext';
@@ -99,7 +101,9 @@ function LoginHandoffHost({ children }: { children: React.ReactNode }) {
 }
 
 function MakerBootstrap() {
-  const { dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
+  useApplyStoredMacDockIcon();
+  const { isAuthenticated, dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
+  useResyncAgentIslandSettingsAfterLogin(isAuthenticated && window.electronAPI?.platform === 'darwin');
 
   useEffect(() => {
     const owner = getDataOwnerGeneration();
@@ -147,7 +151,7 @@ function OwnerScopedRouter() {
   return (
     <FeedbackUpdatesProvider key={ownerKey} enabled={isAuthenticated && !!dataOwnerId}>
       <RouterProvider router={router} />
-      {window.electronAPI?.platform === 'win32' && isAwbProductModeEnabled() && (
+      {(window.electronAPI?.platform === 'win32' || window.electronAPI?.platform === 'darwin') && isAwbProductModeEnabled() && (
         <WindowsTrayPanelHost router={router} />
       )}
     </FeedbackUpdatesProvider>

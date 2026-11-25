@@ -24,12 +24,14 @@ from urllib.parse import quote, unquote, urlencode
 
 import anyio.to_thread
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import DataError
 from starlette.datastructures import Headers, MutableHeaders
 
+from awb_common import json_codec
+from awb_common.json_response import JSONResponse
 from awb_common.config import Settings
 from awb_common.roles import (
     CONTROL_PLANE_ROLES,
@@ -406,7 +408,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     bootstrap_raw = os.environ.get("AWB_BOOTSTRAP_NODES_JSON", "").strip()
     if bootstrap_raw:
         try:
-            bootstrap_nodes = json.loads(bootstrap_raw)
+            bootstrap_nodes = json_codec.loads(bootstrap_raw)
             if not isinstance(bootstrap_nodes, list):
                 raise ValueError("bootstrap nodes must be an array")
             for item in bootstrap_nodes:
@@ -856,7 +858,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         management_url = str(metadata.get("management_url") or node["public_url"]).rstrip("/")
         request = urllib.request.Request(
             f"{management_url}/internal/admin",
-            data=json.dumps({"method": method, "params": params}, separators=(",", ":")).encode("utf-8"),
+            data=json_codec.dump_bytes({"method": method, "params": params}),
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
@@ -865,11 +867,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
         try:
             with _NODE_DIRECT_OPENER.open(request, timeout=timeout) as response:
-                payload = json.loads(response.read() or b"{}")
+                payload = json_codec.loads(response.read() or b"{}")
         except urllib.error.HTTPError as exc:
             code = None
             try:
-                failure = json.loads(exc.read() or b"{}")
+                failure = json_codec.loads(exc.read() or b"{}")
                 detail = str(failure.get("error") or "")
                 code = failure.get("code")
             except Exception:  # noqa: BLE001
@@ -919,7 +921,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return _NODE_TRANSFER_OPENER.open(request, timeout=STALL_TIMEOUT)
         except urllib.error.HTTPError as exc:
             try:
-                detail = str(json.loads(exc.read(64 * 1024) or b"{}").get("error") or "")
+                detail = str(json_codec.loads(exc.read(64 * 1024) or b"{}").get("error") or "")
             except Exception:  # noqa: BLE001
                 detail = ""
             raise ControlPlaneError(
@@ -932,7 +934,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _node_transfer_json(node_id: str, path: str, *, body: Any = None, **query: Any) -> dict[str, Any]:
         with _node_transfer_open(node_id, path, body=body, **query) as response:
-            payload = json.loads(response.read(1024 * 1024) or b"{}")
+            payload = json_codec.loads(response.read(1024 * 1024) or b"{}")
         if not isinstance(payload, dict) or payload.get("error"):
             raise ControlPlaneError(str((payload or {}).get("error") or "invalid node response"))
         return payload.get("result", payload)
@@ -1775,7 +1777,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 headers={"User-Agent": "beatrice-control-plane"},
             )
             with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
-                payload = json.loads(response.read() or b"{}")
+                payload = json_codec.loads(response.read() or b"{}")
             return str(payload["latest"])
         except Exception as error:  # noqa: BLE001
             raise ControlPlaneError(f"{engine} latest version unavailable: {error}") from error

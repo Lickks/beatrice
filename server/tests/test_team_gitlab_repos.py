@@ -60,7 +60,7 @@ def zip_blob(x, files: dict[str, bytes]) -> str:
         for name, content in files.items():
             z.writestr(name, content)
     r = x.h.client.post("/team/v1/spaces/tsp/blobs", content=buf.getvalue(),
-                        headers={**x.alice["headers"], "X-Filename": "src.zip", "Content-Type": "application/zip"})
+                        headers={**x.bob["headers"], "X-Filename": "src.zip", "Content-Type": "application/zip"})
     return r.json()["result"]["id"]
 
 

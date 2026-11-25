@@ -38,6 +38,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import literal, and_, case, delete, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from awb_common import json_codec
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
@@ -1284,7 +1285,7 @@ def _cursor_position(cursor: str | None, scope: str) -> tuple[str, str] | None:
     try:
         if len(cursor) > 512:
             raise ValueError
-        cur = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        cur = json_codec.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
         if cur["scope"] != scope:
             raise ValueError
         return str(cur["time"]), str(cur["id"])

@@ -20,6 +20,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
+
+
 REMOTE_CLAUDE_CONFIG_SEGMENTS = (".xdt-server", "v1", "claude-home")
 CROSS_SESSION_SCAN_MAX_DIRS = 200
 
@@ -214,7 +217,7 @@ def read_workflow_progress_by_task_id(workflows_dir: Path, task_id: str) -> dict
         if not (name.startswith("wf_") and name.endswith(".json") and entry.is_file()):
             continue
         try:
-            record = json.loads(entry.read_text(encoding="utf-8"))
+            record = json_codec.loads(entry.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
         if isinstance(record, dict) and record.get("taskId") == task_id:

@@ -52,6 +52,7 @@ import threading
 from datetime import timedelta
 from typing import Any
 
+from awb_common import json_codec
 from awb_cp import models as cm
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -211,7 +212,7 @@ def sanitize_quick_actions(candidates: Any) -> list[dict[str, Any]]:
 
 def _unmarshal_actions(raw: str) -> list[dict[str, Any]] | None:
     try:
-        data = json.loads(raw)
+        data = json_codec.loads(raw)
     except ValueError:
         return None
     if isinstance(data, dict) and isinstance(data.get("actions"), list):

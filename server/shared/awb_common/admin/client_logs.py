@@ -24,6 +24,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.logging_setup import log_date, log_file_name
 from awb_common.objectstore import ObjectNotFound, ObjectStore
 
@@ -188,8 +189,7 @@ def store_batch(
     if not logs:
         raise ClientLogError("logs is empty", "client_log_empty")
 
-    body = "".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in logs)
-    encoded = body.encode("utf-8")
+    encoded = b"".join(json_codec.dump_bytes(record) + b"\n" for record in logs)
     if len(encoded) > MAX_BATCH_BYTES:
         raise ClientLogError(f"batch exceeds {MAX_BATCH_BYTES} bytes", "client_log_too_large")
 
@@ -243,7 +243,7 @@ def _normalize_code_query(code: str | None) -> str | None:
 
 def _read_meta(objects: ObjectStore, day: str, code: str) -> dict[str, Any]:
     try:
-        meta = json.loads(objects.get_bytes(_prefix(day, code) + "meta.json").decode("utf-8"))
+        meta = json_codec.loads(objects.get_bytes(_prefix(day, code) + "meta.json").decode("utf-8"))
     except (ObjectNotFound, ValueError):
         # meta 坏了不该让整条记录消失 —— 正文才是排障要的东西。
         return {}

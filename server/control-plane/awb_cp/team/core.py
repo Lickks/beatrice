@@ -21,11 +21,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 
 from fastapi import Header, Request
-from fastapi.responses import JSONResponse
 from sqlalchemy import Select, event, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
 from awb_cp.team import models as tm
 

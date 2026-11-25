@@ -8,17 +8,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import json
 import re
 import time
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Header, Request
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, func, select, update
 
+from awb_common import json_codec
+from awb_common.json_response import JSONResponse
 from awb_cp.control_store import ConflictError, NotFoundError
 from awb_cp.models import SoloWebhook as Hook, SoloWebhookDelivery as Delivery, User
 from awb_cp.personal_usage import authenticated_user
@@ -118,7 +118,7 @@ def _view(session, hook: Hook) -> dict[str, Any]:
 
 def _metadata(source: str, raw: bytes, headers: Any) -> tuple[str, str, str] | None:
     try:
-        payload = json.loads(raw)
+        payload = json_codec.loads(raw)
     except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):

@@ -1,6 +1,7 @@
 import { ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
 import { showOpenDialog } from '../openDialog.js';
 import path from 'node:path';
+import { MacAgentIslandNativeHost } from './MacAgentIslandNativeHost.js';
 import { SESSION_ACTIVITY_CHANNEL, type SessionActivityPayload } from '@cindy/device-link';
 import {
   isTerminalAgentErrorEvent,
@@ -21,7 +22,7 @@ import {
   isTurnContinuationBoundaryEvent,
 } from '@cindy/maker-shared/turn-continuation';
 
-import { hasSessionAttention as hasAppBadgeSessionAttention } from '../appBadgeService.js';
+import { clearSessionAttention, hasSessionAttention as hasAppBadgeSessionAttention } from '../appBadgeService.js';
 import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { openMainWindowSession } from '../deepLink.js';
 import {
@@ -159,12 +160,6 @@ export interface AgentIslandServiceDeps {
   onSessionActivityChange?: (activity: readonly AgentIslandSessionActivity[]) => void;
 }
 
-/**
- * Output port of the Agent Island state machine. The macOS Swift/AppKit island
- * window that used to implement it has been retired, so the only implementation
- * left is the headless adapter below; the port is kept because the state
- * machine's display state and activity snapshots are still real data.
- */
 interface AgentIslandNativeRenderer {
   readonly failed: boolean;
   readonly headless?: boolean;
@@ -191,22 +186,11 @@ const HEADLESS_AGENT_ISLAND_NATIVE_HOST: AgentIslandNativeRenderer = {
 
 let serviceSingleton: AgentIslandService | null = null;
 
-/**
- * Creates the process-wide Agent Island activity coordinator.
- *
- * There is no native island window: the state machine runs headless and the
- * Windows sidebar consumes the compact activity snapshots it broadcasts.
- */
 export function initAgentIslandService(deps: AgentIslandServiceDeps): AgentIslandService | null {
   if (serviceSingleton) return serviceSingleton;
-  serviceSingleton = new AgentIslandService({
-    ...deps,
-    nativeHost: deps.nativeHost ?? HEADLESS_AGENT_ISLAND_NATIVE_HOST,
-  });
-  // 台前会话上报是侧栏完成绿点抑制的前提,必须在启动时接上;其余设置类 IPC 供
-  // 灵动岛设置面板读写偏好(音效/皮肤/显示目标),一并注册。
+  serviceSingleton = new AgentIslandService(deps);
   serviceSingleton.registerIpc();
-  serviceSingleton.setEnabled(false);
+  if (process.platform !== 'darwin') serviceSingleton.setEnabled(false);
   return serviceSingleton;
 }
 
@@ -262,12 +246,6 @@ function canonicalSessionActivity(
   };
 }
 
-/**
- * Owns Agent Island activity arbitration in main. The macOS-native island
- * window has been retired; this service keeps the state machine alive for the
- * Windows sidebar, which renders the same compact per-session activity
- * snapshots (attention dots / in-progress lines).
- */
 export class AgentIslandService {
   private readonly sessionActivityListeners = new Set<
     (transition: SessionActivityTransition) => void
@@ -347,7 +325,29 @@ export class AgentIslandService {
     setAgentIslandToolWording(this.state, createLocalizedToolRowWording());
     this.layoutPreferencesByDisplayId = readAgentIslandLayoutPreferences();
     this.detachedLayoutPreferences = readAgentIslandDetachedLayoutPreferences();
-    this.nativeHost = deps.nativeHost ?? HEADLESS_AGENT_ISLAND_NATIVE_HOST;
+    this.nativeHost = deps.nativeHost ?? (
+      process.platform === 'darwin' && Number(process.getSystemVersion().split('.')[0]) >= 14
+        ? new MacAgentIslandNativeHost({
+            onPointerZones: (zones) => this.handleNativePointerZones(zones),
+            onExpand: (displayId) => this.handleNativeExpand(displayId),
+            onFocusSession: (sessionId) => this.focusSession(sessionId),
+            onCompletionAction: (sessionId, action) => {
+              if (this.state.sessions.get(sessionId)?.phase !== 'completed') return;
+              if (action === 'read') clearSessionAttention(sessionId, 'explicit');
+              else openMainWindowSession(sessionId, true);
+            },
+            onOpenSettings: () => this.dispatchIslandCommand('open-agent-island-settings'),
+            onNewMessage: () => this.dispatchIslandCommand('new-maker'),
+            onToggleSound: () => this.dispatchIslandCommand('toggle-agent-island-sound'),
+            onPermissionAction: (action) => this.handlePermissionAction(action),
+            onOutsideClick: () => this.handleOutsideClick(),
+            onLayoutDragActive: (active) => this.handleNativeLayoutDragActive(active),
+            onLayoutPreference: (preference) => this.handleNativeLayoutPreference(preference),
+            onContentHeight: (height) => this.handleNativeContentHeight(height),
+            onScreenMetrics: (metrics) => this.handleNativeScreenMetrics(metrics),
+          })
+        : HEADLESS_AGENT_ISLAND_NATIVE_HOST
+    );
     this.headless = this.nativeHost.headless === true;
   }
 
@@ -2261,6 +2261,14 @@ export class AgentIslandService {
     log.warn('native Agent Island renderer unavailable; island will remain hidden');
   }
 
+  private dispatchIslandCommand(command: string): void {
+    const main = this.deps.getMainWindow();
+    if (!main || main.isDestroyed()) return;
+    main.show();
+    main.focus();
+    main.webContents.send('app-menu:command', command);
+  }
+
   private focusSession(sessionId: string): void {
     const nextSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
     if (!nextSessionId) return;
@@ -2335,6 +2343,8 @@ function collapseManualExpandedStateForInactiveDisplay(displayState: AgentIsland
 function buildAgentIslandStrings(): AgentIslandStrings {
   return {
     appName: BRAND_NAME,
+    markRead: t('agentIsland.native.markRead'),
+    archive: t('ccAgent.sidebar.sessionMenu.archived'),
     newConversationTitle: t('agentIsland.native.newConversationTitle'),
     newConversationHint: t('agentIsland.native.newConversationHint'),
     muteSound: t('agentIsland.native.muteSound'),

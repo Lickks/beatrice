@@ -15,6 +15,9 @@ import os
 import time
 from typing import Any
 
+from awb_common import json_codec
+
+
 REDACTED = "[redacted]"
 
 # Values of these env keys are treated as secrets when present.
@@ -185,7 +188,7 @@ def redact_frame(
     safe, changed = _redact_changed(frame, secrets)
     if not changed:
         return raw, frame
-    return json.dumps(safe, ensure_ascii=False), safe
+    return json_codec.dump_text(safe), safe
 
 
 def redact_json_line(line: str, secrets: tuple[str, ...] | None = None) -> str:
@@ -199,8 +202,8 @@ def redact_json_line(line: str, secrets: tuple[str, ...] | None = None) -> str:
     stripped = line.strip()
     if stripped.startswith("{") or stripped.startswith("["):
         try:
-            parsed = json.loads(stripped)
+            parsed = json_codec.loads(stripped)
         except json.JSONDecodeError:
             return redact_text(line, secrets)
-        return json.dumps(redact_obj(parsed, secrets), ensure_ascii=False)
+        return json_codec.dump_text(redact_obj(parsed, secrets))
     return redact_text(line, secrets)

@@ -1,3 +1,4 @@
+import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * ContentHeader（右侧内容区顶栏 Shell）
  * ---------------------------------------------------------------------------
@@ -96,7 +97,9 @@ export function ContentHeader({
 
   // Sidebar 不可见时红绿灯落在 header 上方 → 非全屏让位。78px = 70px 红绿灯
   // 占位 + 8px 呼吸间隙（与原 TitleBar 的 pl-[70px] + px-2 等效）。
-  const needsTrafficLightInset = isMac && !sidebarVisible;
+  const isFullscreen = useMacFullscreen();
+  const showTrafficLights = isMac && !isFullscreen;
+  const needsTrafficLightInset = showTrafficLights && !sidebarVisible;
   // rail 态时，Sidebar 仍占 78px；mac 非全屏的 ChromeActions 却紧贴其右缘
   // (x=78)。Sidebar 顶栏里的 no-drag 洞会被自身 overflow-hidden 裁掉，必须在
   // main 的 drag header 左缘再挖一个洞，否则点击浮动的收放/菜单按钮会被 Electron
@@ -105,7 +108,7 @@ export function ContentHeader({
   // 展开态同理但只挖溢出那一截：侧栏可拖到 180（useSidebarResize 的下限），比簇右缘
   // 202 窄，超出侧栏右缘的按钮同样压在 header 拖拽区上。
   const chromeActionsHitHole =
-    isMac && (isSidebarRail || sidebarVisible)
+    showTrafficLights && (isSidebarRail || sidebarVisible)
       ? chromeActionsHitHoleWidth(
           isSidebarRail
             ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft

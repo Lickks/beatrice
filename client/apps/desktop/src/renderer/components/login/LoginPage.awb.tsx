@@ -1,3 +1,4 @@
+import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../../../shared/macLocalNetwork';
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -34,6 +35,7 @@ export function LoginPage() {
   const [operator, setOperator] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [localNetworkTrouble, setLocalNetworkTrouble] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hasSavedSession, setHasSavedSession] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -157,6 +159,7 @@ export function LoginPage() {
     const endpoint = serverUrl.trim();
     if (!username || !password || !endpoint || busy) return;
     setError(null);
+    setLocalNetworkTrouble(false);
     setBusy(true);
     try {
       const api = window.electronAPI?.awb;
@@ -165,6 +168,8 @@ export function LoginPage() {
       await enterClient();
     } catch (cause) {
       setError(loginErrorMessage(cause));
+      setLocalNetworkTrouble(window.electronAPI?.platform === 'darwin'
+        && /\b(?:EHOSTUNREACH|ENETUNREACH)\b/.test(cause instanceof Error ? cause.message : String(cause)));
     } finally {
       setBusy(false);
     }
@@ -275,7 +280,20 @@ export function LoginPage() {
                     ? t('login.awb.enterOffline', { defaultValue: '先进入客户端' })
                     : t('login.continue')}
               </LoginPrimaryButton>
-              {error ? <LoginErrorText top={402}>{error}</LoginErrorText> : null}
+              {error ? (
+                <LoginErrorText top={402}>
+                  {error}
+                  {localNetworkTrouble && (
+                    <button type="button" className="ml-2 underline" onClick={() => {
+                      void window.electronAPI.openExternal(
+                        MAC_LOCAL_NETWORK_SETTINGS_URL,
+                      );
+                    }}>
+                      {t('login.awb.localNetworkSettings')}
+                    </button>
+                  )}
+                </LoginErrorText>
+              ) : null}
             </form>
           </LoginPanel>
         )}

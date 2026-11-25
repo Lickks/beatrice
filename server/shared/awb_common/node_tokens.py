@@ -12,6 +12,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from awb_common import json_codec
+
+
 NODE_ACCESS_AUDIENCE = "node-access"
 NODE_ADMIN_AUDIENCE = "node-admin"
 #: 管理者代数字员工操作工位的票：只认文件和终端接口，见 ADR-0028。单独一个 audience，
@@ -319,8 +322,8 @@ class NodeTokenVerifier:
             raise NodeTokenError("malformed node token")
         encoded_header, encoded_claims, encoded_signature = parts
         try:
-            header = json.loads(_b64decode(encoded_header))
-            claims = json.loads(_b64decode(encoded_claims))
+            header = json_codec.loads(_b64decode(encoded_header))
+            claims = json_codec.loads(_b64decode(encoded_claims))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise NodeTokenError("invalid node token JSON") from exc
         if header != {"alg": "EdDSA", "typ": "BNT", "v": TOKEN_VERSION}:

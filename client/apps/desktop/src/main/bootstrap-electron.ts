@@ -1,12 +1,20 @@
+import { disposeMacRegionRecording, recordMacRegion, stopMacRegionRecording } from './mac-region-recording';
+import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../shared/macLocalNetwork';
 import { hasActiveLegacyMigrationWorker, stopLegacyMigrationWorkers } from './awb/legacyConversationMigrationClient.js';
 import { registerAccessibilitySupportIpc } from './accessibility-support-ipc.js';
 import { mcpAppSchemePrivilege, registerMcpAppProtocol } from './mcp-apps/sandboxProtocol.js';
+import {
+  installWindowFullscreenStateBroadcast,
+  readWindowFullscreenState,
+  showMainWindowAndRestoreFullscreen,
+} from './mainWindowFullscreenStartup';
 import { registerLoginItemIpc } from './login-item-ipc.js';
 import {
   app,
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -18,11 +26,12 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
   type WebContents,
 } from 'electron';
 import { showOpenDialog } from './openDialog';
-import { resolveVibrancyConfig, resolveWindowVibrancyConfig, setWindowWallpaperCovered } from './vibrancyConfig';
+import { rememberMacDesktopMaterial, resolveVibrancyConfig, resolveWindowVibrancyConfig, setWindowWallpaperCovered } from './vibrancyConfig';
 import { rememberResolvedAppTheme } from './resolved-app-theme.js';
 import { applyVibrancyToSecondaryWindows } from './secondary-windows';
 import { lockWindowTitle } from './windowTitle';
@@ -179,6 +188,8 @@ import {
   setUpdateAutoRelaunchBusyProbe,
 } from './updateService';
 import {
+  createUpdatePresentationRecoveryController,
+  MACOS_UPDATE_RELAUNCH_ARG,
   decideUpdateRelaunchBusyTransition,
   hasUpdateRelaunchBusyActivity,
   readUpdateRelaunchScheduleBusy,
@@ -689,6 +700,7 @@ import {
 } from './secondary-windows.js';
 import {
   beginSessionDragPreview,
+  consumeNativeSessionDragOpenResult,
   disposeSessionDragPreview,
   endSessionDragPreview,
 } from './session-drag-preview.js';
@@ -1796,6 +1808,32 @@ registerAppShortcutIpc();
 registerAppearanceSettingsIpc();
 registerAccessibilitySupportIpc();
 registerLoginItemIpc();
+ipcMain.handle('mac-region:record-for-composer', (event, format: unknown) => {
+  assertTrustedAppRendererEvent(event);
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (process.platform !== 'darwin' || !app.isPackaged || !owner || (format !== 'mov' && format !== 'gif')) return;
+  return recordMacRegion(owner, format, getPreferredApplicationLocale().startsWith('zh'));
+});
+ipcMain.handle('mac-dock:set-icon', (event, style: unknown) => {
+  assertTrustedAppRendererEvent(event);
+  if (process.platform !== 'darwin' || (style !== 'rounded' && style !== 'classic')) return false;
+  const directory = app.isPackaged ? process.resourcesPath : path.join(__dirname, '../../resources');
+  const icon = nativeImage.createFromPath(path.join(directory, style === 'classic' ? 'icon.png' : 'icon-dock.png'));
+  if (icon.isEmpty() || !app.dock) return false;
+  app.dock.setIcon(icon);
+  return true;
+});
+ipcMain.handle('get-fullscreen-state', (event) => {
+  assertTrustedAppRendererEvent(event);
+  return readWindowFullscreenState(BrowserWindow.fromWebContents(event.sender));
+});
+if (process.platform === 'darwin') {
+  app.on('browser-window-created', (_event, win) => {
+    installWindowFullscreenStateBroadcast(win, {
+      getDisplayBounds: (bounds) => screen.getDisplayMatching(bounds).bounds,
+    });
+  });
+}
 // AWB connection-pack IPC (import/test/clear) does not need Maker / agent binaries.
 // Register early so Settings can import profiles before splash finishes provisioning.
 let awbLogout: ReturnType<typeof logoutAwbLocalSession> | null = null;
@@ -2061,6 +2099,114 @@ function persistedZoomMenuItems(
   ];
 }
 
+const MAC_SCREEN_CAPTURE_SHORTCUT = 'Command+Control+Shift+S';
+let macScreenCaptureRunning = false;
+let macScrollCapture: { ownerScope: string; image?: Buffer } | undefined;
+
+function finishMacScrollCapture(): void {
+  if (macScreenCaptureRunning) return;
+  const capture = macScrollCapture;
+  macScrollCapture = undefined;
+  if (capture?.image && !isAppSessionBoundaryPending() && capture.ownerScope === activeOwnerScopeKey()) {
+    clipboard.writeImage(nativeImage.createFromBuffer(capture.image));
+  }
+}
+
+async function captureMacScreenRegion(owner: BrowserWindow, chinese: boolean): Promise<void> {
+  if (macScreenCaptureRunning || isAppSessionBoundaryPending()) return;
+  const ownerScope = activeOwnerScopeKey();
+  if (macScrollCapture && macScrollCapture.ownerScope !== ownerScope) macScrollCapture = undefined;
+  const scroll = macScrollCapture;
+  macScreenCaptureRunning = true;
+  let directory: string | undefined;
+  try {
+    if (systemPreferences.getMediaAccessStatus('screen') === 'denied') {
+      const { response } = await dialog.showMessageBox(owner, {
+        type: 'warning',
+        message: chinese ? '请允许 Beatrice 进行屏幕录制' : 'Allow Beatrice to record the screen',
+        buttons: chinese ? ['打开系统设置', '取消'] : ['Open System Settings', 'Cancel'],
+        cancelId: 1,
+      });
+      if (response === 0) {
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+      }
+      return;
+    }
+    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'beatrice-screenshot-'));
+    const output = path.join(directory, 'region.png');
+    await new Promise<void>((resolve, reject) => {
+      execFile('/usr/sbin/screencapture', ['-i', '-x', '-t', 'png', output], (error) => {
+        if (error && Number((error as NodeJS.ErrnoException).code) !== 1) reject(error);
+        else resolve();
+      });
+    });
+    const bitmap = nativeImage.createFromPath(output);
+    if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== ownerScope) return;
+    if (bitmap.isEmpty() || macScrollCapture !== scroll) return;
+    if (scroll) {
+      const next = bitmap.toPNG();
+      try {
+        scroll.image = scroll.image ? await (await import('./mac-scroll-capture')).appendScrollCapture(
+          scroll.image, next,
+        ) : next;
+      } catch {
+        if (!owner.isDestroyed()) {
+          await dialog.showMessageBox(owner, {
+            type: 'warning',
+            message: chinese ? '无法拼接这段截图' : 'Could not join this screenshot',
+            detail: chinese
+              ? '请截取相同宽度的区域，保留至少五分之一的重叠内容。此前的截图还在。'
+              : 'Capture the same width and overlap at least one fifth of the previous image. Your earlier captures are intact.',
+          });
+        }
+      }
+      return;
+    }
+    clipboard.writeImage(bitmap);
+    if (!owner.isDestroyed() && isTrustedAppRendererWindow(owner) && owner.isFocused()) {
+      owner.webContents.paste();
+    }
+  } catch (error) {
+    createLogger('screenshot').warn('macOS region capture failed', {
+      code: (error as NodeJS.ErrnoException).code,
+    });
+  } finally {
+    macScreenCaptureRunning = false;
+    if (directory) await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function installMacCli(owner: BrowserWindow, chinese: boolean): Promise<void> {
+  const commandPath = path.join(os.homedir(), '.local', 'bin', 'beatrice');
+  const bundledPath = path.join(process.resourcesPath, 'cli', 'beatrice');
+  try {
+    await fs.promises.access(bundledPath, fs.constants.X_OK);
+    await fs.promises.mkdir(path.dirname(commandPath), { recursive: true });
+    const existing = await fs.promises.readlink(commandPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (existing !== bundledPath) await fs.promises.symlink(bundledPath, commandPath);
+    await dialog.showMessageBox(owner, {
+      type: 'info',
+      message: chinese ? '已安装 beatrice 命令' : 'The beatrice command is installed',
+      detail: chinese
+        ? '请确认 ~/.local/bin 已加入 PATH，再运行 beatrice .'
+        : 'Add ~/.local/bin to PATH, then run beatrice .',
+    });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const occupied = code === 'EEXIST' || code === 'EINVAL';
+    await dialog.showMessageBox(owner, {
+      type: 'warning',
+      message: chinese ? '无法安装 beatrice 命令' : 'Could not install the beatrice command',
+      detail: occupied
+        ? (chinese ? `该路径已被占用：${commandPath}` : `The path already exists: ${commandPath}`)
+        : (chinese ? '请确认 Beatrice 已安装且用户目录可写。' : 'Make sure Beatrice is installed and your home folder is writable.'),
+    });
+  }
+}
+
 function installApplicationMenu(
   mainWindow: BrowserWindow,
   locale: ApplicationMenuLocale = getPreferredApplicationLocale(),
@@ -2215,6 +2361,42 @@ function installApplicationMenu(
           label: labels.issues,
           click: () => dispatchApplicationMenuCommand(mainWindow, 'open-issues'),
         },
+        ...(app.isPackaged ? [{
+          label: locale.startsWith('zh') ? '截取屏幕选区' : 'Capture Screen Region',
+          accelerator: MAC_SCREEN_CAPTURE_SHORTCUT,
+          click: () => {
+            const owner = BrowserWindow.getFocusedWindow() ?? mainWindow;
+            void captureMacScreenRegion(owner, locale.startsWith('zh'));
+          },
+        }, {
+          label: locale.startsWith('zh') ? '开始滚动截图' : 'Start Scrolling Screenshot',
+          click: () => {
+            if (macScreenCaptureRunning || isAppSessionBoundaryPending()) return;
+            const ownerScope = activeOwnerScopeKey();
+            if (macScrollCapture?.ownerScope === ownerScope) return;
+            macScrollCapture = { ownerScope };
+            void captureMacScreenRegion(mainWindow, locale.startsWith('zh'));
+          },
+        }, {
+          label: locale.startsWith('zh') ? '完成滚动截图并复制' : 'Finish and Copy Scrolling Screenshot',
+          click: finishMacScrollCapture,
+        }, {
+          label: locale.startsWith('zh') ? '取消滚动截图' : 'Cancel Scrolling Screenshot',
+          click: () => { macScrollCapture = undefined; },
+        }, {
+          label: locale.startsWith('zh') ? '录制屏幕选区' : 'Record Screen Region',
+          click: () => { void recordMacRegion(mainWindow, 'mov', locale.startsWith('zh')); },
+        }, {
+          label: locale.startsWith('zh') ? '录制屏幕选区为 GIF' : 'Record Screen Region as GIF',
+          click: () => { void recordMacRegion(mainWindow, 'gif', locale.startsWith('zh')); },
+        }, {
+          label: locale.startsWith('zh') ? '停止录屏' : 'Stop Screen Recording',
+          accelerator: 'Command+Control+Shift+R',
+          click: stopMacRegionRecording,
+        }, {
+          label: locale.startsWith('zh') ? '安装 beatrice 命令' : 'Install beatrice Command',
+          click: () => { void installMacCli(mainWindow, locale.startsWith('zh')); },
+        }] : []),
       ],
     },
   ];
@@ -2317,7 +2499,7 @@ const PAGE_ZOOM_FACTOR_STEP = 0.1;
 // 让窗口 close handler 放行真正的销毁。
 let isQuitting = false;
 let windowsTray: Tray | null = null;
-const windowsTrayPanel = process.platform === 'win32' && isAwbProductModeEnabled()
+const windowsTrayPanel = (process.platform === 'win32' || process.platform === 'darwin') && isAwbProductModeEnabled()
   ? new WindowsTrayPanel(focusMainWindow)
   : null;
 // 当前的托盘菜单。语言切换时置 null,下一次右键按新语言重建。
@@ -2420,15 +2602,17 @@ function ensureWindowsTray(): boolean {
     const iconPath = resolveAppIconPath();
     const icon = nativeImage.createFromPath(iconPath);
     if (icon.isEmpty()) throw new Error(`tray icon is empty: ${iconPath}`);
-    tray = new Tray(icon.resize({ width: 16, height: 16 }));
+    const iconTray = new Tray(icon.resize({ width: 16, height: 16 }));
+    tray = iconTray;
     tray.setToolTip(BRAND_NAME);
-    if (windowsTrayPanel) {
-      const iconTray = tray;
-      tray.on('mouse-enter', () => windowsTrayPanel.hover(mainWindowRef, iconTray.getBounds()));
+    if (windowsTrayPanel && process.platform === 'win32') {
+      iconTray.on('mouse-enter', () => windowsTrayPanel.hover(mainWindowRef, iconTray.getBounds()));
       tray.on('mouse-leave', () => windowsTrayPanel.cancelHover());
     }
     tray.on('click', () => {
-      if (windowsTrayPanel) windowsTrayPanel.openMainWindow();
+      if (process.platform === 'darwin' && windowsTrayPanel) {
+        windowsTrayPanel.toggle(mainWindowRef, iconTray.getBounds());
+      } else if (windowsTrayPanel) windowsTrayPanel.openMainWindow();
       else focusMainWindow();
     });
     tray.on('right-click', () => openWindowsTrayMenu());
@@ -2535,6 +2719,20 @@ app.on('before-quit', () => {
 function handleProviderModelSystemResume(): void {
   void requestProviderModelAutoRefresh('system-resume');
 }
+
+const updatePresentationRecovery = process.platform === 'darwin'
+  && process.argv.includes(MACOS_UPDATE_RELAUNCH_ARG)
+  ? createUpdatePresentationRecoveryController({
+      readScreenState: () => powerMonitor.getSystemIdleState(1),
+      readWindowState: () => {
+        const win = mainWindowRef;
+        return { exists: Boolean(win && !win.isDestroyed()), focused: win?.isFocused() ?? false };
+      },
+      focusWindow: () => { focusMainWindow(); },
+      schedule: (callback, delayMs) => setTimeout(callback, delayMs),
+      cancel: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    })
+  : null;
 
 function handleProviderModelScreenUnlock(): void {
   void requestProviderModelAutoRefresh('screen-unlock');
@@ -2915,6 +3113,7 @@ const createWindow = () => {
     file: mainWindowStateFile,
     defaultWidth: defaultWindowWidth,
     defaultHeight: defaultWindowHeight,
+    fullScreen: process.platform !== 'darwin',
   });
   // Windows Snap persists a work-area rectangle with isMaximized=false (#9461).
   // That becomes the unmaximize target, so the maximize button looks dead and an
@@ -3036,16 +3235,33 @@ const createWindow = () => {
   });
   // Main-window close policy is explicit because hidden utility windows (for
   // example the prewarmed global voice overlay) can keep the process alive.
+  let restoreMacFullscreenOnShow = false;
+  let hideMacFullscreenTimer: ReturnType<typeof setTimeout> | undefined;
+  mainWindow.on('show', () => {
+    if (!restoreMacFullscreenOnShow || hideMacFullscreenTimer) return;
+    restoreMacFullscreenOnShow = false;
+    setImmediate(() => {
+      if (!mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.setFullScreen(true);
+    });
+  });
+  mainWindow.once('closed', () => clearTimeout(hideMacFullscreenTimer));
   mainWindow.on('close', (event) => {
     if (isQuitting) return;
     // macOS: keep the window + renderer alive and hide only, so Dock activation
     // can restore it without remounting the renderer.
     if (process.platform === 'darwin') {
       event.preventDefault();
+      if (hideMacFullscreenTimer) return;
       if (mainWindow.isFullScreen()) {
-        mainWindow.once('leave-full-screen', () => {
-          if (!mainWindow.isDestroyed()) mainWindow.hide();
-        });
+        restoreMacFullscreenOnShow = true;
+        const hide = () => {
+          clearTimeout(hideMacFullscreenTimer);
+          hideMacFullscreenTimer = undefined;
+          mainWindow.removeListener('leave-full-screen', hide);
+          if (!mainWindow.isDestroyed() && !isQuitting) mainWindow.hide();
+        };
+        mainWindow.once('leave-full-screen', hide);
+        hideMacFullscreenTimer = setTimeout(hide, 1500);
         mainWindow.setFullScreen(false);
       } else {
         mainWindow.hide();
@@ -3126,8 +3342,11 @@ const createWindow = () => {
 
   // Show window only after content is rendered — eliminates theme flash
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-    if (windowsTrayPanel && readWindowBehaviorSettings().windowsCloseBehavior === 'tray') {
+    showMainWindowAndRestoreFullscreen(mainWindow, {
+      restoreFullscreen: mainWindowState.isFullScreen,
+    });
+    updatePresentationRecovery?.onWindowReady();
+    if (windowsTrayPanel && (process.platform === 'darwin' || readWindowBehaviorSettings().windowsCloseBehavior === 'tray')) {
       ensureWindowsTray();
     }
     if (!app.isPackaged) markDesktopDevWindowReady();
@@ -3158,7 +3377,6 @@ const createWindow = () => {
     // mount → 同一条 pull 路径消费 payload, 不会因为登录流程跳过而丢失意图。
   });
 
-  // Notify renderer when fullscreen state changes (macOS traffic-light adaptation).
   // 装饰动画闸门的兜底信号。主窗在 running turn 期间会关掉 backgroundThrottling,
   // 那之后 Renderer 的 visibilityState 就不再反映真实可见性,细节见模块头注释。
   installWindowHiddenBroadcast(mainWindow);
@@ -3418,7 +3636,11 @@ const registerIpcHandlers = () => {
       // transient card visible after the drop has already been classified.
       // Keep the owner check so a delayed IPC from one window cannot stop a
       // newer drag that already started in another window.
-      if (sourceWindow) endSessionDragPreview(sourceWindow);
+      if (sourceWindow) {
+        endSessionDragPreview(sourceWindow);
+        const nativeResult = consumeNativeSessionDragOpenResult(sourceWindow, sessionId, deviceId);
+        if (nativeResult !== null) return nativeResult;
+      }
       return openSessionInNewWindowIfDroppedOutside(
         sessionId,
         mainWindowRef,
@@ -3430,11 +3652,15 @@ const registerIpcHandlers = () => {
 
   ipcMain.handle(
     MAKER_IPC_INVOKE.SESSION_DRAG_PREVIEW_START,
-    (event, labelRaw: unknown, _sessionId: unknown, _deviceIdRaw: unknown, paletteRaw: unknown) => {
+    (event, labelRaw: unknown, sessionId: unknown, deviceIdRaw: unknown, paletteRaw: unknown) => {
       assertTrustedAppRendererEvent(event);
       if (typeof labelRaw !== 'string') {
         throwIpcError('INVALID_PARAMS', 'label required');
       }
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        throwIpcError('INVALID_PARAMS', 'sessionId required');
+      }
+      const deviceId = parseOptionalDeviceLinkDeviceId(deviceIdRaw);
       const palette = parseSessionDragPreviewPalette(paletteRaw);
       if (!palette) {
         throwIpcError('INVALID_PARAMS', 'invalid session drag preview palette');
@@ -3444,6 +3670,8 @@ const registerIpcHandlers = () => {
       beginSessionDragPreview(
         sourceWindow,
         truncateSessionDragPreviewLabel(labelRaw),
+        sessionId,
+        deviceId,
         palette,
       );
     },
@@ -3492,7 +3720,15 @@ const registerIpcHandlers = () => {
     applyVibrancyToSecondaryWindows(familyId, isDark);
   }
 
-  ipcMain.on('theme:apply-vibrancy', (event, payload: { familyId: string; isDark: boolean; wallpaperCovered?: boolean }) => {
+  ipcMain.on('theme:apply-vibrancy', (event, payload: {
+    familyId: string;
+    isDark: boolean;
+    wallpaperCovered?: boolean;
+    macMaterial?: unknown;
+  }) => {
+    if (process.platform === 'darwin' && isTrustedAppRendererEvent(event)) {
+      rememberMacDesktopMaterial(payload.macMaterial);
+    }
     // 记下渲染进程解析出的主题:之后才创建的窗口(如 Review 授权确认窗)拿不到
     // 渲染态,只能靠这份快照,否则会退回系统主题、和主窗口深浅不一致。
     // 壁纸盖住原生材质时,由渲染进程一并告知;主进程按窗口记下再决定材质参数。
@@ -5123,6 +5359,7 @@ const registerIpcHandlers = () => {
     'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+    MAC_LOCAL_NETWORK_SETTINGS_URL,
   ]);
 
   // Open external URL in system default browser, plus a small allowlist of
@@ -7110,6 +7347,28 @@ app.on('ready', async () => {
   // WebAuthn 是 app/session 级能力：在任何 RSB guest 或 popup WebContents 创建
   // 之前装账户选择回调；正式签名的 macOS 包同时启用 Touch ID 平台认证器。
   configureRsbBrowserWebAuthn();
+  if (process.platform === 'darwin' && app.isPackaged) {
+    const registered = globalShortcut.register(MAC_SCREEN_CAPTURE_SHORTCUT, () => {
+      const owner = BrowserWindow.getFocusedWindow() ?? mainWindowRef;
+      if (owner && !owner.isDestroyed()) {
+        void captureMacScreenRegion(owner, getPreferredApplicationLocale().startsWith('zh'));
+      }
+    });
+    globalShortcut.register('Command+Control+Shift+R', stopMacRegionRecording);
+    app.once('will-quit', () => globalShortcut.unregister('Command+Control+Shift+R'));
+    if (registered) {
+      app.once('will-quit', () => globalShortcut.unregister(MAC_SCREEN_CAPTURE_SHORTCUT));
+    }
+  }
+  if (updatePresentationRecovery) {
+    powerMonitor.on('lock-screen', () => updatePresentationRecovery.onScreenLock());
+    powerMonitor.on('unlock-screen', () => updatePresentationRecovery.onScreenUnlock());
+    app.on('browser-window-focus', (_event, win) => {
+      if (win === mainWindowRef) updatePresentationRecovery.onWindowFocused();
+    });
+    app.once('before-quit', () => updatePresentationRecovery.dispose());
+    updatePresentationRecovery.arm();
+  }
 
   // safeStorage 可观测性(#871):这条链路此前在日志里完全不可见,出问题(用户在
   // 系统钥匙串弹窗点了拒绝 → 加解密静默降级失败)只能靠弹窗反推。这里只落派生
@@ -7831,6 +8090,7 @@ onQuit(
 //                           codex 子进程之后, 这里并发跑最坏是 log noise。
 // (clean-exit-snapshot 已移除 — 退出时不再做 db.backup, 容灾改由 SQLite WAL crash
 //  recovery 兜底, 详见 localDb/index.ts 文件头 ADR-FE7 修订说明。)
+onQuit('mac-region-recording', disposeMacRegionRecording, 'sync');
 onQuit('shutdown-maker', shutdownMaker, 'async');
 onQuit('review-artifact-snapshots', cleanupActiveReviewArtifactSnapshots, 'async');
 onQuit('orca-idle-watcher', () => stopOrcaIdleWatcher(), 'sync');

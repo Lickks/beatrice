@@ -1,4 +1,5 @@
 import { setChatWidthPreference, useChatWidthPreference, type ChatWidthPreference } from '@/hooks/useChatWidthPreference';
+import { DOCK_ICON_KEY } from '@/hooks/useMacDockIcon';
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -61,6 +62,44 @@ import {
 } from '../../../shared/appearanceSettings';
 
 const log = createLogger('settings/AppearanceSection');
+function MacDockIconSetting() {
+  const { t } = useTranslation();
+  const [style, setStyle] = useState<'rounded' | 'classic'>(() =>
+    localStorage.getItem(DOCK_ICON_KEY) === 'classic' ? 'classic' : 'rounded',
+  );
+  const [busy, setBusy] = useState(false);
+  const changeStyle = async (next: 'rounded' | 'classic') => {
+    setBusy(true);
+    try {
+      if (!await window.electronAPI.setMacDockIcon(next)) throw new Error('Dock icon is unavailable');
+      localStorage.setItem(DOCK_ICON_KEY, next);
+      setStyle(next);
+    } catch {
+      toast.error(t('settings.appearance.dockIcon.failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={SETTINGS_CARD_CLASS}>
+      <div className={SETTINGS_ROW_CLASS}>
+        <label className={SETTINGS_ROW_LABEL_CLASS} htmlFor="mac-dock-icon">
+          {t('settings.appearance.dockIcon.label')}
+        </label>
+        <select
+          id="mac-dock-icon"
+          className="rounded border border-border bg-background px-2 py-1"
+          disabled={busy}
+          value={style}
+          onChange={(event) => void changeStyle(event.target.value === 'classic' ? 'classic' : 'rounded')}
+        >
+          <option value="rounded">{t('settings.appearance.dockIcon.rounded')}</option>
+          <option value="classic">{t('settings.appearance.dockIcon.classic')}</option>
+        </select>
+      </div>
+    </div>
+  );
+}
 
 /** IPC 错误码 → 专门文案；未列出的码落到通用 importFailed。 */
 const IMPORT_ERROR_KEYS: Record<string, string> = {
@@ -426,6 +465,9 @@ function FamilyDropdown({
 export function AppearanceSection() {
   const conversationWidth = useChatWidthPreference();
   const { theme, setTheme, familyId, setFamily } = useTheme();
+  const [macMaterial, setMacMaterial] = useState(() =>
+    localStorage.getItem('appearance.macDesktopMaterial') ?? 'hud',
+  );
   const {
     uiFamily,
     codeFamily,
@@ -797,6 +839,35 @@ export function AppearanceSection() {
         </section>
 
         <WallpaperSection />
+        {window.electronAPI?.platform === 'darwin' && <MacDockIconSetting />}
+        {window.electronAPI?.platform === 'darwin' && familyId === 'cindy' && (
+          <div className={SETTINGS_CARD_CLASS}>
+            <div className={SETTINGS_ROW_CLASS}>
+              <label htmlFor="mac-desktop-material" className={SETTINGS_ROW_LABEL_CLASS}>
+                {t('settings.appearance.macMaterial.label')}
+              </label>
+              <select
+                id="mac-desktop-material"
+                className="rounded border border-border bg-background px-2 py-1"
+                value={macMaterial}
+                onChange={(event) => {
+                  const material = event.target.value;
+                  localStorage.setItem('appearance.macDesktopMaterial', material);
+                  setMacMaterial(material);
+                  window.electronAPI.theme.applyVibrancy(
+                    familyId, resolveIsDark(theme),
+                    document.documentElement.dataset.wallpaperActive === 'true',
+                    material,
+                  );
+                }}
+              >
+                <option value="hud">{t('settings.appearance.macMaterial.standard')}</option>
+                <option value="under-window">{t('settings.appearance.macMaterial.soft')}</option>
+                <option value="opaque">{t('settings.appearance.macMaterial.opaque')}</option>
+              </select>
+            </div>
+          </div>
+        )}
 
         <section
           id="settings-search-target-appearance-fonts"

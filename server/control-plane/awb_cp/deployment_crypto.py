@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 from typing import Any
 
@@ -11,6 +10,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from awb_common import json_codec
+
 
 CONTEXT = b"beatrice-node-deployment-v1"
 
@@ -28,7 +30,7 @@ def _key(private: X25519PrivateKey, peer: str) -> bytes:
 def seal(recipient: str, value: Any) -> dict[str, str]:
     ephemeral = X25519PrivateKey.generate()
     nonce = os.urandom(12)
-    ciphertext = AESGCM(_key(ephemeral, recipient)).encrypt(nonce, json.dumps(value).encode(), CONTEXT)
+    ciphertext = AESGCM(_key(ephemeral, recipient)).encrypt(nonce, json_codec.dump_bytes(value), CONTEXT)
     return {"ephemeral": public_key(ephemeral), "nonce": base64.b64encode(nonce).decode(),
             "ciphertext": base64.b64encode(ciphertext).decode(), "recipient": recipient}
 
@@ -40,4 +42,4 @@ def unseal(private: X25519PrivateKey, envelope: dict[str, str]) -> Any:
         base64.b64decode(envelope["nonce"], validate=True),
         base64.b64decode(envelope["ciphertext"], validate=True), CONTEXT,
     )
-    return json.loads(data)
+    return json_codec.loads(data)

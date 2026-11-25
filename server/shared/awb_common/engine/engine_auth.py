@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, subscription_pool
 from awb_common.engine.subscription_pool import PRIMARY
 
@@ -438,7 +439,7 @@ def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | 
             text = path.read_text(encoding="utf-8").strip()
             if not text:
                 continue
-            data = json.loads(text)
+            data = json_codec.loads(text)
         except (OSError, json.JSONDecodeError) as e:
             log.warning("host claude credentials unreadable %s: %s", path, e)
             continue
@@ -732,7 +733,7 @@ def _write_authority_blob(oauth: dict[str, Any], *, actor: str, account: str) ->
         orig_uid, orig_gid = st.st_uid, st.st_gid
         text = path.read_text(encoding="utf-8").strip()
         if text:
-            parsed = json.loads(text)
+            parsed = json_codec.loads(text)
             if isinstance(parsed, dict):
                 blob = parsed
     except (OSError, json.JSONDecodeError):
@@ -819,7 +820,7 @@ def _load_oauth_raw(account: str = PRIMARY) -> dict[str, Any] | None:
             text = blob_path.read_text(encoding="utf-8").strip()
             if not text:
                 return None
-            data = json.loads(text)
+            data = json_codec.loads(text)
             oauth = _normalize_oauth(data)
             return oauth
         except (OSError, json.JSONDecodeError, ValueError) as e:
@@ -836,7 +837,7 @@ def _load_oauth_raw(account: str = PRIMARY) -> dict[str, Any] | None:
         if path.is_file():
             try:
                 text = path.read_text(encoding="utf-8")
-                data = json.loads(text)
+                data = json_codec.loads(text)
                 oauth = _normalize_oauth(data)
                 _oauth_cache = dict(oauth)
             except (OSError, json.JSONDecodeError, ValueError) as e:
@@ -890,7 +891,7 @@ def clear_oauth(*, actor: str = "admin") -> None:
         try:
             text = host_path.read_text(encoding="utf-8").strip()
             if text:
-                parsed = json.loads(text)
+                parsed = json_codec.loads(text)
                 if isinstance(parsed, dict):
                     blob = parsed
         except (OSError, json.JSONDecodeError):
@@ -1345,7 +1346,7 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
     ua = f"claude-code/{_claude_code_version_for_ua()}"
     req = urllib.request.Request(
         CLAUDE_OAUTH_TOKEN_URL,
-        data=json.dumps(body).encode("utf-8"),
+        data=json_codec.dump_bytes(body),
         headers={
             "Content-Type": "application/json",
             "Accept": "application/json",
@@ -1363,7 +1364,7 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
         error_code = ""
         try:
             err_body = e.read().decode("utf-8", errors="replace")
-            parsed = json.loads(err_body)
+            parsed = json_codec.loads(err_body)
             if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
                 error_code = parsed["error"]
         except Exception:  # noqa: BLE001
@@ -1374,7 +1375,7 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
         log.warning("claude oauth refresh failed: %s", e)
         return None, False
     try:
-        data = json.loads(raw)
+        data = json_codec.loads(raw)
     except json.JSONDecodeError:
         return None, False
     access = data.get("access_token")
@@ -1698,7 +1699,7 @@ def _fetch_official_models(oauth: dict[str, Any], *, timeout_sec: float = 8.0) -
         except Exception as e:  # noqa: BLE001
             return [], f"anthropic probe failed: {e}"
         try:
-            payload = json.loads(body)
+            payload = json_codec.loads(body)
         except json.JSONDecodeError:
             return [], "anthropic returned non-JSON"
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
@@ -2089,7 +2090,7 @@ def _claude_subscription_plan(account: str, oauth: dict[str, Any]) -> dict[str, 
         ).stdout
 
     try:
-        status = json.loads(read_status("--json"))
+        status = json_codec.loads(read_status("--json"))
     except (OSError, ValueError, subprocess.SubprocessError):
         return fallback
     if (
@@ -2187,7 +2188,7 @@ def _fetch_oauth_usage(oauth: dict[str, Any]) -> tuple[dict[str, Any] | None | s
         log.warning("claude subscription usage fetch failed: %s", e)
         return None, "error"
     try:
-        payload = json.loads(body)
+        payload = json_codec.loads(body)
     except json.JSONDecodeError:
         return None, "error"
     snapshot = parse_oauth_usage_response(payload, now_ms=int(time.time() * 1000))

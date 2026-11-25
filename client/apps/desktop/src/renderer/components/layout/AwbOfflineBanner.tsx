@@ -14,6 +14,7 @@ import { RefreshCcw, TriangleAlert, X } from 'lucide-react';
 import { Tip } from '@/components/ui/tooltip';
 
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
+import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../../../shared/macLocalNetwork';
 import type { AwbPublicSnapshot } from '../../../shared/awbProfile';
 
 export function AwbOfflineBanner() {
@@ -90,6 +91,15 @@ export function AwbOfflineBanner() {
         <RefreshCcw size={11} className={retrying ? 'animate-spin' : undefined} />
         {t('awbOffline.retry', { defaultValue: '重试' })}
       </button>
+      {window.electronAPI?.platform === 'darwin' && (
+        <button
+          type="button"
+          className="shrink-0 text-11 text-[var(--text-secondary)] underline"
+          onClick={() => void window.electronAPI.openExternal(MAC_LOCAL_NETWORK_SETTINGS_URL)}
+        >
+          {t('login.awb.localNetworkSettings')}
+        </button>
+      )}
       <Tip text={t('common.close', { defaultValue: '关闭' })} side="bottom">
         <button
           type="button"

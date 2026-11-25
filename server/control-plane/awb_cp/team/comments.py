@@ -36,6 +36,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
+from awb_common import json_codec
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -136,7 +137,7 @@ def _timeline_cursor(cursor: str | None) -> tuple[str, str] | None:
     if cursor is None:
         return None
     try:
-        at, item_id = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+        at, item_id = json_codec.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
         if not isinstance(at, str) or len(at) > 40 or datetime.fromisoformat(at).tzinfo is None:
             raise ValueError
         if not isinstance(item_id, str) or not item_id or len(item_id) > 64:

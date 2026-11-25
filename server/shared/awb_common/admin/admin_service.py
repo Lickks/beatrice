@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
+from awb_common import json_codec
 from awb_common.config import Settings
 from awb_common.engine import VALID_ENGINES
 from awb_common.isolation import (
@@ -106,7 +107,7 @@ class AdminService:
                 or info.st_mode & 0o077 or parent.st_mode & 0o077
             ):
                 return False
-            return json.loads(path.read_text(encoding="utf-8")) == expected
+            return json_codec.loads(path.read_text(encoding="utf-8")) == expected
         except (OSError, ValueError):
             return False
 

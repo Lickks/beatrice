@@ -984,14 +984,15 @@ class RunService:
                         tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
                         tm.TeamChatCommand.type != "reply")):
                     continue
-                if failure := self.access_failure(session, run):
-                    self.fail(session, run, *failure)
-                    continue
                 if run.chat_id:
                     wakeups = self.ctx.services.get("chat_wakeups")
                     if wakeups is not None and not wakeups.can_claim(session, run):
                         self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
                         continue
+                if failure := self.access_failure(session, run):
+                    self.fail(session, run, *failure)
+                    continue
+                if run.chat_id:
                     from awb_cp.team.chat import has_open_guidance
                     if has_open_guidance(session, run.chat_id):
                         continue

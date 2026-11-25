@@ -275,7 +275,7 @@ test("the package target follows the host", () => {
 	assert.doesNotMatch(packageDesktop, /\bnpx\b/, "打包入口不得调用 npx");
 	assert.doesNotMatch(packageDesktop, /\.dmg/, "macOS 验收包走 ZIP");
 	// forge 只能由 bun 解析到的本地 bin 拉起，不经 npm runner。
-	assert.match(packageDesktop, /resolveBunInvocation\(\s*\/\/[^\n]*\n\s*\['run', '--cwd'/);
+	assert.match(packageDesktop, /resolveBunInvocation\(\s*\/\/[^\n]*\n\s*\[\.\.\.\(TARGET_PLATFORM === 'darwin' \? \['--bun'\] : \[\]\), 'run', '--cwd'/);
 	assert.match(packageDesktop, /'run', '--cwd'/);
 	assert.match(packageDesktop, /'electron-forge', TARGET_PLATFORM === 'win32' \? 'make' : 'package'/);
 	assert.match(packageDesktop, /TARGET_PLATFORM/);
@@ -301,7 +301,8 @@ test("the forge config validates the host target and keeps the Windows maker", (
 	const forge = read("apps/desktop/forge.config.ts");
 	assert.doesNotMatch(forge, /MakerDeb|MakerZIP/, "非 Windows maker 不得留在 forge 配置里");
 	assert.doesNotMatch(forge, /ios-simulator|android-platform-tools/, "退役平台资源不得留在 forge 配置里");
-	assert.doesNotMatch(forge, /swiftc|\bnpx\b/, "macOS Swift 构建链与 npm runner 不得回到 forge 配置里");
+	assert.doesNotMatch(forge, /\bnpx\b/, "Forge 不得调用 npm runner");
+	assert.match(forge, /if \(isMacTarget\) \{[\s\S]*?execFileSync\('xcrun', \[\s*'swiftc'/);
 	assert.match(forge, /assertPackageTarget/);
 });
 
@@ -344,7 +345,7 @@ test("only the product-building workflow may pin a runner", () => {
 	}
 });
 
-test("the installer notice set is Windows-only", () => {
+test("the checked-in installer notices cover Windows", () => {
 	const notices = gitLsFiles().filter((file) => file.startsWith("docs/legal/notices/"));
 	assert.ok(notices.length > 0, "notices 目录不得为空");
 	for (const file of notices) {
@@ -368,16 +369,17 @@ test("the tracked tree carries macOS arm64 sqlite-vec and excludes retired platf
 	assert.deepEqual(tracked.filter((file) => file.startsWith("apps/desktop/native/sqlite-vec/darwin")), [
 		"apps/desktop/native/sqlite-vec/darwin-arm64/vec0.dylib",
 	]);
+	assert.deepEqual(tracked.filter((file) => /^apps\/desktop\/native\/.*macos-.*\.swift$/.test(file)), [
+		"apps/desktop/native/agent-island/macos-agent-island-helper.swift",
+		"apps/desktop/native/computer-permission-guide/macos-computer-permission-guide-helper.swift",
+		"apps/desktop/native/region-gif/macos-region-gif-helper.swift",
+		"apps/desktop/native/session-drag-release/macos-session-drag-release-helper.swift",
+	]);
 	for (const file of tracked) {
 		assert.doesNotMatch(
 			file,
 			/^(packages\/ios-simulator-runtime|apps\/android-platform-tools-bin)\//,
 			`退役平台的产品目录不得被跟踪：${file}`,
-		);
-		assert.doesNotMatch(
-			file,
-			/^apps\/desktop\/native\/.*macos-.*\.swift$/,
-			`macOS Swift helper 不得被跟踪：${file}`,
 		);
 		assert.doesNotMatch(
 			file,

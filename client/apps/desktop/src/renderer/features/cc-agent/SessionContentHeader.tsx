@@ -18,7 +18,8 @@
  * 输入的控件挖 no-drag 洞，避免标题和 git 信息整块变成不可拖区域。
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Ellipsis, Pin } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -393,7 +394,7 @@ export function SessionContentHeader({
    * 本组件只保留前置检查与确认弹窗。header 操作的恒为当前打开的会话，
    * activeSessionId 传 session.id —— archive 后跳 /cc-agent/new、delete 后
    * 优先跳到侧边栏相邻会话，没有相邻项才回新建页。 */
-  const handleArchive = useCallback(async () => {
+  const handleArchive = useCallback(async (alwaysConfirm = false) => {
     if (remoteWritesBlocked) {
       showRemoteWriteBlockedToast();
       return;
@@ -427,7 +428,7 @@ export function SessionContentHeader({
     // 免确认的判据是「**确认**干净」:worktree 脏、或预检失败拿不到结论('unknown')
     // 都要确认 —— 归档会顺带回收 worktree,不能静默带走改动(greptile review)。
     // 'unknown' 只弹普通归档确认,不摆 dirty 警告文案(那会谎称有未提交改动)。
-    if (preflight !== 'clean' || scheduleNames.length > 0) {
+    if (alwaysConfirm || preflight !== 'clean' || scheduleNames.length > 0) {
       const ok = await confirmDialog({
         title: t('ccAgent.sidebar.confirmArchive.title'),
         description: archiveConfirmDescription(t, {
@@ -450,6 +451,17 @@ export function SessionContentHeader({
     showRemoteWriteBlockedToast,
     t,
   ]);
+
+  const location = useLocation();
+  const navigate = useNavigate();
+  const consumedArchiveLocation = useRef<string | null>(null);
+  useEffect(() => {
+    if (location.state?.islandArchiveSessionId !== session.id || consumedArchiveLocation.current === location.key) return;
+    consumedArchiveLocation.current = location.key;
+    const { islandArchiveSessionId: _, ...state } = location.state;
+    navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state });
+    if (!isArchived) void handleArchive(true);
+  }, [handleArchive, isArchived, location, navigate, session.id]);
 
   const handleUnarchive = useCallback(async () => {
     if (remoteWritesBlocked) {

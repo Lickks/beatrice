@@ -13,6 +13,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
+from awb_common import json_codec
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.usage import TOKEN_FIELDS
 from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, after_commit,
@@ -108,7 +109,7 @@ def _write_batch(ctx, session, chat, run, envelopes):
     for seq, envelope in enumerate(envelopes, first):
         envelope["seq"] = seq
     key = f"team/chat-events/{chat.id}/{first}-{uuid.uuid4().hex}.json"
-    ctx.objects.put_bytes(key, json.dumps(envelopes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+    ctx.objects.put_bytes(key, json_codec.dump_bytes(envelopes),
                           content_type="application/json")
     chain, transaction = [], session.get_nested_transaction() or session.get_transaction()
     while transaction is not None:
@@ -141,7 +142,7 @@ def _chunks(envelopes):
     """按「同一轮连续、不超过条数和编码后字节数」切成一个个对象；单条超大的事件独占一个对象，不丢。"""
     batch, size = [], 2
     for envelope in envelopes:
-        encoded_size = len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        encoded_size = len(json_codec.dump_bytes(envelope))
         if batch and (batch[-1]["run_id"] != envelope["run_id"] or
                       len(batch) >= _FORK_BATCH_MAX_EVENTS or
                       size + 1 + encoded_size > _FORK_BATCH_MAX_BYTES):
@@ -240,7 +241,7 @@ def all_events(ctx, session, chat_id):
 def _read_batch(ctx, row):
     """一批事件；对象存储里丢了就跳过这一批（记错误日志），其余记录照常能看。"""
     try:
-        return json.loads(ctx.objects.get_bytes(row.object_key))
+        return json_codec.loads(ctx.objects.get_bytes(row.object_key))
     except ObjectNotFound:
         log.error("chat %s lost event object %s (seq %s-%s)", row.chat_id, row.object_key, row.first_seq, row.last_seq)
         return []
@@ -1139,7 +1140,7 @@ def compact_chat(ctx, chat_id):
             if len(group) < 2 or group[0][0] not in done:
                 continue
             try:
-                events = [e for row in group for e in json.loads(store.get_bytes(row[3]))]
+                events = [e for row in group for e in json_codec.loads(store.get_bytes(row[3]))]
             except ObjectNotFound:
                 log.warning("chat %s has a missing event object; leaving its batches as they are", chat_id)
                 continue
@@ -1149,7 +1150,7 @@ def compact_chat(ctx, chat_id):
             written = []
             for chunk in chunks:
                 key = f"team/chat-events/{chat_id}/{chunk[0]['seq']}-{uuid.uuid4().hex}.json"
-                store.put_bytes(key, json.dumps(chunk, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                store.put_bytes(key, json_codec.dump_bytes(chunk),
                                 content_type="application/json")
                 written.append((key, chunk))
             plans.append((group, written))

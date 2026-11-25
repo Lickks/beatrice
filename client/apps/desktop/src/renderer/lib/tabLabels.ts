@@ -17,6 +17,7 @@ export type SettingsTab =
   | 'api-keys'
   | 'voice-input'
   | 'shortcuts'
+  | 'agent-island'
   | 'import'
   | 'connections'
   | 'remote-control'
@@ -43,11 +44,7 @@ export const TAB_IDS: ReadonlyArray<SettingsTab> = [
   // IM 机器人紧随语音输入(Lizi 2026-07-15 拍板)。
   'im-bot',
   'shortcuts',
-  // 「灵动岛」(agent-island)已于 2026-09-20 下架:它配置的显示开关/显示器/
-  // 皮肤/音效全是原生岛面(仅 macOS)的偏好,本仓客户端只发 Windows x64,
-  // 原生宿主已随平台收窄删除(b593e9d6c3d),Windows 上无可配置对象。侧栏
-  // 活动快照那条数据面是无头运行、不经这些开关,不受影响。id 连同类型与
-  // TAB_LABEL_KEY 一并移除,旧深链由 isSettingsTab 兜底回落「通用」。
+  'agent-island',
   'import',
   // 「第三方平台」(connections)已于 2026-07-15 下架:Slack 官方 MCP 随 cindy-slack
   // 意识化收尾(Google/Jira/GitHub/GitLab 此前已迁意识)。id 仍留在 SettingsTab
@@ -67,6 +64,7 @@ export const TAB_LABEL_KEY: Record<SettingsTab, string> = {
   personalization: 'settings.tabs.personalization',
   'api-keys': 'settings.tabs.apiKeys',
   'voice-input': 'settings.tabs.voiceInput',
+  'agent-island': 'settings.tabs.agentIsland',
   shortcuts: 'settings.tabs.shortcuts',
   import: 'settings.tabs.import',
   connections: 'settings.tabs.connections',
@@ -84,7 +82,6 @@ export const TAB_LABEL_KEY: Record<SettingsTab, string> = {
 // SettingsTab 类型与 TAB_LABEL_KEY 中(供 SettingsView 的 `?tab=tina` → `im-bot`
 // legacy 重定向复用),但已从 TAB_IDS 移除,因此 isSettingsTab('tina') 返回 false
 // 是有意为之——tina 不再是独立可停靠的 tab,重定向在调用本守卫之前就已处理。
-// `agent-island` 则连类型一起移除:`?tab=agent-island` 走兜底直接落「通用」。
 export function isSettingsTab(value: string | null): value is SettingsTab {
   return value !== null && (TAB_IDS as ReadonlyArray<string>).includes(value);
 }

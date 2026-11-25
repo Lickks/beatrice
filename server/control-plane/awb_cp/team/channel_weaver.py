@@ -18,7 +18,6 @@ import base64
 import binascii
 import dataclasses
 import hmac
-import json
 import logging
 import mimetypes
 import posixpath
@@ -33,6 +32,7 @@ from fastapi import APIRouter, Body, Header
 from fastapi.responses import Response
 from sqlalchemy import select
 
+from awb_common import json_codec
 from awb_cp.team import channel_engine as ce
 from awb_cp.team import models as tm
 from awb_cp.team.core import TeamContext, TeamError, TeamNotFound
@@ -163,7 +163,7 @@ class Bridge:
         """经插件调一次 E10 IM 服务（OaRest.executeIm），返回响应里的 data，``actionMsg.code`` 非 0 抛错。"""
         raw = self.call({"op": "im", "url": url, "param": param}, **kw).get("data") or ""
         try:
-            body = json.loads(raw) if isinstance(raw, str) else raw
+            body = json_codec.loads(raw) if isinstance(raw, str) else raw
         except ValueError as error:
             raise BridgeFailed(f"{url}: unreadable IM response") from error
         body = body if isinstance(body, dict) else {}
@@ -233,7 +233,7 @@ def _im_message(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
     try:
-        out = json.loads(raw) if isinstance(raw, str) and raw else {}
+        out = json_codec.loads(raw) if isinstance(raw, str) and raw else {}
     except ValueError:
         return {}
     return out if isinstance(out, dict) else {}
@@ -388,7 +388,7 @@ def recent_entries(bridge: Bridge, group_id: str, asker: dict[str, str], scan: i
         "msgRange": {"type": 4, "num": scan, "mNum": scan, "fNum": 5}})
     raw = data.get("datas") or "[]"
     try:
-        entries = json.loads(raw) if isinstance(raw, str) else raw
+        entries = json_codec.loads(raw) if isinstance(raw, str) else raw
     except ValueError as error:
         raise BridgeFailed("unreadable group messages") from error
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []

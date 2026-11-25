@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -25,6 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from awb_common import json_codec
 from awb_cp.node_upgrade import NodeUpgradeError, load_public_key, verify_signature
 
 log = logging.getLogger("awb.node-upgrader")
@@ -47,7 +47,7 @@ class Upgrader:
     # ---- CP 通信 ---------------------------------------------------------------
 
     def _request(self, method: str, path: str, body: Any = None, timeout: float = 30) -> Any:
-        data = json.dumps(body).encode() if body is not None else None
+        data = json_codec.dump_bytes(body) if body is not None else None
         request = urllib.request.Request(
             f"{self.cp_url}{path}",
             data=data,
@@ -55,7 +55,7 @@ class Upgrader:
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
         with _OPENER.open(request, timeout=timeout) as response:
-            return json.loads(response.read() or b"{}").get("result")
+            return json_codec.loads(response.read() or b"{}").get("result")
 
     def _download(self, version: str, target: Path) -> str:
         request = urllib.request.Request(
@@ -86,7 +86,7 @@ class Upgrader:
         result = subprocess.run(["ansible-inventory", "--list"], env=self.ansible_env(), capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
             raise NodeUpgradeError(f"读不了执行器的 inventory：{result.stderr.strip()[-500:]}")
-        return set((json.loads(result.stdout).get("_meta") or {}).get("hostvars") or {})
+        return set((json_codec.loads(result.stdout).get("_meta") or {}).get("hostvars") or {})
 
     def run(self, job: dict[str, Any]) -> tuple[str, dict[str, str], str | None]:
         job_id, version = job["id"], job["version"]
@@ -127,7 +127,7 @@ class Upgrader:
                 verify_signature(load_public_key(), version, sha256, job["signature"])
                 say("镜像签名校验通过")
                 variables = Path(tmp) / "vars.json"
-                variables.write_text(json.dumps({"version": version, "image_tar": str(tar), "image_sha256": sha256}))
+                variables.write_text(json_codec.dump_text({"version": version, "image_tar": str(tar), "image_sha256": sha256}))
                 command = ["ansible-playbook", PLAYBOOK, "--limit", ",".join(job["node_ids"]), "-e", f"@{variables}"]
                 process = subprocess.Popen(command, env=self.ansible_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 timer = threading.Timer(JOB_TIMEOUT_SEC, process.kill)

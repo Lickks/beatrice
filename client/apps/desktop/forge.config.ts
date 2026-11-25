@@ -761,6 +761,7 @@ function extraResourcesForTarget(): string[] {
       ? [`resources/${UPDATER_EXE}`, `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`]
       : []),
     'resources/icon.png',
+    ...(isMacTarget ? ['resources/cli', 'resources/icon-dock.png'] : []),
     'resources/chibi',
     'resources/cindy-source.json',
     'resources/tools',
@@ -891,7 +892,16 @@ const config: ForgeConfig = {
     ...(isMacTarget ? {
       appBundleId: brandBundleIdPrefix(CINDY_REGION),
       extendInfo: {
+        CFBundleDisplayName: 'Beatrice',
         NSMicrophoneUsageDescription: 'Beatrice uses your microphone for voice input.',
+        NSLocalNetworkUsageDescription:
+          'Beatrice connects to your company server to sign in and check for updates.',
+        CFBundleDocumentTypes: [{
+          CFBundleTypeName: 'Folder',
+          CFBundleTypeRole: 'Editor',
+          LSHandlerRank: 'Alternate',
+          LSItemContentTypes: ['public.folder'],
+        }],
       },
     } : {}),
     // 自定义 URL scheme: beatrice://session/<id> | beatrice://project/<encoded-workingDir>。
@@ -972,6 +982,34 @@ const config: ForgeConfig = {
           `[forge:prePackage] verified Windows updater app-local Runtime ${runtimeManifest.version} x64`,
         );
         buildCindyUpdater();
+      }
+      if (isMacTarget) {
+        for (const [component, minimumVersion] of [
+          ['agent-island', '14.0'],
+          ['computer-permission-guide', '13.0'],
+          ['session-drag-release', '12.0'],
+          ['region-gif', '12.0'],
+        ]) {
+          const name = `macos-${component}-helper`;
+          const destination = path.join(__dirname, 'resources/tools', component);
+          fs.mkdirSync(destination, { recursive: true });
+          execFileSync('xcrun', [
+            'swiftc', '-target', `${arch}-apple-macos${minimumVersion}`, '-O',
+            path.join(__dirname, 'native', component, `${name}.swift`),
+            '-o', path.join(destination, `xdt-${name}`),
+          ], { stdio: 'inherit' });
+          if (component === 'agent-island') {
+            for (const asset of ['mascots', 'sounds', 'running-agent.gif']) {
+              fs.cpSync(path.join(__dirname, 'native', component, asset),
+                path.join(destination, asset), { recursive: true });
+            }
+          }
+        }
+        execFileSync(process.execPath, [
+          path.join(__dirname, 'native/login-item/build.mjs'),
+          path.join(__dirname, 'resources/tools/login-item/cindy-login-item.node'),
+          arch,
+        ], { stdio: 'inherit' });
       }
       stageRipgrep();
     },

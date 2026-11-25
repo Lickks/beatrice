@@ -26,7 +26,6 @@ SIGKILL 和段错误都留不下日志，只能这样事后补。
 from __future__ import annotations
 
 import faulthandler
-import json
 import logging
 import os
 import pwd
@@ -38,6 +37,9 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, TextIO
+
+from awb_common import json_codec
+
 
 log = logging.getLogger("awb.memory_guard")
 
@@ -355,7 +357,7 @@ class MemoryGuard:
         raw = _read(self.state_path)
         if raw is None:
             return
-        samples = json.loads(raw)["samples"]
+        samples = json_codec.loads(raw)["samples"]
         current = read_sample(self.proc_root, self.cgroup_dir)
         last = Sample(**samples[-1])
         log.warning(
@@ -363,9 +365,7 @@ class MemoryGuard:
             time.time() - last.at,
             current.oom_kill - last.oom_kill if current and current.oom_kill is not None and last.oom_kill is not None else "?",
             _describe(last),
-            json.dumps(
-                [[round(s["at"]), _mb(s["mem_available"]), _mb(s["swap_free"]), s.get("psi_memory_full_avg10")] for s in samples]
-            ),
+            json_codec.dump_text([[round(s["at"]), _mb(s["mem_available"]), _mb(s["swap_free"]), s.get("psi_memory_full_avg10")] for s in samples]),
         )
         fatal = _read(self.fatal_path)
         if fatal:
@@ -388,7 +388,7 @@ class MemoryGuard:
 
     def _write_history(self) -> None:
         tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"samples": self._samples}))
+        tmp.write_text(json_codec.dump_text({"samples": self._samples}))
         os.replace(tmp, self.state_path)
 
     def _persist_history(self) -> None:

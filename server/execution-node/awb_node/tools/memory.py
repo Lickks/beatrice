@@ -12,12 +12,12 @@ stdout 一个 JSON 结果。
 
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+from awb_common import json_codec
 from awb_common.config import Settings
 from awb_common.isolation import IsolationError, ensure_os_tree, spawn_as_operator
 from awb_common.store.types import Operator
@@ -83,14 +83,14 @@ def run_memory_cli(
     except IsolationError as e:
         raise MemoryCliError(e.message, e.code) from e
     try:
-        out, err = proc.communicate(json.dumps(request).encode("utf-8"), timeout=TIMEOUT_SEC)
+        out, err = proc.communicate(json_codec.dump_bytes(request), timeout=TIMEOUT_SEC)
     except subprocess.TimeoutExpired:
         kill_process(proc)
         raise MemoryCliError("memory command timed out", "memory_timeout") from None
     if len(out) > MAX_OUTPUT_BYTES:
         raise MemoryCliError("memory command output too large", "memory_output_limit")
     try:
-        result = json.loads(out.decode("utf-8"))
+        result = json_codec.loads(out.decode("utf-8"))
     except ValueError:
         tail = err.decode("utf-8", "replace")[-2000:]
         log.error(
