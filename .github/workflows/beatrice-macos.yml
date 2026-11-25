@@ -12,6 +12,10 @@ on:
         description: Include the system Live Activity (requires macOS SDK 27.3 or newer)
         type: boolean
         default: false
+      skip_update_e2e:
+        description: Skip the end-to-end update replacement exercise
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -67,6 +71,7 @@ jobs:
         working-directory: client
         run: bun run --filter desktop test -- --run src/main/__tests__/updateScriptMacOS.test.ts src/main/__tests__/updateService.test.ts src/main/__tests__/mac-region-recording.test.ts src/main/__tests__/mac-scroll-capture.test.ts src/main/agent-island/__tests__/liveActivity.test.ts src/main/agent-island/__tests__/visibleSessionIpcAllPlatforms.test.ts
       - name: Exercise the native macOS bundle replacement and restart
+        if: ${{ !inputs.skip_update_e2e }}
         working-directory: client
         run: bun apps/desktop/scripts/ci/smoke-macos-update.ts
       - name: Download pinned ripgrep
