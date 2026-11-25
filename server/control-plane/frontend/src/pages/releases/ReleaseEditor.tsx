@@ -8,7 +8,7 @@ import { deviceSpread, versionHealth } from "../insights/clients";
 import { todayISO, errText } from "../insights/format";
 import AssetsEditor from "./AssetsEditor";
 import NoticeEditor from "./NoticeEditor";
-import { PLATFORMS, editableAll, emptyContent, isSemver, publishChecks, releaseFrom, serializeAll, statusOf, type Assets, type NoticeContent, type Release } from "./model";
+import { MAX_ASSET_BYTES, PLATFORMS, editableAll, emptyContent, isSemver, publishChecks, releaseFrom, serializeAll, statusOf, type Assets, type NoticeContent, type Release } from "./model";
 
 type Confirm = "publish" | "withdraw" | null;
 
@@ -157,11 +157,11 @@ export default function ReleaseEditor({
         const plats = PLATFORMS.filter((p) => release?.assets?.[p]).length;
         return (
           <section className="prop-group rel-reach">
-            <h3>铺开得怎么样</h3>
+            <h3>版本覆盖</h3>
             <div className="rel-reach-grid">
               <div>
                 <Ring value={spread.total ? (on / spread.total) * 100 : 0} size={48} tone="ok" label={`${spread.total ? Math.round((on / spread.total) * 100) : 0}%`} />
-                <span>设备在用<b>{on} / {spread.total}</b></span>
+                <span>近 14 天上报设备<b>{on} / {spread.total}</b></span>
               </div>
               <div>
                 <Ring value={health?.devices ? (health.crashDevices / health.devices) * 100 : 0} size={48} tone={health?.crashDevices ? (health.devices < 5 ? "warn" : "bad") : "ok"} label={health?.devices ? `${health.crashDevices}/${health.devices}` : "—"} />
@@ -172,7 +172,7 @@ export default function ReleaseEditor({
                 <span>平台安装包<b>{plats === PLATFORMS.length ? "齐了" : `缺 ${PLATFORMS.length - plats} 个`}</b></span>
               </div>
             </div>
-            <p className="muted rel-none">设备数按近 14 天、崩溃按近 7 天上报过日志的设备算</p>
+            <p className="muted rel-none">崩溃统计基于近 7 天的客户端日志</p>
           </section>
         );
       })()}
@@ -195,13 +195,13 @@ export default function ReleaseEditor({
       {!readOnly && (
         <div className="rel-side-actions">
           <button type="button" className="secondary" onClick={() => void save()} disabled={saving || uploading || !versionOk || !limitsOk || !date || (Boolean(existing) && !modified)}>
-            {saving ? "保存中…" : "保存草稿"}
+            保存草稿
           </button>
           <button type="button" onClick={() => setConfirm("publish")} disabled={publishBlocked || saving}>
             发布
           </button>
-          {saveFirst && <p className="rel-side-hint">发布不可用：{saveFirst}</p>}
-          {blocked.length > 0 && <p className="rel-side-hint">发布前检查还差 {blocked.length} 项</p>}
+          {saving && <p role="status" className="rel-side-hint">正在保存草稿…</p>}
+          {!saving && saveFirst && <p className="rel-side-hint">{saveFirst}</p>}
         </div>
       )}
     </>
@@ -246,7 +246,7 @@ export default function ReleaseEditor({
           </Fields>
         </Section>
 
-        <Section title="平台安装包" desc={`只支持 ZIP；${version.trim() ? "单个文件过大会被拒绝" : "先填写版本号再上传"}`}>
+        <Section title="平台安装包" desc={`每个平台上传一个 ZIP，单个文件最多 ${MAX_ASSET_BYTES / 1024 ** 2} MiB。${version.trim() ? "" : "请先填写版本号。"}`}>
           <AssetsEditor token={token} version={version} assets={assets} onAssets={(fn) => setAssets(fn)} onBusy={setUploading} readOnly={readOnly} />
         </Section>
 

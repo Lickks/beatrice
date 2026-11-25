@@ -169,6 +169,16 @@ export default function CompliancePage() {
   const latestCategory = (op: string) => scoped.find((h) => h.operator === op)?.category || "不可用";
   const accountNames = useMemo(() => [...new Set([...(data?.per_operator || []).map((r) => r.operator), ...(data?.hits || []).map((h) => h.operator)])].sort(), [data]);
 
+  const incomplete = Boolean(data?.failures.length);
+  let accountEmpty = "没有命中账号";
+  if (loading) accountEmpty = "加载中…";
+  else if (error) accountEmpty = "账号列表读取失败";
+  else if (incomplete) accountEmpty = "账号记录不完整";
+  let emptyHeading = "所选范围内没有命中记录";
+  if (loading) emptyHeading = "正在更新命中记录…";
+  else if (error) emptyHeading = "本次查询未完成";
+  else if (incomplete) emptyHeading = "节点数据读取不完整";
+
   const rangeHead = rangeState.range === "all" ? "全部" : rangeState.range === "custom" ? "范围内" : `近 ${rangeState.range} 天`;
   const toggle = (op: string) => patch({ op: account === op ? undefined : op });
 
@@ -231,7 +241,7 @@ export default function CompliancePage() {
             {(close) => (
               <OptionList
                 value={account}
-                empty={data ? "没有账号触发过" : "加载中…"}
+                empty={accountEmpty}
                 options={accountNames.map((n) => ({ value: n, label: textOf(n) }))}
                 onPick={(v) => {
                   patch({ op: v });
@@ -245,7 +255,7 @@ export default function CompliancePage() {
         {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
         {(data?.failures || []).map((f) => (
           <ErrorBar key={f.node_id} onRetry={() => void load()}>
-            节点 {f.name} 没查到：{f.error}（其余节点的记录仍在下面）
+            未能读取节点 {f.name} 的合规记录。{f.error}
           </ErrorBar>
         ))}
 
@@ -253,7 +263,7 @@ export default function CompliancePage() {
           <Section title="命中情况" desc={`${rangeHead}${hasFilter ? " · 已筛选" : ""}`}>
             <div className="empty-hero">
               <span className="empty-hero-ic"><IconShield /></span>
-              <h3>{loading ? "正在更新命中情况…" : `${rangeHead}没有人触发官方分类器`}</h3>
+              <h3>{emptyHeading}</h3>
               <div className="empty-hero-act">
                 {rangeState.range !== "all" && (
                   <button type="button" className="secondary" onClick={() => setRange({ range: "all", from: "", to: "" })}>看全部时间</button>

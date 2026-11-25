@@ -95,7 +95,7 @@ export default function ModelGroupsPage() {
       apply(await updateModelGroup(token, group.id, { models: fullBindings(next) }));
       return true;
     } catch (e) {
-      notifyErr(`分组 ${group.name} 保存失败：admin_model_group_update · ${errorMessage(e)}`);
+      notifyErr(`未能保存「${group.name}」的模型权限。${errorMessage(e)}`);
       await load();
       return false;
     } finally {

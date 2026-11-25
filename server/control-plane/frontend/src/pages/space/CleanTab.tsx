@@ -112,14 +112,14 @@ export default function CleanTab({
     <>
       {error && <ErrorBar>{error}</ErrorBar>}
       {(() => {
-        // 磁盘去哪了：按占用排的前 8 个账号，条长是占全部账号总量的比例；点一个直接勾上
+        // 磁盘占用：按占用排的前 8 个账号，条长是占全部账号总量的比例；点一个直接勾上
         const ranked = operators.filter((op) => (op.disk_used_bytes ?? 0) > 0).sort((x, y) => (y.disk_used_bytes ?? 0) - (x.disk_used_bytes ?? 0));
         const total = ranked.reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0);
         if (!ranked.length) return null;
         const top = ranked.slice(0, 8);
         const topShare = (top.slice(0, 3).reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0) / total) * 100;
         return (
-          <Section title="磁盘去哪了" desc={`账号目录合计 ${bytes(total)}；占用最多的 3 个账号占了 ${Math.round(topShare)}%`}>
+          <Section title="磁盘占用" desc={`账号目录合计 ${bytes(total)}；占用最多的 3 个账号占了 ${Math.round(topShare)}%`}>
             <ul className="sp-where">
               {top.map((op) => {
                 const v = op.disk_used_bytes ?? 0;
@@ -215,11 +215,11 @@ export default function CleanTab({
       {scan && (
         <Section
           title="3. 预览"
-          desc="数值为可释放空间；执行时跳过已修改或正在使用的文件。"
+          desc="数值为预计释放的空间。执行时会跳过已修改或正在使用的文件。"
           plain
           actions={
             <button type="button" className="danger" disabled={busy || !targets.length} onClick={() => setConfirm(true)}>
-              删除 · {bytes(total)}
+              删除所选文件
             </button>
           }
         >
@@ -259,8 +259,8 @@ export default function CleanTab({
 
       <ConfirmDialog
         open={confirm}
-        title={`删除 ${targets.length} 个账号的这些文件，共 ${bytes(total)}？`}
-        body="直接删除，不能恢复。有进程正在用的会跳过。"
+        title={`删除 ${targets.length} 个账号的所选文件？`}
+        body={`预计释放 ${bytes(total)}。删除后无法恢复。已修改或正在使用的文件会跳过。`}
         confirmLabel="删除"
         danger
         busy={busy}

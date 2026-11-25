@@ -30,12 +30,11 @@ export default function LoginPage() {
       <div className="login">
         <div className="login-brand brand">
           <span className="logo">B</span>
-          <span>Beatrice</span>
         </div>
         <h1>Beatrice 管理端</h1>
         <form onSubmit={onSubmit}>
           <label>
-            Admin Token
+            管理员令牌
             <input
               value={val}
               onChange={(e) => setVal(e.target.value)}

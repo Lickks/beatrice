@@ -36,7 +36,7 @@ const workspaceTitle = (user: UserResource) => user.workspaces.length
 type Host = { cpu: number | null; memUsed: number | null; memTotal: number | null; diskUsed: number | null; diskTotal: number | null };
 const SHADES = ["a1", "a2", "a3", "a4"];
 
-/** 「谁在吃这台机器」：CPU / 内存 / 磁盘各一条，按账号分段（前 4 个单列、其余合并），后面是系统和其他、空余。 */
+/** 「账号资源占用」：CPU / 内存 / 磁盘各一条，按账号分段（前 4 个单列、其余合并），后面是系统和其他、空余。 */
 function LoadMix({ users, host }: { users: UserResource[]; host: Host }) {
   const name = (u: UserResource) => u.name;
   const row = (label: string, get: (u: UserResource) => number, used: number | null, total: number | null, show: (v: number) => string) => {
@@ -63,7 +63,7 @@ function LoadMix({ users, host }: { users: UserResource[]; host: Host }) {
   return (
     <section className="card lm">
       <header className="lm-head">
-        <div><h2>谁在吃这台机器</h2></div>
+        <div><h2>账号资源占用</h2></div>
       </header>
       <div className="lm-body">
         {row("CPU", (u) => u.cpu ?? 0, host.cpu, 100, (v) => `${v.toFixed(v < 10 ? 1 : 0)}%`)}
@@ -80,7 +80,7 @@ function LoadMix({ users, host }: { users: UserResource[]; host: Host }) {
   );
 }
 
-/** 逐账号资源表：搜索、排序，点一行进账号详情。上面是「谁在吃这台机器」。 */
+/** 逐账号资源表：搜索、排序，点一行进账号详情。上面是「账号资源占用」。 */
 export default function AccountsTab({ users, collecting, onCollect, host }: { users: UserResource[]; collecting: boolean; onCollect: () => void; host: Host }) {
   const navigate = useNavigate();
   const [sort, setSort] = usePersistedState<{ key: SortKey; dir: "asc" | "desc" }>("node-accounts:sort", { key: "cpu", dir: "desc" });

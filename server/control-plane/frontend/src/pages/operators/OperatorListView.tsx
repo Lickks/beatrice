@@ -224,7 +224,7 @@ export default function OperatorListView({
       <>
         {accountSpace(row)}
         {e && <> · 所有者 {e.owner_name}</>}
-        {e && !e.owner_ok && <> <span className="tag acc-warn">所有者已停用</span></>}
+        {e && !e.owner_ok && <> <span className="tag acc-warn">所有者不可用</span></>}
       </>
     );
   };
