@@ -175,6 +175,8 @@ def run_projects(session: Session, run: tm.TeamRun) -> set[str]:
     if run.autopilot_run_id:
         record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
         autopilot = session.get(tm.TeamAutopilot, record.autopilot_id) if record else None
+        if record and isinstance(record.project_scope_json, list):
+            projects.update(record.project_scope_json)
         if autopilot and autopilot.project_id:
             projects.add(autopilot.project_id)
     if run.kind == "goal" and context.get("goal_role") == "review_merge":
@@ -227,7 +229,11 @@ def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals, *,
         select(M.chat_id).join(A, A.chat_message_id == M.id).where(A.blob_id == blob.id).distinct()
     ))
     if run and run.chat_id:
-        chat_ids.add(run.chat_id)
+        source = session.get(C, run.chat_id)
+        if source is not None:
+            chat_ids.add(source.id)
+        elif not chat_ids:
+            return False
     if chat_ids:
         if not chat_user_id or (chat_run is not None and chat_run.chat_id not in chat_ids):
             return False

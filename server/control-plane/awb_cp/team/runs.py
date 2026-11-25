@@ -724,14 +724,15 @@ class RunService:
         ):
             row.revoked_at = now
 
-    def cancel(self, session: Session, run_id: str, *, actor_type: str, actor_id: str) -> bool:
+    def cancel(self, session: Session, run_id: str, *, actor_type: str, actor_id: str,
+               reason: str = "cancelled") -> bool:
         """停止。排队中的直接取消；已领出去的标取消，节点下一次长轮询收到 cancel 命令。"""
         run = session.get(tm.TeamRun, run_id, with_for_update=True, populate_existing=True)
         if run is None or run.status in TERMINAL:
             return False
         self._set_status(
             session, run, "cancelled",
-            failure_reason="cancelled", completed_at=iso(),
+            failure_reason=reason, completed_at=iso(),
             cancelled_by_type=actor_type, cancelled_by_id=actor_id,
         )
         if run.issue_id:
@@ -1325,6 +1326,13 @@ class RunService:
             if inherited and inherited.get("project_id") == project_id:
                 return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
+        elif run.autopilot_run_id:
+            record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+            scope = record.project_scope_json if record else None
+            project_id = scope[0] if scope else None
+            workspace = f"team-run-{run.id[-12:]}"
+            return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": workspace,
+                    "project_id": project_id, "memory_scope": f"ssh:awb:awb://{workspace}"}
         elif run.kind == "goal" and run.goal_id:
             # 目标跨项目：目标的每一轮在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
             memory_scope = f"ssh:awb:awb://team-goal-{run.goal_id}"
@@ -1455,6 +1463,21 @@ class RunService:
             return False
         expires = parse_iso(receipt.expires_at)
         return expires is not None and expires > now_dt()
+
+    @staticmethod
+    def delivery_allowed(session: Session, run: tm.TeamRun) -> bool:
+        started = run.status == "running" or (
+            run.status == "dispatched" and (run.context_json or {}).get("dispatch_received") is True
+        )
+        manually_stopped = (
+            run.status == "cancelled" and run.failure_reason == "cancelled"
+            and run.cancelled_by_type == ACTOR_MEMBER and run.started_at is not None
+        )
+        return not run.chat_id and (started or manually_stopped) and RunService.access_failure(session, run) is None
+
+    def check_delivery(self, node_id: str, run_id: str) -> dict[str, bool]:
+        with self.ctx.session() as session:
+            return {"allowed": self.delivery_allowed(session, self._node_run(session, node_id, run_id))}
 
     def ssh_targets(self, node_id: str, run_id: str, token: Any) -> list[dict[str, Any]]:
         with self.ctx.session() as session:
@@ -1627,6 +1650,9 @@ class RunService:
             from awb_cp.team.chat_native import validate_report
             validate_report(session, run, body)
             before = run.context_json
+            if run.status in ACTIVE and (failure := self.access_failure(session, run)):
+                self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="", reason=failure[0])
+                return {"status": run.status}
             self._apply_report(run, body)
             if body.get("work_dir"):
                 run.work_dir = str(body["work_dir"])
@@ -1995,10 +2021,17 @@ class RunService:
     @staticmethod
     def access_failure(session: Session, run: tm.TeamRun) -> tuple[str, str] | None:
         principals = access.for_run(session, run)
+        if not principals:
+            return "invocation_not_allowed", "the digital employee is no longer available"
         if not access.allows_run(session, run, principals):
             return "project_access_blocked", "project access was withdrawn"
+        if run.autopilot_run_id:
+            record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+            rule = session.get(tm.TeamAutopilot, record.autopilot_id) if record else None
+            if rule is None or record.project_scope_json != ([rule.project_id] if rule.project_id else []):
+                return "project_access_blocked", "the project for this automation run changed or is unknown"
         context = run.context_json or {}
-        if run.status in ACTIVE and "runtime_project_id" in context and (run.chat_id or run.issue_id):
+        if (run.status in ACTIVE or run.status == "cancelled") and "runtime_project_id" in context and (run.chat_id or run.issue_id):
             if run.issue_id:
                 issue = session.get(tm.TeamIssue, run.issue_id)
                 current = issue.project_id if issue else None
@@ -2022,8 +2055,8 @@ class RunService:
             with self.ctx.session() as session:
                 for run in session.scalars(select(tm.TeamRun).where(
                         tm.TeamRun.space_id.in_(space_ids), tm.TeamRun.status.in_(PENDING + ACTIVE))).all():
-                    if self.access_failure(session, run):
-                        self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+                    if failure := self.access_failure(session, run):
+                        self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="", reason=failure[0])
 
     def expire_supplement_acks(self) -> float | None:
         S = tm.TeamRunSupplement
@@ -2047,8 +2080,8 @@ class RunService:
         with self.ctx.session() as session:
             now = now_dt()
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
-                if self.access_failure(session, run):
-                    self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+                if failure := self.access_failure(session, run):
+                    self.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="", reason=failure[0])
                     continue
                 if self._node_stale(run.node_id, NODE_STALE_SEC):
                     self._recover_lost_run(session, run, "runtime_offline", "execution node stopped responding")
@@ -2410,6 +2443,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/runs/{run_id}/messages")
     def node_messages(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.report_messages(_node(request, authorization), run_id, list((body or {}).get("messages") or [])))
+
+    @router.post("/node/v1/runs/{run_id}/delivery-permission")
+    def node_delivery_permission(run_id: str, request: Request,
+                                 authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.check_delivery(_node(request, authorization), run_id))
 
     @router.post("/node/v1/runs/{run_id}/ssh-targets")
     def node_ssh_targets(run_id: str, request: Request, body: dict,

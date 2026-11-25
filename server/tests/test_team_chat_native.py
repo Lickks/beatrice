@@ -1104,6 +1104,12 @@ def test_fork_explicitly_shares_only_the_selected_inline_media_blobs():
         assert [(binding.blob_id, binding.embedded) for binding in bindings] == [(visible_id, True)]
         assert unreferenced_id not in {binding.blob_id for binding in bindings}
 
+    api(h, "DELETE", f"/v1/chats/{chat['id']}", x.alice)
+    response = h.client.get(f"/team/v1/blobs/{visible_id}", headers=x.alice["headers"])
+    assert response.content == b"synthetic image"
+    for user, blob in [(x.carol, visible_id), (x.alice, unreferenced_id)]:
+        assert h.client.get(f"/team/v1/blobs/{blob}", headers=user["headers"]).status_code == 404
+
 
 @pytest.mark.parametrize("source_project", [None, "tpj"])
 def test_legacy_control_dispatch_uses_selected_run_provenance(source_project):
@@ -1133,3 +1139,26 @@ def test_legacy_control_dispatch_uses_selected_run_provenance(source_project):
     assert dispatched[0]["legacy_native_history"] == {
         "run_id": rid, "session_id": "legacy-sdk", "work_dir": cwd, "project_id": None,
     }
+
+def test_late_fork_ack_after_project_change_discards_target():
+    h, x, chat, rid, dispatch = native_setup()
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk"})
+    seqs = report_control_history(h, chat, rid, dispatch, [envelope(chat, rid, dispatch)])
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "fork", "request_id": "move-inflight", "expected_revision": 1,
+        "anchor": {"kind": "assistant", "session_id": "sdk", "run_id": rid, "seq": seqs[0],
+                   "user_uuid": "u1", "assistant_uuid": "a1"},
+    })
+    sent = next(item["command"] for item in poll(h, [rid]) if item["type"] == "chat_command")
+    endpoint = f"/team/node/v1/chat-commands/{command['command_id']}/permission"
+    headers = h.default_node["headers"]
+    assert h.client.post(endpoint, headers=headers).json()["result"] == {"allowed": True}
+    project_id = api(h, "POST", "/v1/spaces/tsp/projects", x.alice, {"title": "New project"})["id"]
+    api(h, "PATCH", f"/v1/chats/{chat['id']}", x.alice, {"project_id": project_id})
+    target = sent["target_chat_id"]
+    ack_command(h, command, {"session_id": "fork-sdk", "target_chat_id": target})
+    assert h.client.post(endpoint, headers=headers).json()["result"] == {"allowed": False}
+    status = api(h, "GET", f"/v1/chats/{chat['id']}/commands/{command['command_id']}", x.alice)
+    assert status["status"] == "failed"
+    with h.ctx.session() as session:
+        assert session.get(tm.TeamChat, target) is None

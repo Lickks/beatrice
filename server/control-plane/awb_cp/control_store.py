@@ -412,6 +412,11 @@ class ControlStore:
 
             with self._session() as session:
                 session.execute(text(project_group_backfill()))
+        if "team_autopilot_runs" in existing_tables:
+            from awb_cp.team.autopilots import backfill_project_scope
+
+            with self._session() as session:
+                backfill_project_scope(session)
         if "team_chat_submissions" in existing_tables:
             from awb_cp.team.chat import backfill_chat_submissions
 

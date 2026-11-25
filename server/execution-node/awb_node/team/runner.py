@@ -1495,6 +1495,13 @@ class TeamRunner:
         command_id = str(envelope["command_id"])
         ack: dict[str, Any] = {"command_id": command_id, "status": "failed"}
         workspace_guard = None
+        fork_gc = None
+
+        def require_permission() -> None:
+            decision = self.cp.post(f"/node/v1/chat-commands/{command_id}/permission", {})
+            if not isinstance(decision, dict) or decision.get("allowed") is not True:
+                raise EngineError("chat command permission was withdrawn", "team_project_access_blocked")
+
         try:
             with self._lock:
                 execution = self.executions.get(str(envelope["run_id"]))
@@ -1504,6 +1511,7 @@ class TeamRunner:
                     str(payload.get("generation")) != str(envelope["generation"]) or
                     int(payload.get("chat_revision", -1)) != int(envelope["revision"])):
                 raise EngineError("stale chat command", "stale_generation")
+            require_permission()
             if command["type"] == "reply":
                 if execution is None or execution.turn is None:
                     raise EngineError("chat interaction is not active", "interaction_not_pending")
@@ -1514,6 +1522,7 @@ class TeamRunner:
                 from awb_node.team.turn_patches import workspace_lock
                 workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
                 workspace_guard.__enter__()
+                require_permission()
                 prepared = self.prepare_workspace(op, payload, sync=False)
                 result = self.patch_store.apply(op, prepared["cwd"], payload, command["record"],
                     command["action"], command["expected_state"], command_id)
@@ -1540,13 +1549,20 @@ class TeamRunner:
                 from awb_node.team.turn_patches import workspace_lock
                 workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
                 workspace_guard.__enter__()
+                require_permission()
                 prepared = self.prepare_workspace(op, payload, sync=False)
                 source_cwd = prepared["cwd"]
                 if command["type"] == "fork":
                     from awb_node.team.fork_workspace import prepare_fork_workspace, inherit_snapshots
 
+                    def prepare_target(operator, target_payload):
+                        nonlocal fork_gc
+                        directory = self.gc.enter(operator, target_payload)
+                        fork_gc = (operator, target_payload, directory)
+                        return self.prepare_workspace(operator, target_payload, sync=False)
+
                     prepared = prepare_fork_workspace(op=op, payload=payload, command=command,
-                        source_prepared=prepared, prepare_workspace=lambda o, p: self.prepare_workspace(o, p, sync=False))
+                        source_prepared=prepared, prepare_workspace=prepare_target)
                     prepared["snapshot_map"] = inherit_snapshots(Path(source_cwd), Path(prepared["cwd"]),
                                                                   op, payload, command)
                     prepared["patch_map"] = self.patch_store.inherit(op, source_cwd, prepared["cwd"], payload,
@@ -1569,6 +1585,8 @@ class TeamRunner:
                     command = {**command, "anchor": {**anchor, "mode": mode}}
                 if mode not in ("before", "after"):
                     raise EngineError("invalid file rewind mode", "invalid_anchor")
+                if command["type"] != "fork":
+                    require_permission()
                 result = turn.control(command)
                 if command["type"] == "fork":
                     self.transfer_fork_history(op, payload, req, prepared, command, result)
@@ -1581,6 +1599,7 @@ class TeamRunner:
                         result["file_state"] = prepared["file_state"]
                 if command["type"] != "fork":
                     if payload["engine"] == "codex" or mode == "after":
+                        require_permission()
                         result["files_restored"] = self.restore_chat_files(op, prepared["cwd"], payload,
                                                                           {**anchor, "mode": mode})
                     else:
@@ -1592,6 +1611,11 @@ class TeamRunner:
         finally:
             if workspace_guard is not None:
                 workspace_guard.__exit__(None, None, None)
+            if fork_gc is not None:
+                try:
+                    self.gc.leave(*fork_gc)
+                except OSError:
+                    log.exception("could not record fork workspace for cleanup")
             with self._command_lock:
                 self._command_results[command_id] = {**ack, "completed_at": time.time()}
                 self._save_command_results()
@@ -2320,8 +2344,12 @@ class TeamRunner:
         if not repo or not git_url:
             return None
         auth = repos.auth_config(git_url, filter_custom_env(payload.get("env") or {}), payload["gitlab_hosts"])
+        def authorized() -> bool:
+            decision = self.cp.post(f"/node/v1/runs/{payload['run_id']}/delivery-permission", {})
+            return isinstance(decision, dict) and decision.get("allowed") is True
+
         return repos.push_issue_branch(self.settings, op, repo, branch, start_ref=prepared.get("start_ref"),
-                                       auth=auth, git_url=git_url)
+                                       auth=auth, git_url=git_url, authorize=authorized)
 
     def push_shared(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], cwd: str) -> dict[str, Any]:
         from awb_node.team import shared_folder

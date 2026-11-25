@@ -19,7 +19,7 @@ import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from awb_common.config import Settings
 from awb_common.fs_identity import root_only
@@ -969,7 +969,7 @@ def checkout(
 
 def push_issue_branch(
     settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, start_ref: str | None,
-    auth: list[tuple[str, str]], git_url: str,
+    auth: list[tuple[str, str]], git_url: str, authorize: Callable[[], bool] | None = None,
 ) -> dict[str, Any] | None:
     """运行结束把任务分支推到远端（同名分支）。分支不在了（没改动被删了）或相对起点没有新提交时不推，返回 None；
     推成功 ``{"ok": True, "sha"}``，推不上去 ``{"ok": False, "error"}``（git 原文最后几行；认证不过另带 ``"reason": "auth"``）。"""
@@ -1001,6 +1001,8 @@ def push_issue_branch(
                  transport=True, published=published)
             _git(settings, operator, stage, "repack", "-a", "-d", ro_binds=(objects,), extra_env=alternate,
                  timeout=CLONE_TIMEOUT, transport=True, published=published)
+            if authorize is not None and not authorize():
+                return {"ok": False, "reason": "access_revoked", "error": "run is no longer authorized to deliver"}
             _git(settings, operator, stage, "push", "--", git_url, f"{ref}:{ref}", config=auth, timeout=CLONE_TIMEOUT,
                  transport=True)
     except RepoError as e:

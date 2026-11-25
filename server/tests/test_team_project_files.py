@@ -408,3 +408,26 @@ def test_deleting_the_space_drops_shared_folder_contents_and_history(object_stor
     r = x.h.client.delete("/team/v1/spaces/tsp", headers=x.alice["headers"])
     assert r.status_code == 200, r.text
     assert not keys & set(object_store.objects)
+
+def test_node_cannot_deliver_shared_files_after_revocation() -> None:
+    x = setup()
+    resource = shared(x)
+    run = run_for(x)
+    endpoint = f"/team/node/v1/runs/{run}/delivery-permission"
+    headers = x.h.default_node["headers"]
+    assert x.h.client.post(endpoint, headers=headers).json()["result"] == {"allowed": True}
+    with x.h.ctx.session() as session:
+        task = session.get(tm.TeamRun, run)
+        task.originator_user_id = x.bob["id"]
+        session.get(tm.TeamEmployee, x.emp).access = "private"
+    assert x.h.client.post(endpoint, headers=headers).json()["result"] == {"allowed": False}
+    assert node_put(x, resource, "stopped.md", b"local", "none", run).status_code == 403
+    with x.h.ctx.session() as session:
+        task = session.get(tm.TeamRun, run)
+        session.get(tm.TeamEmployee, x.emp).access = "space"
+        task.status = "cancelled"
+        task.failure_reason = "project_access_blocked"
+        task.cancelled_by_type = "system"
+    assert x.h.client.post(endpoint, headers=headers).json()["result"] == {"allowed": False}
+    assert node_put(x, resource, "stopped.md", b"local", "none", run).status_code == 403
+    assert ls(x, resource, x.bob) == []

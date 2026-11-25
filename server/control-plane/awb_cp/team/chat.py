@@ -1465,16 +1465,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if ("title" in body) == ("project_id" in body):
             raise TeamError("exactly one of title or project_id is required", "team_invalid")
         with ctx.session() as session:
-            chat = own_chat(session, chat_id, user["id"])
+            chat = own_chat(session, chat_id, user["id"], for_update=True)
             # 改标题只改设置，不刷新排序时间（照 Solo：title 属于只改设置的字段，改名不把对话顶到最上面）；
             # 移到别的项目算活动，照常刷新。
             if "title" in body:
                 chat.title = _str(body["title"], "title", TITLE_MAX, required=True)
             else:
                 project_id = _project_id(session, chat.space_id, body["project_id"], user["id"], chat.employee_id)
-                if chat.project_id != project_id and chat.resume_anchor_json:
-                    chat.resume_anchor_json = {key: value for key, value in chat.resume_anchor_json.items()
-                                               if key != "workspace_spec"}
+                if chat.project_id != project_id:
+                    chat.revision += 1
+                    if chat.resume_anchor_json:
+                        chat.resume_anchor_json = {key: value for key, value in chat.resume_anchor_json.items()
+                                                   if key != "workspace_spec"}
                 chat.project_id = project_id
                 _touch(chat)
             _publish_chat(session, chat, "chat:session_updated")

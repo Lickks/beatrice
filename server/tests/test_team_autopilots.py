@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import null, select
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
@@ -1122,3 +1122,45 @@ def test_tool_descriptions_route_automation_requests_to_autopilot_create() -> No
     assert "每年" in tools["autopilot_create"] and "not `issue_create` + `issue_wakeup_create`" in tools["autopilot_create"]
     wake = tools["issue_wakeup_create"]
     assert "EXISTING issue" in wake and "call `autopilot_create` instead" in wake and "for_reply.text" in wake
+
+def test_independent_run_keeps_project_and_cannot_change_it_through_tools() -> None:
+    e = Env()
+    project = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "One"})
+    other = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "Two"})
+    rule = e.autopilot(project_id=project["id"], execution_mode="run_only")
+    execution = e.call("POST", f"/autopilots/{rule['id']}/trigger")
+    with e.h.ctx.session() as session:
+        runs = e.h.ctx.services["runs"]
+        run = session.get(tm.TeamRun, execution["run_id"])
+        spec = runs._workspace_spec(session, run)
+        assert spec["type"] == "scratch" and spec["project_id"] == project["id"]
+        dispatch = runs._dispatch(session, run, e.h.default_node["id"], spec)
+    token = dispatch["run_token"]
+    body = {"title": "Scoped rule", "mode": "run_only", "employee": e.emp}
+    created = e.tool(token, "autopilot_create", body)
+    assert created.status_code == 200, created.text
+    assert created.json()["result"]["project_id"] == project["id"]
+    assert e.tool(token, "autopilot_create", {**body, "project": other["id"]}).status_code >= 400
+    assert e.tool(token, "autopilot_update", {"autopilot_id": rule["id"], "project": ""}).status_code == 403
+    e.call("PATCH", f"/autopilots/{rule['id']}", json={"project_id": other["id"]})
+    assert e.tool(token, "autopilot_list", {}).status_code == 403
+
+
+def test_legacy_history_backfill_uses_original_task_project() -> None:
+    from awb_cp.team.autopilots import backfill_project_scope
+
+    e = Env()
+    private = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "Private", "visibility": "private"})
+    shared = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "Shared"})
+    rule = e.autopilot(project_id=private["id"])
+    path = f"/autopilots/{rule['id']}"
+    result = e.call("POST", f"{path}/trigger")
+    e.call("PATCH", f"/issues/{result['issue_id']}", json={"project_id": shared["id"]})
+    e.call("PATCH", path, json={"project_id": shared["id"]})
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamAutopilotRun, result["id"]).project_scope_json = null()
+        session.flush()
+        backfill_project_scope(session)
+        assert session.get(tm.TeamAutopilotRun, result["id"]).project_scope_json == [private["id"]]
+    assert e.call("GET", f"{path}/runs", e.bob) == []
+    assert [run["id"] for run in e.call("GET", f"{path}/runs")] == [result["id"]]

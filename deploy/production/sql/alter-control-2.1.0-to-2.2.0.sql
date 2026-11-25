@@ -23,7 +23,7 @@ SET @stmt := IF(EXISTS (
 ), 'DO 0', 'ALTER TABLE team_squads ADD COLUMN collaboration_mode VARCHAR(16) NOT NULL DEFAULT ''leader''');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
--- 历史来源不明的运行保留 NULL，由历史读取接口拒绝展示。
+-- 控制面启动时按原任务的项目动态回填，历史来源不明的运行保留 NULL。
 SET @stmt := IF(EXISTS (
     SELECT 1 FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_autopilot_runs' AND COLUMN_NAME = 'project_scope_json'
