@@ -2,7 +2,7 @@ import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { DownloadProgress } from '../../../shared/downloadProgress';
-import { modernLocaleOf, type SupportedLocale } from '../../../shared/locale';
+import { resolveSystemLocale } from '../../../shared/locale';
 
 /**
  * The standard download/install progress for every Desktop surface (DESIGN.md §4
@@ -93,7 +93,7 @@ function useDownloadText(progress: DownloadProgress, error?: string | null) {
   if (transferring && progress.speedBps > 0) {
     detail.push(formatDownloadSpeed(progress.speedBps));
     if (progress.etaSeconds !== null) {
-      const locale = modernLocaleOf((i18n?.language ?? 'en') as SupportedLocale);
+      const locale = resolveSystemLocale(i18n?.language);
       detail.push(
         t('downloadProgress.eta', { time: formatDownloadEta(progress.etaSeconds, locale) }),
       );
