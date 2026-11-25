@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-09-27
-- 相关：ADR-0004（beatrice_ssh 工具）、[`docs/guides/测试规范.md`](../guides/测试规范.md)
+- 相关：ADR-0004（beatrice_ssh 工具）、[本地开发手册](../guides/开发手册-本地启动.md#原生文件对话框)
 
 ## 背景
 
