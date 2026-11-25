@@ -163,7 +163,7 @@ function DeliverablesOverview({
 
   return (
     <Dialog.Portal>
-      <Dialog.Content className="fixed inset-0 z-[10000] flex flex-col bg-background text-[var(--text-primary)]"
+      <Dialog.Content className="modal-panel fixed inset-0 z-[10000] flex flex-col text-[var(--text-primary)]"
         style={WINDOW_NO_DRAG_STYLE} aria-describedby={undefined}
         ref={setContent} data-deliverables-overview
         onEscapeKeyDown={(event) => { if (preview) event.preventDefault(); }}>

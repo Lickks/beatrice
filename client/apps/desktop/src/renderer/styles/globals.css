@@ -1172,6 +1172,11 @@ body.resizing-pane [data-ghost-webview] {
 [data-app-hidden='true'] .team-nav-progress-sweep,
 [data-app-hidden='true'] .brand-loading-mark-sheen::before,
 [data-app-hidden='true'] .ghost-bubble-face,
+[data-app-hidden='true'] .agent-island-mascot-character,
+[data-app-hidden='true'] .agent-island-mascot-keyboard,
+[data-app-hidden='true'] .agent-island-mascot-key,
+[data-app-hidden='true'] .agent-island-mascot-eyes,
+[data-app-hidden='true'] .agent-island-mascot-sparkle,
 [data-app-hidden='true'] [class*='animate-spinner'],
 [data-app-hidden='true'] [class*='animate-spin'],
 [data-app-hidden='true'] [class*='animate-pulse'],
@@ -2615,11 +2620,6 @@ html[data-wallpaper-blur='true'] .app-wallpaper-video video {
   filter: blur(var(--app-wallpaper-blur));
 }
 
-[data-app-hidden='true'] .agent-island-mascot-character,
-[data-app-hidden='true'] .agent-island-mascot-keyboard,
-[data-app-hidden='true'] .agent-island-mascot-key,
-[data-app-hidden='true'] .agent-island-mascot-eyes,
-[data-app-hidden='true'] .agent-island-mascot-sparkle,
 /* Agent Island settings — compact mascot animation previews.
    These are renderer-only previews for choosing a skin; the native helper keeps
    its own AppKit/SwiftUI animation timing. */
