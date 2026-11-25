@@ -314,12 +314,14 @@ export function OptionsPicker({
 export function PropertyButton({
   icon,
   label,
+  trailing,
   placeholder,
   className,
   ...rest
 }: {
   icon?: ReactNode;
   label?: ReactNode;
+  trailing?: ReactNode;
   placeholder?: string;
   className?: string;
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -338,6 +340,7 @@ export function PropertyButton({
       ) : (
         <span className="truncate text-[var(--text-tertiary)]">{placeholder}</span>
       )}
+      {trailing}
     </button>
   );
 }

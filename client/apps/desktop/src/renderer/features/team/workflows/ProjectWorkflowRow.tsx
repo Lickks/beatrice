@@ -17,6 +17,7 @@ import {
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
+import { PropertyButton } from '../issues/pickers';
 import { teamSettingsPath } from '../nav';
 import { PropRow } from '../projects/controls';
 import { useSpace } from '../spaces/useSpace';
@@ -148,25 +149,25 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
   // 触发器只留名字：名字窄了先截，「· N 步自动交接」和它抢宽不值；交接数放进悬停提示（照上游 #9387）
   const fullName = handoffs > 0 ? `${name} · ${t('settings.handoffs', { count: handoffs })}` : name;
 
-  const label = (
-    <>
-      <WorkflowIcon aria-hidden size={14} className="shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate font-medium">{name}</span>
-    </>
-  );
+  const icon = <WorkflowIcon aria-hidden size={14} className="shrink-0 text-muted-foreground" />;
 
   return (
     <PropRow label={t('project.label')}>
       {!current && !canManage ? (
-        <span title={fullName} className="inline-flex min-w-0 items-center gap-1.5">{label}</span>
+        <span title={fullName} className="flex min-w-0 max-w-full items-center gap-1.5 px-1.5 text-sm">
+          {icon}
+          <span className="min-w-0 truncate">{name}</span>
+        </span>
       ) : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild disabled={busy}>
-            <button type="button" aria-label={`${t('project.label')}：${name}`} title={fullName}
-              className="-ml-1 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--surface-hover)]">
-              {label}
-              <ChevronDown aria-hidden size={12} className="shrink-0 text-muted-foreground" />
-            </button>
+            <PropertyButton
+              aria-label={`${t('project.label')}：${name}`}
+              title={fullName}
+              icon={icon}
+              label={name}
+              trailing={<ChevronDown aria-hidden size={12} className="shrink-0 text-muted-foreground" />}
+            />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="z-[10001] w-64">
             {current && (
