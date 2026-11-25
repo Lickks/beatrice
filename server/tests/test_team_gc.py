@@ -64,10 +64,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     for key in [k for k in os.environ if k.startswith("AWB_TEAM_GC")]:
         monkeypatch.delenv(key)
 
-    def fake_run(settings, operator, args, *, cwd, config, timeout, **kwargs):  # noqa: ANN001
+    def fake_run(settings, operator, args, *, cwd, config, timeout, executable="git", stdin=b"", **kwargs):  # noqa: ANN001
         e = repos.with_git_config({"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1",
                                    **GIT_ID}, config)
-        p = subprocess.run(["git", *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([executable, *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout,
+                           input=stdin.decode())
         return p.returncode, p.stdout, p.stderr
 
     monkeypatch.setattr(repos, "run_git", fake_run)
@@ -391,7 +392,7 @@ def test_done_issue_checkout_and_its_git_metadata_removed(env: SimpleNamespace) 
         path = g.enter(env.op, p)
         branch = f"agent/eve/s-{n}"
         checkout = repos.issue_dir(store, env.op, "tp-a-b", branch)
-        repos.checkout(None, env.op, checkout, branch, git_url=str(src), ref=None, start_from=None, env={},
+        repos.checkout(env.settings, env.op, checkout, branch, git_url=str(src), ref=None, start_from=None, env={},
                        gitlab_hosts=[])
         (Path(path) / "node_modules").mkdir()
         (Path(path) / "work.txt").write_text("agent work\n")
@@ -532,7 +533,7 @@ def test_root_created_trash_and_recreated_scratch_are_operator_owned(env: Simple
                         codex=None, credential="")
     runner._workspace(op, "team-s-30")  # noqa: SLF001
     st = d.stat()
-    assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o755)
+    assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o700)
 
     def as_operator() -> None:
         os.setgid(gid)

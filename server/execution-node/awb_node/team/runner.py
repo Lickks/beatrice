@@ -1667,15 +1667,27 @@ class TeamRunner:
             return False
 
     def _workspace(self, op: Any, name: str) -> Any:
+        from awb_node.team import repos
+
+        if not repos.WORKSPACE_RE.fullmatch(name):
+            raise EngineError("invalid Team workspace name", "environment_prepare_failed")
+        expected = repos._workspaces_root(op) / name
+        if expected.resolve() != expected:
+            raise EngineError("Team workspace path is not canonical", "environment_prepare_failed")
         ws = self.store.get_workspace(op, name)
         if ws is None:
-            return self.store.create_workspace(op, name)
-        path = Path(ws.path)
-        if not path.exists() and not path.is_symlink():  # 回收（gc.py）删了目录，账本行还在
-            from awb_common.ownership import chown_path_to_operator
-
-            path.mkdir(parents=True, exist_ok=True)
-            chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o755)
+            ws = self.store.create_workspace(op, name)
+        if Path(ws.path) != expected or expected.resolve() != expected:
+            raise EngineError("Team workspace path is not canonical", "environment_prepare_failed")
+        if not expected.exists():
+            repos._make_directory(op, expected)  # GC leaves the ledger row behind.
+        if op.unix_uid is not None and op.unix_gid is not None:
+            fd = os.open(expected, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fchown(fd, int(op.unix_uid), int(op.unix_gid))
+                os.fchmod(fd, 0o700)
+            finally:
+                os.close(fd)
         return ws
 
     def prepare_workspace(self, op: Any, payload: dict[str, Any], *, sync: bool = True) -> dict[str, Any]:
@@ -1953,13 +1965,12 @@ class TeamRunner:
         scoped_op = replace(op, home_dir=str(scope.home))
         self.materialize_skills(scoped_op, payload.get("skills") or [])
         self.apply_disabled_skills(scoped_op, payload.get("disabled_skills") or [], reload_running=False)
-        req = self.build_turn_request(op, payload, cwd=cwd, node_session_id=node_session_id, ssh=ssh)
-        req.runtime_scope = scope
+        req = self.build_turn_request(op, payload, cwd=cwd, node_session_id=node_session_id, ssh=ssh, runtime_scope=scope)
         req.selected_skills = [replace(skill, path=str(scope.home / ".agents" / "skills" / skill.name / "SKILL.md"))
                                for skill in req.selected_skills]
         prior = payload.get("resume") or {}
         if prior.get("legacy_history") and req.resume_id and prior.get("work_dir") == cwd:
-            transfer(op, payload["engine"], req.resume_id, Path(op.home_dir), Path(cwd), scope.home, scope.cwd)
+            transfer(op, payload["engine"], req.resume_id, Path(op.home_dir), Path(cwd), scope.home, scope.cwd, legacy=True)
         return req
 
     def transfer_fork_history(self, op, payload, req, prepared, command, result):
@@ -1978,7 +1989,7 @@ class TeamRunner:
             raise EngineError("could not transfer the selected conversation history", "invalid_anchor")
 
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
-                           ssh: dict[str, Any] | None) -> TurnRequest:
+                           ssh: dict[str, Any] | None, runtime_scope=None) -> TurnRequest:
         from awb_common.isolation import _host_bin
 
         engine = payload["engine"]
@@ -2026,7 +2037,7 @@ class TeamRunner:
             rules = _memory_rules()
             if rules:
                 brief_parts.append(rules)
-            index = self._memory_index(op, str(memory["scope_key"]))
+            index = self._memory_index(op, str(memory["scope_key"]), runtime_scope)
             if index:
                 brief_parts.append(index)
         if engine == "claude":  # Codex 自带生图工具
@@ -2121,6 +2132,7 @@ class TeamRunner:
                                 "delivery": "available"})
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
+            runtime_scope=runtime_scope,
             awb_session_id=node_session_id,
             cwd=cwd,
             model=self.resolve_model(op, engine, str(payload.get("model") or "")),
@@ -2172,11 +2184,11 @@ class TeamRunner:
             raise EngineError(f"no model available for {engine}", "agent_error.model_not_found_or_unavailable")
         return default
 
-    def _memory_index(self, op: Any, scope: str) -> str:
+    def _memory_index(self, op: Any, scope: str, runtime_scope=None) -> str:
         try:
             from awb_node.tools.memory import run_memory_cli
 
-            result = run_memory_cli(self.settings, op, {"op": "index", "scope": scope})
+            result = run_memory_cli(self.settings, op, {"op": "index", "scope": scope}, runtime_scope=runtime_scope)
         except Exception:  # noqa: BLE001 - 记忆读不到不挡执行
             return ""
         if isinstance(result, dict):

@@ -113,15 +113,16 @@ def _team_scope(root: Path, op: Operator) -> Any:
 def _run_team(
     root: Path, args: list[str], op: Operator, extra_env: dict[str, str], stdin: bytes | None,
 ) -> subprocess.CompletedProcess[bytes]:
-    from awb_node.team.repos import scoped_git_env
+    from awb_node.team.repos import published_view_path, scoped_git_env
 
     scope = _team_scope(root, op)
     env = {**scoped_git_env(_team_git_settings, op, scope), **extra_env}
     command = ["git", *args]
+    published = published_view_path(_team_git_settings, op, scope.cwd)
     try:
         proc = spawn_as_operator(
             _team_git_settings, op, command, cwd=scope.cwd, env=env, scoped_root=scope.root,
-            include_agent_tools=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            scoped_team_git_objects=published if published.is_dir() else None, include_agent_tools=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             new_session=False,
         )
     except (OSError, IsolationError) as error:

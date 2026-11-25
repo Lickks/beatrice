@@ -24,7 +24,9 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       '把已配置 SSH 主机上的一个文件用 SFTP 下载到会话所在的 Server（二进制安全，逐块传输，' +
       '先写临时文件再 rename，断线不会留下半截文件）。' +
       '参数：host=已配置主机（id 或 hostname），remotePath=远端绝对路径，' +
-      'serverPath=Server 上的目标路径：绝对路径不限工作区，你账号能写的位置都行；相对路径按当前工作区解析。' +
+      (ctx.teamRun
+        ? 'serverPath=Server 上的目标路径，须在本次运行的工作目录内。'
+        : 'serverPath=Server 上的目标路径：绝对路径不限工作区，你账号能写的位置都行；相对路径按当前工作区解析。') +
       'Server 上已有同名文件时默认拒绝，确认要覆盖就传 overwrite:true。' +
       '不要在 Bash 里手拼 scp/base64。',
     inputShape: {
@@ -37,7 +39,7 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       serverPath: z
         .string()
         .min(1)
-        .describe('Server 上的保存路径：绝对路径，或相对当前工作区（如 logs/access.log）'),
+        .describe(ctx.teamRun ? '本次运行工作目录内的保存路径' : 'Server 上的保存路径：绝对路径，或相对当前工作区（如 logs/access.log）'),
       overwrite: z.boolean().optional().describe('Server 上目标已存在时是否覆盖，默认 false'),
     },
     handler: async ({ host, remotePath, serverPath, overwrite }) => {

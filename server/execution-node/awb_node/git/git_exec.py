@@ -424,9 +424,10 @@ def _spawn_operator(
     stdout_cap: int,
     scoped_root: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
+    scoped_team_git_objects: Path | None = None,
 ) -> tuple[bytes, bytes, int | None, bool, bool]:
-    scoped = ({"scoped_root": scoped_root, "scoped_git_ro_binds": scoped_git_ro_binds}
-              if scoped_root is not None else {})
+    scoped = ({"scoped_root": scoped_root, "scoped_git_ro_binds": scoped_git_ro_binds,
+               "scoped_team_git_objects": scoped_team_git_objects} if scoped_root is not None else {})
     try:
         proc = spawn_as_operator(
             settings,

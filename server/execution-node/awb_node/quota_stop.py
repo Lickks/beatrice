@@ -9,8 +9,7 @@
 * **Codex**：``CodexHost.quota_stop`` 先往桌面那条桥推一条额度错误，再 ``turn/interrupt``
   掉每个在跑的 thread（含子 agent）。
 
-错误里带这一档的重置时刻，桌面据此显示提示、额度恢复后自动续跑。Team 数字员工任务跑在
-同一组 daemon 上，一并被停，由任务执行器按额度用完处理（见 ``team/runner.py``）。
+错误里带这一档的重置时刻，桌面据此显示提示、额度恢复后自动续跑。Team 数字员工的专用 daemon 按员工账号一并停，由任务执行器按额度用完处理（见 ``team/runner.py``）。
 
 额度没设上限的账号、没超额的账号零开销：判定只读内存里的记账桶。叫停之后被停的轮次
 不再产生用量，下一轮也就不再看这个账号。
@@ -65,7 +64,8 @@ class QuotaEnforcer:
             if hit is None:
                 continue
             message, reset_at = hit
-            stopped += self._stop_claude(op.id, message, reset_at)
+            for key in self._ccmgr.daemon_keys_for(op.id):
+                stopped += self._stop_claude(key, message, reset_at)
             stopped += self._stop_codex(op.id, message, reset_at)
         return stopped
 

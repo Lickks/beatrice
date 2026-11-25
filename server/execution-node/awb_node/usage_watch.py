@@ -39,8 +39,21 @@ class UsageFileWatch:
             return
         task = self._loop.create_task(self._watch(operator_id, directory, recursive))
         self._tasks[key] = task
-        task.add_done_callback(lambda _task: self._tasks.pop(key, None))
+        def done(finished):
+            if self._tasks.get(key) is finished:
+                self._tasks.pop(key, None)
+        task.add_done_callback(done)
         self._mark(operator_id)
+
+    def detach(self, operator_id: str, directory: Path) -> None:
+        if not self._closed:
+            self._loop.call_soon_threadsafe(self._detach, operator_id, directory)
+
+    def _detach(self, operator_id: str, directory: Path) -> None:
+        task = self._tasks.pop((operator_id, directory), None)
+        if task is not None:
+            task.cancel()
+            self._mark(operator_id)
 
     def _mark(self, operator_id: str) -> None:
         self._pending.add(operator_id)

@@ -220,7 +220,7 @@ async function runTeamToolWorker(): Promise<void> {
       }
       const registry = createSshToolRegistry({
         home, pool, sessionId: null, hosts: () => request.hosts,
-        target: () => request.target, localWorkspace: request.cwd,
+        target: () => request.target, teamRun: true, localWorkspace: request.cwd,
       });
       const exec = request.internalExec;
       let result: ToolResult;

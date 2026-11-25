@@ -515,6 +515,7 @@ class CodexHost:
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
         self._scopes: dict[str, tuple[Operator, TeamRuntimeScope]] = {}
+        self._scope_mounts: dict[str, tuple] = {}
         self.scoped_leases = ScopedDaemonLeases()
         self._lock = threading.Lock()
         # 同 ccmgr:按 operator 串行化 ensure_daemon 查活+起的流程,避免两条
@@ -523,6 +524,7 @@ class CodexHost:
         self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
         self.on_usage_directory_ready: Callable[[Operator, Path], None] | None = None
+        self.on_scoped_usage_closed: Callable[[Operator, Path], None] | None = None
         # 订阅模式下最近一次交给各 operator daemon 的 access token：daemon 回头说它
         # 401 了，平台就知道「坏的是哪一张」，文件里已经换过就不必再续一次。
         self._issued_tokens: dict[str, str] = {}
@@ -626,6 +628,7 @@ class CodexHost:
         operator_id: str,
         op: Operator,
         gid: int,
+        trusted_path: Path | None = None,
     ) -> tuple[list[str], list[tuple[str, str]]]:
         """开关打开时给 daemon 挂上扩展 Subagent 目录;否则清掉旧目录。
 
@@ -634,8 +637,13 @@ class CodexHost:
         (与桌面版"目录不可用则保留原生路由"同一降级口径)。
         """
         try:
-            if not smart_subagent.read_smart_routing_enabled(op.personal_root):
-                smart_subagent.remove_smart_catalog(operator_id)
+            with fs_identity.as_operator(op.unix_uid, op.unix_gid):
+                enabled = smart_subagent.read_smart_routing_enabled(op.personal_root)
+            if not enabled:
+                if trusted_path is None:
+                    smart_subagent.remove_smart_catalog(operator_id)
+                else:
+                    trusted_path.unlink(missing_ok=True)
                 return cmd, ro_bind_pairs
             from awb_common.engine import ENGINE_CODEX
             from awb_common.engine import models as modelsmod
@@ -648,12 +656,14 @@ class CodexHost:
                 subscription_mode=self._is_subscription_mode(),
                 gid=gid,
                 allowed=modelsmod.allowed_model_ids(op, ENGINE_CODEX),
+                **({"trusted_path": trusted_path} if trusted_path is not None else {}),
             )
             if catalog is None:
                 return cmd, ro_bind_pairs
             sandbox_path, hint = catalog
-            host_path = smart_subagent.smart_catalog_host_path(operator_id)
-            ro_bind_pairs = [*ro_bind_pairs, (str(host_path), sandbox_path)]
+            if trusted_path is None:
+                host_path = smart_subagent.smart_catalog_host_path(operator_id)
+                ro_bind_pairs = [*ro_bind_pairs, (str(host_path), sandbox_path)]
             cmd = [
                 *cmd,
                 "-c",
@@ -760,16 +770,24 @@ class CodexHost:
         if scope is not None:
             if op is None:
                 raise CodexError("Team runtime requires an operator", "codex_operator_required")
-            with self._lock:
-                self._scopes[scope.key] = (op, scope)
             op_id = scope.key
-        sock = self.socket_path(op_id, op)
         # 串行化查活+起,避免两条并发 WS 都判定"未运行"而各自 spawn 一个。
         with self._spawn_locks.lock(op_id):
+            if scope is not None:
+                with self._lock:
+                    self._scopes[op_id] = (op, scope)
             if self.update_gate is not None and self.update_gate():
                 raise CodexError("Codex is updating", "engine_updating")
-            control = self.control_socket(op_id)
-            if self._daemon_running(op_id, op):
+            sock = self.socket_path(op_id, op)
+            compatible = True
+            if scope is not None:
+                scope.prepare(op)
+                with fs_identity.as_operator(op.unix_uid, op.unix_gid):
+                    enabled = smart_subagent.read_smart_routing_enabled(op.personal_root)
+                mount_identity = (scope.mount_identity(), self._is_subscription_mode(), enabled, op.model_group_id)
+                compatible = self._scope_mounts.get(op_id) == mount_identity
+            control = self.control_socket(op_id) if compatible else None
+            if compatible and self._daemon_running(op_id, op):
                 self._watch_usage(op, scope)
                 return control
 
@@ -795,8 +813,13 @@ class CodexHost:
                 )
 
             self.stop_daemon(op_id)
-            self._kill_stale_daemons(op_id, sock)
+            if compatible:
+                self._kill_stale_daemons(op_id, sock)
+            else:
+                self._kill_stale_daemons(op_id, sock, sig=signal.SIGKILL)
             ready = self._spawn_daemon(op_id, op, sock)
+            if scope is not None:
+                self._scope_mounts[op_id] = mount_identity
             self._watch_usage(op, scope)
             return ready
 
@@ -872,7 +895,6 @@ class CodexHost:
             ensure_os_tree(op, self._settings)
             child_env = self._build_daemon_env(op, operator_id)
         else:
-            scope.prepare(op)
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
 
         # 订阅模式：daemon 起来后经 JSON-RPC 拿平台 token（托管模式，见 codex_auth），
@@ -908,15 +930,15 @@ class CodexHost:
         # 就能被改，绕过模型分组白名单）；开关本身是 operator 自己的 state 文件，只含
         # 一个布尔，改它不能扩大可用模型范围。关掉/无候选时清掉旧目录，避免 codex 继续
         # 读上一版。
-        ro_bind_pairs = []
+        catalog_options = {"trusted_path": scope.root / smart_subagent.SMART_CATALOG_FILE} if scope else {}
+        cmd, ro_bind_pairs = self._apply_smart_routing(
+            cmd, [], operator_id=operator_id, op=op, gid=ident.unix_gid, **catalog_options
+        )
         spawn_options = {}
-        if scope is None:
-            cmd, ro_bind_pairs = self._apply_smart_routing(
-                cmd, [], operator_id=operator_id, op=op, gid=ident.unix_gid
-            )
-        else:
+        if scope is not None:
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=daemon_dir,
-                                 scoped_memory_bind=scope.memory_bind)
+                                 scoped_memory_bind=scope.memory_bind,
+                                 scoped_team_git_objects=scope.git_objects)
 
         try:
             proc = spawn_as_operator(
@@ -1068,6 +1090,10 @@ class CodexHost:
             )
         if not still_running:
             stop_codex_proxy_for_operator(payer_id)
+        scoped = self._scopes.get(operator_id)
+        if scoped is not None and self.on_scoped_usage_closed is not None:
+            owner, scope = scoped
+            self.on_scoped_usage_closed(owner, codex_home_dir(scope.root))
         return True
 
     @root_only
@@ -1078,6 +1104,7 @@ class CodexHost:
             self._issued_tokens.pop(key, None)
             with self._lock:
                 self._scopes.pop(key, None)
+                self._scope_mounts.pop(key, None)
 
     def _kill_stale_daemons(self, operator_id: str, sock: Path, *, sig: signal.Signals = signal.SIGTERM) -> None:
         """Kill codex daemons still listening on this operator's socket path.
@@ -1140,7 +1167,7 @@ class CodexHost:
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 同 ccmgr:拿齐所有 operator 的锁,等在途 spawn 落定再停。
-        with self._spawn_locks.all([op.id for op in operators] + list(self._procs)):
+        with self._spawn_locks.all([op.id for op in operators] + list(self._procs) + list(self._scopes)):
             stopped = self.stop_all()
             for op in operators:
                 if self._daemon_running(op.id, op):
@@ -1167,11 +1194,13 @@ class CodexHost:
         daemons = []
         with self._lock:
             for operator_id, proc in sorted(self._procs.items()):
-                if only_operator_id is not None and operator_id != only_operator_id:
+                operator = self._op_refs.get(operator_id)
+                owner_id = operator.id if operator is not None else operator_id
+                if only_operator_id is not None and owner_id != only_operator_id:
                     continue
                 daemons.append(
                     {
-                        "operator": operator_id,
+                        "operator": owner_id,
                         "pid": proc.pid,
                         "alive": proc.poll() is None,
                         "socket": str(self.control_socket(operator_id) or ""),

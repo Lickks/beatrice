@@ -833,3 +833,25 @@ def test_watch_notifies_only_for_the_ledger_belonging_to_the_attached_operator(t
             await service.stop()
 
     asyncio.run(exercise())
+
+
+def test_team_meter_tracks_independent_ledgers_and_rollouts_for_the_real_employee(store, tmp_path):
+    op, claude_sid = _setup(store, "claude")
+    ws = store.get_workspace(op, "default")
+    codex_sid = store.create_session(op, ws, title="acc-codex", engine="codex")["id"]
+    store.bind_usage_session(op, claude_sid, CLI_UUID)
+    store.bind_usage_session(op, codex_sid, THREAD)
+    paths = []
+    for key in ("task-a", "task-b"):
+        root = tmp_path / "team-runtime" / "employee" / key
+        home = root / "codex-home"
+        ledger = tmp_path / "sockets" / "employee" / "team" / key / "ccmgr"
+        paths.append((key, root, home, ledger))
+        _write(ledger / LEDGER_NAME, [_claude_line(key, 9)])
+    _write(paths[1][2] / "sessions" / f"rollout-fixture-{THREAD}.jsonl", _rollout_lines())
+    meter = UsageMeter(store, codex_home=lambda _: tmp_path / "solo", ccmgr_dir=lambda _: tmp_path / "solo",
+                       live_operator_ids=lambda: [op.id], team_directories=lambda _: paths)
+    assert meter.scan_once()["recorded"] == 1
+    assert meter.scan_once()["recorded"] == 2
+    assert meter.scan_once()["recorded"] == 0
+    assert {row.session_id for row in _turns(store)} == {claude_sid, codex_sid}

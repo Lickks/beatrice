@@ -42,11 +42,11 @@ class FakeStore:
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     calls: list[tuple[list[str], dict[str, str]]] = []
 
-    def fake_run(settings, operator, args, *, cwd, config, timeout, extra_env=None, executable="git", **kwargs):  # noqa: ANN001
+    def fake_run(settings, operator, args, *, cwd, config, timeout, extra_env=None, executable="git", stdin=b"", **kwargs):  # noqa: ANN001
         e = repos.with_git_config({"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1",
                                    **GIT_ID, **(extra_env or {})}, config)
         calls.append((list(args), e))
-        p = subprocess.run([executable, *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([executable, *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout, input=stdin.decode())
         return p.returncode, p.stdout, p.stderr
 
     monkeypatch.setattr(repos, "run_git", fake_run)
@@ -62,7 +62,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     sh(tmp_path, "clone", "-q", "--bare", str(src), str(bare))
     op = Operator(id="op1", name="op1", display_name="Emp", personal_root=str(tmp_path / "op1"), created_at="t")
     (tmp_path / "op1" / "workspaces").mkdir(parents=True)
-    return SimpleNamespace(tmp=tmp_path, src=src, bare=bare, op=op, store=FakeStore(), calls=calls, settings=None)
+    data = tmp_path / "data"
+    data.mkdir()
+    settings = SimpleNamespace(data_dir=data)
+    return SimpleNamespace(tmp=tmp_path, src=src, bare=bare, op=op, store=FakeStore(), calls=calls, settings=settings)
 
 
 def prepare(e: SimpleNamespace, **kw):  # noqa: ANN201
@@ -99,6 +102,20 @@ def test_git_clone_then_fetch(env: SimpleNamespace) -> None:
     assert sh(second, "rev-parse", "origin/main") == sh(env.src, "rev-parse", "main")
     assert not (task / "b.txt").exists()
     assert code(lambda: checkout(env, "tp-a-b", "agent/e/s-3", ref="nope")) == "team_repo_ref_not_found"
+
+
+def test_twenty_checkouts_share_one_immutable_published_pack(env: SimpleNamespace) -> None:
+    inodes = set()
+    for index in range(20):
+        checkout_path, _ = checkout(env, "tp-shared", f"agent/e/s-{index}")
+        view = repos.published_view_path(env.settings, env.op, checkout_path)
+        pack, = (view / "pack").glob("*.pack")
+        assert not pack.stat().st_mode & 0o222
+        assert not list((checkout_path / ".git" / "objects" / "pack").glob("*.pack"))
+        assert (checkout_path / ".git" / "objects" / "info" / "alternates").read_text().strip() == str(view)
+        assert sh(checkout_path, "rev-parse", "HEAD") == sh(env.src, "rev-parse", "HEAD")
+        inodes.add((pack.stat().st_dev, pack.stat().st_ino))
+    assert len(inodes) == 1
 
 
 def test_deleted_remote_branch_objects_do_not_seed_new_checkouts(env: SimpleNamespace) -> None:
@@ -169,22 +186,22 @@ def test_independent_checkout_lifecycle(env: SimpleNamespace) -> None:
     assert subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{u}"], cwd=wt, capture_output=True).returncode != 0
 
     (wt / "a.txt").write_text("changed\n")
-    assert repos.drop_empty_issue_branch(None, env.op, wt, branch, base_ref=refs["start_ref"]) is False
+    assert repos.drop_empty_issue_branch(env.settings, env.op, wt, branch, base_ref=refs["start_ref"]) is False
     sh(wt, "commit", "-qam", "work")
     private = sh(wt, "rev-parse", "HEAD")
-    assert repos.drop_empty_issue_branch(None, env.op, wt, branch, base_ref=refs["start_ref"]) is False
+    assert repos.drop_empty_issue_branch(env.settings, env.op, wt, branch, base_ref=refs["start_ref"]) is False
     wt2, refs2 = checkout(env, "tp-wt", branch)
     assert wt2 == wt and refs2 == refs and (wt2 / "a.txt").read_text() == "changed\n"
 
     empty = "agent/emp-a/eng-2"
     wt3, empty_refs = checkout(env, "tp-wt", empty)
     assert subprocess.run(["git", "cat-file", "-e", private], cwd=wt3, capture_output=True).returncode != 0
-    assert repos.drop_empty_issue_branch(None, env.op, wt3, empty, base_ref=empty_refs["start_ref"]) is True
+    assert repos.drop_empty_issue_branch(env.settings, env.op, wt3, empty, base_ref=empty_refs["start_ref"]) is True
     assert not list(wt3.iterdir())
 
     chat, chat_refs = checkout(env, "team-chat-history", "agent/emp-a/chat-history")
     sh(chat, "update-ref", "refs/beatrice/savepoints/team-chat-history", "HEAD")
-    assert repos.drop_empty_issue_branch(None, env.op, chat, "agent/emp-a/chat-history",
+    assert repos.drop_empty_issue_branch(env.settings, env.op, chat, "agent/emp-a/chat-history",
                                         base_ref=chat_refs["start_ref"]) is False
 
     assert code(lambda: checkout(env, "tp-wt", "beatrice/x")) == "bad_params"
@@ -195,18 +212,18 @@ def test_branch_is_pushed_only_with_new_commits_and_handoff_starts_from_it(env: 
     branch_a, branch_b = "agent/e1/s-1", "agent/e2/s-1"
     a, first = checkout(env, "tp-a", branch_a)
     base = first["start_ref"]
-    assert repos.push_issue_branch(None, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare)) is None
+    assert repos.push_issue_branch(env.settings, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare)) is None
     (a / "temp.py").write_text("print('hi')\n")
     sh(a, "add", "-A")
     sh(a, "commit", "-q", "-m", "work")
-    pushed = repos.push_issue_branch(None, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare))
+    pushed = repos.push_issue_branch(env.settings, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare))
     assert pushed == {"ok": True, "sha": sh(a, "rev-parse", "HEAD")}
     assert sh(env.bare, "rev-parse", branch_a) == pushed["sha"]
 
     b, second = checkout(env, "tp-b", branch_b, start_from=branch_a)
     assert second["start_ref"] == pushed["sha"]
     assert (b / "temp.py").read_text() == "print('hi')\n"
-    assert repos.push_issue_branch(None, env.op, b, branch_b, start_ref=second["start_ref"], auth=[], git_url=str(env.bare)) is None
+    assert repos.push_issue_branch(env.settings, env.op, b, branch_b, start_ref=second["start_ref"], auth=[], git_url=str(env.bare)) is None
     (b / "b.txt").write_text("b\n")
     sh(b, "add", "-A")
     sh(b, "commit", "-q", "-m", "b")
@@ -214,10 +231,10 @@ def test_branch_is_pushed_only_with_new_commits_and_handoff_starts_from_it(env: 
     hook = b / ".git" / "hooks" / "pre-push"
     hook.write_text("#!/bin/sh\nexit 123\n")
     hook.chmod(0o755)
-    pushed = repos.push_issue_branch(None, env.op, b, branch_b, start_ref=second["start_ref"], auth=[],
+    pushed = repos.push_issue_branch(env.settings, env.op, b, branch_b, start_ref=second["start_ref"], auth=[],
                                     git_url=str(env.bare))
     assert pushed["ok"] is True
-    failed = repos.push_issue_branch(None, env.op, b, branch_b, start_ref=second["start_ref"], auth=[],
+    failed = repos.push_issue_branch(env.settings, env.op, b, branch_b, start_ref=second["start_ref"], auth=[],
                                     git_url=str(env.tmp / "gone.git"))
     assert failed["ok"] is False and "gone.git" in failed["error"]
 
@@ -254,7 +271,7 @@ def test_legacy_checkout_migration_preserves_dirty_files_index_and_private_commi
     sh(sibling, "update-ref", sibling_snapshot, sibling_tip)
     prior = sh(wt, "status", "--porcelain")
     inode = wt.stat().st_ino
-    refs = repos.resume_checkout(None, env.op, wt, ws, branch, git_url=str(env.bare),
+    refs = repos.resume_checkout(env.settings, env.op, wt, ws, branch, git_url=str(env.bare),
                                   ref="agent/e/s-2", start_from=None, chat_id="tch_a")
     assert refs["repo"] == str(wt) and (wt / ".git").is_dir() and wt.stat().st_ino == inode
     assert sh(wt, "rev-parse", "HEAD") == private
@@ -281,7 +298,7 @@ def test_legacy_private_branch_survives_removed_working_directory(env: SimpleNam
     old_tip = sh(wt, "rev-parse", "HEAD")
     sh(legacy, "worktree", "remove", str(wt))
     repos.issue_dir(env.store, env.op, "tp-legacy", branch)
-    refs = repos.resume_checkout(None, env.op, wt, workspace, branch, git_url=str(env.bare),
+    refs = repos.resume_checkout(env.settings, env.op, wt, workspace, branch, git_url=str(env.bare),
                                   ref=None, start_from=None)
     assert refs["repo"] == str(wt) and (wt / ".git").is_dir()
     assert sh(wt, "rev-parse", "HEAD") == old_tip
@@ -352,7 +369,7 @@ def test_real_spawn_git_runs_through_git_exec(tmp_path: Path, monkeypatch: pytes
     import awb_node.git.git_exec as git_exec_mod
 
     def spawn(settings, operator, cmd, *, cwd, env, include_agent_tools, hide_paths, new_session,
-              scoped_root, scoped_git_ro_binds, **kw):  # noqa: ANN001
+              scoped_root, scoped_git_ro_binds, scoped_team_git_objects, **kw):  # noqa: ANN001
         return subprocess.Popen(cmd, cwd=cwd, env={**env, "PATH": os.environ["PATH"]}, **kw)
 
     monkeypatch.setattr(git_exec_mod, "spawn_as_operator", spawn)
@@ -363,7 +380,7 @@ def test_real_spawn_git_runs_through_git_exec(tmp_path: Path, monkeypatch: pytes
     sh(tmp_path, "commit", "-q", "--allow-empty", "-m", "init")
     op = Operator(id="op1", name="op1", display_name="Emp", personal_root=str(tmp_path), created_at="t")
 
-    code, out, err = repos._spawn_git(None, op, ["rev-parse", "--abbrev-ref", "HEAD"], cwd=tmp_path,  # noqa: SLF001
+    code, out, err = repos._spawn_git(SimpleNamespace(data_dir=tmp_path), op, ["rev-parse", "--abbrev-ref", "HEAD"], cwd=tmp_path,  # noqa: SLF001
                                       config=[], timeout=10)
     assert (code, out.strip(), err) == (0, "main", "")
 
@@ -425,7 +442,8 @@ def test_agent_git_carries_the_token_only_to_gitlab(monkeypatch: pytest.MonkeyPa
 def _runner(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, cp_result: dict | None = None):  # noqa: ANN202
     from awb_node.team.runner import TeamRunner
 
-    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=env.store, ccmgr=None,
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1, data_dir=env.settings.data_dir),
+                        store=env.store, ccmgr=None,
                         codex=None, credential="")
     monkeypatch.setattr(runner, "materialize_skills", lambda *a: None)
     monkeypatch.setattr(runner, "apply_disabled_skills", lambda *a: None)

@@ -78,6 +78,9 @@ def scan(ws: str) -> None:
                 continue
             if not stat.S_ISREG(st.st_mode):
                 continue
+            if st.st_nlink != 1:
+                skipped.append({"path": rel, "reason": "link"})
+                continue
             if safe_rel(rel) is None or len(rel) > 512:
                 skipped.append({"path": rel, "reason": "bad_name"})
                 continue
@@ -107,7 +110,7 @@ def export(ws: str) -> None:
                 continue
             with os.fdopen(fd, "rb") as fh:
                 st = os.fstat(fh.fileno())
-                if not stat.S_ISREG(st.st_mode):
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                     continue
                 info = tarfile.TarInfo(rel)
                 info.size, info.mtime, info.mode = st.st_size, int(st.st_mtime), 0o644

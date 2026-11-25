@@ -85,7 +85,7 @@ class SavepointTests(unittest.TestCase):
             io = {name: kwargs[name] for name in ("stdin", "stdout", "stderr")}
             return subprocess.Popen(args, cwd=cwd, env=env, **io)
         with (
-            patch.object(savepoints, "_team_git_settings", object()),
+            patch.object(savepoints, "_team_git_settings", SimpleNamespace(data_dir=state)),
             patch("awb_node.team.repos.platform_git_scope", return_value=fake_scope),
             patch("awb_node.team.repos.scoped_git_env", return_value={"HOME": str(fake_scope.home)}),
             patch.object(savepoints, "run_git", side_effect=AssertionError("unscoped Git")),

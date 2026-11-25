@@ -114,6 +114,32 @@ def test_private_chat_loads_project_snapshot_and_retains_its_draft(env: SimpleNa
     assert cp.puts == []
 
 
+def test_new_task_draft_catches_up_public_legacy_workspace_once(env: SimpleNamespace) -> None:
+    legacy_name = "tp-1234567890-0123456789"
+    legacy = env.ws.with_name(legacy_name)
+    legacy.mkdir()
+    (legacy / "edited.md").write_bytes(b"pending edit")
+    (legacy / "old-private-link").symlink_to(env.ws / "private")
+    cp = FakeCP({"edited.md": b"old", "new.md": b"shared"})
+    shared_folder.save_state(env.settings, env.op, legacy_name, RID, {"edited.md": sha(b"old")}, {})
+    env.payload["workspace"].update(workspace="team-shared-task-one", legacy_shared_workspace=legacy_name)
+
+    cp.fail_puts = True
+    with pytest.raises(shared_folder.SyncError):
+        pull(env, cp)
+    assert files(env.ws) == {} and (legacy / "edited.md").read_bytes() == b"pending edit"
+    cp.fail_puts = False
+    pull(env, cp)
+    assert files(env.ws) == {"edited.md": b"pending edit", "new.md": b"shared"}
+    (legacy / "edited.md").write_bytes(b"later local change")
+    second = env.ws.with_name("second-task")
+    second.mkdir()
+    env.payload["workspace"]["workspace"] = "team-shared-task-two"
+    shared_folder.pull(env.settings, cp, env.op, env.payload, second)
+    assert files(second) == files(env.ws)
+    assert cp.puts == [("edited.md", "")]
+
+
 def test_pull_then_push_adds_changes_and_deletes(env: SimpleNamespace) -> None:
     cp = FakeCP({"a.md": b"one\n", "docs/b.txt": b"b", "old.txt": b"x"})
     cp.dirs = ["empty"]
@@ -318,8 +344,8 @@ def test_too_large_file_is_neither_deleted_upstream_nor_overwritten(env: SimpleN
     (env.ws / "big.bin").write_bytes(b"now huge")
     real = shared_folder.scan
 
-    def scan(op, ws, known):  # noqa: ANN001, ANN202
-        found = real(op, ws, known)
+    def scan(settings, op, ws, known):  # noqa: ANN001, ANN202
+        found = real(settings, op, ws, known)
         found["files"].pop("big.bin", None)
         found["skipped"].append({"path": "big.bin", "reason": "too_large"})
         return found

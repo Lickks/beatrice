@@ -78,6 +78,9 @@ class _CcMgr:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict]] = []
 
+    def daemon_keys_for(self, operator_id: str) -> list[str]:
+        return [operator_id]
+
     def request(self, operator_id: str, method: str, params: dict, *, timeout: float) -> Any:
         self.calls.append((operator_id, method, params))
         if method == "session/list":
@@ -113,10 +116,29 @@ def test_enforcer_stops_only_over_quota_operators(monkeypatch: pytest.MonkeyPatc
     assert codex.calls == [("op_1", "用完了", 1_800_000_000_000)]
 
 
+def test_enforcer_stops_scoped_claude_daemons(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: ("用完了", None))
+
+    class ScopedCcMgr(_CcMgr):
+        def daemon_keys_for(self, operator_id: str) -> list[str]:
+            return [operator_id, "task-daemon", "chat-daemon"]
+
+        def request(self, operator_id: str, method: str, params: dict, *, timeout: float) -> Any:
+            if operator_id == "op_1":
+                raise RuntimeError("personal daemon not running")
+            return super().request(operator_id, method, params, timeout=timeout)
+
+    ccmgr = ScopedCcMgr()
+    assert QuotaEnforcer(object(), ccmgr, _Codex()).enforce([_op("op_1")]) == 4
+    assert {key for key, method, _ in ccmgr.calls if method == "session/quotaStop"} == {
+        "task-daemon", "chat-daemon"
+    }
+
+
 def test_enforcer_survives_daemon_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: ("用完了", None))
 
-    class Broken:
+    class Broken(_CcMgr):
         def request(self, *a: Any, **k: Any) -> Any:
             raise RuntimeError("daemon not running")
 
@@ -131,6 +153,7 @@ def test_codex_quota_stop_pushes_error_to_bridge_then_interrupts() -> None:
 
     host = CodexHost.__new__(CodexHost)
     host._taps, host._taps_lock = {}, threading.Lock()
+    host._op_refs, host._lock = {}, threading.Lock()
     requests: list[tuple[str, dict]] = []
     host.loaded_thread_states = lambda op_id: [  # type: ignore[method-assign]
         {"threadId": "root", "turnActive": True, "parentThreadId": None},

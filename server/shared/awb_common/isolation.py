@@ -884,6 +884,7 @@ def build_bwrap_command(
     scoped_base: Path | None = None,
     scoped_memory_bind: tuple[str, str] | None = None,
     scoped_git_ro_binds: list[str] | None = None,
+    scoped_team_git_objects: Path | None = None,
     writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
@@ -1132,6 +1133,24 @@ def build_bwrap_command(
         _declare_bind_parent_dirs(args, [str(scoped_root), str(work)])
         for path in (scoped_root, work):
             args.extend([bind_flag, str(path), str(path)])
+        if scoped_team_git_objects is not None:
+            source = Path(scoped_team_git_objects)
+            published = scope_base.parent / "team-git-published"
+            try:
+                parts = source.relative_to(published).parts
+            except ValueError:
+                parts = ()
+            if (
+                len(parts) != 3 or parts[1] != "views"
+                or any(not re.fullmatch(r"[a-f0-9]{64}", part) for part in (parts[0], parts[-1]))
+                or parts[0] != hashlib.sha256(str(op.id).encode()).hexdigest()
+                or (include_agent_tools and parts[-1] != hashlib.sha256(str(work).encode()).hexdigest())
+                or source.resolve() != source or not source.is_dir()
+                or source.stat().st_uid != 0 or source.stat().st_mode & 0o222
+            ):
+                raise IsolationError("invalid published Team Git objects view", "isolation_sandbox_scope_invalid")
+            _declare_bind_parent_dirs(args, [str(source)])
+            args.extend(["--ro-bind", str(source), str(source)])
         if scoped_git_ro_binds and include_agent_tools:
             raise IsolationError("Git mounts require a platform process", "isolation_sandbox_scope_invalid")
         for raw in scoped_git_ro_binds or ():
@@ -1412,6 +1431,7 @@ def spawn_as_operator(
     scoped_socket_root: Path | None = None,
     scoped_memory_bind: tuple[str, str] | None = None,
     scoped_git_ro_binds: list[str] | None = None,
+    scoped_team_git_objects: Path | None = None,
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
     preexec_fn: Callable[[], None] | None = None,
@@ -1519,6 +1539,7 @@ def spawn_as_operator(
             scoped_base=Path(settings.data_dir) / "team-runtime",
             scoped_memory_bind=scoped_memory_bind,
             scoped_git_ro_binds=scoped_git_ro_binds,
+            scoped_team_git_objects=scoped_team_git_objects,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,
@@ -1541,7 +1562,7 @@ def spawn_as_operator(
                     if not (
                         source == narrow_workspace
                         or (scoped_root is not None and (
-                            source.is_relative_to(personal) or source in (scoped_root, socket_root)
+                            source.is_relative_to(personal) or source in (scoped_root, socket_root, scoped_team_git_objects)
                         ))
                     ):
                         continue

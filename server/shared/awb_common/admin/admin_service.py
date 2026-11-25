@@ -462,10 +462,12 @@ class AdminService:
             except OSError as e:
                 root_error = str(e)
         if getattr(op, "kind", None) == "ai":
-            from awb_common.team_runtime import employee_runtime_root
+            from awb_common.team_runtime import employee_published_root, employee_runtime_root
 
-            runtime = employee_runtime_root(self.settings.data_dir, op.id)
-            if runtime.exists():
+            for runtime in (employee_runtime_root(self.settings.data_dir, op.id),
+                            employee_published_root(self.settings.data_dir, op.id)):
+                if not runtime.exists():
+                    continue
                 try:
                     import shutil
                     shutil.rmtree(runtime)

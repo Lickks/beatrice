@@ -13,7 +13,7 @@ from awb_common.ownership import open_operator_dir, open_operator_parent
 
 
 def transfer(operator, engine: str, session_id: str, source_home: Path, source_cwd: Path,
-             target_home: Path, target_cwd: Path, *, through_assistant: str | None = None) -> bool:
+             target_home: Path, target_cwd: Path, *, through_assistant: str | None = None, legacy: bool = False) -> bool:
     """Publish without replacing a transcript already continued in the destination."""
     try:
         if str(UUID(session_id)) != session_id:
@@ -57,7 +57,7 @@ def transfer(operator, engine: str, session_id: str, source_home: Path, source_c
                                                         uid=operator.unix_uid, gid=operator.unix_gid, mode=0o700)
                     try:
                         return _copy(operator, directory, filename, target, leaf, engine, session_id,
-                                     source_cwd, through_assistant)
+                                     source_cwd, through_assistant, legacy)
                     finally:
                         os.close(target)
         finally:
@@ -65,7 +65,7 @@ def transfer(operator, engine: str, session_id: str, source_home: Path, source_c
     return False
 
 
-def _copy(operator, directory, filename, target, leaf, engine, session_id, cwd, through_assistant):
+def _copy(operator, directory, filename, target, leaf, engine, session_id, cwd, through_assistant, legacy):
     try:
         existing = os.stat(leaf, dir_fd=target, follow_symlinks=False)
     except FileNotFoundError:
@@ -87,7 +87,8 @@ def _copy(operator, directory, filename, target, leaf, engine, session_id, cwd, 
                     if engine == "codex" and index == 0:
                         row = json.loads(line)
                         meta = row.get("payload") or {}
-                        if row.get("type") != "session_meta" or meta.get("id") != session_id:
+                        if (row.get("type") != "session_meta" or meta.get("id") != session_id
+                                or (legacy and meta.get("cwd") != str(cwd))):
                             return False
                         identity_seen = True
                     elif engine == "claude" and (not identity_seen or through_assistant):

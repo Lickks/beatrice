@@ -137,6 +137,21 @@ def _migrate(src, source, dst, target) -> dict:
     return dst.commit(target)
 
 
+def test_employee_transfer_preserves_private_runtime_in_platform_storage(tmp_path):
+    from awb_common.team_runtime import employee_runtime_root
+
+    src, source, dst, target = _pair(tmp_path)
+    source.kind = target.kind = "ai"
+    tree = employee_runtime_root(src.settings.data_dir, source.id)
+    history = Path("a" * 64) / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "test.jsonl"
+    (tree / history).parent.mkdir(parents=True)
+    (tree / history).write_text("fixture history")
+    _migrate(src, source, dst, target)
+    dest = employee_runtime_root(dst.settings.data_dir, target.id)
+    assert (dest / history).read_text() == "fixture history"
+    assert not (Path(target.personal_root) / "team-runtime").exists()
+
+
 def _manifest_names(data: bytes) -> set[str]:
     names = set()
     for line in data.splitlines():

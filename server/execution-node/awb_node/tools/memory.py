@@ -59,12 +59,21 @@ def run_memory_cli(
     *,
     bundle: Path = MEMORY_BUNDLE,
     spawn: Spawn = spawn_as_operator,
+    runtime_scope: Any = None,
 ) -> Any:
     if request.get("op") not in MEMORY_OPS:
         raise MemoryCliError(f"unknown memory op: {request.get('op')!r}", "bad_params")
     if not bundle.is_file():
         raise MemoryCliError(f"memory bundle not found: {bundle}", "memory_bundle_missing")
-    ensure_os_tree(op, settings)
+    if runtime_scope is None:
+        ensure_os_tree(op, settings)
+    env = memory_env(op)
+    options = {}
+    cwd = Path(op.personal_root)
+    if runtime_scope is not None:
+        cwd = runtime_scope.cwd
+        env.update(HOME=str(runtime_scope.home), TMPDIR=str(runtime_scope.home / "tmp"))
+        options = {"scoped_root": runtime_scope.root, "scoped_memory_bind": runtime_scope.memory_bind}
     try:
         # include_agent_tools：要 state/（只有 agent 档才挂整棵 personal_root）和
         # /opt/awb/cc-mgr 里的 bundle。
@@ -72,13 +81,14 @@ def run_memory_cli(
             settings,
             op,
             [settings.cc_mgr_node, "--no-warnings", str(bundle), "--cli"],
-            cwd=Path(op.personal_root),
-            env=memory_env(op),
+            cwd=cwd,
+            env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             include_agent_tools=True,
             new_session=False,
+            **options,
         )
     except IsolationError as e:
         raise MemoryCliError(e.message, e.code) from e

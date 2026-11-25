@@ -281,6 +281,7 @@ class CcMgrHost:
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
         self._scopes: dict[str, TeamRuntimeScope] = {}
+        self._scope_mounts: dict[str, tuple] = {}
         self.scoped_leases = ScopedDaemonLeases()
         self._lock = threading.Lock()
         # Serializes the ensure_daemon check+spawn flow per operator. Two WS
@@ -291,6 +292,7 @@ class CcMgrHost:
         self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
         self.on_usage_directory_ready: Callable[[Operator, Path], None] | None = None
+        self.on_scoped_usage_closed: Callable[[Operator, Path], None] | None = None
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -444,17 +446,24 @@ class CcMgrHost:
         if scope is not None:
             if op is None:
                 raise CcMgrError("Team runtime requires an operator", "ccmgr_operator_required")
-            self._scopes[scope.key] = scope
             op_id = scope.key
-        sock = self.socket_path(op_id, op)
         # Serialize the check+spawn so concurrent WS bridges can't both decide
         # the daemon is missing and spawn a second listener on the same path.
         with self._spawn_locks.lock(op_id):
+            if scope is not None:
+                self._scopes[op_id] = scope
             if for_claude and self.update_gate is not None and self.update_gate():
                 raise CcMgrError("Claude Code is updating", "engine_updating")
+            sock = self.socket_path(op_id, op)
+            compatible = True
             if scope is not None:
+                from awb_common.engine import ENGINE_CLAUDE, engine_auth
+
+                scope.prepare(op)
                 self._prepare_scope_socket(op, scope, sock)
-            running = self._daemon_running(op_id, op)
+                mount_identity = (scope.mount_identity(), engine_auth.get_mode(ENGINE_CLAUDE))
+                compatible = self._scope_mounts.get(op_id) == mount_identity
+            running = compatible and self._daemon_running(op_id, op)
 
             # Socket didn't answer even after unix_socket_alive's own retries —
             # but that alone doesn't mean the daemon is dead. Its event loop may
@@ -464,7 +473,7 @@ class CcMgrHost:
             # that triggered this very probe. Check the *process* before
             # concluding it's dead: if it's still running, wait (bounded) for
             # the socket to come back instead of SIGTERMing it.
-            if not running and self._daemon_process_alive(op_id, sock):
+            if compatible and not running and self._daemon_process_alive(op_id, sock):
                 running, waited_s = daemon_probe.wait_for_socket_alive(
                     sock,
                     hello=_PROBE_HELLO,
@@ -496,8 +505,13 @@ class CcMgrHost:
             # not reach SIGTERM otherwise — that is the "two sessions die in the
             # same second" path.
             self.stop_daemon(op_id)
-            self._kill_stale_daemons(op_id, sock)
+            if compatible:
+                self._kill_stale_daemons(op_id, sock)
+            else:
+                self._kill_stale_daemons(op_id, sock, sig=signal.SIGKILL)
             ready = self._spawn_daemon(op_id, op, sock, for_claude=for_claude)
+            if scope is not None:
+                self._scope_mounts[op_id] = mount_identity
             if for_claude and op is not None and self.on_usage_directory_ready is not None:
                 self.on_usage_directory_ready(
                     op, scope.socket_dir(self._settings, op, "ccmgr") if scope else ready.parent
@@ -513,8 +527,12 @@ class CcMgrHost:
             parent.chmod(0o700)
         os.chown(target, ident.unix_uid, ident.unix_gid)
         target.chmod(0o700)
-        if not (sock.parent.is_symlink() and Path(os.readlink(sock.parent)) == target):
-            sock.parent.symlink_to(target, target_is_directory=True)
+        alias = sock.parent
+        if alias.is_symlink() and alias.lstat().st_uid == 0:
+            if Path(os.readlink(alias)) == target:
+                return
+            alias.unlink()
+        alias.symlink_to(target, target_is_directory=True)
 
     @root_only
     def stop_scoped_daemon(self, key: str) -> None:
@@ -523,6 +541,7 @@ class CcMgrHost:
                 self.stop_daemon(key)
                 self.socket_path(key).parent.unlink(missing_ok=True)
                 self._scopes.pop(key, None)
+                self._scope_mounts.pop(key, None)
 
     def _no_credential_marker(self, sock: Path) -> Path:
         """标记当前 daemon 没带 Claude token。节点重启后接回的 daemon 不在内存里，要落盘。"""
@@ -642,11 +661,11 @@ class CcMgrHost:
             ensure_os_tree(op, self._settings)
             child_env = self._build_daemon_env(op, operator_id)
         else:
-            scope.prepare(op)
             socket_dir = scope.socket_dir(self._settings, op, "ccmgr")
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=socket_dir,
                                  scoped_memory_bind=scope.memory_bind,
+                                 scoped_team_git_objects=scope.git_objects,
                                  extra_tmp_bind_pairs=[(str(socket_dir), str(sock.parent))])
 
         try:
@@ -735,6 +754,9 @@ class CcMgrHost:
             self.socket_path(operator_id, op).unlink()
         except OSError:
             pass
+        scope = self._scopes.get(operator_id)
+        if scope is not None and op is not None and self.on_scoped_usage_closed is not None:
+            self.on_scoped_usage_closed(op, scope.socket_dir(self._settings, op, "ccmgr"))
         return True
 
     def _kill_stale_daemons(self, operator_id: str, sock: Path, *, sig: signal.Signals = signal.SIGTERM) -> None:
@@ -792,7 +814,7 @@ class CcMgrHost:
         # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后要跑 Claude 的
         # ensure_daemon 进锁即被 update_gate 拒绝；回连连接可以起 daemon，它不碰
         # Claude 二进制，query/start 也还被桥上的 send_gate 拦着。
-        with self._spawn_locks.all([op.id for op in operators] + list(self._procs)):
+        with self._spawn_locks.all([op.id for op in operators] + list(self._procs) + list(self._scopes)):
             stopped = self.stop_all()
             for op in operators:
                 sock = self.socket_path(op.id, op)
@@ -821,11 +843,13 @@ class CcMgrHost:
         daemons = []
         with self._lock:
             for operator_id, proc in sorted(self._procs.items()):
-                if only_operator_id is not None and operator_id != only_operator_id:
+                operator = self._op_refs.get(operator_id)
+                owner_id = operator.id if operator is not None else operator_id
+                if only_operator_id is not None and owner_id != only_operator_id:
                     continue
                 daemons.append(
                     {
-                        "operator": operator_id,
+                        "operator": owner_id,
                         "pid": proc.pid,
                         "alive": proc.poll() is None,
                         "socket": str(self.socket_path(operator_id, self._op_refs.get(operator_id))),

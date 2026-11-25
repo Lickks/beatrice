@@ -1025,7 +1025,10 @@ class RunService:
             expires_at=iso_after(RUN_TOKEN_TTL_SEC), created_at=iso(),
         ))
         resume_project_ids: set[str] = set()
-        resume = None if run.force_fresh_session else self._prior_session(session, run, project_ids=resume_project_ids)
+        resume = None if run.force_fresh_session else self._prior_session(
+            session, run, project_ids=resume_project_ids,
+            workspace=spec["workspace"] if spec["type"] in ("scratch", "shared") else None,
+        )
         project_ids = access.run_projects(session, run)
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
@@ -1047,10 +1050,6 @@ class RunService:
             expected = {spec["project_id"]} if spec.get("project_id") else set()
             if resume_project_ids != expected:
                 resume = None
-            elif spec["type"] in ("scratch", "shared") and resume.get("work_dir"):
-                previous = str(resume["work_dir"]).rsplit("/workspaces/", 1)
-                if len(previous) != 2 or previous[1] != spec["workspace"]:
-                    resume = None
         if resume:
             project_ids.update(resume_project_ids)
         if pid := spec.get("project_id"):
@@ -1142,14 +1141,21 @@ class RunService:
         return payload
 
     def _prior_session(self, session: Session, run: tm.TeamRun, *,
-                       project_ids: set[str] | None = None) -> dict[str, Any] | None:
+                       project_ids: set[str] | None = None, workspace: str | None = None) -> dict[str, Any] | None:
         """续接键：同一数字员工同一任务（或对话）最近一次有会话 id 的结束运行（Multica GetLastTaskSession）。
         会话号只在同一引擎里有意义：员工换过引擎后，旧引擎的会话号交给新引擎只会报 No conversation found。"""
         principals = access.for_run(session, run)
 
         def from_run(source: tm.TeamRun, resume: dict[str, Any]) -> dict[str, Any] | None:
+            previous = source.context_json or {}
+            if workspace:
+                recorded = previous.get("runtime_workspace")
+                if recorded is None:
+                    parts = str(resume.get("work_dir") or "").rsplit("/workspaces/", 1)
+                    recorded = parts[1] if len(parts) == 2 else None
+                if recorded is not None and recorded != workspace:
+                    return None
             if project_ids is not None:
-                previous = source.context_json or {}
                 # A task can move. Its current project does not identify the history being restored.
                 project_ids.update(previous.get("access_project_ids") or ())
                 if not previous.get("access_project_ids") and source.started_at and "access_project_ids" not in previous:
@@ -1349,7 +1355,7 @@ class RunService:
                 if exe["type"] == "shared" and not run.chat_id:
                     legacy = spec["workspace"]
                     subject = run.issue_id or run.id
-                    spec["workspace"] = f"team-shared-{legacy.removeprefix('tp-')}-{sha256_hex(subject)[:16]}"
+                    spec["workspace"] = f"team-shared-{sha256_hex(legacy)[:20]}-{sha256_hex(subject)[:16]}"
                     spec["lock"] = f"shared:{run.employee_id}:{primary.id}:{subject}"
                     spec["legacy_shared_workspace"] = legacy
                 if not run.chat_id and access.legacy_chat_memory(session, run.employee_id, memory_scope):
@@ -1983,8 +1989,19 @@ class RunService:
 
     @staticmethod
     def access_failure(session: Session, run: tm.TeamRun) -> tuple[str, str] | None:
-        if not access.allows_run(session, run, access.for_run(session, run)):
+        principals = access.for_run(session, run)
+        if not access.allows_run(session, run, principals):
             return "project_access_blocked", "project access was withdrawn"
+        context = run.context_json or {}
+        if run.status in ACTIVE and "runtime_project_id" in context and (run.chat_id or run.issue_id):
+            if run.issue_id:
+                issue = session.get(tm.TeamIssue, run.issue_id)
+                current = issue.project_id if issue else None
+            else:
+                chat = session.get(tm.TeamChat, run.chat_id)
+                current = access.chat_project(session, chat, principals)
+            if current != context["runtime_project_id"]:
+                return "project_access_blocked", "the project for this run changed"
         if run.originator_user_id:
             actor = session.get(cm.User, run.originator_user_id)
             employee = session.get(tm.TeamEmployee, run.employee_id)

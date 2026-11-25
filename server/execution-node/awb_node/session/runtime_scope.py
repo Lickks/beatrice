@@ -53,6 +53,7 @@ class TeamRuntimeScope:
     cwd: Path
     key: str
     memory_bind: tuple[str, str] | None = None
+    git_objects: Path | None = None
 
     @property
     def home(self) -> Path:
@@ -76,7 +77,9 @@ class TeamRuntimeScope:
                 break
         else:
             raise ValueError("Team runtime requires a conversation, task, goal or run ID")
-        project = (payload.get("workspace") or {}).get("project_id")
+        anchor = (payload.get("resume") or {}).get("resume_anchor") or {}
+        spec = anchor.get("workspace_spec") or payload.get("workspace") or {}
+        project = spec.get("project_id")
         owner = (payload.get("employee") or {}).get("user_id") or operator.name
         workspace = cwd.relative_to(Path(operator.personal_root))
         digest = _digest(owner, project, field, str(payload[field]), workspace.as_posix())
@@ -88,7 +91,27 @@ class TeamRuntimeScope:
             directory = "ssh-awb-" + hashlib.sha256(memory_key.encode()).hexdigest()[:16]
             source = Path(operator.personal_root) / "state" / "maker-memory" / directory
             memory_bind = (str(source), str(root / "state" / "maker-memory" / directory))
-        return cls(root=root, cwd=cwd, key=scope_key(digest), memory_bind=memory_bind)
+        git_objects = None
+        if spec.get("type") == "git":
+            from awb_node.team.repos import published_view_path
+
+            git_objects = published_view_path(settings, operator, cwd)
+        return cls(root=root, cwd=cwd, key=scope_key(digest), memory_bind=memory_bind,
+                   git_objects=git_objects)
+
+    def mount_identity(self) -> tuple[tuple[Path, int, int], ...]:
+        paths = [self.root, self.cwd]
+        if self.memory_bind:
+            paths.append(Path(self.memory_bind[0]))
+        if self.git_objects is not None:
+            paths.append(self.git_objects)
+        identity = []
+        for path in paths:
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"Team runtime mount is not a directory: {path}")
+            identity.append((path, info.st_dev, info.st_ino))
+        return tuple(identity)
 
     def socket_dir(self, settings: Any, operator: Any, engine: str) -> Path:
         return platform_socket_root(settings.data_dir, operator.id) / "team" / self.key / engine

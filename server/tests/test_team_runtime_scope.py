@@ -83,3 +83,29 @@ def test_codex_quota_covers_scoped_daemons_for_real_operator(monkeypatch):
     monkeypatch.setattr(host, "_quota_stop_daemon", lambda key, _message, _reset: stopped.append(key) or 1)
     assert host.quota_stop("employee", "quota", 123) == 2
     assert stopped == ["employee", "scoped"]
+
+
+
+def test_runtime_mount_identity_detects_replaced_workspace_and_memory(tmp_path):
+    cwd = tmp_path / "work"
+    root = tmp_path / "scope"
+    memory = tmp_path / "memory"
+    git = tmp_path / "git"
+    for directory in (cwd, root, memory, git):
+        directory.mkdir()
+    scope = runtime_scope.TeamRuntimeScope(
+        root, cwd, "task", (str(memory), str(root / "memory")), git_objects=git
+    )
+    identity = scope.mount_identity()
+    assert identity == scope.mount_identity()
+    cwd.rename(tmp_path / "old-work")
+    cwd.mkdir()
+    after_workspace = scope.mount_identity()
+    assert identity != after_workspace
+    memory.rename(tmp_path / "old-memory")
+    memory.mkdir()
+    assert scope.mount_identity() != after_workspace
+    git.rmdir()
+    git.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError, match="not a directory"):
+        scope.mount_identity()

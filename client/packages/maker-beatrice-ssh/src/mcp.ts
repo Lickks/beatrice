@@ -36,6 +36,7 @@ export function createBeatriceSshMcpServer(deps: BeatriceSshMcpDeps): McpServer 
   const ctx: ToolContext = {
     home,
     sessionId,
+    teamRun: Boolean(deps.proxy),
     // Re-read per call: the user can retarget mid-session from the UI.
     target: () => readSessionTarget(home, sessionId),
     hosts: () => sessionHosts(readHosts(home), readSessionTarget(home, sessionId)?.hosts),
@@ -54,10 +55,7 @@ export function createBeatriceSshMcpServer(deps: BeatriceSshMcpDeps): McpServer 
   // behind an opaque `args` blob — so a wrong argument cost another round trip
   // to discover. Eleven small tools are worth their description text.
   for (const def of registry.entries()) {
-    const description = deps.proxy
-      ? def.description.replace('绝对路径不限工作区，你账号能写的位置都行；相对路径按当前工作区解析。', '本地路径必须在本次任务工作目录内。')
-      : def.description;
-    server.tool(def.name, description, def.inputShape, (args) =>
+    server.tool(def.name, def.description, def.inputShape, (args) =>
       deps.proxy ? deps.proxy(def.name, args as Record<string, unknown>) : def.handler(args as Record<string, unknown>),
     );
   }

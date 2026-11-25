@@ -466,6 +466,7 @@ def prepare_smart_catalog(
     subscription_mode: bool,
     gid: int,
     allowed: set[str] | None = None,
+    trusted_path: Path | None = None,
 ) -> tuple[str, str] | None:
     """生成扩展目录;返回 ``(沙箱内路径, 提示词)``,无候选/构造失败返回 None。
 
@@ -481,9 +482,12 @@ def prepare_smart_catalog(
     )
     catalog = build_smart_model_catalog(bundled, candidates)
     if catalog is None:
-        remove_smart_catalog(operator_id)
+        if trusted_path is None:
+            remove_smart_catalog(operator_id)
+        else:
+            trusted_path.unlink(missing_ok=True)
         return None
-    host_path = smart_catalog_host_path(operator_id)
+    host_path = trusted_path if trusted_path is not None else smart_catalog_host_path(operator_id)
     codex_auth._atomic_write(
         host_path,
         json.dumps(catalog, ensure_ascii=False, indent=2) + "\n",
@@ -496,4 +500,4 @@ def prepare_smart_catalog(
         operator_id,
         [c["id"] for c in candidates],
     )
-    return str(smart_catalog_sandbox_path(personal_root)), smart_routing_hint(candidates)
+    return str(trusted_path or smart_catalog_sandbox_path(personal_root)), smart_routing_hint(candidates)

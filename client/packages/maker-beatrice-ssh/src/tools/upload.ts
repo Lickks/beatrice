@@ -22,7 +22,8 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
     description:
       '把会话所在 Server 上的一个文件用 SFTP 上传到已配置 SSH 主机（二进制安全，逐块传输，' +
       '先写远端临时文件再 rename，断线不会留下半截文件）。' +
-      '参数：host=已配置主机（id 或 hostname），serverPath=Server 上的源文件，' +
+      '参数：host=已配置主机（id 或 hostname），serverPath=Server 上的源文件' +
+      (ctx.teamRun ? '（须在本次运行的工作目录内），' : '，') +
       'remotePath=远端目标绝对路径（含文件名）。' +
       '远端已有同名文件时默认拒绝，确认要覆盖就传 overwrite:true（保留原文件权限）。' +
       '不要在 Bash 里手拼 scp/base64。',
@@ -35,7 +36,7 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
       serverPath: z
         .string()
         .min(1)
-        .describe('Server 上的源文件：绝对路径，或相对当前工作区（如 config/app.yaml）'),
+        .describe(ctx.teamRun ? '本次运行工作目录内的源文件' : 'Server 上的源文件：绝对路径，或相对当前工作区（如 config/app.yaml）'),
       remotePath: z.string().min(1).describe('远端目标绝对路径，含文件名（如 /opt/app/app.yaml）'),
       overwrite: z.boolean().optional().describe('远端目标已存在时是否覆盖，默认 false'),
     },

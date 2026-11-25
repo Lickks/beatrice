@@ -78,7 +78,7 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
         assert git_sh(f"git --git-dir={bare} rev-parse main") == main_before, "main 被改了"
 
 
-@pytest.mark.case("W-1192")
+@pytest.mark.case("W-1193")
 @pytest.mark.parametrize("engine", ENGINES)
 def test_two_project_tasks_have_private_homes(cp: Cp, me: Node, engine: str) -> None:
     need_docker()

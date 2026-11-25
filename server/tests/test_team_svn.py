@@ -89,7 +89,7 @@ def test_runner_prepares_the_copy_and_points_beatrice_ssh_at_it(tmp_path, monkey
     fake = FakeExec([("svn checkout", {"stdout": "/home/a/beatrice/wc\n" + INFO.format(rev=40)})])
     runner = SimpleNamespace(materialize_skills=lambda *a: None, apply_disabled_skills=lambda *a: None,
                              _workspace=lambda op, name: SimpleNamespace(path=tmp_path / name),
-                             ssh_exec=lambda op: fake)
+                             ssh_exec=lambda op, payload, cwd: fake)
     payload = {"run_id": "trn_1", "workspace": {"type": "svn", "workspace": "tp-1-2",
                                                 "svn": {"host_id": "etx", "url": "svn://ic/usb/trunk",
                                                         "issue_key": "USB-12"}}}
@@ -105,9 +105,9 @@ def test_runner_reports_a_collect_failure_instead_of_dropping_it() -> None:
     def broken(*_a: Any, **_k: Any) -> dict[str, Any]:
         raise RuntimeError("ssh helper unreachable")
 
-    runner = SimpleNamespace(ssh_exec=lambda op: broken)
-    prepared = {"svn": {"host_id": "etx", "url": "svn://ic/usb/trunk", "path": "/p", "start": 1, "issue_key": "X-1"}}
-    assert TeamRunner.collect_svn(runner, SimpleNamespace(), prepared) == {
+    runner = SimpleNamespace(ssh_exec=lambda op, payload, cwd: broken)
+    prepared = {"cwd": "/tmp/work", "svn": {"host_id": "etx", "url": "svn://ic/usb/trunk", "path": "/p", "start": 1, "issue_key": "X-1"}}
+    assert TeamRunner.collect_svn(runner, SimpleNamespace(), {}, prepared) == {
         "url": "svn://ic/usb/trunk", "error": "ssh helper unreachable"}
 
 
@@ -118,7 +118,8 @@ def test_wrap_up_sends_the_svn_result_with_the_final_report() -> None:
     collected = {"url": "u", "path": "/p", "revisions": [{"revision": 41}], "uncommitted": []}
     runner = SimpleNamespace(cp=SimpleNamespace(post=lambda path, body, **_: posts.append((path, body)) or {}),
                              record_usage=lambda *a: None,
-                             collect_svn=lambda op, prepared: collected)
+                             collect_svn=lambda op, payload, prepared: collected,
+                             ssh_helper=SimpleNamespace(stop_team_tools=lambda *a: None))
     ex = RunExecution(runner, {"run_id": "trn_abcdef123456", "engine": "codex"})  # type: ignore[arg-type]
     ex._wrap_up(SimpleNamespace(), TurnResult(output="done"), SimpleNamespace(session_id=None), node_session_id=None,
                 cwd=None, branch=None, prepared={"svn": {"url": "u"}}, gc_dir=None)

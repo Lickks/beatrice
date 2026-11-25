@@ -149,7 +149,7 @@ def test_claim_dispatch_payload_and_same_issue_serialized() -> None:
     assert [c["type"] for c in cmds] == ["run"]
     payload = cmds[0]["run"]
     assert payload["run_id"] == first and payload["engine"] == "claude" and payload["env"] == {"K": "v"}
-    assert payload["run_token"].startswith("trt_") and payload["workspace"]["workspace"] == "team-s-1"
+    assert payload["run_token"].startswith("trt_") and payload["workspace"]["workspace"].startswith("team-issue-")
     assert payload["gitlab_hosts"] == []  # 空间还没连 GitLab
     # 同一员工同一任务正在跑：新入队的等着
     c = add_comment(h, x.alice["id"])
@@ -979,7 +979,7 @@ def test_shared_folder_runs_in_parallel_for_different_employees_and_reports_sync
     first = enqueue(h, x)["run_id"]
     spec = poll(h)[0]["run"]["workspace"]
     assert (spec["type"], spec["mode"], spec["resource_id"]) == ("shared", "parallel", "tpr")
-    assert spec["lock"] == f"shared:{x.emp}:tpr" and "legacy_branch" not in spec and "source" not in spec
+    assert spec["lock"] == f"shared:{x.emp}:tpr:tis" and "legacy_branch" not in spec and "source" not in spec
 
     emp_b = h.store.create_user(username="emp-b", password="x", kind="ai")
     h.store.assign_user(emp_b["id"], h.default_node["id"])
@@ -1003,6 +1003,25 @@ def test_shared_folder_runs_in_parallel_for_different_employees_and_reports_sync
                                  "skipped": [{"path": "big.bin", "reason": "too_large"}]}
         from awb_cp.team.runs import run_view
         assert run_view(s, run)["sync"] == run.sync_json
+
+
+def test_shared_tasks_have_separate_drafts_in_the_same_project() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    _project_with(h, x, {"source": "shared"})
+    first = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        s.add(tm.TeamIssue(id="tis-2", space_id="tsp", number=2, title="T2", status="in_progress",
+                           priority="high", creator_type="member", creator_id=x.alice["id"], project_id="tpj",
+                           properties_json={}, last_activity_at=iso(), created_at=iso(), updated_at=iso(),
+                           assignee_type="employee", assignee_id=x.emp))
+        s.flush()
+        second = x.runs.enqueue(s, employee_id=x.emp, trigger_source="assign", issue_id="tis-2")["run_id"]
+        one = x.runs._workspace_spec(s, s.get(tm.TeamRun, first))
+        two = x.runs._workspace_spec(s, s.get(tm.TeamRun, second))
+    assert one["workspace"] != two["workspace"] and one["lock"] != two["lock"]
+    assert one["legacy_shared_workspace"] == two["legacy_shared_workspace"]
+    assert one["memory_scope"] == two["memory_scope"]
 
 
 def test_svn_project_runs_in_each_employees_own_copy_and_records_commits() -> None:
@@ -1062,6 +1081,7 @@ def test_scratch_memory_follows_the_task_project() -> None:
         issue = s.get(tm.TeamIssue, "tis")
         run = s.get(tm.TeamRun, run_id)
         scopes = []
+        workspaces = []
         for project_id in (None, "tpj-a", "tpj-b"):
             if project_id:
                 s.add(tm.TeamProject(id=project_id, space_id="tsp", title=project_id, description="",
@@ -1069,9 +1089,35 @@ def test_scratch_memory_follows_the_task_project() -> None:
                                      created_at=iso(), updated_at=iso()))
                 s.flush()
             issue.project_id = project_id
-            scopes.append(x.runs._workspace_spec(s, run)["memory_scope"])
-        assert scopes == ["ssh:awb:awb://team-s-1", "ssh:awb:awb://team-project-tpj-a",
+            spec = x.runs._workspace_spec(s, run)
+            scopes.append(spec["memory_scope"])
+            workspaces.append(spec["workspace"])
+        assert len(set(workspaces)) == 3
+        assert scopes == [f"ssh:awb:awb://{workspaces[0]}", "ssh:awb:awb://team-project-tpj-a",
                           "ssh:awb:awb://team-project-tpj-b"]
+
+
+def test_scratch_reuses_only_a_legacy_workspace_from_the_same_project() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    old = enqueue(h, x)["run_id"]
+    dispatch = poll(h)[0]["run"]
+    legacy = "/data/operators/eve/workspaces/team-s-1"
+    h.start_dispatch(dispatch, {"node_session_id": "node_legacy", "work_dir": legacy})
+    node(h, f"runs/{old}/complete", {"session_id": "legacy", "work_dir": legacy, "output": "done"})
+    with h.ctx.session() as s:
+        previous = s.get(tm.TeamRun, old)
+        previous.context_json = {"access_project_ids": []}
+    current = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, current)
+        assert x.runs._workspace_spec(s, run)["workspace"] == "team-s-1"
+        s.add(tm.TeamProject(id="tpj-new", space_id="tsp", title="New", description="", icon="", status="planned",
+                             priority="none", created_by=x.alice["id"], created_at=iso(), updated_at=iso()))
+        s.flush()
+        s.get(tm.TeamIssue, "tis").project_id = "tpj-new"
+        assert x.runs._workspace_spec(s, run)["workspace"].startswith("team-issue-")
+    assert poll(h)[0]["run"]["resume"] is None
 
 
 def test_project_ssh_machines_go_with_every_run_and_are_no_working_directory() -> None:

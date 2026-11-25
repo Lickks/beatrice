@@ -889,6 +889,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ccmgr.on_usage_directory_ready = lambda op, path: watch_engine_usage(op, path, False)
         codex_host.on_usage_directory_ready = lambda op, path: watch_engine_usage(op, path, True)
 
+        def stop_scope_watch(op, path):
+            ledger_watch.detach(op.id, path)
+
+        ccmgr.on_scoped_usage_closed = codex_host.on_scoped_usage_closed = stop_scope_watch
+
         async def usage_meter_loop() -> None:
             """记账后通知控制面作废个人用量快照，离线时合并未送达的账号。"""
             log = logging.getLogger("awb.usage_meter")

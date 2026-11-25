@@ -259,6 +259,11 @@ class TeamGC:
                 # 准备时保留上一次的完成时间（Multica 的 meta 只在完成时写，中途崩了仍按上次完成算产物 TTL）
                 "completed_at": _now_iso() if completed else old.get("completed_at"),
             }
+            workspace = payload.get("workspace") or {}
+            if workspace.get("type") == "git" and workspace.get("branch"):
+                base = repos._workspaces_root(op) / workspace_name(payload)  # noqa: SLF001
+                meta["git_checkout"] = repos.checkout_path(base, str(workspace["branch"])).relative_to(
+                    repos._workspaces_root(op)).as_posix()  # noqa: SLF001
             self.meta_root.mkdir(mode=0o700, exist_ok=True)
             file.parent.mkdir(mode=0o700, exist_ok=True)
             tmp = file.with_suffix(f".{secrets.token_hex(4)}.tmp")
@@ -342,12 +347,18 @@ class TeamGC:
             metas = self._load_metas(str(op.id))
             for rel in self._candidates(root):
                 work.append((op, root, rel, metas.pop(rel, None)))
-            for rel in metas:  # 目录已经没了（运行收尾删掉的空 worktree、人手删的）
+            for rel, meta in metas.items():  # 目录已经没了（运行收尾删掉的空副本、人手删的）
                 if not self.is_active(str(root / rel)) and not os.path.lexists(root / rel):
+                    self._clear_checkout_view(op, root, meta)
                     self._drop_meta(str(op.id), rel)
+            if not self.dry_run:
+                try:
+                    repos.prune_published_snapshots(self.settings, op, now - 7 * 86400)
+                except OSError:
+                    log.exception("team gc: failed to prune published Git objects for %s", op.id)
         checks = self._check([m for *_, m in work if m])
         for op, root, rel, meta in work:
-            self._apply(op, root, rel, self._decide(root / rel, meta, checks, now), stats)
+            self._apply(op, root, rel, self._decide(root / rel, meta, checks, now), stats, meta)
         if any(v for k, v in stats.items() if k != "skipped"):
             log.info("team gc: cycle complete %s", dict(stats))
         return stats
@@ -446,7 +457,17 @@ class TeamGC:
             return CLEAN if meta.get("completed_at") else self._orphan_by_mtime(path, now, "run never completed")
         return self._orphan_by_mtime(path, now, "unknown kind")
 
-    def _apply(self, op: Any, root: Path, rel: str, action: str, stats: Counter) -> None:
+    def _clear_checkout_view(self, op: Any, root: Path, meta: dict[str, Any] | None) -> None:
+        rel = (meta or {}).get("git_checkout")
+        if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
+            return
+        try:
+            repos.clear_published_view(self.settings, op, root / rel)
+        except OSError:
+            log.exception("team gc: failed to clear published Git objects for %s", rel)
+
+    def _apply(self, op: Any, root: Path, rel: str, action: str, stats: Counter,
+               meta: dict[str, Any] | None = None) -> None:
         if action == SKIP:
             stats["skipped"] += 1
             return
@@ -473,6 +494,7 @@ class TeamGC:
                 log.warning("team gc: remove %s failed: %s", path, error)
                 stats["skipped"] += 1
                 return
+            self._clear_checkout_view(op, root, meta)
             self._drop_meta(str(op.id), rel)
             log.info("team gc: removed %s (%d bytes)", path, size)
             stats["cleaned" if action == CLEAN else "orphaned"] += 1

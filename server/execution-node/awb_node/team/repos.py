@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import logging
 import os
 import re
 import secrets
 import shlex
+import shutil
 import stat
 import tempfile
 import threading
@@ -94,7 +96,7 @@ def scoped_git_env(settings: Settings, operator: Operator, scope: Any) -> dict[s
 def _spawn_git(
     settings: Settings, operator: Operator, args: list[str], *, cwd: Path, config: list[tuple[str, str]], timeout: float,
     ro_binds: tuple[Path, ...] = (), transport: bool = False, extra_env: dict[str, str] | None = None,
-    executable: str = "git",
+    executable: str = "git", stdin: bytes = b"", published: Path | None = None,
 ) -> tuple[int, str, str]:
     from awb_common.isolation import IsolationError
     from awb_node.git.git_exec import MAX_STDOUT_BYTES_HARD, GitExecError, _spawn_operator
@@ -110,14 +112,18 @@ def _spawn_git(
                 known_hosts = shlex.quote(str(scope.home / "known_hosts"))
                 env["GIT_SSH_COMMAND"] += f" -o UserKnownHostsFile={known_hosts}"
         # 工位用到的 git 命令输出都很小（rev-parse / status / ls-files），上限只防失控
-        out, err, code, timed_out, _ = _spawn_operator(
-            settings, operator, [executable, *args], cwd=cwd, env=env, stdin_bytes=b"", timeout=timeout,
+        trusted_view = published or published_view_path(settings, operator, cwd)
+        out, err, code, timed_out, truncated = _spawn_operator(
+            settings, operator, [executable, *args], cwd=cwd, env=env, stdin_bytes=stdin, timeout=timeout,
             stdout_cap=MAX_STDOUT_BYTES_HARD, scoped_root=scope.root, scoped_git_ro_binds=mounts,
+            scoped_team_git_objects=trusted_view if trusted_view.is_dir() else None,
         )
     except (GitExecError, IsolationError) as e:
         raise RepoError(e.message, e.code) from e
     except (OSError, ValueError) as e:
         raise RepoError(str(e), "team_git_scope_unavailable") from e
+    if truncated:
+        raise RepoError("Git output exceeded the node limit", "team_repo_output_limit")
     if timed_out:
         raise RepoError(f"git {args[0]} timed out", "team_repo_timeout")
     return (code if code is not None else -1), out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
@@ -140,6 +146,8 @@ def _git(
     transport: bool = False,
     extra_env: dict[str, str] | None = None,
     executable: str = "git",
+    stdin: bytes = b"",
+    published: Path | None = None,
 ) -> tuple[int, str]:
     options: dict[str, Any] = {}
     if ro_binds:
@@ -150,6 +158,10 @@ def _git(
         options["extra_env"] = extra_env
     if executable != "git":
         options["executable"] = executable
+    if stdin:
+        options["stdin"] = stdin
+    if published is not None:
+        options["published"] = published
     code, out, err = run_git(settings, operator, list(args), cwd=cwd, config=config or [], timeout=timeout, **options)
     if check and code != 0:
         reason = "team_repo_auth_failed" if AUTH_FAILED.search(err) else "team_repo_git_failed"
@@ -227,6 +239,9 @@ def _inside(raw: Path, root: Path) -> Path:
 def _workspace_path(store: Any, operator: Operator, name: str) -> Path:
     if not WORKSPACE_RE.match(name or ""):
         raise RepoError(f"invalid workspace name: {name!r}", "bad_params")
+    expected = _workspaces_root(operator) / name
+    if expected.resolve() != expected:
+        raise RepoError(f"refusing workspace link: {expected}", "fs_path_escape")
     ws = store.get_workspace(operator, name)
     if ws is None:
         try:
@@ -236,6 +251,8 @@ def _workspace_path(store: Any, operator: Operator, name: str) -> Path:
             if ws is None:
                 raise
     path = Path(ws.path)
+    if path != expected:
+        raise RepoError(f"unexpected workspace path: {path}", "fs_path_escape")
     if not path.exists() and not path.is_symlink():
         path.mkdir(parents=True)
         chown_path_to_operator(path, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o755)
@@ -358,6 +375,216 @@ def _make_directory(operator: Operator, path: Path) -> None:
         chown_path_to_operator(path, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o700)
 
 
+def published_root(settings: Settings, operator: Operator) -> Path:
+    return Path(settings.data_dir).resolve() / "team-git-published" / hashlib.sha256(str(operator.id).encode()).hexdigest()
+
+
+def published_view_path(settings: Settings, operator: Operator, path: Path) -> Path:
+    return published_root(settings, operator) / "views" / hashlib.sha256(str(path).encode()).hexdigest()
+
+
+def ensure_published_view(settings: Settings, operator: Operator, path: Path) -> Path:
+    """Create an empty node-owned inode for both engines to bind before lazy checkout."""
+    view = published_view_path(settings, operator, path)
+    for parent in (view.parents[2], view.parents[1], view.parent):
+        parent.mkdir(exist_ok=True, mode=0o700)
+    view.mkdir(exist_ok=True, mode=0o555)
+    if view.resolve() != view or view.stat().st_uid != os.geteuid() or view.stat().st_mode & 0o222:
+        raise RepoError("invalid published objects view", "team_repo_corrupt")
+    return view
+
+
+_PACK_NAME = re.compile(r"pack-(?:[a-f0-9]{40}|[a-f0-9]{64})\.(?:pack|idx)")
+_GENERATION = re.compile(r"[a-f0-9]{64}")
+
+
+def _install_published_snapshot(root: Path, source: Path, revision: str, *, strict: bool = False) -> Path:
+    snapshot = root / revision
+    if snapshot.is_dir():
+        os.utime(snapshot)
+        return snapshot
+    with tempfile.TemporaryDirectory(dir=root, prefix=".repack-") as temp:
+        staged = Path(temp) / revision
+        staged.mkdir(mode=0o700)
+        for src in source.iterdir():
+            if not _PACK_NAME.fullmatch(src.name):
+                if strict:
+                    raise RepoError("invalid transferred Git pack name", "team_repo_corrupt")
+                continue
+            fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as inp, (staged / src.name).open("xb") as out:
+                if not stat.S_ISREG(os.fstat(inp.fileno()).st_mode):
+                    raise RepoError("Git cache contains an invalid pack", "team_repo_corrupt")
+                shutil.copyfileobj(inp, out)
+                os.fchmod(out.fileno(), 0o444)
+        staged.rename(snapshot)
+        snapshot.chmod(0o555)
+    return snapshot
+
+
+def _published_snapshot(settings: Settings, operator: Operator, cache: Path, revision: str) -> Path:
+    root = published_root(settings, operator) / "snapshots"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not (root / revision).is_dir():
+        _git(settings, operator, cache, "repack", "-a", "-d", timeout=CLONE_TIMEOUT, transport=True)
+    return _install_published_snapshot(root, cache / "objects" / "pack", revision)
+
+
+def _publish_view(view: Path, snapshot: Path, checkout: str) -> None:
+    # A daemon may already have mounted view. Keep its inode and replace only pack entries.
+    # Node-only immutable files may be hardlinked safely into any number of per-task views.
+    view.chmod(0o755)
+    try:
+        packs = view / "pack"
+        packs.mkdir(exist_ok=True, mode=0o755)
+        packs.chmod(0o755)
+        try:
+            names = {src.name for src in snapshot.iterdir()}
+            for entry in packs.iterdir():
+                if entry.name not in names:
+                    entry.unlink()
+            for name in names:
+                if not (packs / name).exists():
+                    os.link(snapshot / name, packs / name)
+        finally:
+            packs.chmod(0o555)
+        pending = view / ".binding.json"
+        pending.write_text(json.dumps({"checkout": checkout, "generation": snapshot.name}), encoding="utf-8")
+        pending.chmod(0o444)
+        pending.replace(view / "binding.json")
+    finally:
+        view.chmod(0o555)
+
+
+def _clear_view(view: Path) -> None:
+    packs = view / "pack"
+    view.chmod(0o755)
+    try:
+        (view / "binding.json").unlink(missing_ok=True)
+        if packs.is_dir():
+            packs.chmod(0o755)
+            try:
+                for entry in packs.iterdir():
+                    entry.unlink()
+            finally:
+                packs.chmod(0o555)
+    finally:
+        view.chmod(0o555)
+
+
+def clear_published_view(settings: Settings, operator: Operator, path: Path) -> None:
+    view = published_view_path(settings, operator, path)
+    if view.is_dir():
+        _clear_view(view)
+
+
+def restore_published_views(settings: Settings, operator: Operator, staging: Path) -> None:
+    """Rebuild target-node Git views from the staged immutable generations and bindings."""
+    target = published_root(settings, operator)
+    source_views, source_snapshots = staging / "views", staging / "snapshots"
+    if any(path.is_symlink() for path in (staging, source_views, source_snapshots)):
+        raise RepoError("invalid transferred Git cache path", "team_repo_corrupt")
+    targets = []
+    workspaces = _workspaces_root(operator)
+    for view in source_views.iterdir() if source_views.is_dir() else ():
+        if not _GENERATION.fullmatch(view.name) or view.is_symlink() or not view.is_dir():
+            raise RepoError("invalid transferred Git view", "team_repo_corrupt")
+        fd = os.open(view / "binding.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise RepoError("invalid transferred Git binding", "team_repo_corrupt")
+            binding = json.loads(stream.read(4096))
+        checkout, revision = binding["checkout"], binding["generation"]
+        parts = checkout.split("/")
+        if (
+            len(parts) != 4 or not WORKSPACE_RE.fullmatch(parts[0]) or parts[1] != WORKTREES_DIR
+            or not BRANCH_RE.fullmatch(f"agent/{parts[2]}/{parts[3]}") or not _GENERATION.fullmatch(revision)
+        ):
+            raise RepoError("invalid transferred Git binding", "team_repo_corrupt")
+        path = workspaces / checkout
+        source = source_snapshots / revision
+        if source.is_symlink() or not source.is_dir() or path.resolve() != path or not (path / ".git").is_dir():
+            raise RepoError("transferred Git binding does not match a checkout", "team_repo_corrupt")
+        targets.append((path, source, checkout, revision))
+    views = target / "views"
+    if views.is_dir():
+        for existing in views.iterdir():
+            if _GENERATION.fullmatch(existing.name) and existing.is_dir():
+                _clear_view(existing)
+    if not targets:
+        return
+    snapshots = target / "snapshots"
+    snapshots.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for path, source, checkout, revision in targets:
+        snapshot = _install_published_snapshot(snapshots, source, revision, strict=True)
+        _publish_view(ensure_published_view(settings, operator, path), snapshot, checkout)
+
+
+def prune_published_snapshots(settings: Settings, operator: Operator, cutoff: float) -> None:
+    root = published_root(settings, operator) / "snapshots"
+    if not root.is_dir():
+        return
+    for snapshot in root.iterdir():
+        if not re.fullmatch(r"[a-f0-9]{64}", snapshot.name) or snapshot.stat().st_mtime > cutoff:
+            continue
+        if all(pack.stat().st_nlink == 1 for pack in snapshot.iterdir()):
+            snapshot.chmod(0o755)
+            shutil.rmtree(snapshot)
+
+
+def _published_refs(settings: Settings, operator: Operator, cache: Path) -> tuple[str, str, str]:
+    _, refs = _git(settings, operator, cache, "for-each-ref", "--format=%(objectname) %(refname)",
+                   "refs/heads", "refs/tags")
+    _, head = _git(settings, operator, cache, "symbolic-ref", "--quiet", "HEAD", check=False)
+    _, object_format = _git(settings, operator, cache, "rev-parse", "--show-object-format")
+    return refs, head.strip(), object_format.strip()
+
+
+def _write_alternates(settings: Settings, operator: Operator, path: Path, view: Path) -> None:
+    _operator_script(settings, operator, path, r"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+info = Path.cwd() / '.git' / 'objects' / 'info'
+if info.resolve() != info or not info.is_dir():
+    raise ValueError('invalid Git object directory')
+dest = info / 'alternates'
+desired = sys.argv[1] + '\n'
+if dest.is_file() and not dest.is_symlink() and dest.read_text() == desired:
+    raise SystemExit(0)
+with tempfile.NamedTemporaryFile(mode='w', dir=info, delete=False) as stream:
+    try:
+        stream.write(desired)
+        stream.close()
+        os.replace(stream.name, dest)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+""", str(view))
+
+
+def _initialize_from_view(
+    settings: Settings, operator: Operator, path: Path, git_url: str, view: Path, refs: str, head: str,
+    object_format: str,
+) -> None:
+    _git(settings, operator, path, "init", "--template=", f"--object-format={object_format}", ".")
+    _write_alternates(settings, operator, path, view)
+    _git(settings, operator, path, "remote", "add", "origin", git_url)
+    changes = []
+    refs_set = set()
+    for line in refs.splitlines():
+        oid, source = line.split(" ", 1)
+        target = source.replace("refs/heads/", "refs/remotes/origin/", 1) if source.startswith("refs/heads/") else source
+        changes.append(f"create {target} {oid}")
+        refs_set.add(source)
+    if changes:
+        _git(settings, operator, path, "update-ref", "--stdin", stdin=("\n".join(changes) + "\n").encode())
+    if head.startswith("refs/heads/") and head in refs_set:
+        _git(settings, operator, path, "symbolic-ref", "refs/remotes/origin/HEAD",
+             head.replace("refs/heads/", "refs/remotes/origin/", 1))
+
+
 def _cache_lock(git_url: str) -> Any:
     return _CACHE_LOCKS[hash(git_url) % len(_CACHE_LOCKS)]
 
@@ -467,7 +694,8 @@ git_command = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/n
 
 
 def git(*args, cwd, data=None):
-    return subprocess.run([*git_command, *args], cwd=cwd, env=git_env, input=data,
+    env = git_env if cwd == worktree else {k: v for k, v in git_env.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    return subprocess.run([*git_command, *args], cwd=cwd, env=env, input=data,
                           check=True, stdout=subprocess.PIPE).stdout
 
 
@@ -489,13 +717,24 @@ worktree = Path(path)
 linked = (worktree / ".git").is_file()
 local_ref = f"refs/heads/{branch}"
 source = worktree if linked else Path(common).parent
-task_tip = git("rev-parse", "--verify", local_ref, cwd=source).strip()
 if linked:
-    admin = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir", cwd=worktree).rstrip(b"\n")))
+    marker = (worktree / ".git").read_text().strip()
+    label, _, recorded = marker.partition(": ")
+    recorded_path = Path(recorded)
+    if label != "gitdir" or recorded_path.parent.name != "worktrees" or not recorded_path.name:
+        raise ValueError("invalid legacy worktree association")
+    admin = Path(common) / "worktrees" / recorded_path.name
+    if admin.resolve() != admin or not admin.is_dir():
+        raise ValueError("legacy Git checkout has an unexpected worktree association")
+    backlink = Path((admin / "gitdir").read_text().strip())
+    target_suffix = str(worktree / ".git").rsplit("/workspaces/", 1)[-1]
+    if not backlink.is_absolute() or str(backlink).rsplit("/workspaces/", 1)[-1] != target_suffix:
+        raise ValueError("legacy Git worktree association belongs to another checkout")
+    git_env.update(GIT_DIR=str(admin), GIT_WORK_TREE=str(worktree))
     reported = Path(os.fsdecode(git("rev-parse", "--path-format=absolute", "--git-common-dir",
                                     cwd=worktree).rstrip(b"\n")))
-    if reported.resolve() != Path(common) or admin.parent != Path(common) / "worktrees" or admin.resolve() != admin:
-        raise ValueError("legacy Git checkout has an unexpected worktree association")
+    if reported.resolve() != Path(common):
+        raise ValueError("legacy Git checkout has an unexpected common directory")
     if (admin / "index.lock").exists() or (admin / "HEAD.lock").exists():
         raise ValueError("legacy Git checkout has a pending transaction")
     head_file = (admin / "HEAD").read_bytes()
@@ -504,8 +743,10 @@ if linked:
     head = git("rev-parse", "--verify", "HEAD", cwd=worktree).strip()
 else:
     admin = None
-    head = task_tip
     head_file = f"ref: {local_ref}\n".encode()
+task_tip = git("rev-parse", "--verify", local_ref, cwd=source).strip()
+if not linked:
+    head = task_tip
 
 with tempfile.TemporaryDirectory(prefix=".team-git-migrate-", dir=worktree) as temp:
     git_dir = Path(temp) / ".git"
@@ -609,6 +850,7 @@ def resume_checkout(
     settings: Settings, operator: Operator, path: Path, workspace: Path, branch: str, *, git_url: str,
     ref: str | None, start_from: str | None, chat_id: str | None = None,
 ) -> dict[str, Any]:
+    view = ensure_published_view(settings, operator, path)
     marker = path / ".git"
     if marker.is_symlink():
         raise RepoError(f"refusing symlink: {marker}", "fs_path_escape")
@@ -631,6 +873,8 @@ def resume_checkout(
         _operator_script(settings, operator, path, _MIGRATE, str(path), str(legacy / ".git"), branch, git_url,
                          base or "", start or "", snapshot_ref, ro_binds=(legacy / ".git",))
         install_coauthor_hook(operator, path)
+    elif (view / "binding.json").is_file():
+        _write_alternates(settings, operator, path, view)
     return checkout_refs(settings, operator, path)
 
 
@@ -649,10 +893,13 @@ def checkout(
         auth = auth_config(git_url, env, gitlab_hosts)
         with _cache_lock(git_url):
             cache = _refresh_cache(settings, operator, git_url, auth)
-            _git(settings, operator, path, "clone", "--no-local", "--no-checkout", "--", str(cache), ".",
-                 timeout=CLONE_TIMEOUT, ro_binds=(cache,))
+            refs, head, object_format = _published_refs(settings, operator, cache)
+            generation = hashlib.sha256(f"{cache.name}\n{head}\n{refs}".encode()).hexdigest()
+            view = ensure_published_view(settings, operator, path)
+            _publish_view(view, _published_snapshot(settings, operator, cache, generation),
+                          path.relative_to(_workspaces_root(operator)).as_posix())
         try:
-            _git(settings, operator, path, "remote", "set-url", "origin", git_url)
+            _initialize_from_view(settings, operator, path, git_url, view, refs, head, object_format)
             base_ref = resolve_base_ref(settings, operator, path, ref)
             base = _commit(settings, operator, path, base_ref)
             start = _commit(settings, operator, path, _branch_start(settings, operator, path, start_from)) or base
@@ -668,6 +915,7 @@ def checkout(
             if all(entry.name == ".git" for entry in path.iterdir()):
                 _operator_script(settings, operator, path, "import shutil, sys; shutil.rmtree(sys.argv[1])",
                                  str(path / ".git"))
+                clear_published_view(settings, operator, path)
             raise
         install_coauthor_hook(operator, path)
         return checkout_refs(settings, operator, path)
@@ -701,10 +949,11 @@ def push_issue_branch(
             _git(settings, operator, stage, "init", "--bare", "--template=",
                  f"--object-format={object_format.strip()}", ".", transport=True)
             alternate = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}
+            published = published_view_path(settings, operator, repo)
             _git(settings, operator, stage, "update-ref", ref, sha.strip(), ro_binds=(objects,), extra_env=alternate,
-                 transport=True)
+                 transport=True, published=published)
             _git(settings, operator, stage, "repack", "-a", "-d", ro_binds=(objects,), extra_env=alternate,
-                 timeout=CLONE_TIMEOUT, transport=True)
+                 timeout=CLONE_TIMEOUT, transport=True, published=published)
             _git(settings, operator, stage, "push", "--", git_url, f"{ref}:{ref}", config=auth, timeout=CLONE_TIMEOUT,
                  transport=True)
     except RepoError as e:
@@ -743,6 +992,7 @@ def drop_empty_issue_branch(
     if refs.splitlines() != [f"refs/heads/{branch}"]:
         return False
     _operator_script(settings, operator, repo, _CLEAN_CHECKOUT, str(repo))
+    clear_published_view(settings, operator, repo)
     return True
 
 
