@@ -31770,6 +31770,7 @@ describe('CodexAgent manual compaction acknowledgement', () => {
     try {
       await vi.waitFor(() => expect(host.request).toHaveBeenCalledWith(
         Method.ThreadSettingsUpdate, { threadId: 'resume-thread-id', model: 'gpt-5.5' },
+        { timeoutMs: expect.any(Number) },
       ));
       expect(host.request.mock.calls.some(([method]) => method === Method.ThreadCompactStart)).toBe(false);
       update.resolve({});

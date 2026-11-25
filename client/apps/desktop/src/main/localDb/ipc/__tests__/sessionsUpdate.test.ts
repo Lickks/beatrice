@@ -252,6 +252,13 @@ afterEach(() => {
 });
 
 describe('local-db:sessions:update handler wiring', () => {
+  it('orders model writes with operations consuming the selected model', async () => {
+    await invokeUpdate('codex-local', { model: 'gpt-5.5' });
+    expect(h.routeLock).toHaveBeenCalledWith('codex-local', expect.any(Function));
+    expect(h.sqlite!.prepare('SELECT model FROM sessions WHERE id = ?').get('codex-local'))
+      .toMatchObject({ model: 'gpt-5.5' });
+  });
+
   it('does not resurrect a deleted task through the generic status writer', async () => {
     h.sqlite!.prepare("UPDATE sessions SET status = 'deleted' WHERE id = ?").run('codex-local');
 

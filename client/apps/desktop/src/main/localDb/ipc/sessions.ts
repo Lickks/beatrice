@@ -1578,10 +1578,7 @@ export function registerSessionIpc(
     },
   );
 
-  ipcMain.handle('local-db:sessions:update', async (_e, id: unknown, patch: unknown) => {
-    const sid = requireString(id, 'id');
-    const ownerScope = captureOwnerScope();
-    const p = requireObject(patch, 'patch');
+  const updateSession = async (sid: string, p: Record<string, unknown>, ownerScope: OwnerScope) => {
     // renderer payload 不可信:静音是 boolean 语义,字符串 "false" 进 mapper 会被 `!!`
     // 存成 true(开关反转)。出现就必须是真 boolean,与 set-pinned-card-summaries 同口径。
     if (p.notificationsMuted !== undefined && typeof p.notificationsMuted !== 'boolean') {
@@ -1801,6 +1798,21 @@ export function registerSessionIpc(
     removeHookAttachmentDir(sid, p.status);
     compactTerminalSessionToolResults(dbClient, sid, p.status);
     return updated;
+  };
+
+  ipcMain.handle('local-db:sessions:update', async (_e, id: unknown, patch: unknown) => {
+    const sid = requireString(id, 'id');
+    const ownerScope = captureOwnerScope();
+    const p = requireObject(patch, 'patch');
+    if (p.model === undefined) return updateSession(sid, p, ownerScope);
+    // The picker shows its selection optimistically. Order its write before
+    // any subsequent send or compact can read the session model.
+    return withSessionRouteLock(sid, () => {
+      if (!isOwnerScopeCurrent(ownerScope)) {
+        throwIpcError('PRECONDITION_FAILED', 'Account changed while updating the session model');
+      }
+      return updateSession(sid, p, ownerScope);
+    });
   });
 
   // 窄口径会话元数据编辑(status / title / pinnedAt)。专为 device-link 控制端**远程**

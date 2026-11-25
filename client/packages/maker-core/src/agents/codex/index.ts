@@ -3930,6 +3930,7 @@ export class CodexAgent extends BaseAgent {
     let closed = false;
     let manualCompact: {
       turnId: string | null;
+      dispatched: boolean;
       cancelled: boolean;
       compacted: boolean;
       tokensBefore: number;
@@ -3941,7 +3942,7 @@ export class CodexAgent extends BaseAgent {
     } | null = null;
 
     function ownsManualCompact(turnId: string): boolean {
-      if (!manualCompact || !turnId || completedTurnIds.has(turnId) || terminalErroredTurnIds.has(turnId)) {
+      if (!manualCompact?.dispatched || !turnId || completedTurnIds.has(turnId) || terminalErroredTurnIds.has(turnId)) {
         return false;
       }
       manualCompact.turnId ??= turnId;
@@ -11906,7 +11907,8 @@ export class CodexAgent extends BaseAgent {
         }
       },
       error: (params) => {
-        if (manualCompact && (params.scope === 'transport' || !params.turnId || ownsManualCompact(params.turnId))) {
+        if (manualCompact && (params.scope === 'transport' ||
+          (manualCompact.dispatched && (!params.turnId || ownsManualCompact(params.turnId))))) {
           const error = new Error(redactSensitiveText(params.error?.message ?? 'Codex compaction failed'));
           if (params.scope === 'transport') {
             subscriptionInvalidatedByTransport = true;
@@ -13919,9 +13921,13 @@ export class CodexAgent extends BaseAgent {
         const tokensBefore = usageTracker.snapshot().contextTokens ?? 0;
         usageTracker.beginTurn();
         const result = new Promise<ManualCompactResult>((resolve, reject) => {
-          const timer = setTimeout(() => failUnconfirmedCompact(new Error('Codex compaction timed out')), 600_000);
+          const timer = setTimeout(() => {
+            const error = new Error('Codex compaction timed out');
+            if (manualCompact?.dispatched) failUnconfirmedCompact(error);
+            else finishManualCompact(error);
+          }, 600_000);
           timer.unref?.();
-          manualCompact = { turnId: null, cancelled: false, compacted: false, tokensBefore, timer, resolve, reject };
+          manualCompact = { turnId: null, dispatched: false, cancelled: false, compacted: false, tokensBefore, timer, resolve, reject };
         });
         const operation = manualCompact;
         eventQueue.push({
@@ -13938,7 +13944,9 @@ export class CodexAgent extends BaseAgent {
             if (manualCompact !== operation) return;
             if (!operation.cancelled) {
               assertCurrentHost(Method.ThreadSettingsUpdate);
-              await host.request<ThreadSettingsUpdateResponse>(Method.ThreadSettingsUpdate, { threadId, model });
+              await host.request<ThreadSettingsUpdateResponse>(
+                Method.ThreadSettingsUpdate, { threadId, model }, { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS },
+              );
             }
           }
           if (manualCompact !== operation) return;
@@ -13946,6 +13954,8 @@ export class CodexAgent extends BaseAgent {
             finishManualCompact(new Error('Codex compaction interrupted'));
             return;
           }
+          assertCurrentHost(Method.ThreadCompactStart);
+          operation.dispatched = true;
           await host.request(Method.ThreadCompactStart, { threadId });
           if (requestId && manualCompact === operation) {
             eventQueue.push({ type: 'manual_compact_accepted', data: requestId, source: 'codex' });
@@ -13953,7 +13963,9 @@ export class CodexAgent extends BaseAgent {
         };
         void startCompaction().catch((error: unknown) => {
           if (manualCompact === operation) {
-            failUnconfirmedCompact(new Error(redactSensitiveText(error instanceof Error ? error.message : String(error))));
+            const failure = new Error(redactSensitiveText(error instanceof Error ? error.message : String(error)));
+            if (operation.dispatched) failUnconfirmedCompact(failure);
+            else finishManualCompact(failure);
           }
         });
         return result;
