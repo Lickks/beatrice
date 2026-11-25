@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { TaskListModeToggle } from './TaskListModeToggle';
+import { TaskInboxUnreadReporter } from '@/hooks/useTaskListMode';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * Sidebar Shell（纯外壳层）
@@ -92,6 +95,7 @@ export function Sidebar({
 }: SidebarProps) {
   const upperContent = useFeatureSidebarUpper();
   // 当前 Feature 是否自行渲染顶部导航的可滚动段(见 feature-context)。
+  const [inboxUnread, setInboxUnread] = useState(false);
   const ownsTopNavScrollableRows = useOwnsTopNavScrollableRows();
   const { t } = useTranslation();
   // 顶部 chrome 行的 no-drag 洞要对齐 ChromeActions 浮层按钮簇的落点：
@@ -218,6 +222,14 @@ export function Sidebar({
               } as React.CSSProperties
             }
           />
+          {shouldMountFeatureContent && ownsTopNavScrollableRows && !isRail && (
+            <div
+              className="ml-auto flex h-full shrink-0 items-center pr-2"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              <TaskListModeToggle hasUnread={inboxUnread} />
+            </div>
+          )}
         </div>
         {/* 侧栏抬头(模式切换器):独占顶行下面一行,左右边距与下面的导航行对齐 */}
         {topSlot && !isRail && <div className="shrink-0 px-3 pb-2.5">{topSlot}</div>}
@@ -241,7 +253,9 @@ export function Sidebar({
               whatever it's given. If no feature is active (e.g. /settings with
               the intentionally empty SettingsSidebarUpper), this simply leaves
               the upper area blank. */}
-            <div className="flex flex-1 flex-col overflow-hidden">{upperContent}</div>
+            <TaskInboxUnreadReporter.Provider value={setInboxUnread}>
+              <div className="flex flex-1 flex-col overflow-hidden">{upperContent}</div>
+            </TaskInboxUnreadReporter.Provider>
           </ConversationSearchProvider>
         )}
 

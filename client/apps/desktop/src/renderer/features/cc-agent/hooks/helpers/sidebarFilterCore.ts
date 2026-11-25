@@ -125,8 +125,8 @@ export function loadStatus(): FilterStatus {
  *   - JSON.parse 后 === 'all' 字符串
  *   - JSON.parse 后是非空字符串数组（每项均为非空 string）；空数组 → 'all'
  */
-export function loadProjects(ownerId: string | null): FilterProjects {
-  const raw = readSidebarOwnerStorage(PROJECTS_KEY, ownerId);
+export function loadProjects(ownerId: string | null, storageKey = PROJECTS_KEY): FilterProjects {
+  const raw = readSidebarOwnerStorage(storageKey, ownerId);
   if (raw == null) return 'all';
   let parsed: unknown;
   try {
@@ -156,8 +156,8 @@ export function persistStatus(s: FilterStatus): void {
   }
 }
 
-export function persistProjects(p: FilterProjects, ownerId: string | null): void {
-  if (!writeSidebarOwnerStorage(PROJECTS_KEY, ownerId, JSON.stringify(p))) {
+export function persistProjects(p: FilterProjects, ownerId: string | null, storageKey = PROJECTS_KEY): void {
+  if (!writeSidebarOwnerStorage(storageKey, ownerId, JSON.stringify(p))) {
     log.warn('[useSidebarFilter] failed to persist projects');
   }
 }
@@ -272,12 +272,12 @@ export function removeProjectsFromFilter(
 
 const VENDOR_VALUES: ReadonlySet<string> = new Set<FilterVendor>(['all', 'cc', 'codex']);
 
-export function loadVendor(): FilterVendor {
+export function loadVendor(storageKey = VENDOR_KEY): FilterVendor {
   const storage = safeStorage();
   if (!storage) return 'all';
   let raw: string | null = null;
   try {
-    raw = storage.getItem(VENDOR_KEY);
+    raw = storage.getItem(storageKey);
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read vendor:', err);
     return 'all';
@@ -286,11 +286,11 @@ export function loadVendor(): FilterVendor {
   return 'all';
 }
 
-export function persistVendor(v: FilterVendor): void {
+export function persistVendor(v: FilterVendor, storageKey = VENDOR_KEY): void {
   const storage = safeStorage();
   if (!storage) return;
   try {
-    storage.setItem(VENDOR_KEY, v);
+    storage.setItem(storageKey, v);
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist vendor:', err);
   }
@@ -485,12 +485,12 @@ const LAST_ACTIVITY_VALUES: ReadonlySet<string> = new Set<FilterLastActivity>([
   '30d',
 ]);
 
-export function loadLastActivity(): FilterLastActivity {
+export function loadLastActivity(storageKey = LAST_ACTIVITY_KEY): FilterLastActivity {
   const storage = safeStorage();
   if (!storage) return 'all';
   let raw: string | null = null;
   try {
-    raw = storage.getItem(LAST_ACTIVITY_KEY);
+    raw = storage.getItem(storageKey);
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read lastActivity:', err);
     return 'all';
@@ -499,11 +499,11 @@ export function loadLastActivity(): FilterLastActivity {
   return 'all';
 }
 
-export function persistLastActivity(lastActivity: FilterLastActivity): void {
+export function persistLastActivity(lastActivity: FilterLastActivity, storageKey = LAST_ACTIVITY_KEY): void {
   const storage = safeStorage();
   if (!storage) return;
   try {
-    storage.setItem(LAST_ACTIVITY_KEY, lastActivity);
+    storage.setItem(storageKey, lastActivity);
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist lastActivity:', err);
   }

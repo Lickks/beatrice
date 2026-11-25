@@ -1,3 +1,7 @@
+import { projectIdentityKeyForSession } from '../lib/projectGrouping';
+import { SessionSnoozeAction } from './SessionSnoozeAction';
+import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
+import { isDialogueSession } from '@/lib/sessionKind';
 import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
 /**
  * SessionCard — sidebar-card-mode 下的单条会话卡片（SessionItem 的瀑布流形态）
@@ -21,14 +25,14 @@ import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
  * DraggableCardColumns 错落瀑布(每列独立 SortableJS 实例 + 跨列 group,多列也可整卡拖拽)。
  */
 
-import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   DragEvent as ReactDragEvent,
   MouseEvent as ReactMouseEvent,
   ReactNode,
   RefObject,
 } from 'react';
-import { Archive, EllipsisVertical, Undo } from 'lucide-react';
+import { Archive, Check, EllipsisVertical, Undo } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -123,6 +127,7 @@ export type SessionCardProps = SessionItemProps & {
 
 export const SessionCard = memo(function SessionCard({
   session,
+  inbox,
   isActive,
   isRunning,
   isAttached = false,
@@ -138,6 +143,9 @@ export const SessionCard = memo(function SessionCard({
   hideBottomDivider = false,
 }: SessionCardProps) {
   const { t } = useTranslation();
+  const appearance = useContext(ProjectAppearanceContext);
+  const inboxProjectKey = inbox && !isDialogueSession(session) ? projectIdentityKeyForSession(session) : null;
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
   // mod+1..9 序号徽标:模块 store 按 sessionId 精准订阅,非按住态恒为 null。
   const ordinalBadgeLabel = useSessionOrdinalBadge(session.id);
   // 灵动岛同源的 per-session 实时活动(执行中逐步活动 + 等待交互态)。
@@ -369,7 +377,7 @@ export const SessionCard = memo(function SessionCard({
   );
 
   useEffect(() => {
-    if (isActive) scrollIntoNearestView(cardRef.current);
+    if (isActive && !inbox) scrollIntoNearestView(cardRef.current);
   }, [isActive]);
 
   // archive 两步确认生命周期（redesign 稿：3s 超时 + 点外面撤回）
@@ -487,6 +495,11 @@ export const SessionCard = memo(function SessionCard({
         hasAttentionNotification={hasAttentionNotification}
         isActive={isActive}
         showAttentionDot={false}
+        identityIcon={inboxProjectKey ? (
+          <span title={appearance?.aliases.get(inboxProjectKey) ?? inboxProjectKey}>
+            <SoloProjectIcon icon={appearance?.icons.get(inboxProjectKey)} />
+          </span>
+        ) : undefined}
       />
     </span>
   );
@@ -494,13 +507,13 @@ export const SessionCard = memo(function SessionCard({
   // 自动化标识统一为 Timer；schedule 绑定态额外承载暂停等状态。card 变体移到
   // 底部 meta 行，list 变体沿用标题前缀。图标尺寸随所在行统一。
   const renderAutomationMeta = (iconSize: number) =>
-    showScheduleBindingBadge ? (
+    !inbox && showScheduleBindingBadge ? (
       <ScheduleBindingBadge
         schedules={boundSchedules}
         size={iconSize}
         activeForeground={isActive}
       />
-    ) : showAutomationTimer ? (
+    ) : !inbox && showAutomationTimer ? (
       <AutomationSessionButton
         sessionId={session.id}
         size={iconSize}
@@ -700,7 +713,17 @@ export const SessionCard = memo(function SessionCard({
                 archivePending={archivePending}
                 setArchivePending={beginArchivePending}
                 confirmPillRef={confirmPillRef}
-                menuOpen={menuPos !== null}
+                menuOpen={menuPos !== null || snoozeOpen}
+                complete={inbox?.complete}
+                snooze={inbox && !isArchived && !session.pinnedAt && !isEmpty && !remoteWritesBlocked ? (
+                  <SessionSnoozeAction
+                    session={{ status: session.status, userSendAt: session.userSendAt,
+                      snoozedUntil: inbox.snoozedUntil, snoozedAt: inbox.snoozedAt }}
+                    action={{ snooze: inbox.snooze, saving: false }}
+                    isActive={isActive}
+                    onOpenChange={setSnoozeOpen}
+                  />
+                ) : undefined}
                 onOpenMenu={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   prefetchRemovalPreflight();
@@ -1105,6 +1128,8 @@ function TimeActionsSlot({
   setArchivePending,
   confirmPillRef,
   menuOpen,
+  complete,
+  snooze,
   onOpenMenu,
   onArchiveNow,
   onUnarchive,
@@ -1122,6 +1147,8 @@ function TimeActionsSlot({
   setArchivePending: (v: boolean) => void;
   confirmPillRef: RefObject<HTMLButtonElement | null>;
   menuOpen: boolean;
+  complete?: () => void;
+  snooze?: ReactNode;
   onOpenMenu: (e: ReactMouseEvent<HTMLButtonElement>) => void;
   onArchiveNow: () => void;
   onUnarchive: () => void;
@@ -1202,7 +1229,7 @@ function TimeActionsSlot({
                 menuOpen ? 'flex' : 'hidden group-hover/card:flex group-focus-within/slot:flex',
               )}
             >
-              <span className="size-5 shrink-0" />
+              {(!complete || snooze) && <span className="size-5 shrink-0" />}
               {(isArchived && canUnarchive) || canQuickArchive ? (
                 <span className="size-5 shrink-0" />
               ) : null}
@@ -1215,22 +1242,30 @@ function TimeActionsSlot({
                   : 'pointer-events-none opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
               )}
             >
-              <CardAction
+              {complete ? snooze : <CardAction
                 variant="list"
                 isActive={isActive}
                 label={t('ccAgent.sidebar.sessionMenu.moreActions')}
                 onClick={onOpenMenu}
               >
                 <EllipsisVertical size={14} strokeWidth={2} />
-              </CardAction>
+              </CardAction>}
               {isArchived && canUnarchive ? (
                 <CardAction
                   variant="list"
                   isActive={isActive}
-                  label={t('ccAgent.sidebar.sessionMenu.unarchive')}
+                  label={t(complete ? 'ccAgent.sidebar.inbox.restore' : 'ccAgent.sidebar.sessionMenu.unarchive')}
                   onClick={() => onUnarchive()}
                 >
                   <Undo size={14} strokeWidth={2} />
+                </CardAction>
+              ) : canQuickArchive && complete ? (
+                <CardAction variant="list" isActive={isActive}
+                  label={t('ccAgent.sidebar.inbox.complete')}
+                  onClick={complete}
+                  inboxComplete
+                >
+                  <Check size={14} strokeWidth={2} />
                 </CardAction>
               ) : canQuickArchive ? (
                 <CardAction
@@ -1257,7 +1292,9 @@ function CardAction({
   label,
   onClick,
   children,
+  inboxComplete,
 }: {
+  inboxComplete?: boolean;
   variant?: 'card' | 'list';
   isActive?: boolean;
   label: string;
@@ -1268,6 +1305,7 @@ function CardAction({
     <button
       type="button"
       aria-label={label}
+      data-inbox-complete={inboxComplete}
       onClick={(e) => {
         e.stopPropagation();
         onClick(e);

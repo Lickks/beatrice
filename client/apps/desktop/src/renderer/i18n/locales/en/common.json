@@ -7920,22 +7920,36 @@
       "notFound": "Session not found"
     },
     "sidebar": {
-      "soloInbox": {
-        "title": "Inbox",
-        "tasks": "Task list",
-        "pending": "Pending",
+      "inbox": {
+        "thisEvening": "This evening",
+        "tomorrow": "Tomorrow",
+        "nextWeek": "Next week",
+        "indefinite": "Indefinitely",
+        "custom": "Custom…",
+        "wakeAt": "Wake-up date and time",
+        "timeZone": "Local time ({{zone}})",
+        "invalidTime": "Choose a future date and time within one year.",
+        "inbox": "Pending",
         "working": "Working",
         "snoozed": "Snoozed",
-        "archived": "Archived",
-        "empty": "No tasks",
+        "archived": "Processed",
+        "snooze": "Snooze task",
+        "complete": "Done",
+        "wake": "Bring back now",
         "restore": "Restore task",
-        "wake": "Unsnooze now",
-        "snooze": "Snooze",
-        "markRead": "Mark as read",
-        "hour": "In one hour",
-        "day": "Tomorrow",
-        "indefinite": "Until I restore it",
-        "more": "Show more"
+        "process": "Mark processed (archive)",
+        "empty": "Inbox is clear",
+        "snoozeFailed": "Could not save the snooze time. Check the connection and update the computer hosting this task.",
+        "hours": "In {{count}} hours",
+        "hours_one": "In {{count}} hour",
+        "hours_other": "In {{count}} hours"
+      },
+      "taskListMode": {
+        "heading": "Task mode",
+        "tasks": "Task list",
+        "inbox": "Inbox",
+        "enterInbox": "Switch to Inbox mode",
+        "leaveInbox": "Switch to task list mode"
       },
       "machineSwitcher": {
         "allMachines": "All",

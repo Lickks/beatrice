@@ -5,7 +5,7 @@ test(acc.case('D-2299', 'Solo 收件箱延后和归档后可找回原会话'), a
   const { page } = await app();
   let id;
   let startedInInbox;
-  const taskList = page.getByRole('button', { name: '任务列表', exact: true });
+  const modeToggle = page.locator('[data-task-list-mode-toggle]');
   try {
     await closeMenus(page);
     const workspace = await ensureFixtureProject(page);
@@ -13,29 +13,32 @@ test(acc.case('D-2299', 'Solo 收件箱延后和归档后可找回原会话'), a
     await waitSessionIdle(page, id);
     const inbox = page.getByTestId('solo-task-inbox');
     const row = () => inbox.locator(`[data-session-id="${id}"]`);
-    const openInbox = () => press(page.getByRole('button', { name: '收件箱', exact: true }).first());
-    startedInInbox = await taskList.isVisible();
-    if (!startedInInbox) await openInbox();
-    await row().locator('xpath=../..').getByRole('button', { name: '稍后处理', exact: true }).click();
-    await inbox.getByRole('button', { name: '一小时后', exact: true }).click();
-    await press(taskList);
-    await openInbox();
+    const toggle = () => press(modeToggle);
+    startedInInbox = await modeToggle.getAttribute('aria-pressed') === 'true';
+    if (!startedInInbox) await toggle();
+    await row().hover();
+    await row().getByRole('button', { name: '稍后处理', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^1 小时后/ }).click();
+    await toggle();
+    await toggle();
     await press(inbox.getByRole('button', { name: /^稍后处理/ }));
-    const snoozed = row().locator('xpath=../..').getByRole('button', { name: '立即恢复' });
-    await snoozed.click();
-    await row().click({ button: 'right' });
-    await press(page.getByRole('menuitem', { name: '归档', exact: true }).first());
+    await row().hover();
+    await row().getByRole('button', { name: '稍后处理', exact: true }).click();
+    await press(page.getByRole('menuitem', { name: '立即取回' }));
+    await row().hover();
+    await row().getByRole('button', { name: '完成', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
     if (await dialog.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false)) await press(dialog.getByRole('button', { name: /归档/ }).last());
-    await press(inbox.getByRole('button', { name: /^已归档/ }));
-    const restore = row().locator('xpath=../..').getByRole('button', { name: '恢复任务' });
+    await press(inbox.getByRole('button', { name: /^已处理/ }));
+    await row().hover();
+    const restore = row().getByRole('button', { name: '恢复任务' });
     await restore.click();
     await restore.waitFor({ state: 'detached' });
     assert.equal(await row().count(), 1);
   } finally {
     try {
       if (id) await deleteSession(page, id);
-      if (startedInInbox === false && await taskList.isVisible()) await press(taskList);
+      if (startedInInbox === false && await modeToggle.getAttribute('aria-pressed') === 'true') await press(modeToggle);
     } finally {
       await detach();
     }

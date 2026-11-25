@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 /**
  * SidebarFilterPopover — 侧边栏显示设置菜单
  * ---------------------------------------------------------------------------
@@ -185,6 +186,7 @@ const SidebarGroupsIcon = createLucideIcon('SidebarGroups', [
 ]);
 
 export interface SidebarFilterPopoverProps {
+  inboxScope?: boolean;
   filter: UseSidebarFilterReturn;
   /** 用于 Project 多选列表的完整候选集（不受 Last activity 收窄影响）。 */
   allKnownProjects: ProjectNodeData[];
@@ -350,6 +352,7 @@ export function SidebarFilterPopover({
   allKnownProjects,
   contextMenuPos,
   onContextMenuOpenChange,
+  inboxScope = false,
 }: SidebarFilterPopoverProps) {
   const { t } = useTranslation();
   const localPlatform = window.electronAPI.platform;
@@ -469,6 +472,14 @@ export function SidebarFilterPopover({
               pointerEvents: 'none',
             }}
           />
+        ) : inboxScope ? (
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-1 text-sm font-medium text-[var(--sidebar-list-muted)] hover:text-[var(--sidebar-nav-text)]"
+          >
+            {t('ccAgent.sidebar.allSessions')}
+            <ChevronDown size={12} aria-hidden />
+          </button>
         ) : (
           /* hover 不再展开菜单,补一个与邻居同规的 tooltip(复用菜单标题文案,
               与「对话」段头同款按钮一致);aria-label 仍带完整设置摘要。 */
@@ -510,6 +521,7 @@ export function SidebarFilterPopover({
             滚动容器放内层(与下方项目列表同款做法),不与 content 的
             overflow-hidden 抢同一属性。减 0.75rem 让出 content 的 p-1 与边框。 */}
         <div className="max-h-[calc(var(--radix-dropdown-menu-content-available-height)-0.75rem)] overflow-x-hidden overflow-y-auto">
+          {!inboxScope && (<>
           {/* ── 分组:独立复选(D 期)。「按项目分组」关 = flat 平铺;
               「对话归为一组」控制无项目任务是否收进对话组。 */}
           <MenuSubRow
@@ -576,7 +588,6 @@ export function SidebarFilterPopover({
 
           <DropdownMenuSeparator />
 
-          {/* ── 任务状态:从筛选里拆出的独立一级入口,不计入筛选摘要与重置。 ── */}
           <MenuSubRow
             label={t('ccAgent.sidebar.taskStatusHeading')}
             value={statusValue}
@@ -594,6 +605,7 @@ export function SidebarFilterPopover({
               />
             ))}
           </MenuSubRow>
+          </>)}
 
           {/* ── 按标签筛选:选中某标签后侧栏只剩打了该标签的任务(跨项目)。 ── */}
           <MenuSubRow

@@ -1,5 +1,8 @@
+import { useContext } from 'react';
 import { isDialogueSession } from '@/lib/sessionKind';
-import { SoloTaskInbox } from './sidebar/SoloTaskInbox';
+import { useInboxFilter } from './hooks/useInboxFilter';
+import { TaskInbox } from './sidebar/TaskInbox';
+import { TaskInboxUnreadReporter, useTaskListMode } from '@/hooks/useTaskListMode';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 /**
  * CCAgentFeature 的 Sidebar 上半内容。
@@ -50,7 +53,11 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
-import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  isDataOwnerPushCurrent,
+} from '@/contexts/dataOwnerGeneration';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { refreshPendingAlerts, usePendingAlertAttention } from '@/hooks/usePendingAlertAttention';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
@@ -464,6 +471,7 @@ export function CCAgentSidebarUpper() {
   const hiddenProjects = useHiddenProjects();
   const { hiddenProjectKeys, initialSnapshot: sidebarSettingsSnapshot } = hiddenProjects;
   const filter = useSidebarFilter(hiddenProjectKeys, sidebarSettingsSnapshot);
+  const { mode } = useTaskListMode();
   const includeArchived = filter.status;
   const sessionsHook = useCCSessions({ includeArchived });
   const { sessions: allSessionsForAttention } = useCCSessions({ includeArchived: 'all' });
@@ -584,7 +592,7 @@ export function CCAgentSidebarUpper() {
   const remoteDevices = useRemoteDevices();
   const selectedMachineId = useEffectiveSelectedMachineId();
   useEffect(() => {
-    if (filter.status === 'active') return;
+    if (mode !== 'inbox' && filter.status === 'active') return;
     const selectedRemoteIds =
       selectedMachineId === MACHINE_ALL
         ? null
@@ -594,7 +602,7 @@ export function CCAgentSidebarUpper() {
       if (selectedRemoteIds && !selectedRemoteIds.has(device.deviceId)) continue;
       requestRemoteSessionStatus(device.deviceId, 'archived');
     }
-  }, [filter.status, remoteDevices, selectedMachineId]);
+  }, [filter.status, mode, remoteDevices, selectedMachineId]);
   const sessionsWithRemote = useMemo(
     () => selectVisibleSessions(sessionsHook.sessions, remoteProjectSessions, selectedMachineId),
     [sessionsHook.sessions, remoteProjectSessions, selectedMachineId],
@@ -817,12 +825,9 @@ function ExpandedView({
     initialSnapshot: sidebarSettingsSnapshot,
   } = hiddenProjects;
   const projectPickerOptions = useProjectPickerOptions();
-  const soloInboxViewKey = sidebarSettingsSnapshot.dataOwnerId
-    ? `beatrice.solo-inbox.view:${sidebarSettingsSnapshot.dataOwnerId}` : null;
-  const [showSoloInbox, setShowSoloInbox] = useState(false);
-  useEffect(() => {
-    setShowSoloInbox(soloInboxViewKey != null && localStorage.getItem(soloInboxViewKey) === 'inbox');
-  }, [soloInboxViewKey]);
+  const { mode } = useTaskListMode();
+  const showSoloInbox = mode === 'inbox';
+  const inboxFilter = useInboxFilter(sidebarSettingsSnapshot.dataOwnerId, filter);
 
   // 自动化任务本身仍在顶部 Automations 入口管理；自动化任务 fire 后创建出的
   // session 是普通会话,按 project/dialogue 与普通排序/红点逻辑进入 sidebar。
@@ -1414,7 +1419,15 @@ function ExpandedView({
   }, [sidebarSessions, filter.lastActivity, selectedTagId, hasSelectedTag]);
 
   /* ---- Grouping & collapse ---- */
-  const allGroups = useProjectGroups(sidebarSessions, projectAliases.aliases);
+  const inboxScopeSessions = useMemo(() =>
+    sidebarSessionsWithHiddenProjectsAsDialogues(
+      selectVisibleSessions(allSessionsForAttention, remoteProjectSessions, selectedMachineId)
+        .filter((session) => session.status !== 'deleted' && !isOrcaWorkerSession(session)
+          && session.source !== 'side-chat' && session.source !== 'orca-side-chat'),
+      hiddenProjectKeys, localPlatform,
+    ), [allSessionsForAttention, remoteProjectSessions, selectedMachineId, hiddenProjectKeys, localPlatform]);
+  const pinnedSourceSessions = showSoloInbox ? inboxScopeSessions : sidebarSessions;
+  const allGroups = useProjectGroups(pinnedSourceSessions, projectAliases.aliases);
   // Project pinning is independent from conversation pinning. This catalogue
   // keeps pinned conversations inside their project solely for project identity
   // and project-level actions; the normal project tree above remains deduped.
@@ -1928,11 +1941,30 @@ function ExpandedView({
   );
 
   // D 期:按日期分组已删除(visibleDateSessions 随 DateGroupedSessionsSection 一并下线)。
+  const inboxSessions = useMemo(() => {
+    const cutoff = cutoffForLastActivity(inboxFilter.lastActivity);
+    return inboxScopeSessions.filter((session) =>
+      (inboxFilter.vendor === 'all' || session.agentKind === inboxFilter.vendor) && hasSelectedTag(session) &&
+      (cutoff === null || sessionActivityMs(session) >= cutoff) &&
+      (!inboxFilter.projectsAsSet || projectFilterIncludes(inboxFilter.projectsAsSet,
+        isDialogueSession(session) ? DIALOGUE_FILTER_KEY : projectIdentityKeyForSession(session) ?? '',
+        localPlatform)));
+  }, [inboxScopeSessions, inboxFilter.lastActivity, inboxFilter.projectsAsSet, hasSelectedTag, inboxFilter.vendor, localPlatform]);
+  const inboxFollowingIds = useMemo(() => new Set([...scheduleSessionIndex]
+    .filter(([, info]) => info.scheduleStatus === 'active' && info.nextFireAt !== undefined)
+    .map(([id]) => id)), [scheduleSessionIndex]);
+  const reportInboxUnread = useContext(TaskInboxUnreadReporter);
+  const hasInboxUnread = inboxSessions.some(({ id, status }) => status !== 'archived'
+    && sidebarNotifications.has(id) && !displayRunningSessionIds.has(id));
+  useLayoutEffect(() => {
+    reportInboxUnread?.(hasInboxUnread);
+    return () => reportInboxUnread?.(false);
+  }, [reportInboxUnread, hasInboxUnread]);
+
   const hasVisibleSidebarContent =
     visiblePinnedEntries.length > 0 ||
-    visibleUnclassified.length > 0 ||
-    visibleProjectsWithVendor.length > 0 ||
-    visibleDialogues.length > 0;
+    (showSoloInbox ? inboxSessions.length > 0 :
+      visibleUnclassified.length > 0 || visibleProjectsWithVendor.length > 0 || visibleDialogues.length > 0);
 
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set());
   const [selectionAnchorSessionId, setSelectionAnchorSessionId] = useState<string | null>(null);
@@ -3203,6 +3235,44 @@ function ExpandedView({
     [runningSessionIds, runSessionAction, unarchiveSession, t],
   );
 
+  const handleInboxAction = useCallback(async (
+    id: string, action: 'delete' | 'archive' | 'archive-now' | 'complete' | 'unarchive',
+  ): Promise<'marked-read' | void> => {
+    if (action !== 'complete') return handleActionClick(id, action);
+    const session = sessionsByIdRef.current.get(id);
+    if (!session) return;
+    const owner = getDataOwnerGeneration();
+    if (isRemoteSessionWriteBlocked(session)) {
+      toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
+      return;
+    }
+    if (displayRunningSessionIds.has(id)) {
+      toast.warning(t('ccAgent.sidebar.archiveBlocked.running'));
+      return;
+    }
+    if (attachedSessionIdsRef.current.has(id)) {
+      toast.warning(t('ccAgent.sidebar.archiveBlocked.attached'));
+      return;
+    }
+    const bound = await loadActiveBoundScheduleNames([{ id, deviceLinkDeviceId: session?.deviceLinkDeviceId }]);
+    if (!isDataOwnerGenerationCurrent(owner)) return;
+    if (bound.get(id)?.length) {
+      const info = scheduleSessionIndex.get(id);
+      if (info?.hasUnreadRun) {
+        const { failed, firstError } = await markScheduleRunsReadAndSync(info.unreadRunIds);
+        if (!isDataOwnerGenerationCurrent(owner)) return;
+        if (failed.length) {
+          toast.error(t('ccAgent.layout.markAllReadFailed', { error: firstError ?? String(failed.length) }));
+          return;
+        }
+      }
+      clearNotification(id);
+      return 'marked-read';
+    }
+    await handleActionClick(id, 'archive-now');
+  }, [handleActionClick, displayRunningSessionIds, scheduleSessionIndex, clearNotification, t]);
+
+
   const handleConfirm = useCallback(async () => {
     const { sessionId, action } = confirm;
     const session = sessionsById.get(sessionId);
@@ -3594,17 +3664,6 @@ function ExpandedView({
           {/* 顶部导航可滚动段:置于列表最上方,一起滚动。搜索打开时由 TopNav
               只钉搜索行,输入框保持同一份实例,结果替换下方列表。 */}
           <SidebarTopNav section="scrollable" />
-          {!searchActive && sidebarSettingsSnapshot.dataOwnerId && (
-            <button type="button" aria-pressed={showSoloInbox}
-              className="mx-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-[var(--cmd-palette-item-hover)]"
-              onClick={() => {
-                const next = !showSoloInbox;
-                if (soloInboxViewKey) localStorage.setItem(soloInboxViewKey, next ? 'inbox' : 'tasks');
-                setShowSoloInbox(next);
-              }}>
-              {t(showSoloInbox ? 'ccAgent.sidebar.soloInbox.tasks' : 'ccAgent.sidebar.soloInbox.title')}
-            </button>
-          )}
           {searchActive ? (
             <div
               data-conversation-search-surface
@@ -3618,40 +3677,7 @@ function ExpandedView({
               />
             </div>
           ) : null}
-          {showSoloInbox && !searchActive && sidebarSettingsSnapshot.dataOwnerId && (
-            <SoloTaskInbox
-              key={sidebarSettingsSnapshot.dataOwnerId}
-              owner={sidebarSettingsSnapshot.dataOwnerId}
-              sessions={sidebarSessionsWithHiddenProjectsAsDialogues(
-                allSessionsForAttention, hiddenProjectKeys, localPlatform,
-              ).filter((session) =>
-                !isOrcaWorkerSession(session) && session.source !== 'side-chat' &&
-                (!vendorPredicate || vendorPredicate(session)) &&
-                (!filter.projectsAsSet || projectFilterIncludes(filter.projectsAsSet,
-                  isDialogueSession(session) ? DIALOGUE_FILTER_KEY : projectIdentityKeyForSession(session) ?? '',
-                  localPlatform)))}
-              followingIds={new Set([...scheduleSessionIndex].filter(([, info]) =>
-                info.scheduleStatus === 'active' && info.nextFireAt !== undefined).map(([id]) => id))}
-              awaitingIds={new Set([...attentionKinds].filter(([, kind]) => kind === 'awaiting' || kind === 'error').map(([id]) => id))}
-              activeSessionId={activeSessionId}
-              runningSessionIds={displayRunningSessionIds}
-              attachedSessionIds={attachedSessionIds}
-              notifications={sidebarNotifications}
-              selectedSessionIds={selectedSessionIds}
-              onSessionClick={handleSessionClick}
-              onAction={handleActionClick}
-              onRename={handleRename}
-              onTogglePin={handleTogglePin}
-              onScheduleAction={handleScheduleAction}
-              onMarkRead={(sessionId) => {
-                clearNotification(sessionId);
-                const info = scheduleSessionIndex.get(sessionId);
-                if (info?.hasUnreadRun) void markScheduleRunsReadAndSync(info.unreadRunIds);
-              }}
-            />
-          )}
-          {/* 搜索保留列表状态。切到收件箱时移除任务行，避免同一个会话同时注册在两种视图。 */}
-          {!showSoloInbox && (
+          {/* 搜索时保留当前任务列表状态。 */}
           <div hidden={searchActive} className="flex flex-col gap-2">
           {remoteDeviceDirectoryStatus === 'error' && !hasVisibleSidebarContent ? (
             <RemoteSidebarLoadNotice
@@ -3775,6 +3801,30 @@ function ExpandedView({
               />
               {/* D 期:主列表 = 混排模型(项目行 + 散排对话 / 对话组,ProjectsSection
                   内部按 mainListModel 统一排序)。按日期分组与固定 Dialogue 段已删除。 */}
+              {showSoloInbox && sidebarSettingsSnapshot.dataOwnerId ? (
+                <div className="flex w-full flex-col gap-0.5">
+                  <div className="flex h-6 items-center pl-6">
+                    <SidebarFilterPopover filter={inboxFilter} allKnownProjects={visibleProjectUniverse} inboxScope />
+                  </div>
+                  <TaskInbox
+                    key={sidebarSettingsSnapshot.dataOwnerId}
+                    owner={sidebarSettingsSnapshot.dataOwnerId}
+                    sessions={inboxSessions}
+                    followingIds={inboxFollowingIds}
+                    contentFiltered={inboxFilter.isSessionContentFiltered || selectedTagId !== null}
+                    priorityContext={projectPriorityContext}
+                    activeSessionId={activeSessionId}
+                    runningSessionIds={displayRunningSessionIds}
+                    attachedSessionIds={attachedSessionIds}
+                    notifications={sidebarNotifications}
+                    selectedSessionIds={selectedSessionIds}
+                    onSessionClick={handleSessionClick}
+                    onAction={handleInboxAction}
+                    onRename={handleRename}
+                    onTogglePin={handleTogglePin}
+                  />
+                </div>
+              ) : (
               <ProjectsSection
                 unclassified={visibleUnclassified}
                 projects={visibleProjectsWithVendor}
@@ -3826,17 +3876,19 @@ function ExpandedView({
                 onCreateDialogue={handleCreateDialogue}
                 isCreateDialogueDisabled={dialogueCreatePending}
               />
+              )}
+
             </>
           )}
           </div>
-          )}
         </div>
       </div>
 
       {/* 空白处右键的整理菜单:与段头 sliders 按钮同一个组件、同一份内容,
           只是改用隐形定位 trigger 开在光标处(2026-08-12 用户裁决)。 */}
       <SidebarFilterPopover
-        filter={filter}
+        filter={showSoloInbox ? inboxFilter : filter}
+        inboxScope={showSoloInbox}
         allKnownProjects={visibleProjectUniverse}
         contextMenuPos={organizeMenuPos}
         onContextMenuOpenChange={(open) => {

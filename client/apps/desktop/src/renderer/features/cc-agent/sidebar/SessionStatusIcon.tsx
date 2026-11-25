@@ -14,6 +14,7 @@
  *
  */
 
+import type { ReactNode } from 'react';
 import { Archive, Pencil, RadioTower, UsersRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -41,6 +42,7 @@ export interface SessionStatusIconProps {
   /** 主图标像素尺寸。默认沿用各分支既有尺寸(list 变体不变);card 底部 meta 行
    *  传统一值,让状态图标与定时/远程/worktree/时间同一视觉大小。 */
   size?: number;
+  identityIcon?: ReactNode;
   /**
    * 是否在图标右上叠 attention 状态点。默认 true(SessionCard 沿用旧行为);
    * SessionItem(sidebar row)传 false —— 状态改由右侧指示器(error 红 / awaiting 蓝 /
@@ -63,6 +65,7 @@ export function SessionStatusIcon({
   hasAttentionNotification,
   isActive,
   size,
+  identityIcon,
   showAttentionDot = true,
   attentionToneOverride,
 }: SessionStatusIconProps) {
@@ -99,7 +102,7 @@ export function SessionStatusIcon({
 
   return (
     <span className="relative shrink-0 inline-flex items-center justify-center size-3" aria-hidden>
-      {isArchived ? (
+      {identityIcon ?? (isArchived ? (
         <Archive
           size={size ?? 12}
           strokeWidth={1.75}
@@ -148,7 +151,7 @@ export function SessionStatusIcon({
           running={isRunning}
           colorClassName={isActive ? 'text-[var(--sidebar-item-active-foreground)]' : undefined}
         />
-      )}
+      ))}
       {showAttentionDot && (hasAttentionNotification || orcaWorkerAttentionKind !== undefined) && (
         <AttentionDot size={6} tone={attentionTone} className="absolute -top-0.5 -right-0.5" />
       )}

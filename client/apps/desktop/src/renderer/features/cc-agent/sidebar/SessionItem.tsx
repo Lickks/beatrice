@@ -1,3 +1,7 @@
+import { isDialogueSession } from '@/lib/sessionKind';
+import { SessionSnoozeAction } from './SessionSnoozeAction';
+import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
+import { projectIdentityKeyForSession } from '../lib/projectGrouping';
 import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
 /**
  * SessionItem — 单条 CCS 会话行
@@ -29,9 +33,9 @@ import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
  *   Agent → Timer 沿用原 Clock 的 gap-1.5(6px),Timer → 标题同为 6px。
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { Archive, EllipsisVertical, Play, Undo } from 'lucide-react';
+import { Archive, Check, EllipsisVertical, Play, Undo } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -234,6 +238,12 @@ export function SidebarTitleMarquee({ children, className, title }: SidebarTitle
 
 export interface SessionItemProps {
   session: Session;
+  inbox?: {
+    complete: () => void;
+    snooze: (until: string | null) => Promise<boolean>;
+    snoozedUntil?: string | null;
+    snoozedAt?: string;
+  };
   isActive: boolean;
   /** F-SB-7: Whether this session's agent is currently running. */
   isRunning: boolean;
@@ -301,6 +311,7 @@ export function hasSessionSelectionModifier(modifiers?: SessionClickModifiers): 
  */
 export const SessionItem = memo(function SessionItem({
   session,
+  inbox,
   isActive,
   isRunning,
   isAttached = false,
@@ -316,6 +327,9 @@ export const SessionItem = memo(function SessionItem({
   insideAutomationGroup = false,
 }: SessionItemProps) {
   const { t } = useTranslation();
+  const appearance = useContext(ProjectAppearanceContext);
+  const inboxProjectKey = inbox && !isDialogueSession(session) ? projectIdentityKeyForSession(session) : undefined;
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
   const prRefs = usePrRefsForSession(session.id);
   // 任务信息复选(C 期):行右侧信息槽内容,与整理菜单同源共享状态。
   const { fields: taskInfoFields } = useTaskInfoFields();
@@ -405,7 +419,7 @@ export const SessionItem = memo(function SessionItem({
   // heartbeat schedule 绑定标识(targetSessionId 指向本会话);schedule 删除/过期后
   // schedulesStore 'changed' 刷新 → 列表为空 → 徽章消失。
   const boundSchedules = useSessionBoundSchedules(session.id);
-  const hasAutomationMeta = boundSchedules.length > 0 || isAutomationGenerated;
+  const hasAutomationMeta = !inbox && (boundSchedules.length > 0 || isAutomationGenerated);
   // 单个 automation-generated 会话行的「schedule 反查」:sessionId → scheduleId 走
   // sidebar-index-runs(Session 上没有 scheduleId 字段)。用于两处:
   //   1. 门控 Run 按钮的可见性 —— schedule 已被删除但会话保留(disposition
@@ -615,7 +629,7 @@ export const SessionItem = memo(function SessionItem({
   // isActive 由 false → true(或初次 mount 时即为 true)→ 把行滚进 viewport。
   // 同 active 重渲染 / 其它字段更新不触发(useEffect deps 只有 isActive)。
   useEffect(() => {
-    if (isActive) scrollIntoNearestView(rowRef.current);
+    if (isActive && !inbox) scrollIntoNearestView(rowRef.current);
   }, [isActive]);
 
   // archivePending 生命周期：进入 pending → 起 4s 自动撤回 timer + document mousedown
@@ -743,8 +757,9 @@ export const SessionItem = memo(function SessionItem({
     </DropdownMenuItem>
   ) : null;
 
+  const canSnooze = Boolean(inbox && !isArchived && !isPinned && !remoteWritesBlocked && !isEmpty);
   const showAutomationRunAction =
-    isAutomationGenerated &&
+    !inbox && isAutomationGenerated &&
     !insideAutomationGroup &&
     !isArchived &&
     !isEmpty &&
@@ -767,6 +782,15 @@ export const SessionItem = memo(function SessionItem({
           <Play size={14} strokeWidth={2} />
         </SessionAction>
       )}
+      {inbox ? canSnooze && (
+        <SessionSnoozeAction
+          session={{ status: session.status, userSendAt: session.userSendAt,
+            snoozedUntil: inbox.snoozedUntil, snoozedAt: inbox.snoozedAt }}
+          action={{ snooze: inbox.snooze, saving: false }}
+          isActive={isActive}
+          onOpenChange={setSnoozeOpen}
+        />
+      ) : (
       <SessionAction
         label={t('ccAgent.sidebar.sessionMenu.moreActions')}
         onClick={(e) => {
@@ -778,13 +802,23 @@ export const SessionItem = memo(function SessionItem({
       >
         <EllipsisVertical size={14} strokeWidth={2} />
       </SessionAction>
+      )}
       {isArchived && !remoteWritesBlocked ? (
         <SessionAction
-          label={t('ccAgent.sidebar.sessionMenu.unarchive')}
+          label={t(inbox ? 'ccAgent.sidebar.inbox.restore' : 'ccAgent.sidebar.sessionMenu.unarchive')}
           onClick={() => handleUnarchiveSelect()}
           isActive={isActive}
         >
           <Undo size={14} strokeWidth={2} />
+        </SessionAction>
+      ) : canQuickArchive && inbox ? (
+        <SessionAction
+          label={t('ccAgent.sidebar.inbox.complete')}
+          onClick={inbox.complete}
+          isActive={isActive}
+          inboxComplete
+        >
+          <Check size={14} strokeWidth={2} />
         </SessionAction>
       ) : canQuickArchive ? (
         <SessionAction
@@ -886,7 +920,7 @@ export const SessionItem = memo(function SessionItem({
             : cn(
                 'text-foreground hover:bg-sidebar-item-hover',
                 // 菜单开着时鼠标常会离开行,行底仍保持 hover 色。
-                menuPos !== null && 'bg-sidebar-item-hover',
+                (menuPos !== null || snoozeOpen) && 'bg-sidebar-item-hover',
               ),
         isSelected && 'ring-1 ring-inset ring-[var(--focus-ring-soft)]',
       )}
@@ -897,7 +931,7 @@ export const SessionItem = memo(function SessionItem({
           保证两处完全一致。
           外包 15px 定宽槽:状态图标本体 12px,槽宽与顶部导航/文件夹图标(15)一致,
           让会话标题与其它行落在同一文字列(见文件头注释)。 */}
-      <span className="flex w-[15px] shrink-0 items-center justify-center">
+      <span className={cn('flex shrink-0 items-center justify-center', inbox ? 'w-[18px]' : 'w-[15px]')}>
         <SessionStatusIcon
           session={session}
           isRunning={leftIconRunning}
@@ -905,6 +939,11 @@ export const SessionItem = memo(function SessionItem({
           hasAttentionNotification={hasAttentionNotification}
           isActive={isActive}
           showAttentionDot={false}
+          identityIcon={inboxProjectKey ? (
+            <span title={appearance?.aliases.get(inboxProjectKey) ?? inboxProjectKey}>
+              <SoloProjectIcon icon={appearance?.icons.get(inboxProjectKey)} />
+            </span>
+          ) : undefined}
         />
       </span>
 
@@ -938,11 +977,11 @@ export const SessionItem = memo(function SessionItem({
         >
           {/* 绑定徽章优先于普通自动化 Timer:persistentSession 会话两者皆真,
               主图标统一为 Timer，绑定态额外承载频率/暂停信息。 */}
-          {boundSchedules.length > 0 ? (
+          {hasAutomationMeta && (boundSchedules.length > 0 ? (
             <ScheduleBindingBadge schedules={boundSchedules} activeForeground={isActive} />
           ) : isAutomationGenerated ? (
             <AutomationSessionButton sessionId={session.id} size={10} activeForeground={isActive} />
-          ) : null}
+          ) : null)}
           <SidebarTitleMarquee
             title={displayTitle}
             className={isActive ? 'text-sidebar-item-active-foreground' : 'text-foreground'}
@@ -951,7 +990,7 @@ export const SessionItem = memo(function SessionItem({
           </SidebarTitleMarquee>
           {/* 任务标签常显、紧跟标题，不属于任务信息复选；标题过长时标题截断让位。 */}
           <TaskTagDots tags={session.tags} />
-          {sourceLabel ? (
+          {sourceLabel && !inbox ? (
             <span
               title={sourceLabel}
               className={cn(
@@ -991,7 +1030,7 @@ export const SessionItem = memo(function SessionItem({
                 // duration 与 action 按钮组的渐显同拍(120ms),让位/回归一进一出同步。
                 'transition-opacity duration-[120ms]',
                 !archivePending && 'group-hover:opacity-0 group-focus-within/slot:opacity-0',
-                menuPos !== null && 'opacity-0',
+                (menuPos !== null || snoozeOpen) && 'opacity-0',
                 archivePending && 'opacity-0',
                 // mod+1..9 序号徽标出现时同样让位:徽标独占行尾,不与时间/badge 并排。
                 ordinalBadgeLabel != null && 'opacity-0',
@@ -1061,13 +1100,13 @@ export const SessionItem = memo(function SessionItem({
                   aria-hidden
                   className={cn(
                     'invisible col-start-1 row-start-1 h-6 items-center gap-0.5',
-                    menuPos !== null
+                    menuPos !== null || snoozeOpen
                       ? 'flex'
                       : 'hidden group-hover:flex group-focus-within/slot:flex',
                   )}
                 >
                   {showAutomationRunAction ? <span className="size-5 shrink-0" /> : null}
-                  <span className="size-5 shrink-0" />
+                  {(!inbox || canSnooze) && <span className="size-5 shrink-0" />}
                   {isArchived && !remoteWritesBlocked ? (
                     <span className="size-5 shrink-0" />
                   ) : canQuickArchive ? (
@@ -1077,7 +1116,7 @@ export const SessionItem = memo(function SessionItem({
                 <div
                   className={cn(
                     'absolute right-0 top-0 flex h-6 items-center gap-0.5',
-                    menuPos !== null
+                    menuPos !== null || snoozeOpen
                       ? 'opacity-100'
                       : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
                   )}
@@ -1305,8 +1344,10 @@ function SessionAction({
   onClick,
   isActive,
   children,
+  inboxComplete,
 }: {
   label: string;
+  inboxComplete?: boolean;
   onClick: (e: ReactMouseEvent<HTMLButtonElement>) => void;
   isActive: boolean;
   children: ReactNode;
@@ -1317,6 +1358,7 @@ function SessionAction({
     <button
       type="button"
       aria-label={label}
+      data-inbox-complete={inboxComplete}
       onClick={(e) => {
         e.stopPropagation();
         onClick(e);

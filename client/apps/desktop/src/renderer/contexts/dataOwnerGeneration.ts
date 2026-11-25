@@ -8,6 +8,8 @@ export interface DataOwnerGeneration {
   readonly generation: number;
 }
 
+const ownerListeners = new Set<() => void>();
+
 let current: DataOwnerGeneration = {
   dataOwnerId: null,
   generation: 0,
@@ -20,10 +22,14 @@ export function setDataOwnerGeneration(dataOwnerId: string | null, generation?: 
       ? generation
       : current.generation + 1;
   if (current.dataOwnerId === dataOwnerId && current.generation === nextGeneration) return;
-  current = {
-    dataOwnerId,
-    generation: nextGeneration,
-  };
+  const ownerChanged = current.dataOwnerId !== dataOwnerId;
+  current = { dataOwnerId, generation: nextGeneration };
+  if (ownerChanged) for (const listener of ownerListeners) listener();
+}
+
+export function subscribeDataOwner(listener: () => void): () => void {
+  ownerListeners.add(listener);
+  return () => { ownerListeners.delete(listener); };
 }
 
 export function getDataOwnerGeneration(): DataOwnerGeneration {

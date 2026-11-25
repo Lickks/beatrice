@@ -7904,22 +7904,36 @@
       "notFound": "未找到该任务"
     },
     "sidebar": {
-      "soloInbox": {
-        "title": "收件箱",
-        "tasks": "任务列表",
-        "pending": "待处理",
+      "inbox": {
+        "thisEvening": "今晚",
+        "tomorrow": "明天",
+        "nextWeek": "下周",
+        "indefinite": "无限期",
+        "custom": "自定义…",
+        "wakeAt": "唤回日期和时间",
+        "timeZone": "本地时间（{{zone}}）",
+        "invalidTime": "请选择未来一年内的日期和时间。",
+        "inbox": "待处理",
         "working": "进行中",
         "snoozed": "稍后处理",
-        "archived": "已归档",
-        "empty": "暂无任务",
-        "restore": "恢复任务",
-        "wake": "立即恢复",
+        "archived": "已处理",
         "snooze": "稍后处理",
-        "markRead": "标为已读",
-        "hour": "一小时后",
-        "day": "明天",
-        "indefinite": "手动恢复",
-        "more": "显示更多"
+        "complete": "完成",
+        "wake": "立即取回",
+        "restore": "恢复任务",
+        "process": "标记已处理（归档）",
+        "empty": "收件箱已清空",
+        "snoozeFailed": "未能保存稍后处理时间，请检查连接并确认任务所属电脑已更新。",
+        "hours": "{{count}} 小时后",
+        "hours_one": "{{count}} 小时后",
+        "hours_other": "{{count}} 小时后"
+      },
+      "taskListMode": {
+        "heading": "任务模式",
+        "tasks": "任务列表",
+        "inbox": "收件箱",
+        "enterInbox": "切换到收件箱模式",
+        "leaveInbox": "切换到任务列表模式"
       },
       "machineSwitcher": {
         "allMachines": "所有",
