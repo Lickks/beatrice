@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ActorFace } from '../avatar/ActorAvatar';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
 
@@ -43,19 +44,22 @@ export function ProjectProgress({ data, dueDate }: {
     ? (Date.parse(dueDate.slice(0, 10)) - Date.parse(estimate.slice(0, 10))) / 86_400_000
     : null;
   const pending = scope - completed - started;
+  const percent = scope ? Math.floor(completed * 100 / scope) : 0;
+  const percentLabel = new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(percent / 100);
   const formatter = new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const format = (day: string) => formatter.format(new Date(day));
   const summary = t('insights.summary', { completed, started, pending, cancelled });
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2">
-        <div className={cn('flex h-1.5 min-w-0 flex-1 overflow-hidden rounded-full', TRACK_COLOR)} aria-hidden>
-          <div className={COMPLETED_COLOR} style={{ width: `${scope ? completed / scope * 100 : 0}%` }} />
-          <div className={STARTED_COLOR} style={{ width: `${scope ? started / scope * 100 : 0}%` }} />
-        </div>
-        <span className="sr-only">{summary}</span>
-        <span className="text-xs tabular-nums text-[var(--text-secondary)]">{completed}/{scope}</span>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <strong className="text-lg font-semibold leading-none tabular-nums">{percentLabel}</strong>
+        <span className="text-xs text-[var(--text-secondary)]">{t('insights.scopeCompleted', { scope, completed })}</span>
       </div>
+      <div className={cn('flex h-1.5 overflow-hidden rounded-full', TRACK_COLOR)} aria-hidden>
+        <div className={COMPLETED_COLOR} style={{ width: `${scope ? completed / scope * 100 : 0}%` }} />
+        <div className={STARTED_COLOR} style={{ width: `${scope ? started / scope * 100 : 0}%` }} />
+      </div>
+      <span className="sr-only">{summary}</span>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]" aria-hidden>
         {([
           [COMPLETED_COLOR, t('insights.completed', { count: completed })],
@@ -200,14 +204,16 @@ export function ProjectDistribution({ data, onFilter }: {
   const rows = field === 'assignee' ? data.assignees : data.labels;
   return (
     <div className="space-y-1">
-      <div className="flex gap-2 pb-1">
-        {(['assignee', 'label'] as const).map((option) => (
-          <button key={option} type="button" aria-pressed={field === option}
-            className={cn('rounded-md px-2 py-1 text-xs hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]',
-              field === option ? 'bg-[var(--surface-hover)] font-medium' : 'text-[var(--text-secondary)]')}
-            onClick={() => setField(option)}>{t(`insights.${option}`)}</button>
-        ))}
-      </div>
+      <SegmentedControl<Distribution>
+        aria-label={t('insights.distribution')}
+        fullWidth
+        value={field}
+        onValueChange={setField}
+        options={[
+          { value: 'assignee', label: t('insights.assignee') },
+          { value: 'label', label: t('insights.label') },
+        ]}
+      />
       <ul className="max-h-48 overflow-y-auto">
         {rows.map(({ key, completed, count }) => {
           const [type, id] = key.split(':', 2);

@@ -22,6 +22,7 @@
     "project_changed": "moved"
   },
   "insights": {
+    "scopeCompleted": "{{completed}} of {{scope}} tasks completed",
     "onDeadline": "On the due date",
     "daysEarly_one": "{{count}} day early",
     "daysEarly_other": "{{count}} days early",

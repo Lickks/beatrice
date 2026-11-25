@@ -2,10 +2,10 @@
  * 项目详情（照 Multica project-detail）：顶栏是面包屑「项目 › 项目名」（点「项目」回列表）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
  * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑，清空了不存、提示「项目名称不能为空」）和项目内任务
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列展开，显示配置按项目单存；工具条上常驻「添加已有任务」，空项目的空状态里也有）；
- * 概览正文展示项目描述和资源。右栏提供属性、项目进度、任务分布、最近动态及相关目标。
+ * 概览正文展示项目描述和资源。右栏提供属性、项目进度、任务分布、最近动态。
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
  * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
- * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
+ * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开概览、滚到那张标红的资源卡（能看到原因和「编辑」）。
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -27,7 +27,6 @@ import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { TeamTip } from '../components/TeamTip';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
-import { ProjectGoals } from '../goals/ProjectGoals';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
@@ -74,7 +73,7 @@ const NO_ISSUES: ProjectIssue[] = [];
 const ASIDE_HIDDEN_KEY = 'team.project.asideHidden';
 /**
  * 页面（不含左侧导航）宽到这个值就常驻属性栏（照 Multica 的停靠栏）：1600 宽的窗口带 360 的侧栏（页面 1240）也常驻，
- * 资源和描述不用多点一次；再窄才收进「属性」开关。页面不到 ASIDE_WIDE_PAGE 时属性栏收到 288，多给看板一点。
+ * 再窄才收进「属性」开关。页面不到 ASIDE_WIDE_PAGE 时属性栏收到 288，多给看板一点。
  */
 const ASIDE_MIN_PAGE = 1100;
 const ASIDE_WIDE_PAGE = 1400;
@@ -89,10 +88,10 @@ function Card({ children }: { children: ReactNode }) {
 }
 
 /** 可折叠的一组（照 Multica 属性 / 进度 / 描述分区）：标题行带箭头和悬停底色，内容缩进 */
-function Section({ title, children, actions, plain = false, initiallyOpen = true }: {
-  title: ReactNode; children: ReactNode; actions?: ReactNode; plain?: boolean; initiallyOpen?: boolean;
+function Section({ title, children, actions, plain = false }: {
+  title: ReactNode; children: ReactNode; actions?: ReactNode; plain?: boolean;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
+  const [open, setOpen] = useState(true);
   const Frame = plain ? 'section' : Card;
   return (
     <Frame>
@@ -155,7 +154,7 @@ function ProjectTitle({
 
 /**
  * 「N 条任务运行失败」：点开列出这些任务、失败原因和报错里的具体原因（如「地址无法解析」），点一条进任务详情。
- * 给了 onClick 就不弹列表，点了交给调用方（属性栏收起时用来打开属性栏、定位到出错的资源卡）。
+ * 给了 onClick 就不弹列表，点了交给调用方（用于切到概览并定位到出错的资源卡）。
  */
 function FailedIssues({
   issues,
@@ -345,14 +344,14 @@ export function ProjectDetailPage() {
   } catch {
     // 未开放本地存储时，本次打开仍可切换。
   }
-  const showTab = (next: ProjectTab) => {
+  const showTab = useCallback((next: ProjectTab) => {
     setTabChoice({ key: tabKey, tab: next });
     try {
       if (tabKey) localStorage.setItem(tabKey, next);
     } catch {
       // 未开放本地存储时，本次打开仍可切换。
     }
-  };
+  }, [tabKey]);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
@@ -418,9 +417,14 @@ export function ProjectDetailPage() {
     : undefined, [distributionFilter]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
   const failingResource = useMemo(() => resources.find((r) => resourceFailure(r, projectFailed)), [resources, projectFailed]);
-  /** 要打开属性栏并滚到的资源卡；n 每点一次加一，重复点也会再滚一次 */
+  /** 概览资源定位；n 每点一次加一，重复点也会再滚一次。 */
   const [focusResource, setFocusResource] = useState<{ id: string; n: number; edit?: boolean } | null>(null);
-  // ?fix=repo（自动化「去项目改仓库地址」）：打开属性栏，直接编辑出问题的仓库资源。参数留在地址里，
+  const openResource = useCallback((id: string, edit = false) => {
+    showTab('overview');
+    setDrilldown(null);
+    setFocusResource((current) => ({ id, n: (current?.n ?? 0) + 1, edit }));
+  }, [showTab]);
+  // ?fix=repo（自动化「去项目改仓库地址」）：打开概览并编辑出问题的资源。参数留在地址里，
   // 同一次进入（location.key）只打开一次，资源列表刷新不会再弹编辑
   const location = useLocation();
   const fixHandled = useRef<string | null>(null);
@@ -429,8 +433,8 @@ export function ProjectDetailPage() {
     const target = failingResource ?? resources.find((r) => resourceMode(r) === 'worktree');
     if (!target) return;
     fixHandled.current = location.key;
-    setFocusResource((f) => ({ id: target.id, n: (f?.n ?? 0) + 1, edit: true }));
-  }, [location.key, location.search, resources, failingResource]);
+    openResource(target.id, true);
+  }, [location.key, location.search, resources, failingResource, openResource]);
 
   // 打开着的项目被删：回项目列表（有旧数据的重取遇 404 / 403 才是被删，首次就取不到走「未找到」）
   const hadProject = useRef<string | null>(null);
@@ -493,9 +497,8 @@ export function ProjectDetailPage() {
 
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
-  const ResourceFrame = tab === 'overview' ? 'section' : Card;
   const resourceSection = (
-    <ResourceFrame>
+    <section>
       <ResourcesSection
         spaceId={spaceId}
         projectId={projectId}
@@ -508,7 +511,7 @@ export function ProjectDetailPage() {
         onChanged={reload}
         onError={toast.error}
       />
-    </ResourceFrame>
+    </section>
   );
   const insights = (
     <>
@@ -532,9 +535,7 @@ export function ProjectDetailPage() {
   );
   const renderAside = (showInsights: boolean) => (
     <div className="space-y-3 py-3 pl-3">
-      {showInsights && tab === 'overview' && insights}
-      <Section key={tab === 'overview' ? 'overview-properties' : 'task-properties'} title={t('detail.properties')}
-        initiallyOpen={!showInsights || tab !== 'overview'}>
+      <Section title={t('detail.properties')}>
         <PropRow label={t('field.status')}>
           <ProjectStatusPicker value={project.status} onChange={(v) => void update({ status: v })} />
         </PropRow>
@@ -565,14 +566,7 @@ export function ProjectDetailPage() {
           }}
         />
       </Section>
-      {showInsights && tab !== 'overview' && insights}
-      <ProjectGoals spaceId={spaceId} projectId={projectId} />
-      {tab !== 'overview' && <>
-        <Section title={t('field.description')}>
-          <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
-        </Section>
-        {resourceSection}
-      </>}
+      {showInsights && insights}
     </div>
   );
 
@@ -631,7 +625,6 @@ export function ProjectDetailPage() {
         asideWidePage={ASIDE_WIDE_PAGE}
         asideNarrowWidth={288}
         asideBadge={projectFailed.length > 0}
-        asideOpenRequest={tab === 'overview' ? undefined : focusResource?.n}
       >
         <div className="flex h-full flex-col">
           <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
@@ -653,7 +646,7 @@ export function ProjectDetailPage() {
                 runs={failedRuns}
                 onOpen={openIssue}
                 onClick={
-                  failingResource && (() => setFocusResource((f) => ({ id: failingResource.id, n: (f?.n ?? 0) + 1 })))
+                  failingResource && (() => openResource(failingResource.id))
                 }
               />
             </div>

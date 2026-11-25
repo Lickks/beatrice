@@ -22,6 +22,7 @@
     "project_changed": "이동"
   },
   "insights": {
+    "scopeCompleted": "작업 {{scope}}개 중 {{completed}}개 완료",
     "onDeadline": "마감일에 완료",
     "daysEarly_one": "{{count}}일 일찍 완료",
     "daysEarly_other": "{{count}}일 일찍 완료",

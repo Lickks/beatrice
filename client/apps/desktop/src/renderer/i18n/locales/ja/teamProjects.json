@@ -22,6 +22,7 @@
     "project_changed": "移動"
   },
   "insights": {
+    "scopeCompleted": "{{scope}} 件中 {{completed}} 件完了",
     "onDeadline": "期限当日",
     "daysEarly_one": "{{count}} 日早い",
     "daysEarly_other": "{{count}} 日早い",

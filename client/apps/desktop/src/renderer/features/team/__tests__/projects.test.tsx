@@ -632,11 +632,18 @@ describe('ProjectDetailPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.overview' }));
     expect(await screen.findByText('insights.weekly')).toBeTruthy();
     expect(screen.getByText('insights.deadline')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'detail.properties' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('33%')).toBeTruthy();
+    const properties = screen.getByRole('button', { name: 'detail.properties' });
+    expect(properties.getAttribute('aria-expanded')).toBe('true');
+    const aside = properties.closest('aside')!;
+    expect(within(aside).getAllByRole('button', { expanded: true })[0]).toBe(properties);
+    expect(within(aside).queryByTestId('project-resource')).toBeNull();
+    expect(within(aside).queryByRole('button', { name: 'field.description' })).toBeNull();
+    expect(within(aside).getByRole('radiogroup', { name: 'insights.distribution' }).classList.contains('cindy-segmented-full')).toBe(true);
     expect((await screen.findAllByTestId('project-resource')).map((row) => row.textContent)).toEqual(
       expect.arrayContaining([expect.stringContaining('chip')]),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'insights.label' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'insights.label' }));
     fireEvent.click(screen.getByRole('button', { name: 'insights.unlabeled 1/3' }));
     expect(issuesViewProps.current?.transientFilters).toEqual({ label: ['none'], archived: true });
     expect(issuesViewProps.current?.fixed).toEqual({ project: ['p1'], status_category: ['unstarted', 'started', 'done'] });
@@ -720,6 +727,8 @@ describe('ProjectDetailPage', () => {
     // 顶栏面包屑「项目 › 项目名」，正文里还有大号项目名
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('page.titleTapeout');
     expect(screen.getByRole('heading', { name: 'Tapeout' }).tagName).toBe('H2');
+    expect(screen.queryByTestId('project-resource')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     // 照 Multica 一个资源一行：名称（没填名称取仓库名 / 最后一级目录），类型和完整地址在名称的悬停提示里；不再有模式徽标
     expect(screen.queryByTestId('resource-mode')).toBeNull();
@@ -931,7 +940,7 @@ describe('ProjectDetailPage', () => {
     localStorage.removeItem('team.project.asideHidden');
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
-    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    await screen.findByRole('button', { name: 'detail.properties' });
     expect(screen.queryByTestId('project-summary')).toBeNull();
     // 页头只有一个开属性栏的按钮
     const toggle = screen.getByRole('button', { name: 'settings.properties' });
@@ -942,7 +951,7 @@ describe('ProjectDetailPage', () => {
     expect(await screen.findByTestId('project-failed-runs')).toBeTruthy();
     expect(localStorage.getItem('team.project.asideHidden')).toBe('1');
     fireEvent.click(toggle);
-    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    await screen.findByRole('button', { name: 'detail.properties' });
     expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
   });
 
@@ -962,8 +971,8 @@ describe('ProjectDetailPage', () => {
       localStorage.removeItem('team.project.asideHidden');
       const { unmount } = renderAt('/team/s1/projects/p1');
       fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
-      await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
-      const aside = screen.getAllByTestId('project-resource')[0].closest('aside')!;
+      await screen.findByRole('button', { name: 'detail.properties' });
+      const aside = screen.getByRole('button', { name: 'detail.properties' }).closest('aside')!;
       expect(aside.style.width).toBe('288px');
       expect(aside.className).not.toContain('absolute');
       unmount();
@@ -972,7 +981,7 @@ describe('ProjectDetailPage', () => {
       renderAt('/team/s1/projects/p1');
       fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
       fireEvent.click(await screen.findByRole('button', { name: 'settings.properties' }));
-      await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+      await screen.findByRole('button', { name: 'detail.properties' });
       fireEvent.click(screen.getByTestId('aside-scrim'));
       expect(screen.queryByTestId('project-resource')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'tabs.overview' }));
@@ -1001,7 +1010,7 @@ describe('ProjectDetailPage', () => {
       respond('member');
       localStorage.removeItem('team.project.asideHidden');
       localStorage.removeItem('team.projectAsideWidth');
-      const asideWidth = async () => (await screen.findAllByTestId('project-resource'))[0].closest('aside')!.style.width;
+      const asideWidth = async () => (await screen.findByRole('button', { name: 'detail.properties' })).closest('aside')!.style.width;
       const first = renderAt('/team/s1/projects/p1');
       fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
       expect(await asideWidth()).toBe('320px');
@@ -1022,7 +1031,7 @@ describe('ProjectDetailPage', () => {
     }
   });
 
-  it('folded sidebar: red dot on 「properties」; clicking the failed runs reopens it at the failing resource card', async () => {
+  it('folded sidebar: clicking failed runs opens the overview at the failing resource', async () => {
     respond('member');
     localStorage.setItem('team.project.asideHidden', '1');
     const scrolled = vi.fn();
@@ -1033,12 +1042,12 @@ describe('ProjectDetailPage', () => {
     expect(await screen.findByTestId('aside-badge')).toBeTruthy();
     fireEvent.click(failed);
     const cards = await screen.findAllByTestId('project-resource');
-    expect(screen.queryByTestId('aside-badge')).toBeNull();
+    expect(screen.getByRole('button', { name: 'tabs.overview' }).getAttribute('aria-current')).toBe('page');
     expect(screen.queryByTestId('project-summary')).toBeNull();
     // r1 是拉不下来的 Git 仓库，定位到它
     expect(scrolled.mock.contexts[0]).toBe(cards[0]);
     expect(cards[0].className).toContain('ring-2');
-    expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
+    expect(localStorage.getItem('team.project.asideHidden')).toBe('1');
   });
 
   it('?fix=repo (from an autopilot failure) opens the failing git resource for editing', async () => {
