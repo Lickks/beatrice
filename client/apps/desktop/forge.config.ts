@@ -391,10 +391,7 @@ function bundleNativeDeps(buildPath: string): void {
     console.log(`[forge:afterCopy] bundled native dep: ${dep} <- ${src}`);
   }
   copyDiscordRuntimeDeps(destModules);
-  copyRuntimeDependencyTrees([
-    ...READ_SHEET_RUNTIME_PACKAGES,
-    ...(isMacTarget ? ['@larksuiteoapi/node-sdk'] : []),
-  ], destModules);
+  copyRuntimeDependencyTrees(READ_SHEET_RUNTIME_PACKAGES, destModules);
 }
 
 // 针对 packaged buildPath 的 node_modules 强制重建 better-sqlite3 —— force:true 确保
