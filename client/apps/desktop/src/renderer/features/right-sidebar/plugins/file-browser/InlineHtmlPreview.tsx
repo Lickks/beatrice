@@ -129,7 +129,18 @@ export function InlineHtmlPreview({ workdir, relPath, deviceId, remoteHostId, se
         guest.reload();
       }
     };
-    const ready = () => finishLoad('ready');
+    let previewOrigin: string | undefined;
+    const ready = () => {
+      finishLoad('ready');
+      if (!previewOrigin) return;
+      try {
+        if (new URL(guest.getURL()).origin === previewOrigin) {
+          void guest.send('rsb-file-preview:fit').catch(() => {});
+        }
+      } catch {
+        // The guest may have been detached or may be on an error document.
+      }
+    };
     const failed = (event: Event) => {
       const failure = event as Electron.DidFailLoadEvent;
       if (failure.isMainFrame && failure.errorCode !== -3) finishLoad('failed');
@@ -140,6 +151,7 @@ export function InlineHtmlPreview({ workdir, relPath, deviceId, remoteHostId, se
       const url = origin.kind === 'local' ? localUrl :
         (await window.electronAPI.fileBrowser.previewHtml({ origin, absPath, workdir, requestId })).url;
       if (disposed) return;
+      if (origin.kind !== 'local') previewOrigin = new URL(url).origin;
       guest.setAttribute('src', url);
     })().catch(() => { if (!disposed) setStatus('failed'); });
     return () => {

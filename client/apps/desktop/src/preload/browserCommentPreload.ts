@@ -1172,3 +1172,4 @@ ipcRenderer.on(BROWSER_COMMENT_DESIGN_RESET_CHANNEL, () => {
 });
 
 installHtmlPreviewFit();
+ipcRenderer.on('rsb-file-preview:fit', () => installHtmlPreviewFit(true));

@@ -1,7 +1,11 @@
 // A fixed-size page centered in a narrow panel can overflow on both sides.
 // scrollWidth alone misses the part that lies to the left of the viewport.
-export function installHtmlPreviewFit(): void {
-  if (location.protocol !== 'file:' || !/\.html?$/i.test(location.pathname)) return;
+let installed = false;
+
+export function installHtmlPreviewFit(remotePreview = false): void {
+  if (installed || !/\.(?:html?|xhtml)$/i.test(location.pathname)) return;
+  if (location.protocol !== 'file:' && !remotePreview) return;
+  installed = true;
 
   let frame = 0;
   let appliedZoom = '';
