@@ -683,7 +683,7 @@ function BlockerStatus({ issue, children }: { issue: TeamIssue; children: ReactN
     <HoverCard label={label} card={
       <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()} data-testid="issue-blocker-hover">
-        <ul className="grid gap-2">
+        <ul className="grid max-h-[min(18rem,50vh)] gap-2 overflow-y-auto">
         {unblock.issues.map((item) => {
           const status = catalog.status(item.status);
           return (
