@@ -433,6 +433,7 @@ def test_takeover_stops_untracked_daemon(host_type: type, monkeypatch: pytest.Mo
     host = object.__new__(host_type)
     host._spawn_locks = OperatorSpawnLocks()
     host._procs = {}
+    host._scopes = {}
     host._op_refs = {}
     alive = {"value": True}
     signals: list[object] = []

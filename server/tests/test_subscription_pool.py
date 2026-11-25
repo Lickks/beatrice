@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -293,6 +294,8 @@ class SwitchAccountTests(unittest.TestCase):
 
         host = CcMgrHost.__new__(CcMgrHost)
         host._spawn_locks = OperatorSpawnLocks()
+        host._lock = threading.Lock()
+        host._op_refs = {}
         host.stop_daemon = MagicMock(return_value=False)  # 不在 _procs 里
         host._daemon_running = MagicMock(return_value=True)
         host.socket_path = MagicMock(return_value=Path("/tmp/sock"))
@@ -308,6 +311,8 @@ class SwitchAccountTests(unittest.TestCase):
         from awb_node.session.spawn_locks import OperatorSpawnLocks
 
         host._spawn_locks = OperatorSpawnLocks()
+        host._lock = threading.Lock()
+        host._op_refs = {}
         op = MagicMock(id="op-1")
         host.control_socket = MagicMock(return_value=Path("/tmp/sock"))
         host._daemon_running = MagicMock(return_value=True)
