@@ -244,6 +244,18 @@ export function formatChatTime(iso: string, locale: string, now = new Date()): s
   return d.toLocaleDateString(locale);
 }
 
+export function formatTeamReplyTime(value: string, locale?: string, now = new Date()): string {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return '';
+  const options: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+  if (date.toDateString() !== now.toDateString()) {
+    options.month = 'numeric';
+    options.day = 'numeric';
+    if (date.getFullYear() !== now.getFullYear()) options.year = 'numeric';
+  }
+  return date.toLocaleString(locale, options);
+}
+
 /** 排队、重试、等目录、节点繁忙这些是运行前的状态；跑起来后的文案来自引擎状态（{@link pickStage}）。 */
 export type Stage = 'retrying' | 'queued' | 'waiting' | 'starting' | 'agent';
 

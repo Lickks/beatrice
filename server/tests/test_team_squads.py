@@ -593,3 +593,27 @@ def test_adding_employee_mention_by_edit_obeys_the_daily_handoff_limit() -> None
     assert [(row.employee_id, row.trigger_source) for row in e.runs_of(issue_id, status="queued")] == [
         (lead, "squad_handoff_return"),
     ]
+
+
+def test_member_brief_preview_matches_both_collaboration_modes() -> None:
+    e = Env()
+    lead, member = e.employee(name="Lead"), e.employee(name="Reviewer")
+    squad = e.squad(lead, instructions="Run the checks.")
+    path = f"/squads/{squad['id']}"
+    e.call("POST", f"{path}/members", json={"member_type": "employee", "member_id": member, "role": "QA"})
+    issue = e.issue(assignee_type="squad", assignee_id=squad["id"])
+    run_id = e.run(member, issue["id"])
+    preview_path = f"{path}/members/{member}/brief"
+    for mode in ("leader", "direct"):
+        e.call("PATCH", path, json={"collaboration_mode": mode})
+        with e.h.ctx.session() as session:
+            runtime = brief_extension(session, session.get(tm.TeamRun, run_id))
+        preview = e.call("GET", preview_path)["brief"]
+        assert preview == runtime
+        assert "Your role: QA" in preview and "Run the checks." in preview
+        assert f"mention://employee/{member}" not in preview
+        if mode == "direct":
+            assert "3 rounds" in preview and "20 direct handoffs" in preview
+        else:
+            assert "the leader can decide" in preview
+    assert e.raw("GET", preview_path, e.bob).status_code == 403

@@ -158,10 +158,11 @@ export function applyIssueChange(qc: QueryClient, spaceId: string, patch: Partia
   const stale: QueryKey[] = [];
   for (const [key, data] of qc.getQueriesData<IssueListData>({ queryKey: issueListKeys.all(spaceId) })) {
     if (!data) continue;
+    const refreshBlockers = !o.optimistic && touches(['title', 'status', 'project_id'], o.changes)
+      && data.issues.some((issue) => issue.unblock?.issues?.some((blocker) => blocker.issue_id === patch.id));
     const r = patchList(data, patch, o);
-    if (!r) continue;
-    if (r.data !== data) qc.setQueryData<IssueListData>(key, r.data);
-    if (r.stale) stale.push(key);
+    if (r && r.data !== data) qc.setQueryData<IssueListData>(key, r.data);
+    if (r?.stale || refreshBlockers) stale.push(key);
   }
   return stale;
 }

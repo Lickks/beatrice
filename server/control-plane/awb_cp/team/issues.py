@@ -1262,6 +1262,8 @@ def update_issue(
     principals = access.for_actor(session, actor_type, actor_id, run_id)
     access.require_issue(session, issue, principals)
     stage_write = bool(fields.keys() & (_STAGE_RELATION_FIELDS | {"unblock"}))
+    if issue.status == "blocked" and fields.keys() & {"assignee_type", "assignee_id"}:
+        stage_write = True
     if "status" in fields and not stage_write:
         stages = {"backlog", "done", "cancelled"}
         stage_write = actor_type != ACTOR_SYSTEM or any(
@@ -1397,9 +1399,18 @@ def notify_unblock_owner(session: Session, ctx: TeamContext, issue: tm.TeamIssue
                          "reason_code": "unblock_request"})
 
 
+def _notify_human_unblocked(session: Session, issue: tm.TeamIssue) -> None:
+    from awb_cp.team import inbox
+
+    if issue.assignee_type == ACTOR_MEMBER and issue.assignee_id:
+        inbox.notify(session, space_id=issue.space_id, recipient_id=issue.assignee_id, type="unblock_resolved",
+                     issue_id=issue.id, title=issue.title, severity="action_required",
+                     actor_type=ACTOR_SYSTEM, details={"identifier": identifier(session, issue)})
+
+
 def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, *, actor_type: str, actor_id: str,
                         run_id: str | None = None, deleted: bool = False) -> None:
-    """``done`` 刚结束（done / cancelled 类）或刚被删：在等它的 blocked 任务，负责人是数字员工（或小队 leader）的入队一次
+    """``done`` 刚结束（done / cancelled 类）或刚被删：在等它的 blocked 任务，通知真人负责人，或给数字员工（小队队长）入队一次
     ``unblock_resolved`` 运行。每次结束从依赖表移除这一项，最后一个依赖清除后才唤醒。
     按整条链最上游的人过 Access，过不了的跳过。"""
     runs = ctx.services.get("runs")
@@ -1419,7 +1430,12 @@ def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, 
         publish(session, "issue:updated", {"issue": issue_view(session, issue),
                                            "issue_revision": int(issue.revision), "changes": ["unblock_json"]},
                 space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
-        if remaining or runs is None:
+        if remaining:
+            continue
+        if issue.assignee_type == ACTOR_MEMBER:
+            _notify_human_unblocked(session, issue)
+            continue
+        if runs is None:
             continue
         squad = session.get(tm.TeamSquad, issue.assignee_id) if issue.assignee_type == ACTOR_SQUAD else None
         emp_id = squad.leader_id if squad is not None else (
@@ -1454,6 +1470,9 @@ def _on_issue_updated_unblock(ctx: TeamContext, session: Session, issue: tm.Team
     if "unblock_json" in changes and issue.unblock_json:
         notify_unblock_owner(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
                              outcomes=outcomes)
+    if ("unblock_json" in changes and unblock_issue_ids(prev.get("unblock_json")) and not issue.unblock_json
+            and effective_status(session, issue.space_id, issue.status) not in ("backlog", "done", "cancelled")):
+        _notify_human_unblocked(session, issue)
     if "status" in changes and is_terminal(session, issue.space_id, issue.status) \
             and not is_terminal(session, issue.space_id, prev.get("status") or ""):
         wake_waiting_issues(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, run_id=run_id)

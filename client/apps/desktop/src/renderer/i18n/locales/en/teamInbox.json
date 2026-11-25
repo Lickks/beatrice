@@ -118,6 +118,7 @@
     "autopilot_paused": "Autopilot paused",
     "autopilot_quota_exceeded": "Autopilot runs used up",
     "children_done": "All sub-issues finished",
+    "unblock_resolved": "Dependencies resolved",
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
     "quota_exhausted": "5-hour quota used up",

@@ -10,6 +10,7 @@ import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, F
 import { SortableContext } from '@dnd-kit/sortable';
 import { forwardRef, Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { Virtuoso } from 'react-virtuoso';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
@@ -19,6 +20,7 @@ import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { teamPath } from '../nav';
 import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
 import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
@@ -670,6 +672,47 @@ function RowOverlay({ issue }: { issue: TeamIssue }) {
  * 标题至少留 120px、单行省略、悬停看全文；项目最宽 200px，窗口窄于 1100px 只留图标和前几个字，再窄就不显示；
  * 标题右边的元信息各占一列固定宽度、靠右，这一行没有就留空位，上下行对得齐。运行状态那一列只在列表里有任务在工作 / 运行失败时留（`runColumn`）。
  */
+function BlockerStatus({ issue, children }: { issue: TeamIssue; children: ReactNode }) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const unblock = issue.unblock;
+  if (!isBlocked(issue.status) || !unblock) return <span>{children}</span>;
+  if (!unblock.issues?.length) return <span title={unblockText(t, unblock)}>{children}</span>;
+  const label = t('blocked.onIssue', { identifier: unblock.issues.map((item) => item.identifier).join(', ') });
+  return (
+    <HoverCard label={label} card={
+      <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()} data-testid="issue-blocker-hover">
+        <ul className="grid gap-2">
+        {unblock.issues.map((item) => {
+          const status = catalog.status(item.status);
+          return (
+            <li key={item.issue_id}>
+              <Link className="flex min-w-0 items-center gap-2 rounded px-1.5 py-1 hover:bg-[var(--surface-hover)]"
+                to={teamPath(issue.space_id, `issues/${encodeURIComponent(item.issue_id)}`)}>
+                <span className="shrink-0" title={status?.name ?? item.status}>
+                  <StatusIcon status={status} statusKey={item.status} />
+                </span>
+                <span className="min-w-0 break-words text-xs">
+                  <span className="block text-[var(--text-tertiary)]">{item.identifier} · {status?.name ?? item.status}</span>
+                  {item.title}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+        </ul>
+        <p className="mt-2 border-t border-[var(--border-default)] pt-2 text-xs text-[var(--text-tertiary)]">
+          {t(!issue.assignee_id ? 'blocked.afterUnassigned'
+            : issue.assignee_type === 'member' ? 'blocked.afterNotify' : 'blocked.afterResume')}
+        </p>
+      </div>
+    }>
+      <span aria-label={label}>{children}</span>
+    </HoverCard>
+  );
+}
+
 export const IssueRow = memo(function IssueRow({
   issue,
   onOpen,
@@ -710,7 +753,6 @@ export const IssueRow = memo(function IssueRow({
   drag?: DragBinding;
 }) {
   const { t } = useTranslation('teamIssueViews');
-  const { t: issueT } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const card = display.card;
   const assignee = issue.assignee_type ? catalog.actorName(issue.assignee_type, issue.assignee_id) : '';
@@ -767,9 +809,9 @@ export const IssueRow = memo(function IssueRow({
       >
         {card.priority && !onSelect && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
-        <span title={isBlocked(issue.status) && issue.unblock ? unblockText(issueT, issue.unblock) : undefined}>
+        <BlockerStatus issue={issue}>
           <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
-        </span>
+        </BlockerStatus>
         <span className="min-w-0 flex-1 truncate" title={issue.title}>
           {issue.title}
         </span>
@@ -1567,7 +1609,6 @@ const IssueCard = memo(function IssueCard({
   onEdit?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
-  const { t: issueT } = useTranslation('teamIssues');
   const common = useTranslation().t;
   const catalog = useIssueCatalog();
   const card = display.card;
@@ -1622,9 +1663,10 @@ const IssueCard = memo(function IssueCard({
           ))}
         {issue.identifier}
         {isBlocked(issue.status) && issue.unblock && (
-          <span title={unblockText(issueT, issue.unblock)}>
-            <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
-          </span>
+          (overlay ? <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+            : <BlockerStatus issue={issue}>
+              <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+            </BlockerStatus>)
         )}
         <span className="flex-1" />
         <WorkingBadge employees={working} runs={activity} />

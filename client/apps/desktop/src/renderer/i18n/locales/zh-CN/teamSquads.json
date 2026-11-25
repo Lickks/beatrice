@@ -3,6 +3,8 @@
     "mode": "协作方式",
     "leader": "由队长派活",
     "direct": "成员直接交接",
+    "preview": "成员简报预览",
+    "previewMember": "数字员工",
     "saved": "已保存协作方式"
   },
   "page": {

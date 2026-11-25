@@ -468,6 +468,7 @@
       "blocked": "실행되지 않음"
     },
     "reason": {
+      "issue_blocked_by_dependencies": "선행 작업 종료 대기 중",
       "issue_in_backlog": "백로그 상태여서 실행을 시작하지 않았습니다",
       "run_suppressed": "실행을 나중으로 미뤘습니다",
       "coalesced": "기존 대기 중인 실행에 합쳤습니다",
@@ -600,6 +601,9 @@
     "addDependency": "차단 작업 추가",
     "removeDependency": "{{id}} 제거",
     "onOwner": "{{name}} 대기 중: {{ask}}",
+    "afterUnassigned": "담당자가 없습니다.",
+    "afterNotify": "모든 선행 작업이 종료되면 담당자에게 알립니다.",
+    "afterResume": "모든 선행 작업이 종료되면 담당자가 다시 진행할 수 있습니다.",
     "onIssue": "{{identifier}} 대기 중",
     "notSet": "지정되지 않음",
     "dialogTitle": "{{id}}이(가) 차단되었습니다 — 누구의 조치가 필요한가요?",

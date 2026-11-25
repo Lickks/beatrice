@@ -79,6 +79,7 @@ import { LiveStatus, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
 import { StarterList, useShownStarters } from './StarterList';
 import {
   chatApi,
+  formatTeamReplyTime,
   splitIssueRef,
   toPreview,
   messageLinkMarkdown,
@@ -1160,9 +1161,9 @@ export function ChatWindow({
 
 function ReplyTime({ value }: { value: string }) {
   const { i18n } = useTranslation('teamChat');
-  const date = new Date(value);
-  if (!value || Number.isNaN(date.getTime())) return null;
+  const time = formatTeamReplyTime(value, i18n?.language || undefined);
+  if (!time) return null;
   return <time dateTime={value} className="mb-1 block text-xs tabular-nums text-[var(--text-tertiary)]">
-    {date.toLocaleTimeString(i18n?.language || undefined, { hour: '2-digit', minute: '2-digit' })}
+    {time}
   </time>;
 }

@@ -98,12 +98,12 @@ PARENT_BUBBLE = {"status_changed"}
 DELEGATED_ALWAYS = {"mentioned", "new_comment", "task_failed", "agent_blocked"}
 LIST_BODY_PREVIEW = 200
 SNOOZE_MAX = timedelta(days=366)
-SNOOZE_INTERRUPT = frozenset({"issue_assigned", "task_failed", "children_done", "unblock_request"})
+SNOOZE_INTERRUPT = frozenset({"issue_assigned", "task_failed", "children_done", "unblock_request", "unblock_resolved"})
 INBOX_TYPE_GROUP = {
     "mentioned": "mention", "new_comment": "comment", "reaction_added": "comment",
     "issue_assigned": "assign", "unassigned": "assign", "assignee_changed": "assign", "issue_subscribed": "assign",
     "review_requested": "review", "issue_created": "change", "status_changed": "change", "priority_changed": "change",
-    "start_date_changed": "change", "due_date_changed": "change", "children_done": "change",
+    "start_date_changed": "change", "due_date_changed": "change", "children_done": "change", "unblock_resolved": "change",
     "task_completed": "run", "task_failed": "run", "agent_blocked": "run", "agent_completed": "run",
 }
 RECEIVED_DAYS = {"today": 1, "last_7_days": 7, "last_30_days": 30}

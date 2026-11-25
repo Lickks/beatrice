@@ -586,13 +586,13 @@ def _roster_row(name: str, kind: str, role: str, skills: str, mention: str) -> s
     return out + f" — `{mention}`\n"
 
 
-def build_roster(session: Session, squad: tm.TeamSquad) -> str:
+def build_roster(session: Session, squad: tm.TeamSquad, *, member_id: str | None = None) -> str:
     leader = session.get(tm.TeamEmployee, squad.leader_id)
     leader_name = leader.name if leader else "Leader"
-    out = "## Squad Roster\n\nLeader (you):\n"
+    out = "## Squad Roster\n\nLeader:\n" if member_id else "## Squad Roster\n\nLeader (you):\n"
     out += f"- {leader_name} — agent — `{_mention(leader_name, ACTOR_EMPLOYEE, squad.leader_id)}`\n"
     members = [m for m in _member_rows(session, squad)
-               if not (m.member_type == ACTOR_EMPLOYEE and m.member_id == squad.leader_id)]
+               if not (m.member_type == ACTOR_EMPLOYEE and m.member_id in (squad.leader_id, member_id))]
     emp_ids = [m.member_id for m in members if m.member_type == ACTOR_EMPLOYEE]
     skills: dict[str, list[str]] = {}
     if emp_ids:
@@ -619,7 +619,7 @@ def build_roster(session: Session, squad: tm.TeamSquad) -> str:
                 continue
             rows.append(_roster_row(name, "member (human)", role, "", _mention(name, ACTOR_MEMBER, m.member_id)))
     if not rows:
-        return out + "\nMembers: (none — you are the only member of this squad)\n"
+        return out + "\nOther members: (none)\n" if member_id else out + "\nMembers: (none — you are the only member of this squad)\n"
     return out + "\nMembers:\n" + "".join(rows)
 
 
@@ -788,17 +788,46 @@ def _ended_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None:
                         details={"squad_id": squad.id, "to": leader.user_id, "reason": reason, "run_id": run.id})
 
 
+def member_brief(session: Session, squad: tm.TeamSquad, membership: tm.TeamSquadMember) -> str:
+    role = (membership.role or "").strip()
+    lines = ["[Squad member brief]", f"You work as a member of {squad.name}."]
+    if role:
+        lines.append(f"Your role: {role}")
+    if squad.collaboration_mode == "direct":
+        lines.extend((
+            "If another member should continue or review the work, @ exactly that member in your result comment.",
+            "If a person needs to decide, @ that person and wait for their reply. The leader is not woken.",
+            "If the whole task is done, you are blocked, or you do not know what comes next, report the result or reason without an @mention. The leader takes over.",
+            f"Hand back to the leader after {DIRECT_PAIR_ROUNDS} rounds between the same two members "
+            f"or {DIRECT_DAILY_MAX} direct handoffs on this task within 24 hours. A failed run goes back to the leader.",
+        ))
+    else:
+        lines.append("Report your result in a task comment so the leader can decide what happens next.")
+    lines.append("Use the roster mentions. The leader owns task status.")
+    lines.append(build_roster(session, squad, member_id=membership.member_id))
+    if instructions := (squad.instructions or "").strip():
+        lines.extend(("## Squad Instructions", instructions))
+    return "\n".join(lines)
+
+
+def member_brief_preview(session: Session, squad: tm.TeamSquad, user_id: str, employee_id: str) -> str:
+    _require_manage(session, squad, user_id)
+    membership = _existing_member(session, squad, ACTOR_EMPLOYEE, employee_id)
+    employee = session.get(tm.TeamEmployee, employee_id)
+    if employee_id == squad.leader_id or not employee or employee.archived_at or employee.deleted_at:
+        raise TeamNotFound("squad member not found", "team_squad_member_not_found")
+    return member_brief(session, squad, membership)
+
+
 def brief_extension(session: Session, run: tm.TeamRun) -> str | None:
     squad = leader_squad(session, run)
     issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
     if squad is None:
         squad = squad_for_member_run(session, issue, run) if issue else None
-        if squad is None or squad.collaboration_mode != "direct":
+        if squad is None:
             return None
-        return ("[Squad member brief] You work as a member of this squad. "
-                "When your part finishes, explicitly @ the next member or the person whose reply you require. "
-                "Use the roster mentions. The leader owns task status.\n" +
-                build_roster(session, squad) + "\n" + (squad.instructions or ""))
+        membership = _existing_member(session, squad, ACTOR_EMPLOYEE, run.employee_id)
+        return member_brief(session, squad, membership)
     owns = issue is not None and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id
     from awb_cp.team.workflows import has_project_workflow
 
@@ -1008,6 +1037,15 @@ def register_tools(ctx: TeamContext) -> None:
     def squad_member_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return {"members": list_members(session, _squad_ref(session, ident, args["squad_id"]))}
 
+    @tool("squad_member_brief", "Preview the squad briefing a digital employee receives. Squad managers only.",
+          {"squad_id": _p("string", "Squad ID or name"), "employee_id": _p("string", "Squad member employee ID")},
+          ("squad_id", "employee_id"), visible=lambda _session, ident: ident.actor_type == ACTOR_MEMBER)
+    def squad_member_brief(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        if ident.actor_type != ACTOR_MEMBER:
+            raise TeamForbidden("only a human squad manager can preview briefings", "team_squad_manage_forbidden")
+        squad = _squad_ref(session, ident, args["squad_id"])
+        return {"brief": member_brief_preview(session, squad, ident.employee_id, args["employee_id"])}
+
     @tool("squad_member_add", "Add a member to a squad (multica squad member add).", {
         "squad_id": squad_ref, "member_id": _p("string", "Employee id or member user id"), "type": member_type,
         "role": _p("string", "Role description (context for the leader)")}, ("squad_id", "member_id", "type"))
@@ -1130,6 +1168,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def status_route(squad_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             return ok(member_status(session, _load_for_user(session, squad_id, user["id"]), access.member(user["id"])))
+
+    @router.get("/v1/squads/{squad_id}/members/{employee_id}/brief")
+    def member_brief_route(squad_id: str, employee_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            squad = _load_for_user(session, squad_id, user["id"])
+            return ok({"brief": member_brief_preview(session, squad, user["id"], employee_id)})
 
     @router.post("/v1/squads/{squad_id}/members")
     def add_member_route(squad_id: str, body: dict[str, Any] = Body(default_factory=dict),

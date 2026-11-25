@@ -118,6 +118,7 @@
     "autopilot_paused": "自動化已暫停",
     "autopilot_quota_exceeded": "自動化執行次數已用完",
     "children_done": "子任務已全部結束",
+    "unblock_resolved": "前置任務已全部結束",
     "unblock_request": "在等你處理",
     "quota_warning": "5 小時額度快用完了",
     "quota_exhausted": "5 小時額度已用完",

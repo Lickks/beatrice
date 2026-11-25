@@ -468,6 +468,7 @@
       "blocked": "未トリガー"
     },
     "reason": {
+      "issue_blocked_by_dependencies": "前提タスクの終了待ち",
       "issue_in_backlog": "バックログにあるため実行は保留中です",
       "run_suppressed": "実行は後で開始します",
       "coalesced": "キュー内の実行に統合しました",
@@ -600,6 +601,9 @@
     "addDependency": "ブロック元の課題を追加",
     "removeDependency": "{{id}} を削除",
     "onOwner": "{{name}}の対応待ち：{{ask}}",
+    "afterUnassigned": "担当者がいません。",
+    "afterNotify": "前提タスクがすべて終了すると担当者に通知します。",
+    "afterResume": "前提タスクがすべて終了すると担当者が再開できます。",
     "onIssue": "{{identifier}}の対応待ち",
     "notSet": "未設定",
     "dialogTitle": "{{id}}はブロック中です。誰の対応が必要ですか？",

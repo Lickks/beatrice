@@ -512,6 +512,23 @@ describe('IssueBoardView grouped by assignee', () => {
   });
 });
 
+it.each(['list', 'board'] as const)('shows clickable prerequisites from the %s', async (view) => {
+  const onOpen = vi.fn();
+  const waiting = issue('waiting', { status: 'blocked', space_id: 's1',
+    unblock: { issues: [{ issue_id: 'first', identifier: 'S-11', title: 'Prepare data', status: 'todo' }] } });
+  render(<MemoryRouter>
+    {view === 'list'
+      ? <IssueListView issues={[waiting]} grouping="status" onOpen={onOpen} onMove={() => {}} reorderable={false} />
+      : <IssueBoardView issues={[waiting]} grouping="status" onOpen={onOpen} onMove={() => {}} reorderable={false} />}
+  </MemoryRouter>);
+  fireEvent.mouseOver(screen.getByLabelText('blocked.onIssue'));
+  const tooltip = await screen.findByTestId('issue-blocker-hover');
+  const link = within(tooltip).getByRole('link', { name: /S-11.*Prepare data/ });
+  expect(link.getAttribute('href')).toBe('/team/s1/issues/first');
+  fireEvent.click(link);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
 describe('IssueListView', () => {
   it('collapses empty groups by default, keeps the full title on hover, and creates in a group', () => {
     const onCreate = vi.fn();

@@ -446,6 +446,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Team 对话发送遇到连接中断，可以重试原输入。服务器返回首次接收的回执，同一提交只派发一次；对话历史显示当前仍保留的消息。',
       '工作流步骤可交给小队，由队长接手。新建工作流状态时可指定图标。issue_status_list / issue_status_get 可读团队状态库，所有者和管理员可用 issue_status_create / issue_status_update / issue_status_archive 管理状态。图标填空字符串可恢复分类默认图标。任务或命名工作流仍在使用的状态暂不能归档。',
       'Team 项目详情可以切换概览、任务和活动，记住该用户在此项目上次打开的页签。概览显示项目资源，侧栏显示分段进度、每周趋势、负责人和标签分布以及最近动态。project_progress 读取项目统计、历史和预测，并返回各负责人和标签的完成数与总数，project_activity 读取自己可见的近期任务动态。issue_list 可用 unlabeled 读取无标签任务。任务被多条前置任务阻塞时，issue_status 或 issue_update 用 waiting_issue_ids 指定任务列表，最后一条解除后唤醒数字员工负责人。小队可选择由队长派活或成员直接交接，squad_update 的 collaboration_mode 可设 leader 或 direct。',
+      '任务存在未结束的前置依赖时，指派数字员工或小队会等待。最后一项结束后，数字员工续跑一次，真人负责人收到解阻通知。列表与看板的阻塞标记可打开前置任务浮卡。',
+      '小队成员在两种协作方式下都会收到小队简报。小队管理者可在小队详情预览成员实际收到的简报，Solo 可使用 squad_member_brief。',
       '空间所有者和管理员可在 Team 成员设置给已有 Beatrice 账号指定访客项目。访客可在获授权项目查看进度、活动、任务和讨论，发评论、管理自己的评论及附件、给评论加表情、提及项目中的真人，也可以管理自己的任务订阅和评论后的通知归档。Solo 可使用 guest_project_list、guest_project_progress、guest_project_activity、guest_issue_list、guest_issue_get、guest_issue_comment、guest_comment_edit、guest_comment_delete、guest_comment_react 和 guest_issue_subscription。',
       'Solo 可以通过 beatrice_team 的 quick_action_list 查团队空间的快捷操作，用 quick_action_run（preview=true）先看任务评论会写什么，再按用户意图执行。quick_action_create / quick_action_update / quick_action_delete 管理本人有权修改的操作。私人操作只对创建者可见，公开操作由空间所有者或管理员管理。',
       'Team 从任务列表或看板打开任务时，已有的标题和状态先显示，正文和讨论随后加载。收件箱更多菜单的「紧凑显示」把通知改为单行，偏好保存在本机。已归档首屏会在打开收件箱后预加载。Team 成员的收件箱在鼠标停留或键盘聚焦通知时提前读取对应任务及目标讨论，预取不会标记已读。',

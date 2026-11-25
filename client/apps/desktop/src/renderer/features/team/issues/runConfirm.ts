@@ -20,6 +20,7 @@ export interface RunShape {
   status: string;
   assignee_type: string | null;
   assignee_id: string | null;
+  waitsOnDependencies?: boolean;
 }
 
 export function needsRunConfirm(
@@ -27,7 +28,7 @@ export function needsRunConfirm(
   next: RunShape,
   categoryOf: (key: string) => StatusCategory | undefined,
 ): boolean {
-  if (!isAgentAssignee(next.assignee_type) || !next.assignee_id) return false;
+  if (!isAgentAssignee(next.assignee_type) || !next.assignee_id || next.waitsOnDependencies) return false;
   const assigneeChanged = !prev || prev.assignee_type !== next.assignee_type || prev.assignee_id !== next.assignee_id;
   if (assigneeChanged) return next.status !== 'backlog';
   if (prev.status !== 'backlog' || next.status === 'backlog') return false;
@@ -110,8 +111,12 @@ export function useIssueWriter(): (
       });
       return showDispatchNotice(saved);
     }
+    const status = (patch.status as string) ?? issue.status;
+    const unblock = patch.unblock as { issue_ids?: string[] } | null | undefined;
     const next: RunShape = {
-      status: (patch.status as string) ?? issue.status,
+      status,
+      waitsOnDependencies: status === 'blocked' && Boolean('unblock' in patch
+        ? unblock?.issue_ids?.length : issue.unblock?.issues?.length),
       assignee_type: 'assignee_type' in patch ? (patch.assignee_type as string | null) : issue.assignee_type,
       assignee_id: 'assignee_id' in patch ? (patch.assignee_id as string | null) : issue.assignee_id,
     };
