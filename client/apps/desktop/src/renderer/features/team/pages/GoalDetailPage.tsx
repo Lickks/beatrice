@@ -6,6 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
+import { toggleAtScrollAnchor } from '../components/scrollAnchorToggle';
 import { teamScrollBehavior } from '../components/motion';
 import { ArrowUp, PauseCircle, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -683,7 +684,7 @@ function AttemptRow({ entry }: { entry: LedgerEntry }) {
         type="button"
         disabled={!entry.detail}
         aria-expanded={entry.detail ? open : undefined}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(event) => toggleAtScrollAnchor(event.currentTarget, () => setOpen((v) => !v))}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm enabled:hover:bg-[var(--surface-hover)]"
       >
         <span className="shrink-0 rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">

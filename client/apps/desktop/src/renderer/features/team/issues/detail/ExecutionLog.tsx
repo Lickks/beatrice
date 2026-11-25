@@ -11,6 +11,7 @@
  * 工具调用走 AgentActionRow（团队工具 call_tool 拆成「查看任务 UX-16」这样的人话），思考走 ThinkingCard（默认折叠），
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
+import { toggleAtScrollAnchor } from '../../components/scrollAnchorToggle';
 import { formatBytes } from '../../skills/skills';
 import type { TeamRunContextReceipt } from '../types';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -311,7 +312,7 @@ function QueuedRunsGroup({
       <button
         type="button"
         aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
+        onClick={(event) => toggleAtScrollAnchor(event.currentTarget, () => setExpanded((v) => !v))}
         className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -814,7 +815,7 @@ function RawDataDisclosure({ label, text }: { label: string; text: string }) {
       <button
         type="button"
         aria-expanded={raw}
-        onClick={() => setRaw((v) => !v)}
+        onClick={(event) => toggleAtScrollAnchor(event.currentTarget, () => setRaw((v) => !v))}
         className="block cursor-pointer select-none py-0.5 text-left hover:text-[var(--text-primary)]"
       >
         {label}

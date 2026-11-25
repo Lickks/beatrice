@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 import { CHEVRON_MOTION } from '../../components/motion';
+import { toggleAtScrollAnchor } from '../../components/scrollAnchorToggle';
 
 export function SidebarSectionHeader({
   title,
@@ -34,7 +35,7 @@ export function SidebarSectionHeader({
         type="button"
         id={id}
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={(event) => toggleAtScrollAnchor(event.currentTarget, onToggle)}
         className={cn(
           'flex min-h-9 w-full min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-[var(--surface-hover)]',
           open

@@ -20,6 +20,7 @@
  * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
+import { toggleAtScrollAnchor } from '../components/scrollAnchorToggle';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Ban, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -517,7 +518,7 @@ export function AutopilotDetailPage() {
                       return (
                         <tr key="skipped-group" className="border-b border-[var(--settings-theme-card-border)] bg-[var(--surface-hover)]/40 text-13 last:border-b-0">
                           <td colSpan={cols} className="p-0">
-                            <button type="button" aria-expanded={skippedOpen} onClick={() => setSkippedOpen((o) => !o)}
+                            <button type="button" aria-expanded={skippedOpen} onClick={(event) => toggleAtScrollAnchor(event.currentTarget, () => setSkippedOpen((o) => !o))}
                               className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-hover)]">
                               {skippedOpen ? <ChevronDown size={12} className="text-muted-foreground" /> : <ChevronRight size={12} className="text-muted-foreground" />}
                               <Ban size={12} className="text-muted-foreground" />
@@ -540,11 +541,11 @@ export function AutopilotDetailPage() {
                     const payload = r.source === 'webhook' && r.trigger_payload != null;
                     const expandable = failed || attempts.length > 1 || payload || (narrow && Boolean(reason));
                     const open = expandable && expanded === r.id;
-                    const toggle = () => expandable && setExpanded(open ? null : r.id);
                     const status = running ? 'running' : r.status;
                     const fix = failed ? repoFix(ap, r.failure_code) : null;
                     return [
-                      <tr key={r.id} data-run-status={r.status} data-run-active={running || undefined} onClick={toggle}
+                      <tr key={r.id} data-run-status={r.status} data-run-active={running || undefined}
+                        onClick={expandable ? (event) => toggleAtScrollAnchor(event.currentTarget, () => setExpanded(open ? null : r.id)) : undefined}
                         aria-expanded={expandable ? open : undefined}
                         className={cn('border-b border-[var(--settings-theme-card-border)] text-13',
                           !open && 'last:border-b-0', expandable && 'cursor-pointer hover:bg-[var(--surface-hover)]')}>

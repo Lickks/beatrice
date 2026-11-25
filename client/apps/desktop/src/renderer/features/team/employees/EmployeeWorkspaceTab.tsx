@@ -9,6 +9,7 @@
  * 控制面记进改动记录。
  */
 
+import { toggleAtScrollAnchor } from '../components/scrollAnchorToggle';
 import {
   ChevronDown,
   ChevronRight,
@@ -183,14 +184,14 @@ export function EmployeeWorkspaceTab({ employee, runId }: { employee: TeamEmploy
                       <button
                         type="button"
                         aria-expanded={!folded}
-                        onClick={() =>
+                        onClick={(event) => toggleAtScrollAnchor(event.currentTarget, () =>
                           setCollapsed((prev) => {
                             const next = new Set(prev);
                             if (folded) next.delete(g.id);
                             else next.add(g.id);
                             return next;
-                          })
-                        }
+                          }),
+                        )}
                         className="flex w-full items-center gap-1 px-3 pb-1 pt-2.5 text-11 font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
                       >
                         {folded ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
