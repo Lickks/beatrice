@@ -935,6 +935,8 @@ class RunExecution(threading.Thread):
         self.op: Any = None
         self.prepared: dict[str, Any] | None = None
         self._checkout_lock = threading.Lock()
+        self._ssh_call_lock = threading.Lock()
+        self._ssh_accepting = threading.Event()
 
     # -- 外部命令 --
 
@@ -1130,7 +1132,14 @@ class RunExecution(threading.Thread):
             for sup_id, text in pending:
                 threading.Thread(target=self._steer_when_ready, args=(sup_id, text), daemon=True,
                                  name=f"team-steer-{self.run_id[-8:]}").start()
-            result = self.turn.run()
+            self._ssh_accepting.set()
+            try:
+                result = self.turn.run()
+            finally:
+                self._ssh_accepting.clear()
+                helper = getattr(self.runner, "_ssh_helper", None)
+                if helper is not None:
+                    helper.stop_team_tools(op, self.run_id)
             if isinstance(sink, RawEventSink):
                 self.file_snapshot_end = self.runner.capture_chat_files(op, cwd, self.payload, "after-edit")
         except EngineError as error:
@@ -1213,7 +1222,8 @@ class RunExecution(threading.Thread):
         svn_result = None
         if prepared.get("svn") and op is not None:
             # SVN 一提交就进主线，不替它提交；只记下这次提交了哪些版本、还剩哪些没提交
-            svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, self.payload, prepared))
+            with self._ssh_call_lock:
+                svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, self.payload, prepared))
         if op is not None:
             guarded("stop ssh worker", lambda: self.runner.ssh_helper.stop_team_tools(op, self.run_id))
         sync = None
@@ -2286,14 +2296,28 @@ class TeamRunner:
     def proxy_ssh(self, body: dict[str, Any]) -> dict[str, Any]:
         execution = self._execution_for_token(str(body.get("token") or ""))
         if (execution is None or execution.op is None or execution.prepared is None
-                or execution.cancelled.is_set() or not execution.payload["builtin_tools"]["ssh"]):
+                or not execution.payload["builtin_tools"]["ssh"]):
             raise CPError("SSH run is unavailable", "team_ssh_forbidden", 403)
-        prepared = execution.prepared
-        return self._ssh_tool(execution.op, execution.payload, Path(prepared["cwd"]), prepared.get("ssh"),
-                              body.get("name"), body.get("args"))
+
+        def active() -> bool:
+            return execution._ssh_accepting.is_set() and not execution.cancelled.is_set()
+
+        # Recheck after any previous command finishes. The private worker reads
+        # requests in order, so pre-authorizing a queue would defer revocation.
+        with execution._ssh_call_lock:
+            if not active():
+                raise CPError("SSH run is unavailable", "team_ssh_forbidden", 403)
+            prepared = execution.prepared
+            try:
+                return self._ssh_tool(execution.op, execution.payload, Path(prepared["cwd"]), prepared.get("ssh"),
+                                      body.get("name"), body.get("args"), admit=active)
+            finally:
+                if not active():
+                    self.ssh_helper.stop_team_tools(execution.op, execution.run_id)
 
     def _ssh_tool(self, op: Any, payload: dict[str, Any], cwd: Path, default: dict[str, Any] | None,
-                  name: Any, args: Any, *, internal_exec: dict[str, Any] | None = None) -> dict[str, Any]:
+                  name: Any, args: Any, *, internal_exec: dict[str, Any] | None = None,
+                  admit: Callable[[], bool] | None = None) -> dict[str, Any]:
         from awb_node.tools.sshhelper import SshHelperError
         from awb_node.workspace.fs import FsError, get_ssh_host_secret, read_operator_file, ssh_dir_fd
 
@@ -2331,6 +2355,8 @@ class TeamRunner:
             target = {"host": target_id}
             if isinstance(remote_cwd, str) and remote_cwd.startswith("/"):
                 target["cwd"] = remote_cwd
+        if admit is not None and not admit():
+            raise CPError("SSH run is unavailable", "team_ssh_forbidden", 403)
         try:
             return self.ssh_helper.team_tool(op, payload["run_id"], cwd, {
                 "hosts": list(hosts.values()), "target": target, "name": name,

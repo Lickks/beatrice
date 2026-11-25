@@ -53,7 +53,8 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
         if (ctx.localWorkspace) {
           parent = openWorkspaceParent(ctx.localWorkspace, local, false);
           fd = fs.openSync(parent.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-          if (!fs.fstatSync(fd).isFile()) throw new Error('only regular files can be uploaded');
+          const stat = fs.fstatSync(fd);
+          if (!stat.isFile() || stat.nlink !== 1) throw new Error('only regular files without hard links can be uploaded');
           source = `/proc/self/fd/${fd}`;
         } else if (fs.statSync(local).isDirectory()) {
           throw new Error(`local path is a directory; only regular files can be uploaded`);

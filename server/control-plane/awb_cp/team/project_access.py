@@ -238,6 +238,8 @@ def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals, *,
             employee = session.get(tm.TeamEmployee, chat.employee_id)
             if employee is None or not can_view_employee(session, employee, chat_user_id):
                 return False
+    elif blob.run_id and run is None and not shared:
+        return False
     elif blob.created_by_type == ACTOR_MEMBER and not shared:
         uploader = upload_user_id or (principals[0] if principals and len(principals) == 1 else None)
         if uploader != blob.created_by_id:

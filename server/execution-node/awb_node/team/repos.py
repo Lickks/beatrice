@@ -464,11 +464,13 @@ def _published_snapshot(settings: Settings, operator: Operator, cache: Path, rev
 def _publish_view(view: Path, snapshot: Path, checkout: str) -> None:
     # A daemon may already have mounted view. Keep its inode and replace only pack entries.
     # Node-only immutable files may be hardlinked safely into any number of per-task views.
-    view.chmod(0o755)
+    if os.geteuid() != 0:
+        view.chmod(0o755)
     try:
         packs = view / "pack"
-        packs.mkdir(exist_ok=True, mode=0o755)
-        packs.chmod(0o755)
+        packs.mkdir(exist_ok=True, mode=0o555)
+        if os.geteuid() != 0:
+            packs.chmod(0o755)
         try:
             names = {src.name for src in snapshot.iterdir()}
             for entry in packs.iterdir():
@@ -479,21 +481,28 @@ def _publish_view(view: Path, snapshot: Path, checkout: str) -> None:
                     os.link(snapshot / name, packs / name)
         finally:
             packs.chmod(0o555)
-        pending = view / ".binding.json"
-        pending.write_text(json.dumps({"checkout": checkout, "generation": snapshot.name}), encoding="utf-8")
-        pending.chmod(0o444)
-        pending.replace(view / "binding.json")
+        with tempfile.NamedTemporaryFile(dir=view, mode="w", encoding="utf-8", delete=False) as stream:
+            pending = Path(stream.name)
+            try:
+                json.dump({"checkout": checkout, "generation": snapshot.name}, stream)
+                stream.close()
+                pending.chmod(0o444)
+                pending.replace(view / "binding.json")
+            finally:
+                pending.unlink(missing_ok=True)
     finally:
         view.chmod(0o555)
 
 
 def _clear_view(view: Path) -> None:
     packs = view / "pack"
-    view.chmod(0o755)
+    if os.geteuid() != 0:
+        view.chmod(0o755)
     try:
         (view / "binding.json").unlink(missing_ok=True)
         if packs.is_dir():
-            packs.chmod(0o755)
+            if os.geteuid() != 0:
+                packs.chmod(0o755)
             try:
                 for entry in packs.iterdir():
                     entry.unlink()
@@ -948,8 +957,10 @@ def checkout(
         except RepoError:
             # An initialization with no branch checked out can be retried in the same directory.
             if all(entry.name == ".git" for entry in path.iterdir()):
-                _operator_script(settings, operator, path, "import shutil, sys; shutil.rmtree(sys.argv[1])",
-                                 str(path / ".git"))
+                marker = path / ".git"
+                if marker.is_dir() and not marker.is_symlink():
+                    _operator_script(settings, operator, path, "import shutil, sys; shutil.rmtree(sys.argv[1])",
+                                     str(marker))
                 clear_published_view(settings, operator, path)
             raise
         install_coauthor_hook(operator, path)
