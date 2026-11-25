@@ -1,5 +1,6 @@
 {
   "guest": {
+    "participating": "Participating issues",
     "archiveOnComment": "Archive task notifications after commenting",
     "employeeWorking": "{{name}} is working on this",
     "unsubscribeSubtree": "Unsubscribe from task and subtasks",

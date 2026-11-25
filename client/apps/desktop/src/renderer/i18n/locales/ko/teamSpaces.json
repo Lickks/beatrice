@@ -1,5 +1,6 @@
 {
   "guest": {
+    "participating": "참여 중인 작업",
     "archiveOnComment": "댓글 작성 후 작업 알림 보관",
     "employeeWorking": "{{name}} 님이 작업 중",
     "unsubscribeSubtree": "작업 및 하위 작업 구독 해제",

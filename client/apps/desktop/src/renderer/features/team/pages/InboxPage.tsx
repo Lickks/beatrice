@@ -864,7 +864,8 @@ function InboxBody() {
   const preserveTabNavigation = useRef(false);
   const undoLatest = useRef<(() => void) | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
-  const [canUndo, setCanUndo] = useState(false);
+  const [undoItem, setUndoItem] = useState<string | null>(null);
+  const canUndo = undoItem !== null;
   useEffect(() => () => window.clearTimeout(undoTimer.current), []);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
@@ -886,7 +887,7 @@ function InboxBody() {
     setRetained(null);
     undoLatest.current = null;
     window.clearTimeout(undoTimer.current);
-    setCanUndo(false);
+    setUndoItem(null);
   }, [spaceId, urlIssue, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -915,7 +916,7 @@ function InboxBody() {
   const pinnedIdleKey = effectiveFilters.idleOnly ? keptKey : '';
   const query = inboxFilterQuery(effectiveFilters, pinnedIdleKey, view === 'archived');
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
-  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup } = useInboxList(
+  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra, rememberOpenGroup, snoozedSummary } = useInboxList(
     spaceId,
     view,
     query,
@@ -1186,16 +1187,16 @@ function InboxBody() {
         if (undoLatest.current === undo) {
           undoLatest.current = null;
           window.clearTimeout(undoTimer.current);
-          setCanUndo(false);
+          setUndoItem(null);
         }
         void archived.then((saved) => saved && run(`/team/v1/inbox/${id}/unarchive`, 'errors.unarchive_failed'));
       };
       undoLatest.current = undo;
       window.clearTimeout(undoTimer.current);
-      setCanUndo(true);
+      setUndoItem(item.title);
       undoTimer.current = window.setTimeout(() => {
         undoLatest.current = null;
-        setCanUndo(false);
+        setUndoItem(null);
       }, TOAST_ACTION_MS);
       toast.info(t('toast.archived'), {
         duration: TOAST_ACTION_MS,
@@ -1290,21 +1291,19 @@ function InboxBody() {
       <EmptyState icon={Archive} title={t('list.archived_empty')} />
     ) : view === 'snoozed' ? (
       <EmptyState icon={Clock3} title={t('snooze.empty')} />
-    ) : (
+    ) : !narrow ? null : (
       <EmptyState
         icon={Inbox}
         title={t('list.empty')}
-        action={
-          canUndo ? (
-            <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
-              {t('toast.undo')}
-            </Button>
-          ) : (
-            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
-              <Settings className="h-3.5 w-3.5" />
-              {t('list.notification_settings')}
-            </Button>
-          )
+        action={narrow && canUndo ? (
+          <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
+            {t('toast.undo')}
+          </Button>
+        ) : (
+          <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
+            <Settings className="h-3.5 w-3.5" />{t('list.notification_settings')}
+          </Button>
+        )
         }
       />
     );
@@ -1531,7 +1530,24 @@ function InboxBody() {
         ) : detailFailed && !shown ? null : (
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
-            {/* 收件箱 / 已归档整个是空的：空状态只在列表栏里放一份，这里留白 */}
+            {blank && !loadError && view === 'inbox' && !narrow && (
+              <EmptyState icon={Inbox} title={t('list.empty')} action={
+                <div className="flex flex-col items-center gap-2">
+                  {canUndo && <div className="flex min-w-0 items-center gap-2 text-xs">
+                    <span className="max-w-60 truncate" title={undoItem ?? undefined}>{undoItem}</span>
+                    <Button variant="secondary" size="sm" compact onClick={() => undoLatest.current?.()}>
+                      {t('toast.undo')} <kbd>Z</kbd>
+                    </Button>
+                  </div>}
+                  {snoozedSummary?.count ? (
+                    <Button variant="secondary" tone="quiet" size="sm" compact onClick={() => switchView('snoozed')}>
+                      {t('snooze.view')} · {snoozedSummary.count}
+                      {snoozedSummary.next && <time dateTime={snoozedSummary.next}>{new Date(snoozedSummary.next).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}</time>}
+                    </Button>
+                  ) : null}
+                </div>
+              } />
+            )}
             {!blank && (
               <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]">
                 <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-60" />

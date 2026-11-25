@@ -345,7 +345,6 @@ export function ProjectDetailPage() {
   } catch {
     // 未开放本地存储时，本次打开仍可切换。
   }
-  const tab = tabChoice?.key === tabKey ? tabChoice.tab : savedTab === 'overview' || savedTab === 'activity' ? savedTab : 'issues';
   const showTab = (next: ProjectTab) => {
     setTabChoice({ key: tabKey, tab: next });
     try {
@@ -358,6 +357,8 @@ export function ProjectDetailPage() {
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
   const project = detail.data ?? null;
+  const rememberedTab = savedTab === 'overview' || savedTab === 'issues' || savedTab === 'activity' ? savedTab : 'overview';
+  const tab = tabChoice?.key === tabKey ? tabChoice.tab : project?.issue_count === 0 ? 'overview' : rememberedTab;
   const progress = useQuery({
     queryKey: [...projectDetailKeys.detail(spaceId, projectId), 'progress'],
     queryFn: ({ signal }) => teamApi.get<ProjectProgressData>(
@@ -579,6 +580,17 @@ export function ProjectDetailPage() {
     <>
       <TeamPage
         title={breadcrumb}
+        afterTitle={<nav aria-label={t('tabs.label')} className="flex min-w-0 items-stretch self-stretch overflow-x-auto [-webkit-app-region:no-drag]">
+          {(['overview', 'issues', 'activity'] as const).map((name) => (
+            <button key={name} type="button"
+              className={cn('flex min-h-full shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]',
+                tab === name ? 'border-current font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
+              aria-current={tab === name ? 'page' : undefined} onClick={() => { setDrilldown(null); showTab(name); }}>
+              {t(`tabs.${name}`)}
+              {name === 'issues' && <span aria-hidden className="tabular-nums text-muted-foreground">{project.issue_count}</span>}
+            </button>
+          ))}
+        </nav>}
         actions={
           <>
             <Button variant="secondary" size="sm" compact onClick={() => navigate(teamPath(spaceId, `projects/${project.id}/files`))}>
@@ -646,14 +658,6 @@ export function ProjectDetailPage() {
               />
             </div>
           </WhenAsideHidden>}
-          <nav aria-label={t('tabs.label')} className="flex shrink-0 gap-2 border-b border-[var(--border-default)] px-5 pb-2">
-            {(['overview', 'issues', 'activity'] as const).map((name) => (
-              <Button key={name} type="button" variant="secondary" tone={tab === name ? undefined : 'quiet'} size="sm" compact
-                aria-current={tab === name ? 'page' : undefined} onClick={() => { setDrilldown(null); showTab(name); }}>
-                {t(`tabs.${name}`)}
-              </Button>
-            ))}
-          </nav>
           {tab === 'overview' && (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               <div className="mx-auto flex max-w-3xl flex-col gap-4">

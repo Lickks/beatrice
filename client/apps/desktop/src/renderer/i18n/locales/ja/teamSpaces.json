@@ -1,5 +1,6 @@
 {
   "guest": {
+    "participating": "参加中のタスク",
     "archiveOnComment": "コメント後にタスク通知をアーカイブ",
     "employeeWorking": "{{name}} が対応中",
     "unsubscribeSubtree": "タスクとサブタスクの購読を解除",

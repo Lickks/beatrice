@@ -5,7 +5,6 @@
     "tabs": "Autopilots or wakeups",
     "tabAutopilots": "Autopilots",
     "tabWakeups": "Task wakeups",
-    "tabHint": "Automations start new work. Task wakeups bring a digital employee back to an existing task.",
     "emptyTitle": "No autopilots yet",
     "startBlank": "Start from scratch",
     "noTrigger": "No trigger",

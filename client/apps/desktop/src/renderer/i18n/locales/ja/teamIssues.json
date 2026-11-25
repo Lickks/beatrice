@@ -598,6 +598,7 @@
     "selectionFailed": "選択範囲を取得できませんでした。同じコメントまたはイシューの説明内でテキストを選択し直してお試しください。"
   },
   "blocked": {
+    "waiting": "待機中",
     "addDependency": "ブロック元の課題を追加",
     "removeDependency": "{{id}} を削除",
     "onOwner": "{{name}}の対応待ち：{{ask}}",

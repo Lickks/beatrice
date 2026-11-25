@@ -5,7 +5,6 @@
     "tabs": "自动化或唤醒",
     "tabAutopilots": "自动化",
     "tabWakeups": "任务唤醒",
-    "tabHint": "自动化会开始新的工作。任务唤醒会让数字员工接着处理已有任务。",
     "emptyTitle": "还没有自动化",
     "startBlank": "从空白开始",
     "noTrigger": "无触发器",

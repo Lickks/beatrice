@@ -112,7 +112,6 @@
     "instructionsPlaceholder": "このステップで行うことを入力",
     "next": "完了時に設定するステータス",
     "back": "手戻り時に設定するステータス",
-    "nextHint": "担当者がこの設定に従ってタスクのステータスを更新します。",
     "notSet": "未設定",
     "nextDefault": "次の列（{{status}}）",
     "previewBrief": "デジタル社員への指示をプレビュー",

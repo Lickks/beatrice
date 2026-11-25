@@ -598,6 +598,7 @@
     "selectionFailed": "無法取得選取的文字。請在同一則評論或任務描述內重新選取後再試。"
   },
   "blocked": {
+    "waiting": "等待",
     "addDependency": "新增阻塞任務",
     "removeDependency": "移除 {{id}}",
     "onOwner": "等 {{name}}：{{ask}}",

@@ -598,6 +598,7 @@
     "selectionFailed": "未能获取选中文字。请在同一条评论或任务描述内重新选择后再试。"
   },
   "blocked": {
+    "waiting": "等待",
     "addDependency": "添加阻塞任务",
     "removeDependency": "移除 {{id}}",
     "onOwner": "等 {{name}}：{{ask}}",

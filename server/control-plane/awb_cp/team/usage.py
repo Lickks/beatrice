@@ -228,15 +228,20 @@ def by_squad(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: s
     principals = access.member(user_id)
     hidden = restricted_ids(session, space_id, user_id, (run.employee_id for run in runs))
     buckets: dict[str, dict[str, Any]] = defaultdict(_empty)
+    members: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(_empty))
     for run in runs:
         squad_id = usage_squad_id(session, run)
         if squad_id and run.employee_id not in hidden and access.allows_run(session, run, principals):
             _add(buckets[squad_id], run)
+            _add(members[squad_id][run.employee_id], run)
     rows = []
     for squad_id, acc in buckets.items():
         squad = session.get(tm.TeamSquad, squad_id)
         if squad is not None and squad.space_id == space_id:
-            rows.append({"squad_id": squad_id, **_done(acc)})
+            member_rows = [{"employee_id": employee_id, **_done(totals)}
+                           for employee_id, totals in members[squad_id].items()]
+            member_rows.sort(key=lambda row: (-row["cost_usd"], -row["run_count"], row["employee_id"]))
+            rows.append({"squad_id": squad_id, **_done(acc), "members": member_rows})
     return sorted(rows, key=lambda row: (-row["cost_usd"], -row["run_count"], row["squad_id"]))
 
 

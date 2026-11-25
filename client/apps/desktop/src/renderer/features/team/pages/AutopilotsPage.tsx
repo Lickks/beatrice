@@ -7,8 +7,8 @@
  * 窗口窄于 1100（Team 共用的 useNarrowWindow）时只留 名称 | 状态开关 | 下次运行，名称下面第二行小字写「执行者 · 时间表」，
  * 上次失败再在后面写红字「失败 · 10月26日 07:09」（不被前面的省略号挤掉）；单元格不折行，放不下用省略号。
  * 页头「新建自动化」一直在；没有自动化时再给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`，
- * 页头「共 N 条」跟着当前页签走。
- * 工具条照 Multica autopilot-list-toolbar：「全部 / 启用 / 已暂停」范围，按执行者 / 创建者 / 模式 / 触发器类型筛选，「显示」里排序和列开关，表头也能点着排；
+ * 自动化的状态范围和数量在页头下拉，唤醒总数在唤醒页头。
+ * 工具条照 Multica autopilot-list-toolbar：按执行者 / 创建者 / 模式 / 触发器类型筛选，「显示」里排序和列开关，表头也能点着排；
  * 加载中画表格骨架；加载失败是红字原因 + 「重试」（不再误报「还没有自动化」）；只有成功返回 0 条才是空状态。
  * 每行末尾悬停出现「⋯」（菜单开着时常亮），右键行弹同一份菜单：暂停 / 恢复、删除（二次确认），没写权限的行没有；
  * 照 Multica autopilot-list-actions，它的「在新标签页打开」没做（Team 没有标签页，见 ADR-0025）。
@@ -16,7 +16,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { MoreHorizontal, Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
+import { ChevronDown, MoreHorizontal, Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -24,7 +24,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
@@ -341,7 +341,26 @@ export function AutopilotsPage() {
       {a.assignee_type === 'squad' && <span className="ml-1 text-11 text-muted-foreground">{t('page.squadTag')}</span>}
     </>
   );
-  const count = tab === 'autopilots' ? rows?.length : wakeupCount;
+  const scopeTitle = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={t('page.scope')} className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 hover:bg-sidebar-item-hover [-webkit-app-region:no-drag]">
+          <span className="truncate">{t(`page.scopes.${view.scope}`)}</span>
+          <ChevronDown className="size-3 shrink-0" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-44">
+        <DropdownMenuRadioGroup value={view.scope} onValueChange={(scope) => list.update((v) => ({ ...v, scope: scope as Scope }))}>
+          {(['all', 'active', 'paused'] as const).map((scope) => (
+            <DropdownMenuRadioItem key={scope} value={scope}>
+              <span className="flex-1">{t(`page.scopes.${scope}`)}</span>
+              <span className="ml-3 tabular-nums text-muted-foreground">{scopeCounts[scope]}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   const td = 'truncate whitespace-nowrap px-3 py-2.5';
   const newButton = (
     <div className="flex items-center gap-2">
@@ -355,9 +374,9 @@ export function AutopilotsPage() {
 
   return (
     <TeamPage headerVariant="list"
-      title={t('page.title')}
+      title={tab === 'autopilots' ? scopeTitle : t('page.tabWakeups')}
       icon={Zap}
-      count={count != null ? t('page.count', { count }) : undefined}
+      count={tab === 'wakeups' && wakeupCount != null ? t('page.count', { count: wakeupCount }) : undefined}
       actions={newButton}
     >
       <div className="flex h-full flex-col gap-3 px-6 py-4">
@@ -371,7 +390,6 @@ export function AutopilotsPage() {
           ]}
           className="self-start"
         />
-        <p className="text-12 text-muted-foreground">{t('page.tabHint')}</p>
         {tab === 'wakeups' ? (
           <WorkspaceWakeups onTotal={setWakeupCount} />
         ) : loading ? (
@@ -390,14 +408,6 @@ export function AutopilotsPage() {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <SegmentedControl<Scope>
-                aria-label={t('page.scope')}
-                value={view.scope}
-                height={28}
-                optionHeight={24}
-                onValueChange={(scope) => list.update((v) => ({ ...v, scope }))}
-                options={(['all', 'active', 'paused'] as Scope[]).map((s) => ({ value: s, label: `${t(`page.scopes.${s}`)} ${scopeCounts[s]}` }))}
-              />
               {filtered && (
                 <span className="text-xs tabular-nums text-muted-foreground" title={tl('list.resultTitle')}>
                   {tl('list.resultCount', { shown: shown.length, total: scopeRows.length })}

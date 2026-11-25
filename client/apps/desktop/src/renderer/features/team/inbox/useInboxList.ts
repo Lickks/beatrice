@@ -85,16 +85,17 @@ export function useInboxList(
   const archived = view === 'archived';
   const snoozed = view === 'snoozed';
   const pageUrl = archived ? `${base}/archived/page` : base;
-  const snoozedList = useQuery({
-    queryKey: inboxListKeys.snoozed(spaceId),
-    queryFn: ({ signal }) => teamApi.get<InboxItem[]>(`${base}/snoozed`, signal),
-    enabled: !!spaceId && snoozed,
-  }, teamQueryClient);
-
   const paged = useInfiniteQuery({
     ...pageOptions(spaceId, archived, query),
     placeholderData: (data, previous) => previous?.queryKey[2] === (archived ? 'archived' : 'main') ? data : undefined,
     enabled: !!spaceId && !snoozed,
+  }, teamQueryClient);
+
+  const snoozedList = useQuery({
+    queryKey: inboxListKeys.snoozed(spaceId),
+    queryFn: ({ signal }) => teamApi.get<InboxItem[]>(`${base}/snoozed`, signal),
+    enabled: !!spaceId && (snoozed || (view === 'inbox' && paged.isSuccess &&
+      !paged.isPlaceholderData && paged.data?.pages.every((page) => page.items.length === 0))),
   }, teamQueryClient);
 
   const hasMainPage = view === 'inbox' && paged.isSuccess && !paged.isPlaceholderData;
@@ -184,7 +185,9 @@ export function useInboxList(
   }, [view, spaceId, groupKeyOf]);
   const resetExtra = useCallback(() => setExtraKeys([]), []);
 
+  const snoozedDates = (Array.isArray(snoozedList.data) ? snoozedList.data : []).flatMap((item) => item.snoozed_until ? [item.snoozed_until] : []).sort();
   return {
+    snoozedSummary: Array.isArray(snoozedList.data) ? { count: snoozedList.data.length, next: snoozedDates?.[0] } : undefined,
     raw, loaded, loadError,
     hasMore: !snoozed && !!paged.hasNextPage,
     loadingMore: !snoozed && paged.isFetchingNextPage,

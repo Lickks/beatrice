@@ -607,6 +607,7 @@
     "selectionFailed": "Could not capture the selection. Select text within one comment or description and try again."
   },
   "blocked": {
+    "waiting": "Waiting",
     "addDependency": "Add blocking issues",
     "removeDependency": "Remove {{id}}",
     "onOwner": "Waiting on {{name}}: {{ask}}",

@@ -540,8 +540,10 @@ export function WakeupsSection({
   issueId,
   closed = false,
   defaultEmployeeId,
+  compactEmpty = false,
 }: {
   issueId: string;
+  compactEmpty?: boolean;
   /** 任务处于 done / cancelled 类状态 */
   closed?: boolean;
   /** 新建时默认唤醒谁（任务的数字员工负责人） */
@@ -568,6 +570,10 @@ export function WakeupsSection({
   const currentSystem = systemRule?.enabled && systemRule.space_enabled ? systemRule : null;
   const historicalSystem = currentSystem ? null : systemRule;
   const historyCount = history.length + (historicalSystem ? 1 : 0);
+  if (compactEmpty && !closed && rulesQuery.isSuccess && rules.length === 0 && !systemRule) {
+    return <div id={WAKEUPS_SECTION_ID}><WakeupCreate issueId={issueId} defaultEmployeeId={defaultEmployeeId} onCreated={load} /></div>;
+  }
+
 
   return (
     <section id={WAKEUPS_SECTION_ID} aria-label={t('title')}>

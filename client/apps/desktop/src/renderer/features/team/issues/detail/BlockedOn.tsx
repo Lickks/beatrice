@@ -3,13 +3,14 @@
  * 手动改成受阻（或点属性区那行）时弹出可选填的「等谁 / 做什么」（{@link UnblockDialog}）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Hourglass, X } from 'lucide-react';
+import { Hourglass, Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { IssuePickDialog } from './DuplicatesSection';
 import { Textarea } from '@/components/ui/input';
 
 import { teamPath } from '../../nav';
@@ -18,14 +19,15 @@ import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { AssigneePicker, PropertyButton } from '../pickers';
 import type { ActorType, TeamIssue } from '../types';
 import { isBlocked, unblockPayload, unblockText, type IssueBlocker } from '../unblock';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
 import { IssueSearchList } from './IssueSearchList';
 
 /** 标题下：「⌛ 等 张三：提供密码」/「⌛ 等任务 S-12」（编号可点）；没写明或不是受阻时不显示 */
-export function BlockedOnLine({ issue }: { issue: TeamIssue }) {
+export function BlockedOnLine({ issue, taskDependencies = true }: { issue: TeamIssue; taskDependencies?: boolean }) {
   const { t } = useTranslation('teamIssues');
   const navigate = useNavigate();
   const u = issue.unblock;
-  if (!isBlocked(issue.status) || !u) return null;
+  if (!isBlocked(issue.status) || !u || (!taskDependencies && u.issues?.length)) return null;
   return (
     <div
       className="mt-2 flex min-w-0 items-center gap-1.5 rounded-md bg-[var(--error-bg)] px-2.5 py-1.5 text-13 text-[var(--error-fg)]"
@@ -47,6 +49,51 @@ export function BlockedOnLine({ issue }: { issue: TeamIssue }) {
         <span className="min-w-0 whitespace-pre-wrap break-words">{unblockText(t, u)}</span>
       )}
     </div>
+  );
+}
+
+export function AddBlockerDialog({ issue, onClose, onAdd }: {
+  issue: TeamIssue;
+  onClose: () => void;
+  onAdd: (id: string) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <IssuePickDialog open onOpenChange={(open) => !open && onClose()} title={t('blocked.addDependency')}
+      spaceId={issue.space_id} excludeIds={[issue.id, ...(issue.unblock?.issues ?? []).map((item) => item.issue_id)]}
+      hide={(item) => item.status_category === 'done' || item.status_category === 'closed'}
+      onPick={(item) => onAdd(item.id)} />
+  );
+}
+
+export function BlockersSection({ issue, onAdd, onRemove }: {
+  issue: TeamIssue;
+  onAdd: () => void;
+  onRemove: (id: string) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(true);
+  const blockers = issue.unblock?.issues;
+  if (!blockers?.length) return null;
+  return (
+    <section aria-label={t('blocked.waiting')}>
+      <SidebarSectionHeader title={t('blocked.waiting')} count={blockers.length} open={open}
+        onToggle={() => setOpen((value) => !value)}
+        actions={<Button size="xs" variant="ghost" aria-label={t('blocked.addDependency')} onClick={onAdd}><Plus size={14} /></Button>} />
+      {open && blockers.map((blocker) => (
+        <div key={blocker.issue_id} className="flex min-w-0 items-center gap-1 px-2">
+          <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left text-xs hover:underline"
+            title={blocker.title} onClick={() => navigate(teamPath(issue.space_id, `issues/${blocker.issue_id}`))}>
+            {blocker.identifier} {blocker.title}
+            <span className="ml-1 text-muted-foreground">{catalog.status(blocker.status)?.name}</span>
+          </button>
+          <Button size="xs" variant="ghost" aria-label={t('blocked.removeDependency', { id: blocker.identifier })}
+            onClick={() => onRemove(blocker.issue_id)}><X size={13} /></Button>
+        </div>
+      ))}
+    </section>
   );
 }
 

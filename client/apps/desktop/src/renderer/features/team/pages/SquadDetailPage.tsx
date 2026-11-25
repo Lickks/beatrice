@@ -286,13 +286,6 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
                 <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} hoverCard size="sm" />
                 <span className="truncate">{squad.leader_name}</span>
               </Prop>
-              <Prop label={t('handoff.mode')}>
-                {canManage ? <SelectField ariaLabel={t('handoff.mode')} value={squad.collaboration_mode ?? 'leader'}
-                  className="-ml-1 h-5 gap-1.5 rounded border-0 bg-transparent px-1 text-[var(--text-primary)] enabled:hover:bg-[var(--surface-hover)] focus:ring-0 focus-visible:ring-2 [&>svg]:size-3 [&>svg]:text-[var(--text-tertiary)]"
-                  onValueChange={(mode) => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
-                  options={[{ value: 'leader', label: t('handoff.leader') }, { value: 'direct', label: t('handoff.direct') }]} />
-                  : t(squad.collaboration_mode === 'direct' ? 'handoff.direct' : 'handoff.leader')}
-              </Prop>
               <Prop label={t('detail.members')}>{squad.member_count}</Prop>
               <Prop label={t('detail.creator')}>
                 <ActorAvatar name={squad.creator_name} type="member" id={squad.creator_id} hoverCard size="sm" />
@@ -302,6 +295,26 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
               <Prop label={t('detail.updated')}>{formatDate(squad.updated_at, i18n.language)}</Prop>
             </dl>
           </div>
+          <section className="space-y-2 border-t border-[var(--settings-theme-card-border)] px-5 py-4" aria-label={t('handoff.mode')}>
+            <h2 className="text-13 font-medium">{t('handoff.mode')}</h2>
+            <div role="group" aria-label={t('handoff.mode')} className="grid gap-2">
+              {(['leader', 'direct'] as const).map((mode) => {
+                const selected = (squad.collaboration_mode ?? 'leader') === mode;
+                return (
+                  <button key={mode} type="button" disabled={!canManage || selected} aria-pressed={selected}
+                    onClick={() => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
+                    className={cn('space-y-1 rounded-md border px-3 py-2 text-left',
+                      selected ? 'border-[var(--focus-ring)]' : 'border-[var(--border-default)] enabled:hover:bg-[var(--surface-hover)]')}>
+                    <span className="block text-13 font-medium">{t(`handoff.${mode}`)}</span>
+                    <span className="block text-xs text-muted-foreground">{t(`handoff.${mode}Description`)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {squad.collaboration_mode === 'direct' && (
+              <p className="text-xs text-muted-foreground">{t('handoff.limits', { rounds: 3, daily: 20 })}</p>
+            )}
+          </section>
           <div className="border-t border-[var(--settings-theme-card-border)]">
             <SquadInstructions squadId={squad.id} value={squad.instructions} canManage={canManage}
               onSave={(instructions) => patch({ instructions }, t('toasts.instructionsSaved'))} />

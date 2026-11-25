@@ -107,7 +107,6 @@
     "instructionsPlaceholder": "这一步要做什么？",
     "next": "完成时改为",
     "back": "需要返工时改为",
-    "nextHint": "处理人会按这里的设置更新任务状态。",
     "notSet": "不指定",
     "nextDefault": "下一列（{{status}}）",
     "previewBrief": "预览数字员工收到的说明",

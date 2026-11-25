@@ -654,6 +654,8 @@ describe('ProjectDetailPage', () => {
     expect(await screen.findByRole('status')).toBeTruthy();
     expect(screen.queryByText('detail.notFound')).toBeNull();
     answer(PROJECT);
+    expect((await screen.findByRole('button', { name: 'tabs.overview' })).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(screen.getByRole('button', { name: 'tabs.issues' }));
     expect(await screen.findByTestId('issues-view')).toBeTruthy();
     cleanup();
     teamQueryClient.clear();
@@ -690,6 +692,7 @@ describe('ProjectDetailPage', () => {
       ],
     });
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     fireEvent.click(await screen.findByRole('button', { name: 'access.label' }));
     const alice = await screen.findByTitle('Alice');
     expect(within(alice.closest('li')!).getByText('access.manager')).toBeTruthy();
@@ -706,6 +709,7 @@ describe('ProjectDetailPage', () => {
   it('embeds the issues view for this project (board by default, its own saved display), resources and failed runs', async () => {
     respond('member');
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     expect(await screen.findByTestId('issues-view')).toBeTruthy();
     expect(issuesViewProps.current).toMatchObject({
       spaceId: 's1',
@@ -770,6 +774,7 @@ describe('ProjectDetailPage', () => {
       return moved;
     });
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     const board = within(await screen.findByTestId('project-board-issues'));
     if (initialLoadPending) await waitFor(() => expect(initialLoadStarted).toBe(true));
     else await board.findByText(inside.title);
@@ -790,6 +795,7 @@ describe('ProjectDetailPage', () => {
   it('new issue from a board column is filed in this project', async () => {
     respond('member');
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     await screen.findByTestId('issues-view');
     const onCreate = issuesViewProps.current!.onCreate as (d: Record<string, unknown>) => void;
     act(() => onCreate({ status: 'in_review' }));
@@ -800,6 +806,7 @@ describe('ProjectDetailPage', () => {
     respond('owner');
     api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     // 单行省略，悬停看全名
     expect((await screen.findByRole('button', { name: 'Tapeout' })).getAttribute('title')).toBe('Tapeout');
     expect(screen.getByRole('heading', { name: 'Tapeout' }).getAttribute('title')).toBe('Tapeout');
@@ -819,6 +826,7 @@ describe('ProjectDetailPage', () => {
     let fail: (e: Error) => void = () => {};
     api.patch.mockReturnValue(new Promise((_, reject) => (fail = reject)));
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     const status = (await screen.findAllByLabelText('field.status'))[0];
     const before = status.textContent;
     fireEvent.click(status);
@@ -922,6 +930,7 @@ describe('ProjectDetailPage', () => {
     respond('member');
     localStorage.removeItem('team.project.asideHidden');
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     expect(screen.queryByTestId('project-summary')).toBeNull();
     // 页头只有一个开属性栏的按钮
@@ -952,6 +961,7 @@ describe('ProjectDetailPage', () => {
       respond('member');
       localStorage.removeItem('team.project.asideHidden');
       const { unmount } = renderAt('/team/s1/projects/p1');
+      fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
       await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
       const aside = screen.getAllByTestId('project-resource')[0].closest('aside')!;
       expect(aside.style.width).toBe('288px');
@@ -960,6 +970,7 @@ describe('ProjectDetailPage', () => {
 
       width = 1000;
       renderAt('/team/s1/projects/p1');
+      fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
       fireEvent.click(await screen.findByRole('button', { name: 'settings.properties' }));
       await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
       fireEvent.click(screen.getByTestId('aside-scrim'));
@@ -992,6 +1003,7 @@ describe('ProjectDetailPage', () => {
       localStorage.removeItem('team.projectAsideWidth');
       const asideWidth = async () => (await screen.findAllByTestId('project-resource'))[0].closest('aside')!.style.width;
       const first = renderAt('/team/s1/projects/p1');
+      fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
       expect(await asideWidth()).toBe('320px');
       fireEvent.pointerDown(screen.getByTestId('aside-resize'), { button: 0, clientX: 1000, pointerId: 1 });
       fireEvent.pointerMove(document, { clientX: 940, pointerId: 1 });
@@ -1000,6 +1012,7 @@ describe('ProjectDetailPage', () => {
       expect(localStorage.getItem('team.projectAsideWidth')).toBe('380');
       first.unmount();
       renderAt('/team/s1/projects/p1');
+      fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
       expect(await asideWidth()).toBe('380px');
       fireEvent.doubleClick(screen.getByTestId('aside-resize'));
       expect(localStorage.getItem('team.projectAsideWidth')).toBe('320');
@@ -1015,6 +1028,7 @@ describe('ProjectDetailPage', () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     const failed = await screen.findByTestId('project-failed-runs');
     expect(await screen.findByTestId('aside-badge')).toBeTruthy();
     fireEvent.click(failed);
@@ -1109,6 +1123,7 @@ describe('ProjectDetailPage', () => {
     api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: '2026-11-18T09:00:00Z', paused_autopilot_ids: ['ap1'] });
     api.put.mockResolvedValueOnce({ ...PROJECT, archived_at: null, paused_autopilot_ids: [] });
     renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'tabs.issues' }));
     await screen.findByRole('heading', { name: 'Tapeout' });
     fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'action.archiveProject' }));

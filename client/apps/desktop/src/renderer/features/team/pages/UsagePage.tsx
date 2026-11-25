@@ -338,10 +338,9 @@ function UsageTab({ data, onShowAll }: { data: UsagePageData; onShowAll: () => v
         ) : empty ? (
           <p className="text-12 text-[var(--text-tertiary)]">{t('empty.title')}</p>
         ) : (
-          <Leaderboard rows={data.byEmployee} unpriced={unpriced} />
+          <UsageLeaderboard data={data} unpriced={unpriced} />
         )}
       </Card>
-      <SquadUsageCard rows={data.bySquad} />
     </>
   );
 }
@@ -379,38 +378,85 @@ function EmployeeName({ id, name, archived }: { id: string; name: string; archiv
  * 按数字员工：沿用 Multica 的排行榜结构，但使用 Beatrice 现有 Card / SegmentedControl / 主题 token。
  * 当前排序指标同时决定行顺序、独立占比条和高亮列；默认只展示前 10 名，窄窗口保留横向滚动。
  */
-function SquadUsageCard({ rows }: { rows: UsagePageData['bySquad'] }) {
+function UsageLeaderboard({ data, unpriced }: { data: UsagePageData; unpriced: boolean }) {
+  const { t } = useTranslation('teamUsage');
+  const [kind, setKind] = useState<'employees' | 'squads'>('employees');
+  return (
+    <>
+      <SegmentedControl
+        aria-label={t('leaderboard.title')}
+        value={kind}
+        onValueChange={setKind}
+        options={[
+          { value: 'employees', label: t('leaderboard.employee') },
+          { value: 'squads', label: t('leaderboard.squad') },
+        ]}
+      />
+      {kind === 'employees' ? <Leaderboard rows={data.byEmployee} unpriced={unpriced} /> : <SquadUsageRows rows={data.bySquad} />}
+    </>
+  );
+}
+
+function SquadUsageRows({ rows }: { rows: UsagePageData['bySquad'] }) {
   const { t } = useTranslation('teamUsage');
   const catalog = useIssueCatalog();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const cells = (row: Pick<EmployeeUsage, 'run_count' | 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_creation_tokens' | 'cost_usd'>) => (
+    <>
+      <td className="px-2 text-right tabular-nums">{row.run_count}</td>
+      <td className="px-2 text-right tabular-nums">{fmtTokens(totalTokens(row))}</td>
+      <td className="px-2 text-right tabular-nums">{row.cost_usd > 0 ? fmtCost(row.cost_usd) : '—'}</td>
+    </>
+  );
+  if (!rows.length) return <p className="text-xs text-[var(--text-tertiary)]">{t('leaderboard.empty')}</p>;
   return (
-    <Card title={t('leaderboard.squads')}>
-      {rows.length === 0 ? <p className="text-xs text-[var(--text-tertiary)]">{t('leaderboard.empty')}</p> : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead><tr>
-              <th scope="col" className="py-2 pr-3">{t('leaderboard.squad')}</th>
-              <th scope="col" className="px-2 text-right">{t('leaderboard.runs')}</th>
-              <th scope="col" className="px-2 text-right">{t('leaderboard.tokens')}</th>
-              <th scope="col" className="px-2 text-right">{t('leaderboard.cost')}</th>
-            </tr></thead>
-            <tbody>{rows.map((row) => {
-              const name = catalog.actorName('squad', row.squad_id) || t('leaderboard.deleted');
-              return <tr key={row.squad_id} className="border-t border-[var(--border-default)]">
-                <td className="max-w-48 py-2 pr-3">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ActorFace type="squad" id={row.squad_id} name={name} />
-                    <span className="truncate" title={name}>{name}</span>
-                  </span>
-                </td>
-                <td className="px-2 text-right tabular-nums">{row.run_count}</td>
-                <td className="px-2 text-right tabular-nums">{fmtTokens(totalTokens(row))}</td>
-                <td className="px-2 text-right tabular-nums">{row.cost_usd > 0 ? fmtCost(row.cost_usd) : '—'}</td>
-              </tr>;
-            })}</tbody>
-          </table>
-        </div>
-      )}
-    </Card>
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <thead><tr>
+          <th scope="col" className="py-2 pr-3">{t('leaderboard.squad')}</th>
+          <th scope="col" className="px-2 text-right">{t('leaderboard.runs')}</th>
+          <th scope="col" className="px-2 text-right">{t('leaderboard.tokens')}</th>
+          <th scope="col" className="px-2 text-right">{t('leaderboard.cost')}</th>
+        </tr></thead>
+        <tbody>{rows.flatMap((row) => {
+          const name = catalog.actorName('squad', row.squad_id) || t('leaderboard.deleted');
+          const expanded = open.has(row.squad_id);
+          return [
+            <tr key={row.squad_id} className="border-t border-[var(--border-default)]">
+              <td className="max-w-48 py-2 pr-3">
+                <button type="button" aria-expanded={expanded}
+                  onClick={() => setOpen((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(row.squad_id)) next.delete(row.squad_id);
+                    else next.add(row.squad_id);
+                    return next;
+                  })}
+                  className="flex min-w-0 max-w-full items-center gap-2 text-left">
+                  <ChevronRight className={cn('size-3 shrink-0', expanded && 'rotate-90')} />
+                  <ActorFace type="squad" id={row.squad_id} name={name} />
+                  <span className="truncate" title={name}>{name}</span>
+                </button>
+              </td>
+              {cells(row)}
+            </tr>,
+            ...(expanded ? (row.members ?? []).map((member) => {
+              const memberName = catalog.actorName('employee', member.employee_id) || t('leaderboard.deleted');
+              return (
+                <tr key={`${row.squad_id}:${member.employee_id}`}>
+                  <td className="max-w-48 py-1.5 pl-5 pr-3">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ActorFace type="employee" id={member.employee_id} name={memberName} />
+                      <span className="truncate" title={memberName}>{memberName}</span>
+                    </span>
+                  </td>
+                  {cells(member)}
+                </tr>
+              );
+            }) : []),
+          ];
+        })}</tbody>
+      </table>
+    </div>
   );
 }
 

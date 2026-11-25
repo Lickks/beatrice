@@ -340,9 +340,11 @@ describe('AutopilotsPage', () => {
     expect(titles()[2]).toBe('Audit');
     fireEvent.click(screen.getByRole('button', { name: 'table.nextRun' }));
     expect(titles()[2]).toBe('Audit');
-    fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.paused/ }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page.scope' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /page\.scopes\.paused/ }));
     await waitFor(() => expect(titles()).toEqual(['Audit']));
-    fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.all/ }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page.scope' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /page\.scopes\.all/ }));
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
     const panel = await screen.findByRole('menu', { name: 'list.filter' });
@@ -1227,7 +1229,8 @@ describe('自动化列表筛选与触发器描述（desk 迁移）', () => {
     expect(row.textContent).toContain('triggerKind.schedule');
     expect(row.textContent).toContain('schedule.describe');
     expect(row.textContent).not.toContain('30 8 15 3 *');
-    expect(screen.getByRole('radio', { name: /page\.scopes\.paused/ }).textContent).toContain('1');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page.scope' }), { key: 'Enter' });
+    expect((await screen.findByRole('menuitemradio', { name: /page\.scopes\.paused/ })).textContent).toContain('1');
   });
 });
 

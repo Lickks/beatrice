@@ -106,12 +106,21 @@ def projects(session: Session, member: tm.TeamMember) -> list[dict[str, Any]]:
             for row in _projects(session, member)]
 
 
-def issues(session: Session, member: tm.TeamMember, project_id: str = "", query: str = "") -> list[dict[str, Any]]:
+def issues(session: Session, member: tm.TeamMember, project_id: str = "", query: str = "", participating: bool = False) -> list[dict[str, Any]]:
     if len(query) > 256:
         raise TeamError("query is too long", "team_guest_invalid")
     ids = [p.id for p in _projects(session, member) if not project_id or p.id == project_id]
     I = tm.TeamIssue
     stmt = select(I).where(I.space_id == member.space_id, I.project_id.in_(ids), I.archived_at.is_(None))
+    if participating:
+        C = tm.TeamComment
+        authored = select(C.issue_id).where(C.author_type == ACTOR_MEMBER, C.author_id == member.user_id,
+                                            C.type == "comment", C.deleted_at.is_(None))
+        stmt = stmt.where(or_(
+            I.id.in_(authored),
+            (I.creator_type == ACTOR_MEMBER) & (I.creator_id == member.user_id),
+            (I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == member.user_id),
+        ))
     if term := query.strip():
         number = term.rsplit("-", 1)[-1]
         match = I.title.icontains(term, autoescape=True)
@@ -394,10 +403,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok({"read": True})
 
     @router.get("/v1/spaces/{space_id}/guest/issues")
-    def guest_issues(space_id: str, project_id: str = "", q: str = Query(default="", max_length=256),
+    def guest_issues(space_id: str, project_id: str = "", q: str = Query(default="", max_length=256), participating: bool = False,
                      user: dict = Depends(current)):
         with ctx.session() as session:
-            return ok(issues(session, _membership(session, space_id, user["id"]), project_id, q))
+            return ok(issues(session, _membership(session, space_id, user["id"]), project_id, q, participating))
 
     @router.get("/v1/spaces/{space_id}/guest/issues/{issue_id}")
     def guest_issue(space_id: str, issue_id: str, user: dict = Depends(current)):
@@ -479,10 +488,11 @@ def register_tools(ctx: TeamContext) -> None:
                                   args["project_id"], args.get("before"))
 
     @tool("guest_issue_list", "List or search issues across projects shared with you as a guest.",
-          {"project_id": _p("string", "Shared project ID"), "query": _p("string", "Title or issue number")})
+          {"project_id": _p("string", "Shared project ID"), "query": _p("string", "Title or issue number"),
+           "participating": _p("boolean", "Only issues you created, were assigned, or have commented on")})
     def tool_issues(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict):
         return issues(session, _membership(session, ident.space_id, ident.employee_id), args.get("project_id", ""),
-                      args.get("query", ""))
+                      args.get("query", ""), args.get("participating") is True)
 
     @tool("guest_issue_get", "Read a guest-visible issue and its discussion.",
           {"issue_id": _p("string", "ID from guest_issue_list")}, ("issue_id",))
