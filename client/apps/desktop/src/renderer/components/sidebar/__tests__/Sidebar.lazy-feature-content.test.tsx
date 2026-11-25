@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
 import { useMemo, type ReactNode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FeatureSidebarSlotProvider, useRegisterSidebarUpper } from '@/features/feature-context';
+import { FeatureSidebarSlotProvider, useRegisterSidebarUpper, useOwnTopNavScrollableRows } from '@/features/feature-context';
 import type { SidebarPeekState } from '@/hooks/useSidebarPeek';
 import { Sidebar } from '../Sidebar';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { useTaskListMode } from '@/hooks/useTaskListMode';
 
 const mocks = vi.hoisted(() => ({
   isSecondaryWindow: true,
@@ -46,9 +48,15 @@ function UpperProbe() {
   return <div data-testid="sidebar-upper" />;
 }
 
-function RegisterUpper() {
-  const upper = useMemo(() => <UpperProbe />, []);
+function InboxModeProbe() {
+  const { mode } = useTaskListMode();
+  return <output>{mode}</output>;
+}
+
+function RegisterUpper({ taskList }: { taskList: boolean }) {
+  const upper = useMemo(() => taskList ? <InboxModeProbe /> : <UpperProbe />, [taskList]);
   useRegisterSidebarUpper(upper);
+  useOwnTopNavScrollableRows(taskList);
   return null;
 }
 
@@ -57,6 +65,7 @@ interface HarnessProps {
   isRail?: boolean;
   peekState?: SidebarPeekState | null;
   forceMountFeatureContent?: boolean;
+  taskList?: boolean;
 }
 
 function Harness({
@@ -64,10 +73,11 @@ function Harness({
   isRail = false,
   peekState = null,
   forceMountFeatureContent = false,
+  taskList = false,
 }: HarnessProps) {
   return (
     <FeatureSidebarSlotProvider isCollapsed={peekState != null ? false : isCollapsed || isRail}>
-      <RegisterUpper />
+      <RegisterUpper taskList={taskList} />
       <Sidebar
         isCollapsed={isCollapsed}
         isRail={isRail}
@@ -138,4 +148,24 @@ describe('Sidebar secondary-window lazy feature content', () => {
     expect(screen.getByTestId('conversation-search-provider')).toBeTruthy();
     expect(screen.getByTestId('sidebar-upper')).toBeTruthy();
   });
+});
+
+it('places the Solo toggle in the fixed top row and switches the registered sidebar', () => {
+  act(() => setDataOwnerGeneration('test-owner'));
+  const view = render(<Harness isCollapsed={false} taskList />);
+  try {
+    const toggle = screen.getByRole('button', { name: 'ccAgent.sidebar.taskListMode.enterInbox' });
+    expect(toggle.closest('[class*="h-[46px]"]')).toBeTruthy();
+    expect(screen.getByText('tasks')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('inbox')).toBeTruthy();
+
+    view.rerender(<Harness isCollapsed={false} taskList isRail />);
+    expect(screen.queryByRole('button', { name: 'ccAgent.sidebar.taskListMode.leaveInbox' })).toBeNull();
+  } finally {
+    view.unmount();
+    localStorage.removeItem('beatrice.solo-inbox.view:test-owner');
+    act(() => setDataOwnerGeneration(null));
+  }
 });
