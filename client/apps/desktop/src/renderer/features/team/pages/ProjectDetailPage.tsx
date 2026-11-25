@@ -33,6 +33,7 @@ import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { DateField, OptionsPicker } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
+import { useIssueCatalog } from '../issues/catalog';
 import { useTeamEvents } from '../events';
 import type { TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
