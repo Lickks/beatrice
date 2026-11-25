@@ -2089,9 +2089,22 @@ function persistedZoomMenuItems(
 
 const MAC_SCREEN_CAPTURE_SHORTCUT = 'Command+Control+Shift+S';
 let macScreenCaptureRunning = false;
+let macScrollCapture: { ownerScope: string; image?: Buffer } | undefined;
+
+function finishMacScrollCapture(): void {
+  if (macScreenCaptureRunning) return;
+  const capture = macScrollCapture;
+  macScrollCapture = undefined;
+  if (capture?.image && !isAppSessionBoundaryPending() && capture.ownerScope === activeOwnerScopeKey()) {
+    clipboard.writeImage(nativeImage.createFromBuffer(capture.image));
+  }
+}
 
 async function captureMacScreenRegion(owner: BrowserWindow, chinese: boolean): Promise<void> {
-  if (macScreenCaptureRunning) return;
+  if (macScreenCaptureRunning || isAppSessionBoundaryPending()) return;
+  const ownerScope = activeOwnerScopeKey();
+  if (macScrollCapture && macScrollCapture.ownerScope !== ownerScope) macScrollCapture = undefined;
+  const scroll = macScrollCapture;
   macScreenCaptureRunning = true;
   let directory: string | undefined;
   try {
@@ -2116,7 +2129,27 @@ async function captureMacScreenRegion(owner: BrowserWindow, chinese: boolean): P
       });
     });
     const bitmap = nativeImage.createFromPath(output);
-    if (bitmap.isEmpty()) return;
+    if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== ownerScope) return;
+    if (bitmap.isEmpty() || macScrollCapture !== scroll) return;
+    if (scroll) {
+      const next = bitmap.toPNG();
+      try {
+        scroll.image = scroll.image ? await (await import('./mac-scroll-capture')).appendScrollCapture(
+          scroll.image, next,
+        ) : next;
+      } catch {
+        if (!owner.isDestroyed()) {
+          await dialog.showMessageBox(owner, {
+            type: 'warning',
+            message: chinese ? '无法拼接这段截图' : 'Could not join this screenshot',
+            detail: chinese
+              ? '请截取相同宽度的区域，保留至少五分之一的重叠内容。此前的截图还在。'
+              : 'Capture the same width and overlap at least one fifth of the previous image. Your earlier captures are intact.',
+          });
+        }
+      }
+      return;
+    }
     clipboard.writeImage(bitmap);
     if (!owner.isDestroyed() && isTrustedAppRendererWindow(owner) && owner.isFocused()) {
       owner.webContents.paste();
@@ -2323,6 +2356,21 @@ function installApplicationMenu(
             const owner = BrowserWindow.getFocusedWindow() ?? mainWindow;
             void captureMacScreenRegion(owner, locale.startsWith('zh'));
           },
+        }, {
+          label: locale.startsWith('zh') ? '开始滚动截图' : 'Start Scrolling Screenshot',
+          click: () => {
+            if (macScreenCaptureRunning || isAppSessionBoundaryPending()) return;
+            const ownerScope = activeOwnerScopeKey();
+            if (macScrollCapture?.ownerScope === ownerScope) return;
+            macScrollCapture = { ownerScope };
+            void captureMacScreenRegion(mainWindow, locale.startsWith('zh'));
+          },
+        }, {
+          label: locale.startsWith('zh') ? '完成滚动截图并复制' : 'Finish and Copy Scrolling Screenshot',
+          click: finishMacScrollCapture,
+        }, {
+          label: locale.startsWith('zh') ? '取消滚动截图' : 'Cancel Scrolling Screenshot',
+          click: () => { macScrollCapture = undefined; },
         }, {
           label: locale.startsWith('zh') ? '安装 beatrice 命令' : 'Install beatrice Command',
           click: () => { void installMacCli(mainWindow, locale.startsWith('zh')); },
