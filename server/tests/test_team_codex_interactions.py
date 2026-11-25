@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import time
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -70,10 +71,14 @@ def test_start_and_resume_register_solo_dynamic_tool_through_rpc(resume_id, cwd)
         if "id" not in frame:
             return
         result = {"thread": {"id": "root", "source": "appServer"}} if frame["method"].startswith("thread/") else {}
-        obj._on_message({"id": frame["id"], "result": result})
-        if frame["method"] == "turn/start":
-            obj._on_message({"method": "turn/completed", "params": {
-                "threadId": "root", "turn": {"id": "turn-1", "status": "completed"}}})
+        def deliver():
+            obj._on_message({"id": frame["id"], "result": result})
+            if frame["method"] == "turn/start":
+                obj._on_message({"method": "turn/completed", "params": {
+                    "threadId": "root", "turn": {"id": "turn-1", "status": "completed"}}})
+
+        # Like the real socket, deliver replies on a reader thread.
+        Thread(target=deliver, daemon=True).start()
 
     obj._ws.send = send
     obj._run_turn()
@@ -115,7 +120,12 @@ def test_dynamic_request_holds_original_frame_and_maps_reply(namespace, tool):
     obj._last_activity = obj._turn_started_at = time.monotonic() - 100000
     assert obj._stalled() is None
     # 挂起不堵 reader；控制 RPC 仍能完成。
-    obj._ws.send = lambda raw: (sent.append(json.loads(raw)), obj._on_message({"id": json.loads(raw)["id"], "result": {"ok": True}}))
+    def steer(raw):
+        frame = json.loads(raw)
+        sent.append(frame)
+        Thread(target=obj._on_message, args=({"id": frame["id"], "result": {"ok": True}},), daemon=True).start()
+
+    obj._ws.send = steer
     assert obj._call("turn/steer", {"threadId": "root"}, 0.1) == {"ok": True}
     obj._ws.send = lambda raw: sent.append(json.loads(raw))
     obj.reply(71, {"answers": {"scope": {"answers": ["Both"]}}})

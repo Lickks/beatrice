@@ -2440,7 +2440,7 @@ describe('Session turn send guard', () => {
     await session.close();
     releaseAccepted();
 
-    await expect(firstSend).rejects.toThrow('is closed');
+    await expect(firstSend).resolves.toEqual({ accepted: false, reason: 'cancelled-before-dispatch' });
     expect(handle.send).not.toHaveBeenCalled();
     expect(session.isTurnRunning()).toBe(false);
   });
