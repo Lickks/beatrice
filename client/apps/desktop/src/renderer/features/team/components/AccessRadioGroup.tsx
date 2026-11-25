@@ -12,7 +12,7 @@ export function AccessRadioGroup<T extends string>({
   onChange,
 }: {
   label: string;
-  options: { value: T; label: string; icon: LucideIcon; description?: string }[];
+  options: { value: T; label: string; icon?: LucideIcon; description?: string }[];
   value: T;
   disabled?: boolean;
   compact?: boolean;
@@ -44,12 +44,14 @@ export function AccessRadioGroup<T extends string>({
           >
             {value === choice && <span className={cn('rounded-full bg-[var(--text-primary)]', compact ? 'size-1.5' : 'size-2')} />}
           </span>
-          <span className={cn(
-            'flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]',
-            compact ? 'size-[22px]' : 'size-8',
-          )} aria-hidden>
-            <Icon size={compact ? 13 : 15} strokeWidth={1.8} />
-          </span>
+          {Icon && (
+            <span className={cn(
+              'flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+              compact ? 'size-[22px]' : 'size-8',
+            )} aria-hidden>
+              <Icon size={compact ? 13 : 15} strokeWidth={1.8} />
+            </span>
+          )}
           <span className="min-w-0">
             <span className={cn('block font-medium text-[var(--text-primary)]', compact ? 'text-13 leading-[18px]' : 'text-14')}>{text}</span>
             {description && (

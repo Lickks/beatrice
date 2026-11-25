@@ -7,7 +7,7 @@
  * 右侧一张卡片，不分页签：上面「成员」，下面「最近工作」（见 `SquadRecentWork`），整栏一起滚动。宽度不够时两张卡片上下排。
  * 收到本小队的 `squad:*`、`run:*`、`employee:*`、`issue:*` 或 `reset` 重取。
  */
-import { ArrowRightLeft, GitBranch, MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -292,8 +292,8 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
               compact
               label={t('handoff.mode')}
               options={[
-                { value: 'leader', label: t('handoff.leader'), description: t('handoff.leaderDescription'), icon: GitBranch },
-                { value: 'direct', label: t('handoff.direct'), description: t('handoff.directDescription'), icon: ArrowRightLeft },
+                { value: 'leader', label: t('handoff.leader'), description: t('handoff.leaderDescription') },
+                { value: 'direct', label: t('handoff.direct'), description: t('handoff.directDescription') },
               ]}
               value={squad.collaboration_mode ?? 'leader'}
               onChange={(mode) => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
