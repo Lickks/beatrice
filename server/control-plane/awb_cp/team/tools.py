@@ -1541,7 +1541,7 @@ def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("project_progress", "project", "Read a visible project's progress, weekly history, estimated completion date "
-       "and task counts by assignee and label. Excludes cancelled tasks from scope and distribution.",
+       "and completed and total task counts by assignee and label. Excludes cancelled tasks from scope and distribution.",
        {"project_id": _PROJECT_REF}, required=("project_id",))
 def project_progress(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.project_progress import project_progress as progress

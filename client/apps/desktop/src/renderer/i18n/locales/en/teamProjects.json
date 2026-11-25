@@ -22,6 +22,8 @@
     "project_changed": "moved"
   },
   "insights": {
+    "deadline": "Due {{date}}",
+    "descriptionContext": "Shared with digital employees",
     "summary": "{{completed}} completed, {{started}} in progress, {{pending}} pending, {{cancelled}} cancelled",
     "completed": "{{count}} completed",
     "started": "{{count}} in progress",

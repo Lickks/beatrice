@@ -36,13 +36,20 @@ def project_progress(session: Session, project: tm.TeamProject) -> dict:
     counts: Counter[str | None] = Counter()
     assignees: Counter[str] = Counter()
     labels: Counter[str] = Counter()
+    completed_by_assignee: Counter[str] = Counter()
+    completed_by_label: Counter[str] = Counter()
     for row in issues:
         category = categories.get(row.status)
         counts[category] += 1
         if category == CATEGORY_CLOSED:
             continue
-        assignees[f"{row.assignee_type}:{row.assignee_id}" if row.assignee_type and row.assignee_id else "none"] += 1
-        labels.update(labels_by_issue.get(row.id) or ["none"])
+        assignee = f"{row.assignee_type}:{row.assignee_id}" if row.assignee_type and row.assignee_id else "none"
+        issue_labels = labels_by_issue.get(row.id) or ["none"]
+        assignees[assignee] += 1
+        labels.update(issue_labels)
+        if category == CATEGORY_DONE:
+            completed_by_assignee[assignee] += 1
+            completed_by_label.update(issue_labels)
 
     now = now_dt()
     today = now.date()
@@ -126,9 +133,13 @@ def project_progress(session: Session, project: tm.TeamProject) -> dict:
                 if days_remaining <= MAX_FORECAST_DAYS:
                     forecast = (today + timedelta(days=days_remaining)).isoformat()
 
+    def breakdown(totals: Counter[str], finished: Counter[str]) -> list[dict[str, str | int]]:
+        return [{"key": key, "count": count, "completed": finished[key]}
+                for key, count in sorted(totals.items(), key=lambda item: (-item[1], item[0]))]
+
     return {
         "scope": scope, "completed": completed, "started": started, "cancelled": cancelled,
         "history": history, "completion_date": forecast,
-        "assignees": [{"key": key, "count": count} for key, count in sorted(assignees.items(), key=lambda item: (-item[1], item[0]))],
-        "labels": [{"key": key, "count": count} for key, count in sorted(labels.items(), key=lambda item: (-item[1], item[0]))],
+        "assignees": breakdown(assignees, completed_by_assignee),
+        "labels": breakdown(labels, completed_by_label),
     }

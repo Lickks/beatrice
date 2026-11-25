@@ -21,10 +21,12 @@ export function ProjectDescription({
   projectId,
   value,
   onSaved,
+  compact = false,
 }: {
   spaceId: string;
   projectId: string;
   value: string;
+  compact?: boolean;
   onSaved: (project: TeamProject) => void;
 }) {
   const { t } = useTranslation('teamProjects');
@@ -89,14 +91,14 @@ export function ProjectDescription({
 
   return (
     <div className="relative">
-      <Suspense fallback={<div className="min-h-[96px]" />}>
+      <Suspense fallback={<div className={compact ? "min-h-8" : "min-h-[96px]"} />}>
         <CommentEditor
           key={editorKey}
           ref={picker.editor}
           lists
           initial={value}
           label={t('detail.descriptionPlaceholder')}
-          className="min-h-[96px] p-1 text-sm"
+          className={compact ? "min-h-8 p-1 text-sm" : "min-h-[96px] p-1 text-sm"}
           onChange={onChange}
           onTrigger={picker.onTrigger}
           resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}

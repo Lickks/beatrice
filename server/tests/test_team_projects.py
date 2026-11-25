@@ -434,8 +434,9 @@ def test_project_progress_breakdown_history_and_forecast(monkeypatch) -> None:
     url = f"/projects/{pid}/progress"
     view = call(x, "GET", url, x.alice)
     assert (view["scope"], view["completed"], view["started"], view["cancelled"]) == (2, 1, 1, 1)
-    assert view["assignees"] == [{"key": f"member:{x.bob['id']}", "count": 1}, {"key": "none", "count": 1}]
-    assert {row["key"]: row["count"] for row in view["labels"]} == {label["id"]: 1, "none": 1}
+    assert view["assignees"] == [{"key": f"member:{x.bob['id']}", "count": 1, "completed": 0},
+                                 {"key": "none", "count": 1, "completed": 1}]
+    assert {row["key"]: (row["count"], row["completed"]) for row in view["labels"]} == {label["id"]: (1, 0), "none": (1, 1)}
     assert view["history"][0] == {"date": "2026-10-01", "scope": 2, "completed": 0, "started": 2}
     assert view["history"][-1] == {"date": "2026-11-25", "scope": 2, "completed": 1, "started": 1}
     assert view["completion_date"] == "2026-12-23"
