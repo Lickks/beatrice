@@ -1382,6 +1382,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 or execution.payload["employee"]["user_id"] != claims["sub"]
                 or not execution.op or not execution.prepared):
             raise HTTPException(status_code=403, detail="数字员工运行已结束。")
+        from awb_node.team.runner import CPError
+        try:
+            runner.cp.post("/node/v1/tools/list", {"token": execution.payload["run_token"]}, timeout=15)
+        except CPError as error:
+            raise HTTPException(status_code=error.status or 503, detail="本次运行的文件权限无法确认。") from error
         if not execution.consume_host_file_token(claims["call_id"]):
             raise HTTPException(status_code=403, detail="本次文件传输授权已使用。")
         workspace = Path(execution.prepared["cwd"])
