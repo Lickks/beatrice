@@ -163,7 +163,7 @@ end_stage
 if [[ $check_window == false ]]; then
   start_stage desktop_test
   docker exec -e ACC_SELFTEST_READY_HASH -e ACC_SELFTEST_READY_SELECTOR -e ACC_SELFTEST_STAGE_LOG="$inside/stages.tsv" \
-    -e ACC_SELFTEST_WINDOW=/opt/selftest-window.mjs -e ACC_SELFTEST_SHA="$sha" -e ACC_CASE -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_REPORT_PATH="$inside/report.xml" \
+    -e ACC_SELFTEST_WINDOW=/opt/selftest-window.mjs -e ACC_SELFTEST_SHA="$sha" -e ACC_CASE -e ACC_WEEKLY -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_REPORT_PATH="$inside/report.xml" \
     "$name" bash acceptance/ci/desktop_test.sh "$@"
   end_stage
 fi

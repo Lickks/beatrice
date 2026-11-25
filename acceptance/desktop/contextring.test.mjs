@@ -34,7 +34,8 @@ test(acc.case('D-53', 'Codex 会话问完一轮后，上下文圆环卡片里的
   await waitSessionIdle(page, id);
 
   await closeMenus(page);
-  await page.getByRole('status', { name: /^上下文 / }).hover();
+  await page.getByRole('status', { name: /^上下文 / })
+    .or(page.getByRole('button', { name: /^上下文 .*点击压缩上下文/ })).hover();
   const card = page.getByTestId('context-capacity-hover');
   await card.waitFor({ timeout: 10_000 });
   const row = card.locator('div').filter({ hasText: /^平均缓存命中率/ }).last();
@@ -89,6 +90,7 @@ for (const kind of ['AWB', 'SSH']) {
       assert.equal(await failure.count(), 0, `冷会话应恢复原线程后压缩，实际为 ${await failure.allTextContents()}`);
       assert.equal(await success.count(), 1);
       await stream.getByText(prompt, { exact: true }).waitFor();
+      assert.equal((await page.locator('[contenteditable="true"]').first().textContent()).trim(), '');
     } catch (error) {
       console.error(`D-2280 ${kind} 会话 ${id}：${error.message}`);
       throw error;
@@ -103,3 +105,35 @@ for (const kind of ['AWB', 'SSH']) {
     }
   });
 }
+
+test(acc.case('D-2311', '圆环压缩会确认并保留草稿'), { skip: !WEEKLY && '每周档' }, async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Codex');
+  await sendChatMessage(page, `${accName('ring-compact')}：请只回复 OK，不要调用工具。`);
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash));
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  await page.locator('.msg-stream-items').getByText('OK', { exact: true }).first().waitFor({ timeout: 90_000 });
+  await waitSessionIdle(page, id);
+
+  const editor = page.locator('[contenteditable="true"]').first();
+  const draft = accName('round-draft');
+  await editor.fill(draft);
+  const ring = page.getByRole('button', { name: /点击压缩上下文/ });
+  const dialog = page.getByRole('alertdialog', { name: '压缩上下文？' });
+  const boundary = page.getByRole('separator', { name: '对话已压缩' })
+    .filter({ hasText: '手动压缩' });
+
+  await ring.click();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await boundary.count(), 0);
+  assert.equal(await editor.textContent(), draft);
+
+  await ring.click();
+  await dialog.getByRole('button', { name: '压缩', exact: true }).click();
+  await boundary.waitFor({ timeout: 120_000 });
+  await page.getByText('上下文已压缩', { exact: true }).waitFor();
+  assert.equal(await boundary.count(), 1);
+  assert.equal(await editor.textContent(), draft);
+});

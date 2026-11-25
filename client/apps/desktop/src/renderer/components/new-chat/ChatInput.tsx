@@ -4965,6 +4965,9 @@ export function ChatInput({
               )
             : () => {};
         const onDeferredAccepted = () => {
+          if (dataOwnerAtOptimisticClear && !isDataOwnerGenerationCurrent(dataOwnerAtOptimisticClear)) {
+            return;
+          }
           if (optimisticallyClearRemoteComposer) {
             // 缺 workingDir 的第一次尝试会返回 false，并把远程 composer 恢复回来。
             // 补选目录后若真正受理，需要开启一轮新的失败恢复资格，再只清掉原草稿；

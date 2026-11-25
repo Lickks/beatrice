@@ -85,9 +85,11 @@ const log = createLogger('SessionContentHeader');
  */
 export function SessionContentHeaderRegistration({
   session,
+  compactBlocked,
   remoteSessionUnavailable = false,
 }: {
   session: Session;
+  compactBlocked: boolean;
   remoteSessionUnavailable?: boolean;
 }) {
   useRegisterContentHeader(
@@ -95,10 +97,11 @@ export function SessionContentHeaderRegistration({
       () => (
         <SessionContentHeader
           session={session}
+          compactBlocked={compactBlocked}
           remoteSessionUnavailable={remoteSessionUnavailable}
         />
       ),
-      [session, remoteSessionUnavailable],
+      [session, compactBlocked, remoteSessionUnavailable],
     ),
   );
   return null;
@@ -106,11 +109,13 @@ export function SessionContentHeaderRegistration({
 
 interface SessionContentHeaderProps {
   session: Session;
+  compactBlocked: boolean;
   remoteSessionUnavailable?: boolean;
 }
 
 export function SessionContentHeader({
   session: sessionProp,
+  compactBlocked,
   remoteSessionUnavailable = false,
 }: SessionContentHeaderProps) {
   const { t } = useTranslation();
@@ -155,9 +160,11 @@ export function SessionContentHeader({
   const { capabilities: compactCapabilities } = useAgentCapabilities(
     session.agentKind === 'codex' ? 'codex' : null,
   );
-  const canCompact = canExportHtml || (
-    session.agentKind === 'codex' && compactCapabilities?.manualCompact?.supported === true &&
-    !isEmpty && !isArchived && !session.deviceLinkDeviceId && !remoteWritesBlocked
+  const canCompact = !compactBlocked && (
+    canExportHtml || (
+      session.agentKind === 'codex' && compactCapabilities?.manualCompact?.supported === true &&
+      !isEmpty && !isArchived && !session.deviceLinkDeviceId && !remoteWritesBlocked
+    )
   );
   const [compacting, setCompacting] = useState(false);
   const compactDisabled = compacting || runningSessionIds.has(session.id);
@@ -320,7 +327,7 @@ export function SessionContentHeader({
   /* ---- 手动压缩(pi 原生 compact)---- 长操作(LLM 摘要),压缩边界经事件流自动进聊天;
    * 回合运行中 pi 会拒绝,菜单项据 running 态禁用。compacting 状态在上方派生区声明。 */
   const handleCompactSession = useCallback(async () => {
-    if (compacting) return;
+    if (!canCompact || compactDisabled) return;
     setCompacting(true);
     try {
       const result = await window.electronAPI.maker.compactSession(session.id);
@@ -359,7 +366,7 @@ export function SessionContentHeader({
     } finally {
       setCompacting(false);
     }
-  }, [compacting, session.id, t]);
+  }, [canCompact, compactDisabled, session.id, t]);
 
   /* ---- 导出 HTML(pi 原生 export_html)---- 主进程弹保存对话框 + 导出 + 在文件管理器显示。 */
   const [exportingHtml, setExportingHtml] = useState(false);

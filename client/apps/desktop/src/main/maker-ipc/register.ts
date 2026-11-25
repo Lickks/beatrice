@@ -16128,6 +16128,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
   });
 
+  const compactingSessions = new Set<string>();
   ipcMain.handle(
     MAKER_INVOKE.COMPACT_SESSION,
     async (event, sessionId: unknown, instructions: unknown) => {
@@ -16143,22 +16144,29 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (instructions !== undefined && typeof instructions !== 'string') {
         throwIpcError('INVALID_PARAMS', 'instructions must be a string when provided');
       }
-      // Codex uses the live native thread. Claude's /compact uses INPUT_COMPACT.
-      return withRewindHistoryRuntime(sessionId, async () => {
-        const sess = maker.getSession(sessionId);
-        if (!sess) {
-          throwIpcError('NOT_FOUND', 'Task runtime is unavailable for context compaction');
-        }
-        if (!sess.capabilities.manualCompact?.supported) {
-          // 调用方应先按 capabilities 隐藏入口,这里兜底 no-op。
-          log.debug('compact-session: agent does not support manual compact, no-op', {
-            sessionId,
-            agentKind: sess.agentKind,
-        });
-        return null;
+      if (compactingSessions.has(sessionId)) {
+        throwIpcError('SESSION_RUNNING', 'Context compaction is already in progress');
       }
-      return sess.compactSession(instructions);
-      });
+      compactingSessions.add(sessionId);
+      // Codex uses the live native thread. Claude's /compact uses INPUT_COMPACT.
+      try {
+        return await withRewindHistoryRuntime(sessionId, async () => {
+          const sess = maker.getSession(sessionId);
+          if (!sess) {
+            throwIpcError('NOT_FOUND', 'Task runtime is unavailable for context compaction');
+          }
+          if (!sess.capabilities.manualCompact?.supported) {
+            log.debug('compact-session: agent does not support manual compact, no-op', {
+              sessionId,
+              agentKind: sess.agentKind,
+            });
+            return null;
+          }
+          return sess.compactSession(instructions);
+        });
+      } finally {
+        compactingSessions.delete(sessionId);
+      }
     },
   );
 

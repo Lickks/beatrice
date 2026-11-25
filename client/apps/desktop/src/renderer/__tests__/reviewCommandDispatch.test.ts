@@ -83,5 +83,8 @@ describe('/review command dispatch', () => {
     expect(handleSendSource.indexOf('opts?.onDeferredAccepted?.();')).toBeLessThan(
       handleSendSource.indexOf('return slashDispatch.accepted;'),
     );
+    expect(handleSendSource).toMatch(
+      /const commandFollowGeneration = readSendFollowCancelGeneration\(sessionId\);[\s\S]*?await maybeDispatchDesktopSlashCommand[\s\S]*?requestFollowLatest\(sessionId, commandFollowGeneration\);/,
+    );
   });
 });
