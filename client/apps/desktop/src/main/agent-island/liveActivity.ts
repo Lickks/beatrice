@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { app, BrowserWindow } from 'electron';
@@ -244,7 +243,7 @@ export class AgentIslandLiveActivity {
   constructor(deps: Partial<AgentIslandLiveActivityDeps> = {}) {
     this.deps = {
       platform: process.platform,
-      darwinRelease: process.platform === 'darwin' ? process.getSystemVersion() : os.release(),
+      darwinRelease: process.platform === 'darwin' ? (process.getSystemVersion?.() ?? '0') : '0',
       load: defaultLoad,
       now: Date.now,
       appName: 'Beatrice',
