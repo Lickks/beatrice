@@ -1,29 +1,19 @@
-"""Git 项目资源落到数字员工工位（第 3 项）：clone / fetch Git 仓库，按任务开 worktree。
-共享文件夹的同步见 ``shared_folder.py``。
-
-``git_exec`` 是桌面审查面板的通道，按设计不放行 ``clone``；这里是 Server 自己的 clone 入口，
-argv 由本模块拼，不接受调用方传 git 参数。
-
-布局（都在数字员工自己的 ``<personal_root>/workspaces/<工作区>/`` 下）::
-
-    repo/                         Git 来源的主检出（clone 一次，之后 fetch）
-    worktrees/<员工>/<任务>/       每个任务一条 agent/<员工>/<任务> 分支的 worktree
-
-worktree 不放进主检出里，主检出的 ``git status`` 不会冒出它们；也不用产品托管的
-``.beatrice-worktrees/`` 与 ``beatrice/*``。
-
-git 一律以 operator 身份经 ``spawn_as_operator`` 跑（与 ``git_exec`` 同一套隔离，失败即失败，
-不退回 root）。凭据用数字员工自己的：``~/.ssh``（ssh URL）或运行环境里的 ``GITLAB_TOKEN``
-（只对 GitLab 主机的 http(s) URL，见 ``auth_config``；经 ``GIT_CONFIG_*`` 环境变量注入 ``http.<url>.extraHeader``，
-不进命令行、不写 ``.git/config``）。
+"""每个 Team Git 任务、私聊有独立检出。节点按员工凭证刷新已发布对象的缓存，
+通过 Git 对象传输初始化工作副本。Git 一律以 operator 身份在沙箱里运行。
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import os
 import re
+import secrets
+import shlex
+import stat
+import tempfile
+import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -36,7 +26,12 @@ from awb_common.store.types import Operator
 WORKSPACE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 #: 与控制面 projects.issue_branch 同口径（并发同任务时第 6 项可加后缀）
 BRANCH_RE = re.compile(r"^agent/[a-z0-9-]{1,30}/[a-z0-9-]{1,64}$")
-REPO_DIR = "repo"
+LEGACY_REPO_DIR = "repo"
+CACHE_DIR = ".team-git-cache"
+_CACHE_LOCKS = [threading.Lock() for _ in range(64)]
+_CHECKOUT_LOCKS = [threading.Lock() for _ in range(64)]
+_START_COMMIT = "beatrice.startCommit"
+_BASE_COMMIT = "beatrice.baseCommit"
 WORKTREES_DIR = "worktrees"
 CLONE_TIMEOUT = 600.0
 GIT_TIMEOUT = 120.0
@@ -72,20 +67,57 @@ def with_git_config(env: dict[str, str], pairs: Iterable[tuple[str, str]]) -> di
     return out
 
 
-def _spawn_git(
-    settings: Settings, operator: Operator, args: list[str], *, cwd: Path, config: list[tuple[str, str]], timeout: float
-) -> tuple[int, str, str]:
-    from awb_node.git.git_exec import MAX_STDOUT_BYTES_HARD, GitExecError, _spawn_operator, build_git_env
+def platform_git_scope(settings: Settings, operator: Operator, cwd: Path, *, transport: bool = False) -> Any:
+    from awb_node.session.runtime_scope import TeamRuntimeScope
 
-    env = with_git_config(build_git_env(settings, operator), config)
+    if transport:
+        scope = TeamRuntimeScope(
+            root=TeamRuntimeScope.employee_root(settings, operator) / "git-transport",
+            cwd=cwd,
+            key="git-transport",
+        )
+    else:
+        scope = TeamRuntimeScope.for_run(settings, operator, {"run_id": "git-platform"}, cwd)
+    scope.prepare(operator)
+    return scope
+
+
+def scoped_git_env(settings: Settings, operator: Operator, scope: Any) -> dict[str, str]:
+    from awb_node.git.git_exec import build_git_env
+
+    env = build_git_env(settings, operator)
+    env.update(HOME=str(scope.home), TMPDIR=str(scope.home / "tmp"), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL="/dev/null", XDG_CONFIG_HOME=str(scope.home / ".config"))
+    return env
+
+
+def _spawn_git(
+    settings: Settings, operator: Operator, args: list[str], *, cwd: Path, config: list[tuple[str, str]], timeout: float,
+    ro_binds: tuple[Path, ...] = (), transport: bool = False, extra_env: dict[str, str] | None = None,
+    executable: str = "git",
+) -> tuple[int, str, str]:
+    from awb_common.isolation import IsolationError
+    from awb_node.git.git_exec import MAX_STDOUT_BYTES_HARD, GitExecError, _spawn_operator
+
     try:
+        scope = platform_git_scope(settings, operator, cwd, transport=transport)
+        env = with_git_config({**scoped_git_env(settings, operator, scope), **(extra_env or {})}, config)
+        mounts = list(map(str, ro_binds))
+        if transport and args[0] in ("clone", "fetch", "ls-remote", "push"):
+            ssh = Path(operator.personal_root).resolve() / "home" / ".ssh"
+            if ssh.is_dir():
+                mounts.append(str(ssh))
+                known_hosts = shlex.quote(str(scope.home / "known_hosts"))
+                env["GIT_SSH_COMMAND"] += f" -o UserKnownHostsFile={known_hosts}"
         # 工位用到的 git 命令输出都很小（rev-parse / status / ls-files），上限只防失控
         out, err, code, timed_out, _ = _spawn_operator(
-            settings, operator, ["git", *args], cwd=cwd, env=env, stdin_bytes=b"", timeout=timeout,
-            stdout_cap=MAX_STDOUT_BYTES_HARD,
+            settings, operator, [executable, *args], cwd=cwd, env=env, stdin_bytes=b"", timeout=timeout,
+            stdout_cap=MAX_STDOUT_BYTES_HARD, scoped_root=scope.root, scoped_git_ro_binds=mounts,
         )
-    except GitExecError as e:
+    except (GitExecError, IsolationError) as e:
         raise RepoError(e.message, e.code) from e
+    except (OSError, ValueError) as e:
+        raise RepoError(str(e), "team_git_scope_unavailable") from e
     if timed_out:
         raise RepoError(f"git {args[0]} timed out", "team_repo_timeout")
     return (code if code is not None else -1), out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
@@ -104,8 +136,21 @@ def _git(
     config: list[tuple[str, str]] | None = None,
     timeout: float = GIT_TIMEOUT,
     check: bool = True,
+    ro_binds: tuple[Path, ...] = (),
+    transport: bool = False,
+    extra_env: dict[str, str] | None = None,
+    executable: str = "git",
 ) -> tuple[int, str]:
-    code, out, err = run_git(settings, operator, list(args), cwd=cwd, config=config or [], timeout=timeout)
+    options: dict[str, Any] = {}
+    if ro_binds:
+        options["ro_binds"] = ro_binds
+    if transport:
+        options["transport"] = True
+    if extra_env:
+        options["extra_env"] = extra_env
+    if executable != "git":
+        options["executable"] = executable
+    code, out, err = run_git(settings, operator, list(args), cwd=cwd, config=config or [], timeout=timeout, **options)
     if check and code != 0:
         reason = "team_repo_auth_failed" if AUTH_FAILED.search(err) else "team_repo_git_failed"
         raise RepoError(err.strip()[-2000:] or f"git {args[0]} failed", reason)
@@ -199,15 +244,15 @@ def _workspace_path(store: Any, operator: Operator, name: str) -> Path:
 
 def _repo(operator: Operator, repo_path: str | Path) -> Path:
     repo = _inside(Path(repo_path), _workspaces_root(operator))
-    if not (repo / ".git").is_dir():
+    if (repo / ".git").is_symlink() or not (repo / ".git").is_dir():
         raise RepoError(f"not a git checkout: {repo}", "team_repo_not_git")
     return repo
 
 
-def _worktree_path(repo: Path, branch: str) -> Path:
+def checkout_path(workspace: Path, branch: str) -> Path:
     if not BRANCH_RE.match(branch or ""):
         raise RepoError(f"invalid branch: {branch!r}", "bad_params")
-    path = repo.parent / WORKTREES_DIR / branch[len("agent/") :]
+    path = workspace / WORKTREES_DIR / branch[len("agent/") :]
     for p in (path.parent.parent, path.parent, path):
         if p.is_symlink():
             raise RepoError(f"refusing symlink: {p}", "fs_path_escape")
@@ -248,7 +293,7 @@ git interpret-trailers --in-place --trailer "${COAUTHOR_ENV}" "$1"
 
 
 def install_coauthor_hook(operator: Operator, repo: Path) -> None:
-    """主检出的 ``.git/hooks/prepare-commit-msg``（各任务 worktree 共用）。仓库自带的同名 hook 不覆盖；
+    """在独立检出安装 ``.git/hooks/prepare-commit-msg``。仓库自带的同名 hook 不覆盖；
     节点是 root，沿 ``O_NOFOLLOW`` 逐级打开，operator 把 ``.git`` / ``hooks`` / 文件换成链接也写不到别处。"""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fds: list[int] = []
@@ -263,18 +308,27 @@ def install_coauthor_hook(operator: Operator, repo: Path) -> None:
             _chown_fd(operator, fds[-1], 0o755)
         name = "prepare-commit-msg"
         try:
-            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fds[-1]), encoding="utf-8", errors="replace") as fh:
-                current = fh.read()
+            read_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fds[-1])
+            with os.fdopen(read_fd, encoding="utf-8", errors="replace") as fh:
+                if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                    return
+                current = fh.read(64 * 1024)
         except FileNotFoundError:
             current = ""
         if current == COAUTHOR_HOOK or (current and COAUTHOR_HOOK_MARKER not in current):
             return
-        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o755, dir_fd=fds[-1])
+        pending = f".{name}-{secrets.token_hex(8)}"
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755, dir_fd=fds[-1])
         try:
             os.write(fd, COAUTHOR_HOOK.encode())
             _chown_fd(operator, fd, 0o755)
+            os.rename(pending, name, src_dir_fd=fds[-1], dst_dir_fd=fds[-1])
         finally:
             os.close(fd)
+            try:
+                os.unlink(pending, dir_fd=fds[-1])
+            except FileNotFoundError:
+                pass
     except OSError as e:  # 装不上只是少一个 trailer，不挡运行
         logging.getLogger(__name__).warning("co-author hook not installed in %s: %s", repo, e)
     finally:
@@ -292,6 +346,54 @@ def _chown_fd(operator: Operator, fd: int, mode: int) -> None:
         pass
 
 
+def _make_directory(operator: Operator, path: Path) -> None:
+    if path.is_symlink():
+        raise RepoError(f"refusing symlink: {path}", "fs_path_escape")
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        if not path.is_dir():
+            raise RepoError(f"not a directory: {path}", "team_repo_corrupt")
+    else:
+        chown_path_to_operator(path, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o700)
+
+
+def _cache_lock(git_url: str) -> Any:
+    return _CACHE_LOCKS[hash(git_url) % len(_CACHE_LOCKS)]
+
+
+def _refresh_cache(
+    settings: Settings, operator: Operator, git_url: str, auth: list[tuple[str, str]]
+) -> Path:
+    if not git_url or git_url.startswith("-"):
+        raise RepoError("git_url required", "bad_params")
+    root = _workspaces_root(operator)
+    cache = root / CACHE_DIR
+    _make_directory(operator, cache)
+    repo = cache / hashlib.sha256(git_url.encode()).hexdigest()
+    if repo.is_symlink():
+        raise RepoError(f"refusing symlink: {repo}", "fs_path_escape")
+    if not repo.exists():
+        with tempfile.TemporaryDirectory(dir=cache, prefix=".clone-") as temp:
+            staged = Path(temp)
+            chown_path_to_operator(staged, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o700)
+            _git(settings, operator, staged, "clone", "--bare", "--no-local", "--", git_url, ".",
+                 config=auth, timeout=CLONE_TIMEOUT, transport=True)
+            staged.rename(repo)
+        return repo
+    # Explicit refspecs keep the cache limited to advertised heads and tags.
+    # The remote's HEAD may change, including when an initially empty repository gets its first commit.
+    _git(settings, operator, repo, "fetch", "--prune", "--no-tags", "--", git_url,
+         "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", config=auth, timeout=CLONE_TIMEOUT, transport=True)
+    _, advertised = _git(settings, operator, repo, "ls-remote", "--symref", "--", git_url, "HEAD",
+                         config=auth, timeout=CLONE_TIMEOUT, transport=True)
+    for line in advertised.splitlines():
+        if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
+            _git(settings, operator, repo, "symbolic-ref", "HEAD", line[5:-5])
+            break
+    return repo
+
+
 def prepare_project_workspace(
     settings: Settings,
     store: Any,
@@ -303,86 +405,277 @@ def prepare_project_workspace(
     env: dict[str, str] | None = None,
     gitlab_hosts: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """在数字员工工位里建 / 复用 Git 项目工作区：首次 clone 到 ``<工作区>/repo``，之后 fetch。
-    返回 ``{"path", "is_git", "base_ref"}``，``base_ref`` 是新任务分支的起点。"""
-    ws = _workspace_path(store, operator, workspace)
-    if not git_url or git_url.startswith("-"):
-        raise RepoError("git_url required", "bad_params")
-    repo = ws / REPO_DIR
-    auth = auth_config(git_url, env or {}, gitlab_hosts)
-    if repo.is_symlink():
-        raise RepoError(f"refusing symlink: {repo}", "fs_path_escape")
-    if (repo / ".git").is_dir():
-        _git(settings, operator, repo, "remote", "set-url", "origin", git_url)
-        _git(settings, operator, repo, "fetch", "--prune", "origin", config=auth, timeout=CLONE_TIMEOUT)
-    elif repo.exists():
-        raise RepoError(f"{repo} exists but is not a git checkout", "team_repo_corrupt")
-    else:
-        _git(settings, operator, ws, "clone", "--", git_url, REPO_DIR, config=auth, timeout=CLONE_TIMEOUT)
-    install_coauthor_hook(operator, repo)
-    return {"path": str(repo), "is_git": True, "base_ref": resolve_base_ref(settings, operator, repo, ref)}
+    """预热员工凭证可访问的远端对象。"""
+    _workspace_path(store, operator, workspace)
+    with _cache_lock(git_url or ""):
+        cache = _refresh_cache(settings, operator, git_url or "", auth_config(git_url or "", env or {}, gitlab_hosts))
+        base = resolve_base_ref(settings, operator, cache, ref)
+    return {"path": str(cache), "is_git": True, "base_ref": base}
 
 
 def issue_dir(store: Any, operator: Operator, workspace: str, branch: str) -> Path:
-    """Git 项目里任务的工作目录 ``<工作区>/worktrees/<员工>/<任务>``。照 Multica，开工时它是空的（不联网、不克隆），
-    员工要代码时调 ``repo_checkout``，worktree 才开在这里（``ensure_issue_worktree``）。"""
+    """开工只建目录，等员工调用 repo_checkout 时再联网。"""
     ws = _workspace_path(store, operator, workspace)
-    path = _worktree_path(ws / REPO_DIR, branch)
-    for p in (path.parent.parent, path.parent, path):
-        if not p.exists():
-            p.mkdir()
-            chown_path_to_operator(p, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o755)
+    path = checkout_path(ws, branch)
+    for parent in (path.parent.parent, path.parent, path):
+        _make_directory(operator, parent)
     return path
 
 
-def ensure_issue_worktree(
-    settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, base_ref: str | None = None
-) -> str:
-    """给任务开 worktree（Multica worktree 模式）：已存在就复用；分支已有（上一轮的成果）就接着用；
-    否则从 ``base_ref``（缺省远端默认分支）新开、不跟踪上游。返回 worktree 路径。"""
-    repo = _repo(operator, repo_path)
-    path = _worktree_path(repo, branch)
-    if path.exists():
+def _commit(settings: Settings, operator: Operator, repo: Path, ref: str | None) -> str | None:
+    if not ref:
+        return None
+    code, out = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                     f"{ref}^{{commit}}", check=False)
+    return out.strip() if code == 0 else None
+
+
+def _branch_start(settings: Settings, operator: Operator, repo: Path, start_from: str | None) -> str | None:
+    if start_from and BRANCH_RE.fullmatch(start_from):
+        ref = f"refs/remotes/origin/{start_from}"
+        if _commit(settings, operator, repo, ref):
+            return ref
+    return None
+
+
+def _set_baseline(settings: Settings, operator: Operator, repo: Path, base: str, start: str) -> None:
+    _git(settings, operator, repo, "config", "--local", _BASE_COMMIT, base)
+    _git(settings, operator, repo, "config", "--local", _START_COMMIT, start)
+
+
+def checkout_refs(settings: Settings, operator: Operator, path: Path) -> dict[str, Any]:
+    repo = _repo(operator, path)
+    _, base = _git(settings, operator, repo, "config", "--local", "--get", _BASE_COMMIT, check=False)
+    _, start = _git(settings, operator, repo, "config", "--local", "--get", _START_COMMIT, check=False)
+    return {"repo": str(repo), "base_ref": base.strip() or None, "start_ref": start.strip() or None}
+
+
+# The helper runs as the employee. Legacy Git metadata and worktree pointers are
+# employee-controlled, so the node must not follow or copy those paths as root.
+_MIGRATE = r"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+git_env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
+git_command = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+
+
+def git(*args, cwd, data=None):
+    return subprocess.run([*git_command, *args], cwd=cwd, env=git_env, input=data,
+                          check=True, stdout=subprocess.PIPE).stdout
+
+
+def copy_metadata(source, dest):
+    if source.is_symlink():
+        raise ValueError(f"refusing symlink in Git metadata: {source}")
+    if source.is_dir():
+        dest.mkdir()
+        for item in source.iterdir():
+            copy_metadata(item, dest / item.name)
+    elif source.is_file():
+        shutil.copyfile(source, dest)
+    else:
+        raise ValueError(f"invalid Git metadata: {source}")
+
+
+path, common, branch, url, base, start, savepoint_ref = sys.argv[1:]
+worktree = Path(path)
+linked = (worktree / ".git").is_file()
+local_ref = f"refs/heads/{branch}"
+source = worktree if linked else Path(common).parent
+task_tip = git("rev-parse", "--verify", local_ref, cwd=source).strip()
+if linked:
+    admin = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir", cwd=worktree).rstrip(b"\n")))
+    reported = Path(os.fsdecode(git("rev-parse", "--path-format=absolute", "--git-common-dir",
+                                    cwd=worktree).rstrip(b"\n")))
+    if reported.resolve() != Path(common) or admin.parent != Path(common) / "worktrees" or admin.resolve() != admin:
+        raise ValueError("legacy Git checkout has an unexpected worktree association")
+    if (admin / "index.lock").exists() or (admin / "HEAD.lock").exists():
+        raise ValueError("legacy Git checkout has a pending transaction")
+    head_file = (admin / "HEAD").read_bytes()
+    if head_file.startswith(b"ref: ") and head_file.strip() != b"ref: " + local_ref.encode():
+        raise ValueError("legacy Git checkout is on an unexpected branch")
+    head = git("rev-parse", "--verify", "HEAD", cwd=worktree).strip()
+else:
+    admin = None
+    head = task_tip
+    head_file = f"ref: {local_ref}\n".encode()
+
+with tempfile.TemporaryDirectory(prefix=".team-git-migrate-", dir=worktree) as temp:
+    git_dir = Path(temp) / ".git"
+    object_format = git("rev-parse", "--show-object-format", cwd=source).decode().strip()
+    git("init", "--template=", f"--object-format={object_format}", temp, cwd=worktree)
+    roots = {head, task_tip, base.encode(), start.encode()} - {b""}
+    saved = None
+    if savepoint_ref:
+        existing = subprocess.run([*git_command, "rev-parse", "--verify", "--quiet", savepoint_ref],
+                                  cwd=source, env=git_env, stdout=subprocess.PIPE, check=False)
+        if existing.returncode == 0:
+            saved = existing.stdout.strip()
+            roots.add(saved)
+    if admin:
+        def preserve_object(oid):
+            if re.fullmatch(rb"[0-9a-f]{4,64}", oid) and int(oid, 16):
+                found = subprocess.run([*git_command, "rev-parse", "--verify", "--quiet", oid.decode()],
+                                       cwd=worktree, env=git_env, stdout=subprocess.PIPE, check=False)
+                if found.returncode == 0:
+                    roots.add(found.stdout.strip())
+
+        own_log = admin / "logs" / "HEAD"
+        if own_log.is_file() and not own_log.is_symlink():
+            for line in own_log.read_bytes().splitlines():
+                for oid in line.split(b" ", 2)[:2]:
+                    preserve_object(oid)
+            (git_dir / "logs").mkdir()
+            copy_metadata(own_log, git_dir / "logs" / "HEAD")
+        for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "ORIG_HEAD", "AUTO_MERGE"):
+            metadata = admin / name
+            if metadata.exists():
+                copy_metadata(metadata, git_dir / name)
+                for oid in metadata.read_bytes().split():
+                    preserve_object(oid)
+        for name in ("rebase-apply", "rebase-merge", "sequencer"):
+            metadata = admin / name
+            if metadata.exists():
+                copy_metadata(metadata, git_dir / name)
+                for entry in ("onto", "orig-head", "head", "abort-safety", "stopped-sha", "autostash", "original-commit"):
+                    value = metadata / entry
+                    if value.is_file():
+                        preserve_object(value.read_bytes().strip())
+                for entry in ("todo", "git-rebase-todo", "done"):
+                    value = metadata / entry
+                    if value.is_file():
+                        for row in value.read_bytes().splitlines():
+                            parts = row.split()
+                            if len(parts) > 1 and parts[0] in (
+                                b"pick", b"p", b"reword", b"r", b"edit", b"e", b"squash",
+                                b"s", b"fixup", b"f", b"drop", b"d", b"merge", b"m",
+                            ):
+                                preserve_object(parts[2] if len(parts) > 2 and parts[1] in (b"-c", b"-C") else parts[1])
+        for name in ("index", "MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "MERGE_RR"):
+            metadata = admin / name
+            if metadata.exists():
+                copy_metadata(metadata, git_dir / name)
+        shared_index = git("rev-parse", "--shared-index-path", cwd=worktree).strip()
+        if shared_index:
+            index = worktree / os.fsdecode(shared_index)
+            if index.resolve().parent not in (admin, Path(common)):
+                raise ValueError("split index escapes the legacy Git directory")
+            copy_metadata(index, git_dir / index.name)
+        for entry in git("ls-files", "--stage", "-z", cwd=worktree).split(b"\0"):
+            if entry:
+                mode, oid, _ = entry.split(b"\t", 1)[0].split()
+                if mode != b"160000":
+                    roots.add(oid)
+    git("pack-objects", "--revs", str(git_dir / "objects" / "pack" / "pack"),
+        cwd=source, data=b"\n".join(sorted(roots)) + b"\n")
+    git("update-ref", local_ref, task_tip.decode(), cwd=temp)
+    (git_dir / "HEAD").write_bytes(head_file)
+    if saved:
+        git("update-ref", savepoint_ref, saved.decode(), cwd=temp)
+    git("remote", "add", "origin", url, cwd=temp)
+    if base:
+        git("config", "--local", "beatrice.baseCommit", base, cwd=temp)
+    if start:
+        git("config", "--local", "beatrice.startCommit", start, cwd=temp)
+
+    # Linux rename exchange atomically swaps the .git file for the new .git directory.
+    # Neither the checkout inode nor the worktree's contents move.
+    if linked:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.renameat2(-100, os.fsencode(git_dir), -100, os.fsencode(worktree / ".git"), 2):
+            raise OSError(ctypes.get_errno(), "could not install the independent Git directory")
+    else:
+        os.rename(git_dir, worktree / ".git")
+        git("reset", "--hard", "HEAD", cwd=worktree)
+"""
+
+
+def _operator_script(
+    settings: Settings, operator: Operator, cwd: Path, script: str, *args: str, ro_binds: tuple[Path, ...] = (),
+) -> None:
+    _git(settings, operator, cwd, "-c", script, *args, timeout=CLONE_TIMEOUT, ro_binds=ro_binds,
+         executable="python3")
+
+
+def resume_checkout(
+    settings: Settings, operator: Operator, path: Path, workspace: Path, branch: str, *, git_url: str,
+    ref: str | None, start_from: str | None, chat_id: str | None = None,
+) -> dict[str, Any]:
+    marker = path / ".git"
+    if marker.is_symlink():
+        raise RepoError(f"refusing symlink: {marker}", "fs_path_escape")
+    legacy_path = workspace / LEGACY_REPO_DIR
+    if not marker.exists() and (not (legacy_path / ".git").is_dir() or any(path.iterdir())):
+        return {}
+    if not marker.exists() or marker.is_file():
+        from awb_node.git import savepoints
+
+        legacy = _repo(operator, legacy_path)
+        if not marker.exists() and not _commit(settings, operator, legacy, f"refs/heads/{branch}"):
+            return {}
+        # Only the previous origin can supply a baseline. Legacy refs/heads also
+        # contain private branches from sibling tasks and must never be used here.
+        remote_base = f"refs/remotes/origin/{ref.removeprefix('refs/heads/')}" if ref else None
+        base = (_commit(settings, operator, legacy, remote_base)
+                or _commit(settings, operator, legacy, "refs/remotes/origin/HEAD"))
+        start = _commit(settings, operator, legacy, _branch_start(settings, operator, legacy, start_from)) or base
+        snapshot_ref = savepoints._ref_for(savepoints._require_session_id(f"team-chat-{chat_id}")) if chat_id else ""
+        _operator_script(settings, operator, path, _MIGRATE, str(path), str(legacy / ".git"), branch, git_url,
+                         base or "", start or "", snapshot_ref, ro_binds=(legacy / ".git",))
+        install_coauthor_hook(operator, path)
+    return checkout_refs(settings, operator, path)
+
+
+def checkout(
+    settings: Settings, operator: Operator, path: Path, branch: str, *, git_url: str, ref: str | None,
+    start_from: str | None, env: dict[str, str], gitlab_hosts: list[str],
+) -> dict[str, Any]:
+    with _CHECKOUT_LOCKS[hash(path) % len(_CHECKOUT_LOCKS)]:
+        if (path / ".git").is_symlink():
+            raise RepoError(f"refusing symlink: {path / '.git'}", "fs_path_escape")
         if (path / ".git").exists():
-            code, out = _git(settings, operator, path, "rev-parse", "--abbrev-ref", "HEAD", check=False)
-            if code == 0 and out.strip() == branch:
-                return str(path)
-            raise RepoError(f"{path} is occupied by something else", "team_repo_worktree_conflict")
-        # 开工时建好的空工作目录（issue_dir）：git 允许把 worktree 开进空目录
-        if not path.is_dir() or any(path.iterdir()):
+            return checkout_refs(settings, operator, path)
+        if any(path.iterdir()):
             raise RepoError(f"{path} already has files in it; move them out of the working directory, then check "
                             "out again", "team_repo_worktree_conflict")
-    _git(settings, operator, repo, "worktree", "prune")
-    has_branch = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)[0] == 0
-    if has_branch:
-        args = ["worktree", "add", str(path), branch]
-    else:
-        base = base_ref or resolve_base_ref(settings, operator, repo)
-        if not base:
-            raise RepoError("repository has no commit to branch from", "team_repo_empty")
-        args = ["worktree", "add", "--no-track", "-b", branch, str(path), base]
-    try:
-        _git(settings, operator, repo, *args)
-    except RepoError as e:
-        if "already" in e.message:  # 同一分支已在别的 worktree 里（同任务两次运行重叠）
-            raise RepoError(e.message, "team_repo_branch_busy") from e
-        raise
-    return str(path)
-
-
-def branch_start(settings: Settings, operator: Operator, repo_path: str | Path, start_from: str | None) -> str | None:
-    """接手别人的任务：新分支从前一个人推上去的分支（``origin/<start_from>``）开；远端没有这条分支返回 None。"""
-    if not start_from:
-        return None
-    try:
-        return resolve_base_ref(settings, operator, _repo(operator, repo_path), start_from)
-    except RepoError:
-        return None
+        auth = auth_config(git_url, env, gitlab_hosts)
+        with _cache_lock(git_url):
+            cache = _refresh_cache(settings, operator, git_url, auth)
+            _git(settings, operator, path, "clone", "--no-local", "--no-checkout", "--", str(cache), ".",
+                 timeout=CLONE_TIMEOUT, ro_binds=(cache,))
+        try:
+            _git(settings, operator, path, "remote", "set-url", "origin", git_url)
+            base_ref = resolve_base_ref(settings, operator, path, ref)
+            base = _commit(settings, operator, path, base_ref)
+            start = _commit(settings, operator, path, _branch_start(settings, operator, path, start_from)) or base
+            if not base or not start:
+                raise RepoError("repository has no commit to branch from", "team_repo_empty")
+            _, original = _git(settings, operator, path, "symbolic-ref", "--short", "HEAD")
+            _git(settings, operator, path, "switch", "--no-track", "-C", branch, start)
+            if original.strip() != branch and _commit(settings, operator, path, f"refs/heads/{original.strip()}"):
+                _git(settings, operator, path, "branch", "-D", "--", original.strip())
+            _set_baseline(settings, operator, path, base, start)
+        except RepoError:
+            # An initialization with no branch checked out can be retried in the same directory.
+            if all(entry.name == ".git" for entry in path.iterdir()):
+                _operator_script(settings, operator, path, "import shutil, sys; shutil.rmtree(sys.argv[1])",
+                                 str(path / ".git"))
+            raise
+        install_coauthor_hook(operator, path)
+        return checkout_refs(settings, operator, path)
 
 
 def push_issue_branch(
     settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, start_ref: str | None,
-    auth: list[tuple[str, str]],
+    auth: list[tuple[str, str]], git_url: str,
 ) -> dict[str, Any] | None:
     """运行结束把任务分支推到远端（同名分支）。分支不在了（没改动被删了）或相对起点没有新提交时不推，返回 None；
     推成功 ``{"ok": True, "sha"}``，推不上去 ``{"ok": False, "error"}``（git 原文最后几行；认证不过另带 ``"reason": "auth"``）。"""
@@ -396,11 +689,40 @@ def push_issue_branch(
         if code == 0 and count.strip() == "0":
             return None
     try:
-        _git(settings, operator, repo, "push", "origin", f"{ref}:{ref}", config=auth, timeout=CLONE_TIMEOUT)
+        # In the transport process the only task input is the selected ref's objects.
+        # A task's Git config, hooks and remote cannot influence authenticated Git.
+        objects = repo / ".git" / "objects"
+        stage_root = _workspaces_root(operator) / ".team-git-push"
+        _make_directory(operator, stage_root)
+        _, object_format = _git(settings, operator, repo, "rev-parse", "--show-object-format")
+        with tempfile.TemporaryDirectory(dir=stage_root) as temp:
+            stage = Path(temp)
+            chown_path_to_operator(stage, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o700)
+            _git(settings, operator, stage, "init", "--bare", "--template=",
+                 f"--object-format={object_format.strip()}", ".", transport=True)
+            alternate = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}
+            _git(settings, operator, stage, "update-ref", ref, sha.strip(), ro_binds=(objects,), extra_env=alternate,
+                 transport=True)
+            _git(settings, operator, stage, "repack", "-a", "-d", ro_binds=(objects,), extra_env=alternate,
+                 timeout=CLONE_TIMEOUT, transport=True)
+            _git(settings, operator, stage, "push", "--", git_url, f"{ref}:{ref}", config=auth, timeout=CLONE_TIMEOUT,
+                 transport=True)
     except RepoError as e:
         error = "\n".join(e.message.strip().splitlines()[-5:])[:1000]
         return {"ok": False, "error": error, **({"reason": "auth"} if e.code == "team_repo_auth_failed" else {})}
     return {"ok": True, "sha": sha.strip()}
+
+
+_CLEAN_CHECKOUT = """
+import shutil
+import sys
+from pathlib import Path
+for entry in Path(sys.argv[1]).iterdir():
+    if entry.is_dir() and not entry.is_symlink():
+        shutil.rmtree(entry)
+    else:
+        entry.unlink()
+"""
 
 
 def drop_empty_issue_branch(
@@ -409,22 +731,18 @@ def drop_empty_issue_branch(
     """运行结束后：worktree 干净、分支相对起点没有任何提交，就删掉 worktree 和分支（Multica
     「没有产生改动的运行不留下任何东西」）。承载了之前几轮成果的分支、有未提交改动的都保留。"""
     repo = _repo(operator, repo_path)
-    path = _worktree_path(repo, branch)
-    if path.exists():
-        code, out = _git(settings, operator, path, "status", "--porcelain", check=False)
-        if code != 0 or out.strip():
-            return False
-    if _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)[0] != 0:
+    code, status = _git(settings, operator, repo, "status", "--porcelain", "--ignored", check=False)
+    if code != 0 or status.strip() or not base_ref:
         return False
-    base = base_ref or resolve_base_ref(settings, operator, repo)
-    if not base:
+    head = _commit(settings, operator, repo, "HEAD")
+    if head != base_ref or _commit(settings, operator, repo, f"refs/heads/{branch}") != head:
         return False
-    code, out = _git(settings, operator, repo, "rev-list", "--count", f"{base}..refs/heads/{branch}", check=False)
-    if code != 0 or out.strip() != "0":
+    # Other local branches and stashes can contain private work even when HEAD is unchanged.
+    _, refs = _git(settings, operator, repo, "for-each-ref", "--format=%(refname)",
+                   "refs/heads", "refs/stash", "refs/beatrice")
+    if refs.splitlines() != [f"refs/heads/{branch}"]:
         return False
-    if path.exists():
-        _git(settings, operator, repo, "worktree", "remove", "--force", str(path))
-    _git(settings, operator, repo, "branch", "-D", branch)
+    _operator_script(settings, operator, repo, _CLEAN_CHECKOUT, str(repo))
     return True
 
 

@@ -64,7 +64,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     for key in [k for k in os.environ if k.startswith("AWB_TEAM_GC")]:
         monkeypatch.delenv(key)
 
-    def fake_run(settings, operator, args, *, cwd, config, timeout):  # noqa: ANN001
+    def fake_run(settings, operator, args, *, cwd, config, timeout, **kwargs):  # noqa: ANN001
         e = repos.with_git_config({"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1",
                                    **GIT_ID}, config)
         p = subprocess.run(["git", *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout)
@@ -366,7 +366,7 @@ def test_env_switches(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_done_issue_worktree_removed_and_stale_branch_deleted(env: SimpleNamespace) -> None:
+def test_done_issue_checkout_and_its_git_metadata_removed(env: SimpleNamespace) -> None:
     src = env.tmp / "src"
     src.mkdir()
     sh(src, "init", "-q", "-b", "main")
@@ -376,17 +376,23 @@ def test_done_issue_worktree_removed_and_stale_branch_deleted(env: SimpleNamespa
     (src / "web" / "node_modules" / "vendored.js").write_text("tracked\n")
     sh(src, "add", "-A")
     sh(src, "commit", "-q", "-m", "init")
-    store = SimpleNamespace(get_workspace=lambda op, name: None,
-                            create_workspace=lambda op, name: (env.root / name).mkdir() or SimpleNamespace(path=str(env.root / name)),
-                            get_operator=env.store.get_operator)
-    info = repos.prepare_project_workspace(None, store, env.op, workspace="tp-a-b", git_url=str(src))
-    repo = Path(info["path"])
+    workspaces = {}
+    def create_workspace(op, name):  # noqa: ANN001, ANN202
+        path = env.root / name
+        path.mkdir()
+        workspace = SimpleNamespace(path=str(path))
+        workspaces[name] = workspace
+        return workspace
+    store = SimpleNamespace(get_workspace=lambda op, name: workspaces.get(name), create_workspace=create_workspace)
     g = env.make()
     paths = {}
     for n, issue in ((1, "iss1"), (2, "iss2")):
         p = payload("tp-a-b", type="git", branch=f"agent/eve/s-{n}", issue_id=issue, run_id=f"run_00000000000{n}")
         path = g.enter(env.op, p)
-        repos.ensure_issue_worktree(None, env.op, repo, f"agent/eve/s-{n}", base_ref=info["base_ref"])
+        branch = f"agent/eve/s-{n}"
+        checkout = repos.issue_dir(store, env.op, "tp-a-b", branch)
+        repos.checkout(None, env.op, checkout, branch, git_url=str(src), ref=None, start_from=None, env={},
+                       gitlab_hosts=[])
         (Path(path) / "node_modules").mkdir()
         (Path(path) / "work.txt").write_text("agent work\n")
         sh(Path(path), "add", "work.txt")
@@ -398,37 +404,24 @@ def test_done_issue_worktree_removed_and_stale_branch_deleted(env: SimpleNamespa
     env.cp.issues["iss1"] = {"status": "done", "category": "done", "updated_at": ago(25 * H, now)}
     env.cp.issues["iss2"] = {"status": "in_review", "category": "started", "updated_at": ago(0, now)}
     stats = g.run_once(now + 13 * H)
-    assert stats["cleaned"] == 1 and stats["branches_deleted"] == 1
-    assert not paths["iss1"].exists() and repo.exists() and (repo / "a.txt").exists()
-    branches = sh(repo, "branch", "--list", "agent/*", "--format=%(refname:short)").split()
-    assert branches == ["agent/eve/s-2"]
-    assert "s-1" not in sh(repo, "worktree", "list", "--porcelain")
+    assert stats["cleaned"] == 1
+    assert not paths["iss1"].exists()
+    assert (paths["iss2"] / ".git").is_dir()
+    assert sh(paths["iss2"], "branch", "--show-current") == "agent/eve/s-2"
     # 还开着的任务只删未跟踪的产物；被 Git 跟踪的同名目录留着
     assert not (paths["iss2"] / "node_modules").exists()
     assert (paths["iss2"] / "web" / "node_modules" / "vendored.js").exists()
     assert (paths["iss2"] / "work.txt").exists()
 
 
-def test_branch_of_starting_run_is_not_deleted(env: SimpleNamespace) -> None:
-    src = env.tmp / "src"
-    src.mkdir()
-    sh(src, "init", "-q", "-b", "main")
-    (src / "a.txt").write_text("one\n")
-    sh(src, "add", "-A")
-    sh(src, "commit", "-q", "-m", "init")
-    store = SimpleNamespace(get_workspace=lambda op, name: None,
-                            create_workspace=lambda op, name: (env.root / name).mkdir() or SimpleNamespace(path=str(env.root / name)))
-    repo = Path(repos.prepare_project_workspace(None, store, env.op, workspace="tp-c-d", 
-                                                git_url=str(src))["path"])
-    sh(repo, "branch", "agent/eve/s-5")  # 上一轮的成果，worktree 已被回收
-    g = env.make()
-    p = payload("tp-c-d", type="git", branch="agent/eve/s-5", issue_id="iss5")
-    path = g.enter(env.op, p)  # 新运行已登记、还没开 worktree
-    g.run_once()
-    assert "agent/eve/s-5" in sh(repo, "branch", "--list", "agent/*")
-    g.leave(env.op, p, path)
-    g.run_once()
-    assert "agent/eve/s-5" not in sh(repo, "branch", "--list", "agent/*")
+def test_gc_preserves_unmigrated_commit_without_a_worktree(env: SimpleNamespace) -> None:
+    legacy = env.root / "tp-c-d" / repos.LEGACY_REPO_DIR
+    legacy.mkdir(parents=True)
+    sh(legacy, "init", "-q", "-b", "main")
+    sh(legacy, "commit", "-q", "--allow-empty", "-m", "init")
+    sh(legacy, "branch", "agent/eve/s-5")
+    env.make().run_once()
+    assert "agent/eve/s-5" in sh(legacy, "branch", "--list", "agent/*")
 
 
 # ---------------------------------------------------------------------------
@@ -510,9 +503,8 @@ def test_runner_recreates_reclaimed_scratch_and_task_dir_matches_worktree_path(e
     out = runner.prepare_workspace(env.op, payload("team-s-20", issue_id="iss20"))
     assert out["cwd"] == str(path) and path.is_dir(), "回收后再跑同一任务要把目录建回来"
 
-    repo = env.root / "tp-a-b" / "repo"
     p = payload("tp-a-b", type="git", branch="agent/eve/s-21")
-    assert gc.task_dir(env.op, p) == repos._worktree_path(repo, "agent/eve/s-21")  # noqa: SLF001
+    assert gc.task_dir(env.op, p) == repos.checkout_path(env.root / "tp-a-b", "agent/eve/s-21")
     assert gc.task_dir(env.op, {"run_id": "run_abcdefabcdef123456", "workspace": {}}) == env.root / "team-run-abcdef123456"
 
 

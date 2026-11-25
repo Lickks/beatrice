@@ -62,6 +62,7 @@ from typing import Any, BinaryIO, Iterable, Iterator
 
 from awb_common.ownership import chown_fd_to_operator, chown_path_to_operator
 from awb_common.store.transfer import TransferError
+from awb_common.team_runtime import employee_runtime_root
 
 log = logging.getLogger("awb.node-ops.transfer")
 
@@ -113,7 +114,7 @@ def _safe_rel(rel: Any) -> str:
     if not isinstance(rel, str) or not rel or "\x00" in rel or rel.startswith("/"):
         raise TransferError(f"unsafe path: {rel!r}", "transfer_unsafe_member")
     parts = rel.split("/")
-    if any(part in ("", ".", "..") for part in parts) or parts[0] not in ("home", "workspaces", "state"):
+    if any(part in ("", ".", "..") for part in parts) or parts[0] not in ("home", "workspaces", "state", "team-runtime"):
         raise TransferError(f"unsafe path: {rel!r}", "transfer_unsafe_member")
     return rel
 
@@ -129,14 +130,14 @@ def _entry(rel: str, st: os.stat_result, link: str = "") -> list[Any]:
     return [rel, kind, size, st.st_mtime_ns, stat.S_IMODE(st.st_mode) & 0o777, link]
 
 
-def iter_entries(personal_root: Path) -> Iterator[list[Any]]:
+def iter_entries(personal_root: Path, *, team_root: Path | None = None) -> Iterator[list[Any]]:
     """按「父目录先于内容、同级按名字排序」列出要搬的条目（不跟软链）。
 
     只收目录、普通文件、软链。套接字、管道、设备是运行态，搬过去也用不了。
     """
 
-    def walk(top_rel: str) -> Iterator[list[Any]]:
-        top = personal_root / top_rel
+    def walk(top_rel: str, top: Path | None = None) -> Iterator[list[Any]]:
+        top = top if top is not None else personal_root / top_rel
         try:
             top_st = os.lstat(top)
         except OSError:
@@ -145,7 +146,7 @@ def iter_entries(personal_root: Path) -> Iterator[list[Any]]:
             return
         yield _entry(top_rel, top_st)
         for dirpath, dirnames, filenames, dirfd in os.fwalk(top, follow_symlinks=False):
-            rel_dir = Path(dirpath).relative_to(personal_root).as_posix()
+            rel_dir = (Path(top_rel) / Path(dirpath).relative_to(top)).as_posix()
             keep: list[str] = []
             for name in sorted(dirnames + filenames):
                 rel = f"{rel_dir}/{name}"
@@ -171,6 +172,8 @@ def iter_entries(personal_root: Path) -> Iterator[list[Any]]:
 
     yield from walk("home")
     yield from walk("workspaces")
+    if team_root is not None:
+        yield from walk("team-runtime", team_root)
 
     emitted: set[str] = set()
     for rel in _STATE_KEEP:
@@ -307,12 +310,17 @@ class OperatorTransfer:
         personal_root = Path(operator.personal_root).resolve()
         if not personal_root.is_dir():
             raise TransferError(f"personal root missing: {personal_root}", "transfer_root_missing")
-        return self._manifest_gen(personal_root)
+        return self._manifest_gen(personal_root, self._team_root(operator))
 
-    def _manifest_gen(self, personal_root: Path) -> Iterator[bytes]:
+    def _team_root(self, operator):
+        if getattr(operator, "kind", None) == "ai":
+            return employee_runtime_root(self.settings.data_dir, operator.id)
+        return None
+
+    def _manifest_gen(self, personal_root: Path, team_root: Path | None = None) -> Iterator[bytes]:
         buf = bytearray(frame_header({"v": PROTOCOL_VERSION, "root": str(personal_root)}))
         count = 0
-        for entry in iter_entries(personal_root):
+        for entry in iter_entries(personal_root, team_root=team_root):
             buf += json.dumps(entry, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
             count += 1
             if len(buf) >= _CHUNK:
@@ -335,7 +343,13 @@ class OperatorTransfer:
                 continue
             rel = _safe_rel(json.loads(line)[0])
             try:
-                fd = _open_nofollow(personal_root, rel)
+                if rel.startswith("team-runtime/"):
+                    team_root = self._team_root(operator)
+                    if team_root is None:
+                        raise TransferError("unexpected runtime data", "transfer_unsafe_member")
+                    fd = _open_nofollow(team_root, rel.removeprefix("team-runtime/"))
+                else:
+                    fd = _open_nofollow(personal_root, rel)
             except OSError:
                 continue
             try:
@@ -620,6 +634,24 @@ class OperatorTransfer:
             _remove(destination)
             os.replace(source, destination)
             placed[top] = _count_entries(destination)
+        runtime = self._team_root(operator)
+        if runtime is not None:
+            source = tree / "team-runtime"
+            if source.is_symlink():
+                raise TransferError("invalid runtime root", "transfer_unsafe_member")
+            if source.is_dir():
+                # Operator owns each home/state, never the directories selecting the scope.
+                for scope in (source, *source.iterdir()):
+                    if scope.is_symlink() or not scope.is_dir():
+                        raise TransferError("invalid runtime scope", "transfer_unsafe_member")
+                    if os.geteuid() == 0:
+                        os.chown(scope, 0, 0)
+                    os.chmod(scope, 0o711)
+                runtime.parent.mkdir(mode=0o711, parents=True, exist_ok=True)
+            _remove(runtime)
+            if source.is_dir():
+                os.replace(source, runtime)
+                placed["team-runtime"] = _count_entries(runtime)
         # state 下逐项整体替换：归档里没有的那项也要删掉目标上的旧副本，否则迁回
         # 曾经待过的节点会捡回上次留下的旧绑定 / 旧开关。
         for rel in _STATE_KEEP:

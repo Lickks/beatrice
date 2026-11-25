@@ -70,6 +70,34 @@ class SavepointTests(unittest.TestCase):
 
     # ── capture ────────────────────────────────────────────────────────────
 
+    def test_ai_savepoints_spawn_only_inside_platform_scope(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.op.kind = "ai"
+        scoped = Path(self.tmp.name) / "platform"
+        state = scoped / "state"
+        state.mkdir(parents=True)
+        fake_scope = SimpleNamespace(cwd=self.root, state=state, root=scoped, home=scoped / "home")
+        calls = []
+        def spawn(_settings, _op, args, *, cwd, env, scoped_root, **kwargs):
+            calls.append((cwd, scoped_root, env))
+            io = {name: kwargs[name] for name in ("stdin", "stdout", "stderr")}
+            return subprocess.Popen(args, cwd=cwd, env=env, **io)
+        with (
+            patch.object(savepoints, "_team_git_settings", object()),
+            patch("awb_node.team.repos.platform_git_scope", return_value=fake_scope),
+            patch("awb_node.team.repos.scoped_git_env", return_value={"HOME": str(fake_scope.home)}),
+            patch.object(savepoints, "run_git", side_effect=AssertionError("unscoped Git")),
+            patch.object(savepoints, "spawn_as_operator", side_effect=spawn),
+        ):
+            result = savepoints.capture(self.root, self.op, session_id="team-chat-test", kind="turn-start")
+        self.assertTrue(result["commit"])
+        self.assertTrue(calls)
+        self.assertTrue(all(cwd == self.root and scope == scoped for cwd, scope, _ in calls))
+        self.assertTrue(all(Path(env["GIT_INDEX_FILE"]).is_relative_to(state)
+                            for _, _, env in calls if "GIT_INDEX_FILE" in env))
+
     def test_capture_reports_git_timeout(self) -> None:
         from unittest.mock import patch
 

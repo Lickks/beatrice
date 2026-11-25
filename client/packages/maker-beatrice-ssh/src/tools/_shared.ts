@@ -103,6 +103,7 @@ export function truncateOutput(text: string): { text: string; truncated: boolean
 export interface ToolContext {
   home: string;
   sessionId: string | null;
+  localWorkspace?: string;
   target(): import('../target.js').SshSessionTarget | null;
   /** Hosts this session can reach: its own inventory plus what its target file hands it. Re-read per call. */
   hosts(): import('../hoststore.js').HostEntry[];

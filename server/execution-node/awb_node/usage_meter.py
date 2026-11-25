@@ -185,7 +185,7 @@ def claude_row(obj: dict[str, Any]) -> MeteredRow | None:
     )
 
 
-def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None = None, *, offsets: dict[str, int] | None = None) -> tuple[list[MeteredRow], list[Path]]:
+def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None = None, *, offsets: dict[str, int] | None = None, prefix: str = "") -> tuple[list[MeteredRow], list[Path]]:
     """读出上一轮改名留下的记账文件，再把当前文件改名留给下一轮。
 
     返回 (记录, 读完可以删的文件)。删文件交给调用方，待入账记录持久化之后再删。
@@ -203,14 +203,14 @@ def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None
         if not (name.startswith(LEDGER_INGEST_PREFIX) and name.endswith(LEDGER_INGEST_SUFFIX)):
             continue
         path = ledger_dir / name
-        offset = offsets.get(name, 0)
+        offset = offsets.get(prefix + name, 0)
         got = _read_regular(path, offset, MAX_READ_BYTES)
         if got is None:
             continue
         data, size = got
         complete = offset + len(data) >= size
         lines, used = _complete_lines(data + (b"\n" if complete else b""))
-        offsets[name] = min(size, offset + used)
+        offsets[prefix + name] = min(size, offset + used)
         if complete:
             done.append(path)
         rows.extend(r for r in (claude_row(o) for o in _json_lines(lines)) if r)
@@ -293,9 +293,10 @@ def codex_rows_from_lines(objs: Iterable[dict[str, Any]], state: _RolloutState) 
 class UsageMeter:
     """节点的记账扫描器。``scan_once`` 同步执行，节点在线程里定时调。"""
 
-    def __init__(self, store: Any, *, codex_home: Any, ccmgr_dir: Any, live_operator_ids: Any) -> None:
+    def __init__(self, store: Any, *, codex_home: Any, ccmgr_dir: Any, live_operator_ids: Any, team_directories: Any = None) -> None:
         self._store = store
         # 两个目录回调都收 Operator，返回该 operator 的目录（Path）。
+        self._team_directories = team_directories
         self._codex_home = codex_home
         self._ccmgr_dir = ccmgr_dir
         # 返回当前有 daemon 在跑的 operator id。
@@ -371,13 +372,24 @@ class UsageMeter:
         offsets_before = dict(offsets)
         groups: dict[tuple[str, str], list[MeteredRow]] = {}
         ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root, offsets=offsets)
-        codex_rows = self._codex_rows(op, root)
+        codex_dirs = [("", Path(self._codex_home(op)), root)]
+        finished_offsets = [p.name for p in done]
+        if self._team_directories is not None:
+            for key, scope_root, home, ledger in self._team_directories(op):
+                prefix = key + "/"
+                scoped_rows, finished = take_claude_ledger(ledger, ledger.parent.parent.parent, offsets=offsets,
+                                                          prefix=prefix)
+                ledger_rows.extend(scoped_rows)
+                done.extend(finished)
+                finished_offsets.extend(prefix + p.name for p in finished)
+                codex_dirs.append((prefix, home, scope_root))
+        codex_rows = self._codex_rows(codex_dirs)
         rows = [*(MeteredRow(**r) for r in saved.get("pending", [])), *ledger_rows, *codex_rows]
         if ledger_rows or done or offsets != offsets_before:
             self._dirty = True
         # 读完的账本不再需要偏移；先落盘再删文件，删失败下一轮重读、按记录键去重。
-        for path in done:
-            offsets.pop(path.name, None)
+        for key in finished_offsets:
+            offsets.pop(key, None)
         # 删除失败的账本会重读；同一笔只需在待入账队列里留一份。
         for row in {(r.engine, r.key): r for r in rows}.values():
             groups.setdefault((row.engine, row.engine_session_id), []).append(row)
@@ -536,38 +548,37 @@ class UsageMeter:
         except Exception:  # noqa: BLE001 — 增量失败不影响记账，冷加载 SUM 本就算得对
             pass
 
-    def _codex_rows(self, op: Operator, root: Path) -> list[MeteredRow]:
+    def _codex_rows(self, directories: list[tuple[str, Path, Path]]) -> list[MeteredRow]:
         from awb_node.session.codex_host import note_rollout_paths
 
-        home = Path(self._codex_home(op))
         out: list[MeteredRow] = []
         seen: set[str] = set()
-        paths: list[Path] = []
-        for sub in ("sessions", "archived_sessions"):
-            top = home / sub
-            if not top.is_dir() or top.is_symlink() or not _inside(top, root):
-                continue
-            for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
-                for name in filenames:
-                    if not (name.startswith("rollout-") and name.endswith(".jsonl")):
-                        continue
-                    path = Path(dirpath) / name
-                    seen.add(name)
-                    paths.append(path)
-                    out.extend(self._read_rollout(path))
-        # 回收（codex_host.rollout_path）查的是同一份目录布局：这次走完顺手登记，
-        # 它就不用再为每个空闲 thread 把两棵树走一遍。
-        note_rollout_paths(home, paths)
+        for prefix, home, root in directories:
+            paths: list[Path] = []
+            for sub in ("sessions", "archived_sessions"):
+                top = home / sub
+                if not top.is_dir() or top.is_symlink() or not _inside(top, root):
+                    continue
+                for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+                    for name in filenames:
+                        if not (name.startswith("rollout-") and name.endswith(".jsonl")):
+                            continue
+                        path = Path(dirpath) / name
+                        seen.add(prefix + name)
+                        paths.append(path)
+                        out.extend(self._read_rollout(path, prefix + name))
+            # 回收（codex_host.rollout_path）查的是同一份目录布局：这次走完顺手登记，
+            # 它就不用再为每个空闲 thread 把两棵树走一遍。
+            note_rollout_paths(home, paths)
         # 被删掉 / 回收的会话不再有文件：游标顺手清掉，checkpoint 才不会无限长。
         for key in [k for k in self._rollouts if k not in seen]:
             del self._rollouts[key]
             self._dirty = True
         return out
 
-    def _read_rollout(self, path: Path) -> list[MeteredRow]:
+    def _read_rollout(self, path: Path, key: str) -> list[MeteredRow]:
         # 归档会把文件从 sessions/ 挪到 archived_sessions/：按文件名（含 threadId）记偏移，
         # 挪过去也接着读，不从头再来。
-        key = path.name
         try:
             st = os.lstat(path)
         except OSError:

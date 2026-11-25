@@ -1,12 +1,12 @@
-"""第 28 项（节点侧）：数字员工工位里任务 worktree、scratch 工作区与产物的回收（照抄 Multica ``daemon/gc.go``）。
+"""第 28 项（节点侧）：数字员工工位里任务 Git 副本、scratch 工作区与产物的回收（照抄 Multica ``daemon/gc.go``）。
 
 受管的「任务目录」（Multica 的 env root）只有两种，都在数字员工 ``<personal_root>/workspaces/`` 下：
 
 - ``team-*``：不挂项目的 scratch 工作区（任务 ``team-<编号>``、对话 ``team-chat-*``、目标 ``team-goal-*``、
   其余运行 ``team-run-*``）
-- ``tp-*/worktrees/<员工>/<任务>``：Git 项目里每个任务一条 ``agent/<员工>/<任务>`` 分支的 worktree
+- ``tp-*/worktrees/<员工>/<任务>``：Git 项目里每个任务的独立 Git 副本
 
-项目目录本身（``tp-*/repo`` 主检出、upload / empty 项目目录、SSH 项目的 scratch）永远不动。
+项目目录和节点 Git 对象缓存不参与回收。
 
 元数据（Multica ``.gc_meta.json``）：runner 准备工位时写、运行结束补 ``completed_at``，放在节点数据目录
 ``<data_dir>/team-gc/<operator id>/``（root 0700）——不在工位里，数字员工改不到、也不会被提交进仓库。
@@ -24,8 +24,7 @@
 
 删除：在锁内确认没有运行在用（同时挡住新运行进来），再经目录 fd（``O_NOFOLLOW``）把目标改名进同一文件系统的
 ``workspaces/.team-gc-trash/``，然后在回收目录里删。全程不跟随符号链接，路径出不了 operator 的工作区根。
-Git worktree 删掉后每轮对主检出 ``git worktree prune``，并删掉不再挂在任何 worktree 上的 ``agent/*`` 分支
-（Multica pruneWorktree）。
+任务目录删除时一起回收独立副本的 Git 元数据。
 
 开关：``AWB_TEAM_GC=0`` 关；``AWB_TEAM_GC_DRY_RUN=1`` 只记日志；``AWB_TEAM_GC_INTERVAL`` / ``_TTL`` /
 ``_ORPHAN_TTL`` / ``_ARTIFACT_TTL``（``30s`` / ``15m`` / ``2h`` / ``3d`` 或秒数，产物 TTL 给 ``0`` 关掉产物回收）；
@@ -104,7 +103,7 @@ def workspace_name(payload: dict[str, Any]) -> str:
 
 
 def task_dir(op: Any, payload: dict[str, Any]) -> Path:
-    """这次运行实际工作的目录：Git 项目是任务 worktree，其余是工作区根。"""
+    """这次运行实际工作的目录：Git 项目是任务副本，其余是工作区根。"""
     spec = payload.get("workspace") or {}
     path = repos._workspaces_root(op) / workspace_name(payload)  # noqa: SLF001
     branch = str(spec.get("branch") or "")
@@ -334,12 +333,10 @@ class TeamGC:
         now = time.time() if now is None else now
         stats: Counter = Counter()
         work: list[tuple[Any, Path, str, dict[str, Any] | None]] = []
-        roots: list[tuple[Any, Path]] = []
         for op in self._operators():
             root = repos._workspaces_root(op)  # noqa: SLF001
             if root.is_symlink() or not root.is_dir():
                 continue
-            roots.append((op, root))
             if not self.dry_run:
                 self._empty_trash(op, root)
             metas = self._load_metas(str(op.id))
@@ -351,10 +348,6 @@ class TeamGC:
         checks = self._check([m for *_, m in work if m])
         for op, root, rel, meta in work:
             self._apply(op, root, rel, self._decide(root / rel, meta, checks, now), stats)
-        for op, root in roots:
-            for repo in sorted(root.glob(f"tp-*/{repos.REPO_DIR}")):
-                if not repo.parent.is_symlink() and not repo.is_symlink() and (repo / ".git").is_dir():
-                    self._prune_branches(op, repo, stats)
         if any(v for k, v in stats.items() if k != "skipped"):
             log.info("team gc: cycle complete %s", dict(stats))
         return stats
@@ -608,36 +601,3 @@ class TeamGC:
                 break
             cur = cur.parent
         return False
-
-    # ------------------------------------------------------------------
-    # 分支（Multica pruneWorktree）
-    # ------------------------------------------------------------------
-
-    def _prune_branches(self, op: Any, repo: Path, stats: Counter) -> None:
-        git = lambda *args: repos._git(self.settings, op, repo, *args, check=False)  # noqa: E731, SLF001
-        try:
-            if not self.dry_run:
-                git("worktree", "prune")
-            code, listing = git("worktree", "list", "--porcelain")
-            if code != 0:
-                return
-            attached = {line[len("branch refs/heads/"):] for line in listing.splitlines()
-                        if line.startswith("branch refs/heads/agent/")}
-            # 末尾的 / 只取 agent/ 命名空间（Multica listAgentBranches）
-            code, refs = git("for-each-ref", "--format=%(refname:short)", "refs/heads/agent/")
-            if code != 0:
-                return
-            for branch in refs.split():
-                if branch in attached or not branch.startswith("agent/"):
-                    continue
-                if self.dry_run:
-                    log.info("team gc (dry-run): would delete branch %s in %s", branch, repo)
-                    stats["would_delete_branch"] += 1
-                    continue
-                # 占住这条分支对应的 worktree 路径：正要在它上面开 worktree 的运行会等删完再从起点新开
-                with self._reserved(str(repo.parent / repos.WORKTREES_DIR / branch[len("agent/"):])) as ok:
-                    if ok and git("branch", "-D", "--", branch)[0] == 0:
-                        log.info("team gc: deleted stale branch %s in %s", branch, repo)
-                        stats["branches_deleted"] += 1
-        except repos.RepoError as error:
-            log.warning("team gc: branch prune in %s failed: %s", repo, error)

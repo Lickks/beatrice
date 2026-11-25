@@ -850,11 +850,26 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         from awb_node.usage_meter import SCAN_INTERVAL_SEC, UsageMeter
         from awb_node.usage_watch import UsageFileWatch
 
+        from awb_node.session.runtime_scope import TeamRuntimeScope, scope_key
+        from awb_common.isolation import platform_socket_root
+
+        def team_usage_dirs(op):
+            base = TeamRuntimeScope.employee_root(settings, op)
+            if not base.is_dir() or base.is_symlink():
+                return
+            for entry in base.iterdir():
+                if len(entry.name) == 64 and all(c in "0123456789abcdef" for c in entry.name):
+                    if entry.is_dir() and not entry.is_symlink():
+                        key = scope_key(entry.name)
+                        ledger = platform_socket_root(settings.data_dir, op.id) / "team" / key / "ccmgr"
+                        yield key, entry, codex_home_dir(entry), ledger
+
         usage_meter = UsageMeter(
             store,
             codex_home=lambda op: codex_home_dir(op.personal_root),
             ccmgr_dir=lambda op: ccmgr.socket_path(op.id, op).parent,
             live_operator_ids=lambda: live_operator_ids(ccmgr, codex_host),
+            team_directories=team_usage_dirs,
         )
 
         from awb_node.quota_stop import QuotaEnforcer, WindowRefresher
@@ -864,8 +879,15 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         ledger_watch = UsageFileWatch(reclaim_activity)
         app.state.ledger_watch = ledger_watch
-        ccmgr.on_usage_directory_ready = lambda op, path: ledger_watch.attach(op.id, Path(op.personal_root), path, recursive=False)
-        codex_host.on_usage_directory_ready = lambda op, path: ledger_watch.attach(op.id, Path(op.personal_root), path, recursive=True)
+        def watch_engine_usage(op, path, recursive):
+            for root in (Path(op.personal_root), TeamRuntimeScope.employee_root(settings, op),
+                         platform_socket_root(settings.data_dir, op.id)):
+                if path.is_relative_to(root):
+                    ledger_watch.attach(op.id, root, path, recursive=recursive)
+                    break
+
+        ccmgr.on_usage_directory_ready = lambda op, path: watch_engine_usage(op, path, False)
+        codex_host.on_usage_directory_ready = lambda op, path: watch_engine_usage(op, path, True)
 
         async def usage_meter_loop() -> None:
             """记账后通知控制面作废个人用量快照，离线时合并未送达的账号。"""
@@ -974,12 +996,22 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         from awb_node.team.runner import CPError
 
         body = dict(payload or {})
+        if action == "image/generate":
+            from awb_node.image_tool import ImageToolError
+            try:
+                return {"result": await asyncio.get_running_loop().run_in_executor(slow_rpc_executor,
+                                                                                   runner.generate_image, body)}
+            except CPError as error:
+                return JSONResponse(status_code=error.status or 502, content={"error": str(error), "code": error.code})
+            except ImageToolError as error:
+                return JSONResponse(status_code=error.http_status, content={"error": error.message, "code": error.code})
         if action == "tools/list" or action == "list":
             body["list"] = True
-        elif action != "tool":
+        elif action not in {"tool", "ssh"}:
             raise HTTPException(status_code=404, detail={"error": "unknown action", "code": "not_found"})
         try:
-            return {"result": await asyncio.to_thread(runner.proxy_tool, body)}
+            proxy = runner.proxy_ssh if action == "ssh" else runner.proxy_tool
+            return {"result": await asyncio.to_thread(proxy, body)}
         except CPError as error:
             return JSONResponse(status_code=error.status or 502,
                                 content={"error": str(error), "code": error.code, "data": error.data})

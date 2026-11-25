@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from awb_common.store.types import Operator
 
 from awb_common.admin import platform_settings as platset
+from awb_common.team_runtime import employee_runtime_root
 
 
 # personal_root -> (checked_at_monotonic, bytes)
@@ -258,6 +259,12 @@ def _positive_limit(raw: Any) -> int | None:
     return n if n > 0 else None
 
 
+def _team_root(op, settings) -> Path | None:
+    if getattr(op, "kind", "") == "ai":
+        return employee_runtime_root(settings.data_dir, op.id)
+    return None
+
+
 def quota_status(
     op: "Operator", settings: Any, *, refresh: bool = False, used_bytes: int | None = None
 ) -> dict[str, Any]:
@@ -271,6 +278,8 @@ def quota_status(
         used = used_bytes
     else:
         used = usage_bytes(op.personal_root) if refresh else cached_usage(op.personal_root)
+    if team := _team_root(op, settings):
+        used += usage_bytes(team) if refresh else cached_usage(team)
     return {
         "workspace_quota_enabled": limit is not None,
         "workspace_quota_limit": limit,
@@ -291,12 +300,14 @@ def ensure_can_write(op: "Operator", settings: Any, delta: int = 0) -> None:
     if limit is None or limit <= 0:
         return
     used = _certain_usage(op.personal_root)
-    if used is None:
+    team = _team_root(op, settings)
+    scoped_usage = _certain_usage(str(team)) if team else 0
+    if used is None or scoped_usage is None:
         raise QuotaError(
             "个人工作区用量暂时无法确认（重算超时），请稍后重试",
             "workspace_quota_exceeded",
         )
-    if used + max(0, int(delta)) > limit:
+    if used + scoped_usage + max(0, int(delta)) > limit:
         raise QuotaError(
             "个人工作区空间已满（配额用尽），请清理文件或联系管理员扩容",
             "workspace_quota_exceeded",
@@ -308,7 +319,8 @@ def over_quota(op: "Operator", settings: Any) -> bool:
     limit = resolved_limit(op, settings)
     if limit is None or limit <= 0:
         return False
-    return cached_usage(op.personal_root) > limit
+    team = _team_root(op, settings)
+    return cached_usage(op.personal_root) + (cached_usage(team) if team else 0) > limit
 
 
 def _reset_for_tests() -> None:

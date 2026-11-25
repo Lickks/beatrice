@@ -30,6 +30,7 @@ import sys
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -879,6 +880,10 @@ def build_bwrap_command(
     extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
     extra_tmp_bind_pairs: list[tuple[str, str]] | None = None,
     socket_root: Path | None = None,
+    scoped_root: Path | None = None,
+    scoped_base: Path | None = None,
+    scoped_memory_bind: tuple[str, str] | None = None,
+    scoped_git_ro_binds: list[str] | None = None,
     writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
@@ -898,6 +903,9 @@ def build_bwrap_command(
     workspaces and the real HOME are then never mounted, so ``cd ..`` lands in
     an empty ``--dir`` instead of the rest of the operator tree — the boundary
     is the mount table, not a cwd check the shell can walk out of.
+
+    ``scoped_root`` restricts an agent to its dedicated Team runtime directory
+    and the exact workspace cwd. The real operator HOME is absent.
 
     ``readonly_personal=True`` mounts the operator tree read-only (quota hard
     wall for /term when the workspace is over its disk quota): in-sandbox writes
@@ -950,6 +958,25 @@ def build_bwrap_command(
             f"cwd {work} is outside personal_root {personal}",
             "isolation_sandbox_cwd_escape",
         ) from e
+
+    if scoped_root is not None:
+        scope = Path(scoped_root)
+        scope_base = scoped_base.resolve() if scoped_base is not None else None
+        workspaces = personal / "workspaces"
+        if (
+            writable_root is not None
+            or extra_binds
+            or scope_base is None
+            or scope.parent.parent != scope_base
+            or scope.resolve() != scope
+            or not scope.is_dir()
+            or Path(cwd) != work
+            or not work.is_relative_to(workspaces)
+            or work == workspaces
+            or not work.is_dir()
+        ):
+            raise IsolationError("invalid Team runtime mount scope", "isolation_sandbox_scope_invalid")
+        scoped_root = scope
 
     jail: Path | None = None
     if writable_root is not None:
@@ -1100,7 +1127,46 @@ def build_bwrap_command(
             _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
         _apply_secret_tool_overlays(args)
 
-    if include_agent_tools:
+    if scoped_root is not None:
+        bind_flag = "--ro-bind" if readonly_personal else "--bind"
+        _declare_bind_parent_dirs(args, [str(scoped_root), str(work)])
+        for path in (scoped_root, work):
+            args.extend([bind_flag, str(path), str(path)])
+        if scoped_git_ro_binds and include_agent_tools:
+            raise IsolationError("Git mounts require a platform process", "isolation_sandbox_scope_invalid")
+        for raw in scoped_git_ro_binds or ():
+            source = Path(raw)
+            if source != personal / "home" / ".ssh":
+                try:
+                    parts = source.relative_to(personal / "workspaces").parts
+                except ValueError:
+                    parts = ()
+                allowed = (
+                    (len(parts) == 2 and parts[0] == ".team-git-cache" and re.fullmatch(r"[a-f0-9]{64}", parts[1]))
+                    or (len(parts) == 3 and parts[1:] == ("repo", ".git"))
+                    or (len(parts) == 6 and parts[1] == "worktrees" and parts[-2:] == (".git", "objects"))
+                )
+                if not allowed:
+                    raise IsolationError("unexpected Team Git mount", "isolation_sandbox_scope_invalid")
+            if source.resolve() != source or not source.is_dir():
+                raise IsolationError("invalid Team Git mount", "isolation_sandbox_scope_invalid")
+            _declare_bind_parent_dirs(args, [str(source)])
+            args.extend(["--ro-bind", str(source), str(source)])
+        if scoped_memory_bind is not None:
+            source, target = map(Path, scoped_memory_bind)
+            expected_parent = personal / "state" / "maker-memory"
+            if (
+                source.parent != expected_parent
+                or not re.fullmatch(r"ssh-awb-[0-9a-f]{16}", source.name)
+                or source.resolve() != source
+                or not source.is_dir()
+                or target != scoped_root / "state" / "maker-memory" / source.name
+                or target.resolve() != target
+            ):
+                raise IsolationError("invalid Team memory mount", "isolation_sandbox_scope_invalid")
+            _declare_bind_parent_dirs(args, [str(target)])
+            args.extend([bind_flag, str(source), str(target)])
+    elif include_agent_tools:
         # Agent/daemon: whole personal_root (home / workspaces / state sockets).
         bind_flag = "--ro-bind" if readonly_personal else "--bind"
         args.extend([bind_flag, str(personal), str(personal)])
@@ -1136,6 +1202,14 @@ def build_bwrap_command(
     extra_ro_paths = [
         Path(raw).resolve() for raw in extra_ro_binds or () if Path(raw).exists()
     ]
+    if scoped_root is not None:
+        allowed_runtime_paths = {
+            Path("/opt/awb/codex").resolve(),
+            (personal.parents[1] / "engine-runtimes").resolve(),
+        }
+        if any(path not in allowed_runtime_paths for path in extra_ro_paths):
+            raise IsolationError("unexpected Team runtime mount", "isolation_sandbox_scope_invalid")
+
     extra_rw_paths = [
         _validate_extra_bind(Path(raw), personal)
         for raw in extra_binds or ()
@@ -1157,8 +1231,22 @@ def build_bwrap_command(
 
     # src != dest overlays (codex auth.json gate): source lives outside
     # personal_root entirely, dest overlays a path inside it.
+    if scoped_root is not None:
+        skills = personal / "home" / ".agents" / "skills"
+        for raw_src, raw_dest in extra_ro_bind_pairs or ():
+            src, dest = Path(raw_src), Path(raw_dest)
+            if (
+                src.parent != skills
+                or not src.name.startswith("team-")
+                or src.resolve() != src
+                or not src.is_dir()
+                or not dest.is_relative_to(scoped_root)
+                or dest.resolve() != dest
+            ):
+                raise IsolationError("invalid Team skill mount", "isolation_sandbox_scope_invalid")
+
     ro_bind_pairs = [
-        (Path(raw_src), _validate_extra_bind(Path(raw_dest), personal))
+        (Path(raw_src), _validate_extra_bind(Path(raw_dest), scoped_root or personal))
         for raw_src, raw_dest in extra_ro_bind_pairs or ()
         if Path(raw_src).exists()
     ]
@@ -1167,17 +1255,24 @@ def build_bwrap_command(
         [str(dest).replace("\\", "/") for _src, dest in ro_bind_pairs if str(dest).startswith("/")],
     )
     for src, dest in ro_bind_pairs:
+        if scoped_root is not None and dest == scoped_root:
+            raise IsolationError("invalid Team runtime overlay", "isolation_sandbox_scope_invalid")
         dest_s = str(dest)
         if not _already_bound(args, dest_s):
             args.extend(["--ro-bind", str(src), dest_s])
 
     for raw_src, raw_dest in extra_tmp_bind_pairs or ():
-        try:
-            src = _validate_extra_bind(Path(raw_src), personal)
-        except IsolationError:
-            if socket_root is None:
-                raise
-            src = _validate_extra_bind(Path(raw_src), Path(socket_root).resolve())
+        if scoped_root is not None:
+            src = Path(raw_src)
+            if src != socket_root or src.resolve() != src or not src.is_dir():
+                raise IsolationError("invalid Team daemon socket mount", "isolation_sandbox_scope_invalid")
+        else:
+            try:
+                src = _validate_extra_bind(Path(raw_src), personal)
+            except IsolationError:
+                if socket_root is None:
+                    raise
+                src = _validate_extra_bind(Path(raw_src), Path(socket_root).resolve())
         dest_s = _validate_sandbox_tmp_dest(raw_dest)
         if not _already_bound(args, dest_s):
             args.extend([bind_flag, str(src), dest_s])
@@ -1280,6 +1375,22 @@ _SPAWN_THREAD = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sandbox-sp
 @root_only
 
 
+def _open_scoped_mount_dir(path: Path) -> int:
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(path.anchor, flags)
+    try:
+        for component in path.parts[1:]:
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except OSError as exc:
+        os.close(fd)
+        raise IsolationError(
+            f"could not open Team mount {path}", "isolation_sandbox_scope_invalid"
+        ) from exc
+    return fd
+
+
 def spawn_as_operator(
     settings: Settings,
     op: Operator,
@@ -1297,6 +1408,10 @@ def spawn_as_operator(
     extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
     extra_tmp_bind_pairs: list[tuple[str, str]] | None = None,
     writable_root: Path | None = None,
+    scoped_root: Path | None = None,
+    scoped_socket_root: Path | None = None,
+    scoped_memory_bind: tuple[str, str] | None = None,
+    scoped_git_ro_binds: list[str] | None = None,
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
     preexec_fn: Callable[[], None] | None = None,
@@ -1380,6 +1495,13 @@ def spawn_as_operator(
         # No --setenv injection: the allowlisted env is applied via Popen env=
         # (bwrap inherits it into the child) so secrets never appear in the
         # process cmdline (visible via /proc/<pid>/cmdline / `ps`).
+        socket_root = platform_socket_root(settings.data_dir, op.id)
+        if scoped_root is not None:
+            if scoped_socket_root is not None:
+                scoped_socket_root = _validate_extra_bind(scoped_socket_root, socket_root.resolve())
+                if scoped_socket_root == socket_root.resolve():
+                    raise IsolationError("invalid Team daemon socket scope", "isolation_sandbox_scope_invalid")
+            socket_root = scoped_socket_root
         final_cmd = build_bwrap_command(
             op,
             cmd,
@@ -1392,7 +1514,11 @@ def spawn_as_operator(
             extra_binds=extra_binds,
             extra_ro_bind_pairs=extra_ro_bind_pairs,
             extra_tmp_bind_pairs=extra_tmp_bind_pairs,
-            socket_root=platform_socket_root(settings.data_dir, op.id),
+            socket_root=socket_root,
+            scoped_root=scoped_root,
+            scoped_base=Path(settings.data_dir) / "team-runtime",
+            scoped_memory_bind=scoped_memory_bind,
+            scoped_git_ro_binds=scoped_git_ro_binds,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,
@@ -1400,16 +1526,39 @@ def spawn_as_operator(
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
         # to the operator uid inside. Do not preexec setuid the outer process.
-        return _SPAWN_THREAD.submit(lambda: subprocess.Popen(
-            final_cmd,
-            cwd=str(cwd),
-            env=env,
-            stdin=stdin,
-            stdout=stdout,
-            stderr=stderr,
-            preexec_fn=preexec_fn,
-            pass_fds=pass_fds,
-        )).result()
+        with ExitStack() as mounts:
+            mount_fds = []
+            narrow_workspace = writable_root.resolve() if writable_root is not None else None
+            if scoped_root is not None or narrow_workspace is not None:
+                personal = Path(op.personal_root).resolve()
+                # Pin caller-selected mounts before bwrap starts. A symlink
+                # swapped into a writable host ancestor cannot redirect a bind.
+                for index in range(final_cmd.index("--")):
+                    flag = final_cmd[index]
+                    if flag not in ("--bind", "--ro-bind"):
+                        continue
+                    source = Path(final_cmd[index + 1])
+                    if not (
+                        source == narrow_workspace
+                        or (scoped_root is not None and (
+                            source.is_relative_to(personal) or source in (scoped_root, socket_root)
+                        ))
+                    ):
+                        continue
+                    fd = _open_scoped_mount_dir(source)
+                    mounts.callback(os.close, fd)
+                    mount_fds.append(fd)
+                    final_cmd[index:index + 2] = [f"{flag}-fd", str(fd)]
+            return _SPAWN_THREAD.submit(lambda: subprocess.Popen(
+                final_cmd,
+                cwd=str(cwd) if scoped_root is None and narrow_workspace is None else "/",
+                env=env,
+                stdin=stdin,
+                stdout=stdout,
+                stderr=stderr,
+                preexec_fn=preexec_fn,
+                pass_fds=(*pass_fds, *mount_fds),
+            )).result()
 
     raise IsolationError(
         f"unsupported sandbox backend: {sandbox}", "isolation_bad_backend"

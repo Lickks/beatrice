@@ -79,6 +79,7 @@ from awb_common.isolation import (
 from awb_common.logging_setup import daemon_current_log
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
+from awb_node.session.runtime_scope import ScopedDaemonLeases, TeamRuntimeScope
 from awb_node.session.codex_import import copy_imported_rollout, is_codex_import, migrated_thread_id
 from awb_node.session.operator_path import resolve_operator_path
 from awb_node.session.spawn_locks import OperatorSpawnLocks
@@ -513,6 +514,8 @@ class CodexHost:
         self._settings = settings
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
+        self._scopes: dict[str, tuple[Operator, TeamRuntimeScope]] = {}
+        self.scoped_leases = ScopedDaemonLeases()
         self._lock = threading.Lock()
         # 同 ccmgr:按 operator 串行化 ensure_daemon 查活+起的流程,避免两条
         # 并发 WS 都判定"未运行"而各自 spawn 一个,第二个 unlink() 偷走第一个
@@ -549,12 +552,17 @@ class CodexHost:
         by command line). codex ≥0.156 only drops a symlink here, inside the
         operator's tree — never connect through it; use ``control_socket``.
         """
+        if operator_id in self._scopes:
+            return Path("/tmp") / f"{operator_id}.sock"
         if op is not None and op.home_dir:
             return Path(op.home_dir).parent / "state" / "codex" / f"{operator_id}.sock"
         return self._settings.data_dir / "codex" / f"{operator_id}.sock"
 
     def daemon_dir(self, operator_id: str) -> Path:
         """Platform-side dir the daemon binds its real socket in (see ``prepare_daemon_dir``)."""
+        if operator_id in self._scopes:
+            op, scope = self._scopes[operator_id]
+            return scope.socket_dir(self._settings, op, "codex")
         return platform_socket_root(self._settings.data_dir, operator_id) / "codex"
 
     @root_only
@@ -709,7 +717,7 @@ class CodexHost:
         models = payload.get("models") if isinstance(payload, dict) else None
         return [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
 
-    def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
+    def _build_daemon_env(self, op: Operator | None, op_id: str, *, home: Path | None = None) -> dict[str, str]:
         """Allowlisted env for a codex daemon (never the full server env).
 
         CODEX_HOME / XDT_CODEX_API_KEY 由 ``build_child_env`` 的
@@ -718,7 +726,7 @@ class CodexHost:
         ANTHROPIC_* 网关覆盖 / ``CLAUDE_CODE_OAUTH_TOKEN``(契约 §2)。这里
         不需要再自己算一份 extra 兜底。
         """
-        home = Path(op.home_dir) if (op and op.home_dir) else self._settings.data_dir / "codex" / "home-fallback"
+        home = home or (Path(op.home_dir) if (op and op.home_dir) else self._settings.data_dir / "codex" / "home-fallback")
         env = build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
@@ -731,7 +739,7 @@ class CodexHost:
 
     @root_only
 
-    def ensure_daemon(self, operator: Operator | str) -> Path:
+    def ensure_daemon(self, operator: Operator | str, *, scope: TeamRuntimeScope | None = None) -> Path:
         """Idempotently start the operator's codex daemon; return socket path.
 
         Accepts either an ``Operator`` (product path) or a bare operator id
@@ -749,6 +757,12 @@ class CodexHost:
                 "codex hosting disabled (binary missing or unix sockets unavailable)",
                 "codex_disabled",
             )
+        if scope is not None:
+            if op is None:
+                raise CodexError("Team runtime requires an operator", "codex_operator_required")
+            with self._lock:
+                self._scopes[scope.key] = (op, scope)
+            op_id = scope.key
         sock = self.socket_path(op_id, op)
         # 串行化查活+起,避免两条并发 WS 都判定"未运行"而各自 spawn 一个。
         with self._spawn_locks.lock(op_id):
@@ -756,7 +770,7 @@ class CodexHost:
                 raise CodexError("Codex is updating", "engine_updating")
             control = self.control_socket(op_id)
             if self._daemon_running(op_id, op):
-                self._watch_usage(op)
+                self._watch_usage(op, scope)
                 return control
 
             # socket 探测(含它自己的重试)都没连上,不代表 daemon 真死了——它的
@@ -773,7 +787,7 @@ class CodexHost:
                     poll_interval_s=_STUCK_DAEMON_POLL_SEC,
                 )
                 if settled:
-                    self._watch_usage(op)
+                    self._watch_usage(op, scope)
                     return control
                 log.warning(
                     "codex daemon socket unreachable after %.1fs (operator=%s); restarting",
@@ -783,12 +797,12 @@ class CodexHost:
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
             ready = self._spawn_daemon(op_id, op, sock)
-            self._watch_usage(op)
+            self._watch_usage(op, scope)
             return ready
 
-    def _watch_usage(self, op: Operator | None) -> None:
+    def _watch_usage(self, op: Operator | None, scope: TeamRuntimeScope | None = None) -> None:
         if op is not None and self.on_usage_directory_ready is not None:
-            self.on_usage_directory_ready(op, codex_home_dir(op.personal_root))
+            self.on_usage_directory_ready(op, codex_home_dir(scope.root if scope else op.personal_root))
 
     def _stale_daemon_pattern(self, sock: Path) -> str:
         """按命令行匹配这个 operator 的 codex daemon——``_kill_stale_daemons``
@@ -826,9 +840,11 @@ class CodexHost:
         """
         if op is None:
             raise CodexError("operator is required for sandboxed codex daemon", "codex_operator_required")
+        scoped = self._scopes.get(operator_id)
+        scope = scoped[1] if scoped else None
         sock_dir = sock.parent
         sock_dir.mkdir(parents=True, exist_ok=True)
-        if op.unix_user:
+        if op.unix_user and scope is None:
             import pwd  # noqa: PLC0415
 
             try:
@@ -839,7 +855,7 @@ class CodexHost:
                 pass
         # Stale socket (or dangling codex ≥0.156 symlink) from a previous daemon.
         try:
-            if sock.exists() or sock.is_symlink():
+            if scope is None and (sock.exists() or sock.is_symlink()):
                 sock.unlink()
         except OSError:
             pass
@@ -847,20 +863,24 @@ class CodexHost:
         # listener 用"(给 ws://IP:PORT 这种网络暴露的绑定用的)。unix socket 的门是
         # 文件系统权限:就绪后 socket 目录收归 root(见 prepare_daemon_dir 上方注释)。
         cmd = [self._bin_path, "app-server", "--listen", f"unix://{sock}"]
-        log_file = self.log_path(operator_id, op)
+        log_file = self.log_path(operator_id, None if scope else op)
         log_file.parent.mkdir(parents=True, exist_ok=True)
         log_handle = log_file.open("a", encoding="utf-8")
         log.info("spawning codex daemon operator=%s socket=%s", operator_id, sock)
 
-        ensure_os_tree(op, self._settings)
-        child_env = self._build_daemon_env(op, operator_id)
+        if scope is None:
+            ensure_os_tree(op, self._settings)
+            child_env = self._build_daemon_env(op, operator_id)
+        else:
+            scope.prepare(op)
+            child_env = self._build_daemon_env(op, op.id, home=scope.home)
 
         # 订阅模式：daemon 起来后经 JSON-RPC 拿平台 token（托管模式，见 codex_auth），
         # 不落 operator 能碰的盘、不进 env。先取到手再 spawn——没有身份就不起（fail closed）。
         login: dict[str, Any] | None = None
         if self._is_subscription_mode():
             try:
-                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, operator_id))
+                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, op.id))
             except codex_auth.CodexAuthError as e:
                 log_handle.close()
                 raise CodexError(e.message, e.code) from e
@@ -873,7 +893,7 @@ class CodexHost:
             log_handle.close()
             raise CodexError(f"codex daemon socket dir setup failed: {e}", "codex_spawn_failed") from e
         gateway_url = None
-        proxy = ensure_codex_proxy_for_operator(operator_id)
+        proxy = ensure_codex_proxy_for_operator(op.id)
         if proxy is not None:
             gateway_url = proxy.listen_url
 
@@ -888,16 +908,22 @@ class CodexHost:
         # 就能被改，绕过模型分组白名单）；开关本身是 operator 自己的 state 文件，只含
         # 一个布尔，改它不能扩大可用模型范围。关掉/无候选时清掉旧目录，避免 codex 继续
         # 读上一版。
-        cmd, ro_bind_pairs = self._apply_smart_routing(
-            cmd, [], operator_id=operator_id, op=op, gid=ident.unix_gid
-        )
+        ro_bind_pairs = []
+        spawn_options = {}
+        if scope is None:
+            cmd, ro_bind_pairs = self._apply_smart_routing(
+                cmd, [], operator_id=operator_id, op=op, gid=ident.unix_gid
+            )
+        else:
+            spawn_options = dict(scoped_root=scope.root, scoped_socket_root=daemon_dir,
+                                 scoped_memory_bind=scope.memory_bind)
 
         try:
             proc = spawn_as_operator(
                 self._settings,
                 op,
                 cmd,
-                cwd=Path(op.personal_root),
+                cwd=scope.cwd if scope else Path(op.personal_root),
                 env=child_env,
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
@@ -905,6 +931,7 @@ class CodexHost:
                 extra_ro_binds=[_CODEX_INSTALL_ROOT, str(self._settings.data_dir / "engine-runtimes")],
                 extra_ro_bind_pairs=ro_bind_pairs,
                 extra_tmp_bind_pairs=[(str(daemon_dir), sandbox_daemon_dir)],
+                **spawn_options,
             )
         except Exception as e:
             log_handle.close()
@@ -987,7 +1014,8 @@ class CodexHost:
         # daemon 拿去就换了号。
         login = codex_auth.refresh(
             stale_access_token=self._issued_tokens.get(operator_id),
-            account=subscription_pool.account_for(ENGINE_CODEX, operator_id),
+            account=subscription_pool.account_for(ENGINE_CODEX, self._scopes[operator_id][0].id
+                                                  if operator_id in self._scopes else operator_id),
         )
         if login is None:
             raise CodexError("平台 Codex 订阅登录续期失败，请管理员在节点上重新 codex login", "codex_refresh_failed")
@@ -995,7 +1023,7 @@ class CodexHost:
         return codex_auth.hosted_tokens(login)
 
     def _tail_log(self, operator_id: str, op: Operator | None, lines: int = 20) -> str:
-        p = self.log_path(operator_id, op)
+        p = self.log_path(operator_id, None if operator_id in self._scopes else op)
         try:
             if not p.is_file():
                 return "(no log)"
@@ -1024,15 +1052,32 @@ class CodexHost:
                 except Exception:
                     pass
         try:
-            self.socket_path(operator_id, op).unlink()
+            if operator_id not in self._scopes:
+                self.socket_path(operator_id, op).unlink()
         except OSError:
             pass
         # daemon 起来时 spawn 路径给这个 operator 建了一份出口 proxy(见
         # _spawn_daemon 的 ensure_codex_proxy_for_operator)。收在这里而不是各个
         # 调用方:stop_all、就绪超时兜底、凭证轮换重启三条路径都落到本函数,
         # 只在账号停用那一处加调用会漏掉后两条,proxy 会一直挂着。
-        stop_codex_proxy_for_operator(operator_id)
+        payer_id = op.id if op is not None else operator_id
+        with self._lock:
+            still_running = any(key != operator_id and ref.id == payer_id and key in self._procs
+                                for key, ref in self._op_refs.items()) or any(
+                key != operator_id and ref.id == payer_id for key, (ref, _) in self._scopes.items()
+            )
+        if not still_running:
+            stop_codex_proxy_for_operator(payer_id)
         return True
+
+    @root_only
+    def stop_scoped_daemon(self, key: str) -> None:
+        with self._spawn_locks.lock(key):
+            self.stop_daemon(key)
+            (self._node_tmp / f"awb-codex-{key}").unlink(missing_ok=True)
+            self._issued_tokens.pop(key, None)
+            with self._lock:
+                self._scopes.pop(key, None)
 
     def _kill_stale_daemons(self, operator_id: str, sock: Path, *, sig: signal.Signals = signal.SIGTERM) -> None:
         """Kill codex daemons still listening on this operator's socket path.
@@ -1063,6 +1108,11 @@ class CodexHost:
                 stopped += 1
         return stopped
 
+    def daemon_keys_for(self, operator_id: str) -> list[str]:
+        with self._lock:
+            return [operator_id, *(key for key, op in self._op_refs.items()
+                                   if key != operator_id and op.id == operator_id)]
+
     def switch_account(self, op: Operator) -> bool:
         """这个用户被挪到了别的订阅账号：把新号的 token 交给活着的 daemon。
 
@@ -1070,19 +1120,23 @@ class CodexHost:
         thread。交不进去就停掉 daemon（节点重启后接回的不在 ``_procs`` 里，按命令行
         找），下次连上来按新号起。没在跑就什么都不用做。
         """
-        with self._spawn_locks.lock(op.id):
-            control = self.control_socket(op.id)
-            if control is None or not self._daemon_running(op.id, op):
-                return False
-            try:
-                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, op.id))
-                self._hosted_login(op.id, control, login)
-                return True
-            except (CodexError, codex_auth.CodexAuthError) as e:
-                log.warning("codex account switch failed, restarting daemon operator=%s: %s", op.id, e)
-                if not self.stop_daemon(op.id):
-                    self._kill_stale_daemons(op.id, self.socket_path(op.id, op))
-                return True
+        changed = False
+        for key in self.daemon_keys_for(op.id):
+            with self._spawn_locks.lock(key):
+                if key != op.id and key not in self._scopes:
+                    continue
+                control = self.control_socket(key)
+                if control is None or not self._daemon_running(key, op):
+                    continue
+                try:
+                    login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, op.id))
+                    self._hosted_login(key, control, login)
+                except (CodexError, codex_auth.CodexAuthError) as e:
+                    log.warning("codex account switch failed, restarting daemon operator=%s: %s", op.id, e)
+                    if not self.stop_daemon(key):
+                        self._kill_stale_daemons(key, self.socket_path(key, op))
+                changed = True
+        return changed
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 同 ccmgr:拿齐所有 operator 的锁,等在途 spawn 落定再停。
@@ -1378,6 +1432,15 @@ class CodexHost:
         错误由父 thread 那一条报。桌面不在线时只打断。要在事件循环之外的线程里调
         （推错误要等事件循环把帧发完）。
         """
+        stopped = 0
+        for key in self.daemon_keys_for(operator_id):
+            try:
+                stopped += self._quota_stop_daemon(key, message, reset_at_ms)
+            except CodexError as error:
+                log.debug("codex quota stop skipped daemon=%s: %s", key, error)
+        return stopped
+
+    def _quota_stop_daemon(self, operator_id: str, message: str, reset_at_ms: int | None) -> int:
         active = [t for t in self.loaded_thread_states(operator_id) if t.get("turnActive")]
         stopped = 0
         for thread in active:
@@ -1430,11 +1493,11 @@ class CodexHost:
     def _managed_provider(self) -> str:
         return codex_auth.SUBSCRIPTION_PROVIDER_ID if self._is_subscription_mode() else codex_auth.GATEWAY_PROVIDER_ID
 
-    def retry_notice_reader(self, operator: Operator, thread: str, turn: str):
+    def retry_notice_reader(self, operator: Operator, thread: str, turn: str, *, scope: TeamRuntimeScope | None = None):
         from awb_node.session.codex_retry_notice import CodexRetryNotice
 
         identity = operator_identity(operator, self._settings)
-        return CodexRetryNotice(codex_home_dir(operator.personal_root), thread, turn,
+        return CodexRetryNotice(codex_home_dir(scope.root if scope else operator.personal_root), thread, turn,
                                 identity.unix_uid, identity.unix_gid)
 
     def prepare_imported_resume(self, operator: Operator, session: dict, thread_id: str) -> str:

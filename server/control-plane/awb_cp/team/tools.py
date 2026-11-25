@@ -2736,7 +2736,7 @@ def _git_resources(session: Session, ident: RunIdentity) -> list[dict[str, Any]]
     rows = session.execute(select(tm.TeamProjectResource, tm.TeamProject)
                            .join(tm.TeamProject, tm.TeamProject.id == tm.TeamProjectResource.project_id)
                            .where(tm.TeamProjectResource.space_id == ident.space_id,
-                                  tm.TeamProjectResource.kind == "awb")
+                                  tm.TeamProjectResource.kind == "awb", access.predicate(access.for_identity(session, ident)))
                            .order_by(tm.TeamProject.title, tm.TeamProjectResource.position))
     out = []
     for res, project in rows:
@@ -2748,7 +2748,7 @@ def _git_resources(session: Session, ident: RunIdentity) -> list[dict[str, Any]]
     return out
 
 
-@_tool("repo_list", "repo", "Git repositories attached to this team space's projects (multica repo list).")
+@_tool("repo_list", "repo", "Git repositories attached to projects this session can access (multica repo list).")
 def repo_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return {"repos": _git_resources(session, ident)}
 
@@ -2797,6 +2797,8 @@ def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     if match is None:
         match = min((r for r in repos if same_git_repository(r["url"], url)),
                     key=lambda r: (r["url"], r["resource_id"]), default=None)
+    if match is None and isinstance(access.for_identity(session, ident), access.ProjectRunMembers):
+        raise TeamNotFound("repository not available to this project", "team_resource_not_found")
     if ident.actor_type == ACTOR_MEMBER:
         # 脚本拿到 checkout 后在会话工作目录里 git clone（awb:// 与 ssh:// 项目的 agent 都跑在节点工作区）
         if match is None:

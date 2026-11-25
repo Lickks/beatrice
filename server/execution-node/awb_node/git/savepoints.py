@@ -38,7 +38,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from awb_common.isolation import IsolationError, operator_identity
+from awb_common.isolation import IsolationError, operator_identity, spawn_as_operator
 from awb_common.store.types import Operator
 from awb_node.git.git_probe import run_git
 
@@ -89,6 +89,51 @@ _BLOCKED_STATE_MARKERS = (
 )
 
 _GIT_TIMEOUT_SEC = 120.0
+_team_git_settings: Any = None
+
+
+def configure_team_git(settings: Any) -> None:
+    global _team_git_settings
+    _team_git_settings = settings
+
+
+def _team_scope(root: Path, op: Operator) -> Any:
+    from awb_node.team.repos import platform_git_scope
+
+    if _team_git_settings is None:
+        raise SavepointError("Team Git sandbox is unavailable", "team_git_scope_unavailable")
+    try:
+        if root != root.resolve(strict=True):
+            raise ValueError("Team Git workspace must be a canonical path")
+        return platform_git_scope(_team_git_settings, op, root)
+    except (ValueError, OSError, IsolationError) as error:
+        raise SavepointError(str(error), "team_git_scope_unavailable") from error
+
+
+def _run_team(
+    root: Path, args: list[str], op: Operator, extra_env: dict[str, str], stdin: bytes | None,
+) -> subprocess.CompletedProcess[bytes]:
+    from awb_node.team.repos import scoped_git_env
+
+    scope = _team_scope(root, op)
+    env = {**scoped_git_env(_team_git_settings, op, scope), **extra_env}
+    command = ["git", *args]
+    try:
+        proc = spawn_as_operator(
+            _team_git_settings, op, command, cwd=scope.cwd, env=env, scoped_root=scope.root,
+            include_agent_tools=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            new_session=False,
+        )
+    except (OSError, IsolationError) as error:
+        raise SavepointError(str(error), "team_git_scope_unavailable") from error
+    try:
+        stdout, stderr = proc.communicate(stdin, timeout=_GIT_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
 
 #: One savepoint-chain writer at a time per (repo, session): the RPC layer runs
 #: every request on a pool thread (``_dispatch_rpc``), so two concurrent
@@ -174,11 +219,13 @@ def _run(
     extra_env: dict[str, str] | None = None,
     stdin: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    uid, gid = _identity(op)
     env = dict(_IDENTITY_ENV)
     if extra_env:
         env.update(extra_env)
     try:
+        if getattr(op, "kind", None) == "ai":
+            return _run_team(root, args, op, env, stdin)
+        uid, gid = _identity(op)
         return run_git(
             root,
             args,
@@ -211,13 +258,15 @@ def _run_ok(
     return proc.stdout or b""
 
 
-def _state_dir(op: Operator) -> Path:
+def _state_dir(op: Operator, root: Path) -> Path:
     """Operator-owned scratch dir for temporary indexes.
 
     Under ``personal_root/state`` — the same tree ``fs.assert_not_operator_state``
     fences out of every workspace read, so a leftover temp index can never show up
     as a workspace file.
     """
+    if getattr(op, "kind", None) == "ai":
+        return _team_scope(root, op).state
     d = Path(op.personal_root) / "state" / "beatrice-savepoints"
     d.mkdir(parents=True, exist_ok=True)
     try:
@@ -459,7 +508,7 @@ def _staged_tree(root: Path, op: Operator, sid: str, head: str | None) -> str:
     """
     import hashlib
 
-    state = _state_dir(op)
+    state = _state_dir(op, root)
     name = "sp-index-" + hashlib.sha256(f"{root}\0{sid}".encode()).hexdigest()[:24]
     index_path = state / name
     extra_env = {"GIT_INDEX_FILE": str(index_path)}
@@ -620,7 +669,7 @@ def diff_worktree_vs_commit(root: Path, op: Operator, target_commit: str) -> dic
         raise SavepointError(f"target commit not found: {target_commit}", "bad_params")
     target = (proc.stdout or b"").decode().strip()
 
-    fd, index_path = tempfile.mkstemp(prefix="sp-diff-", dir=str(_state_dir(op)))
+    fd, index_path = tempfile.mkstemp(prefix="sp-diff-", dir=str(_state_dir(op, root)))
     os.close(fd)
     os.unlink(index_path)
     extra_env = {"GIT_INDEX_FILE": index_path}
@@ -757,7 +806,7 @@ def restore_paths(
 
     restored: list[str] = []
     if to_restore:
-        fd, index_path = tempfile.mkstemp(prefix="sp-restore-", dir=str(_state_dir(op)))
+        fd, index_path = tempfile.mkstemp(prefix="sp-restore-", dir=str(_state_dir(op, root)))
         os.close(fd)
         os.unlink(index_path)
         extra_env = {"GIT_INDEX_FILE": index_path}
@@ -834,7 +883,7 @@ def marker(
                     return None
                 tree = (proc.stdout or b"").decode().strip()
             else:
-                fd, index_path = tempfile.mkstemp(prefix="sp-empty-", dir=str(_state_dir(op)))
+                fd, index_path = tempfile.mkstemp(prefix="sp-empty-", dir=str(_state_dir(op, root)))
                 os.close(fd)
                 os.unlink(index_path)
                 try:

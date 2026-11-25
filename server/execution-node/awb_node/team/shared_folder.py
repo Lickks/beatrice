@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import subprocess
 import sys
 import tarfile
@@ -57,18 +58,41 @@ def _env() -> dict[str, str]:
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
 
 
-def _worker(op: Any, command: str, ws: Path, stdin: bytes) -> bytes:
+def _spawn_worker(settings: Any, op: Any, command: str, ws: Path, *, stderr: Any) -> subprocess.Popen:
+    from awb_common.isolation import spawn_as_operator
     from awb_node.git.git_probe import drop_privileges_preexec
 
-    done = subprocess.run(_argv(command, ws), input=stdin, capture_output=True, cwd="/", timeout=WORKER_TIMEOUT,
-                          env=_env(), preexec_fn=drop_privileges_preexec(op.unix_uid, op.unix_gid), check=False)
-    if done.returncode:
-        raise SyncError(f"shared folder {command} failed: {done.stderr.decode('utf-8', 'replace')[-500:]}")
-    return done.stdout
+    argv = _argv(command, ws)
+    io = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": stderr}
+    if getattr(op, "kind", None) != "ai":
+        return subprocess.Popen(argv, cwd="/", env=_env(), **io,
+                                preexec_fn=drop_privileges_preexec(op.unix_uid, op.unix_gid))
+    from awb_node.team.repos import platform_git_scope
+
+    if ws != ws.resolve(strict=True):
+        raise SyncError("shared folder workspace must be a canonical path")
+    scope = platform_git_scope(settings, op, ws)
+    argv[0] = "python3"
+    env = {**_env(), "HOME": str(scope.home), "TMPDIR": str(scope.home / "tmp")}
+    return spawn_as_operator(settings, op, argv, cwd=ws, env=env, **io, scoped_root=scope.root,
+                             include_agent_tools=False, new_session=False)
 
 
-def scan(op: Any, ws: Path, known: dict[str, Any]) -> dict[str, Any]:
-    return json.loads(_worker(op, "scan", ws, json.dumps({"known": known}).encode()))
+def _worker(settings: Any, op: Any, command: str, ws: Path, stdin: bytes) -> bytes:
+    with _spawn_worker(settings, op, command, ws, stderr=subprocess.PIPE) as worker:
+        try:
+            out, err = worker.communicate(stdin, timeout=WORKER_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.communicate()
+            raise
+        if worker.returncode:
+            raise SyncError(f"shared folder {command} failed: {err.decode('utf-8', 'replace')[-500:]}")
+        return out
+
+
+def scan(settings: Any, op: Any, ws: Path, known: dict[str, Any]) -> dict[str, Any]:
+    return json.loads(_worker(settings, op, "scan", ws, json.dumps({"known": known}).encode()))
 
 
 class _Reader:
@@ -93,14 +117,14 @@ class _Stream:
     """边写边读的 worker（往工位写、从工位导出）：文件内容走管道，不整份进内存。多久（``WORKER_TIMEOUT``）没有进展
     才算卡死、杀掉：整个共享文件夹传下来可以花很久。"""
 
-    def __init__(self, op: Any, command: str, ws: Path) -> None:
-        from awb_node.git.git_probe import drop_privileges_preexec
-
+    def __init__(self, settings: Any, op: Any, command: str, ws: Path) -> None:
         self.command = command
         self._err = tempfile.TemporaryFile()
-        self.proc = subprocess.Popen(_argv(command, ws), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=self._err, cwd="/", env=_env(),
-                                     preexec_fn=drop_privileges_preexec(op.unix_uid, op.unix_gid))
+        try:
+            self.proc = _spawn_worker(settings, op, command, ws, stderr=self._err)
+        except BaseException:
+            self._err.close()
+            raise
         self.last = time.monotonic()
         self._done = threading.Event()
         threading.Thread(target=self._watch, daemon=True, name=f"shared-folder-{command}").start()
@@ -159,13 +183,13 @@ class _Export:
     """worker 按给定顺序（排好序）把工位里这些文件打成 tar 流出来；``take(路径)`` 按同样的顺序逐个取，取到的是正从管道
     里来的读流，读完（或取下一个时跳过没读完的）再往后走。读不到的文件 worker 会跳过，``take`` 返回 None。"""
 
-    def __init__(self, op: Any, ws: Path, paths: list[str]) -> None:
+    def __init__(self, settings: Any, op: Any, ws: Path, paths: list[str]) -> None:
         self._worker: _Stream | None = None
         self._tar: tarfile.TarFile | None = None
         self._pending: tarfile.TarInfo | None = None
         self._eof = not paths
         if paths:
-            self._worker = _Stream(op, "export", ws)
+            self._worker = _Stream(settings, op, "export", ws)
             assert self._worker.proc.stdin is not None
             self._worker.proc.stdin.write(json.dumps(paths).encode())
             self._worker.proc.stdin.close()
@@ -200,18 +224,18 @@ class _Export:
 
 
 @contextmanager
-def _export_one(op: Any, ws: Path, path: str) -> Iterator[tuple[int, Any]]:
+def _export_one(settings: Any, op: Any, ws: Path, path: str) -> Iterator[tuple[int, Any]]:
     """单独再从工位读一个文件（大文件另存副本时内容要再传一遍）。"""
-    with _Export(op, ws, [path]) as exported:
+    with _Export(settings, op, ws, [path]) as exported:
         got = exported.take(path)
         if got is None:
             raise SyncError(f"{path} could not be read")
         yield got
 
 
-def remove(op: Any, ws: Path, paths: list[str]) -> None:
+def remove(settings: Any, op: Any, ws: Path, paths: list[str]) -> None:
     if paths:
-        _worker(op, "remove", ws, json.dumps(paths).encode())
+        _worker(settings, op, "remove", ws, json.dumps(paths).encode())
 
 
 # ---------------------------------------------------------------------------
@@ -238,10 +262,10 @@ def load_state(settings: Any, op: Any, workspace: str, resource_id: str) -> dict
 
 
 def save_state(settings: Any, op: Any, workspace: str, resource_id: str, base: dict[str, str],
-               stat: dict[str, Any]) -> None:
+               stat: dict[str, Any], *, migrated: bool = False) -> None:
     path = state_path(settings, op, workspace)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"resource_id": resource_id, "base": base, "stat": stat}))
+    tmp.write_text(json.dumps({"resource_id": resource_id, "base": base, "stat": stat, "migrated": migrated}))
     os.replace(tmp, path)
 
 
@@ -344,7 +368,7 @@ def _write(settings: Any, cp: Any, op: Any, ws: Path, resource_id: str, files: d
     """把共享端这些文件（路径 → 清单里的 sha）写进工位：缓存里有就从缓存读，没有就边下载边写（同时进缓存），
     整份内容不进内存。返回 {路径: 写进去的内容的 sha}。"""
     written: dict[str, str] = {}
-    with _Stream(op, "write", ws) as worker:
+    with _Stream(settings, op, "write", ws) as worker:
         assert worker.proc.stdin is not None
         with tarfile.open(fileobj=worker.proc.stdin, mode="w|") as tar:
             for d in dirs:
@@ -429,7 +453,7 @@ def upload_changes(settings: Any, cp: Any, op: Any, ws: Path, run_id: str, resou
         else:
             cp.put_stream(target, content[1], content[0])
 
-    def save_copy(path: str, data: bytes | None) -> None:
+    def save_copy(path: str, data: bytes | None, sha: str) -> None:
         """另存副本；``data`` 为 None（大文件）时每次重新从工位读一遍。"""
         for n in range(1, 50):
             target = copy_name(path, employee, n)
@@ -437,18 +461,20 @@ def upload_changes(settings: Any, cp: Any, op: Any, ws: Path, run_id: str, resou
                 if data is not None:
                     put(target, data, "none", conflict_of=path)
                 else:
-                    with _export_one(op, ws, path) as content:
+                    with _export_one(settings, op, ws, path) as content:
                         put(target, content, "none", conflict_of=path)
             except Exception as error:  # noqa: BLE001
-                if _conflict_sha(error) is not None:
+                conflict = _conflict_sha(error)
+                if conflict is None:
+                    raise
+                if conflict != sha:
                     continue
-                raise
             result["copies"].append({"path": path, "copy": target})
             return
         raise SyncError(f"no free name for a copy of {path}")
 
     changed = sorted(p for p, f in local.items() if f["sha"] != base.get(p) and remote.get(p) != f["sha"])
-    with _Export(op, ws, changed) as exported:
+    with _Export(settings, op, ws, changed) as exported:
         for path in sorted(set(local) | set(base)):
             mine = local.get(path)
             was = base.get(path)
@@ -491,7 +517,7 @@ def upload_changes(settings: Any, cp: Any, op: Any, ws: Path, run_id: str, resou
                         put(path, merged, current)
                         result["merged"] += 1
                     else:
-                        save_copy(path, data)
+                        save_copy(path, data, mine["sha"])
                 new_base[path] = mine["sha"]
             except Exception as error:  # noqa: BLE001 - 一个文件传不上去不挡别的；基线不动，下次运行开始再传
                 log.warning("shared folder: %s not synced: %s", path, error)
@@ -512,14 +538,50 @@ def _held(skipped: list[dict[str, Any]]) -> Callable[[str], bool]:
     return lambda path: path in roots or any(path.startswith(r + "/") for r in roots)
 
 
+def _catch_up_legacy(
+    settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path, *, resource_id: str, employee: str,
+) -> None:
+    """Upload the old project workdir's pending edits once, without exposing that directory to a turn."""
+    from awb_node.team.turn_patches import workspace_lock
+
+    name = (payload.get("workspace") or {}).get("legacy_shared_workspace")
+    if not name or payload.get("chat_id"):
+        return
+    if not re.fullmatch(r"tp-[a-f0-9]{10}-[a-f0-9]{10}(?:-tasks)*", name):
+        raise SyncError("invalid legacy shared workspace")
+    legacy = ws.with_name(name)
+    if legacy == ws or legacy.is_symlink() or not legacy.is_dir():
+        return
+    run_id = str(payload["run_id"])
+    with workspace_lock(str(legacy)):
+        state = load_state(settings, op, name, resource_id) or {}
+        if state.get("migrated"):
+            return
+        base = state.get("base") or {}
+        local = scan(settings, op, legacy, state.get("stat") or {})["files"]
+        remote, _ = remote_files(cp, resource_id, run_id)
+        pending = {p: file for p, file in local.items() if file["sha"] != base.get(p)}
+        if not pending:
+            save_state(settings, op, name, resource_id, base, local, migrated=True)
+            return
+        result, updated = upload_changes(
+            settings, cp, op, legacy, run_id, resource_id, employee, local=pending,
+            base={p: base[p] for p in pending if p in base}, remote=remote,
+        )
+        save_state(settings, op, name, resource_id, {**base, **updated}, local, migrated=result["ok"])
+        if not result["ok"]:
+            raise SyncError(f"shared folder: legacy changes could not be uploaded: {result.get('error', '')}")
+
+
 def pull(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path) -> dict[str, Any]:
     """运行开始：传上没传的改动，再把工位变成共享文件夹现在的样子。返回给收尾用的 ``shared`` 信息。"""
     spec = payload.get("workspace") or {}
     resource_id, workspace = str(spec["resource_id"]), str(spec["workspace"])
     employee = str((payload.get("employee") or {}).get("name") or "")
     cache_prune(settings)
+    _catch_up_legacy(settings, cp, op, payload, ws, resource_id=resource_id, employee=employee)
     state = load_state(settings, op, workspace, resource_id)
-    found = scan(op, ws, (state or {}).get("stat") or {})
+    found = scan(settings, op, ws, (state or {}).get("stat") or {})
     local = found["files"]
     private = bool(payload.get("chat_id"))
     if private and (state or local):
@@ -540,12 +602,12 @@ def pull(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path) -> 
     to_write = {p: sha for p, sha in remote.items() if (local.get(p) or {}).get("sha") != sha and not held(p)}
     # 拿清单和取内容之间别人改了：写进去的是新内容，基线就记新内容的哈希（下载时已按真实哈希进缓存）
     remote.update(_write(settings, cp, op, ws, resource_id, to_write, dirs, str(payload["run_id"])))
-    remove(op, ws, [p for p in local if p not in remote and not held(p)])
-    stat = scan(op, ws, local)["files"]
+    remove(settings, op, ws, [p for p in local if p not in remote and not held(p)])
+    stat = scan(settings, op, ws, local)["files"]
     # 合并要基线内容：没在缓存里的小文件补进去（头一回全量，之后只有新的）
     missing = sorted(p for p, f in stat.items()
                      if f["size"] <= MERGE_MAX_BYTES and not (_cache_dir(settings) / f["sha"]).exists())
-    with _Export(op, ws, missing) as exported:
+    with _Export(settings, op, ws, missing) as exported:
         for p in missing:
             if (got := exported.take(p)) is not None:
                 cache_put(settings, stat[p]["sha"], got[1].read())
@@ -560,7 +622,7 @@ def push(settings: Any, cp: Any, op: Any, payload: dict[str, Any], ws: Path, sha
     state = load_state(settings, op, workspace, resource_id) or {}
     base: dict[str, str] = state.get("base") or {}
     try:
-        found = scan(op, ws, state.get("stat") or {})
+        found = scan(settings, op, ws, state.get("stat") or {})
         local = found["files"]
         remote, _ = remote_files(cp, resource_id, str(payload["run_id"]))
         held = _held(found["skipped"])

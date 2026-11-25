@@ -63,7 +63,7 @@ if SOLO:
 
 else:
     LIST_TOOLS_DESC += (
-        ' In a team conversation, category "chat" includes chat_wakeup_create and related tools. '
+        ' A project-bound run can access its assigned project. In a team conversation, category "chat" includes chat_wakeup_create and related tools. '
         "Use them to return to the same conversation after a deadline, an observed condition, or a check."
     )
 

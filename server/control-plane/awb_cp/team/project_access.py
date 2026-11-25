@@ -40,8 +40,24 @@ def for_actor(session: Session, actor_type: str, actor_id: str, run_id: str | No
     return None
 
 
+class ProjectRunMembers(tuple):
+    """A project-bound tool call carries both the member checks and its dispatch-time project."""
+
+    def __new__(cls, members: tuple[str, ...], project_id: str):
+        scoped = super().__new__(cls, members)
+        scoped.project_id = project_id
+        return scoped
+
+
 def for_identity(session: Session, ident: RunIdentity) -> Principals:
-    return for_actor(session, ident.actor_type, ident.employee_id, ident.run_id)
+    if ident.actor_type != ACTOR_EMPLOYEE or not ident.run_id:
+        return for_actor(session, ident.actor_type, ident.employee_id, ident.run_id)
+    run = session.get(tm.TeamRun, ident.run_id)
+    if run is None or run.employee_id != ident.employee_id:
+        raise TeamNotFound("run not found", "team_run_not_found")
+    members = for_run(session, run)
+    project_id = (run.context_json or {}).get("runtime_project_id")
+    return ProjectRunMembers(members, project_id) if project_id else members
 
 
 def predicate(principals: Principals, project: Any = tm.TeamProject) -> Any:
@@ -58,7 +74,8 @@ def predicate(principals: Principals, project: Any = tm.TeamProject) -> Any:
     guests = [exists(select(S.user_id).where(S.space_id == project.space_id, S.user_id == user_id,
                                                S.role == ROLE_GUEST)).correlate(project)
               for user_id in principals]
-    return and_(or_(project.visibility == WORKSPACE, and_(*membership) if membership else false()),
+    project_scope = project.id == principals.project_id if isinstance(principals, ProjectRunMembers) else true()
+    return and_(project_scope, or_(project.visibility == WORKSPACE, and_(*membership) if membership else false()),
                 *(~guest for guest in guests))
 
 
@@ -68,6 +85,8 @@ def project_reference(space_id: str, project_id: Any, principals: Principals) ->
         return true()
     P = tm.TeamProject
     allowed = select(P.id).where(P.space_id == space_id, predicate(principals)).correlate(None)
+    if isinstance(principals, ProjectRunMembers):
+        return project_id.in_(allowed)
     member_rows = select(tm.TeamMember.user_id).where(
         tm.TeamMember.space_id == space_id, tm.TeamMember.role == ROLE_GUEST, tm.TeamMember.user_id.in_(principals)
     ).correlate(None)
@@ -88,6 +107,8 @@ def project_visible(session: Session, project: tm.TeamProject, principals: Princ
     if any((member := session.get(tm.TeamMember, (project.space_id, user_id))) and member.role == ROLE_GUEST
            for user_id in principals):
         return False
+    if isinstance(principals, ProjectRunMembers) and project.id != principals.project_id:
+        return False
     if project.visibility == WORKSPACE:
         return True
     return bool(principals) and all(
@@ -101,6 +122,8 @@ def allows(session: Session, space_id: str, project_id: str | None, principals: 
     if principals is None:
         return True
     if project_id is None:
+        if isinstance(principals, ProjectRunMembers):
+            return False
         return not any((member := session.get(tm.TeamMember, (space_id, user_id))) and member.role == ROLE_GUEST
                        for user_id in principals)
     project = session.get(tm.TeamProject, project_id)

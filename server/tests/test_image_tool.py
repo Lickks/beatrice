@@ -341,8 +341,9 @@ class FakeTeam:
             def do_POST(self) -> None:  # noqa: N802
                 team.requests.append({"path": self.path, **json.loads(
                     self.rfile.read(int(self.headers["Content-Length"])))})
-                data = json.dumps({"result": {"blob_id": "blob_1"}}).encode()
-                self.send_response(status)
+                generate = self.path == "/internal/team/image/generate"
+                data = json.dumps({"result": {"images": [PNG_B64]} if generate else {"blob_id": "blob_1"}}).encode()
+                self.send_response(200 if generate else status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -357,12 +358,14 @@ class FakeTeam:
 
 def test_mcp_uploads_a_team_attachment_for_digital_employees(tmp_path: Path) -> None:
     team = FakeTeam()
-    out = mcp(tmp_path, FakeNode(), [tool(1, "image_generate", {"prompt": "a cat"})],
+    out = mcp(tmp_path, None, [tool(1, "image_generate", {"prompt": "a cat"})],
               env={"BEATRICE_TEAM_URL": team.url, "BEATRICE_TEAM_TOKEN": "trt_1"})
     result = json.loads(out[1]["result"]["content"][0]["text"])
     assert result["attachments"] == [{"path": result["paths"][0], "blob_id": "blob_1"}]
     assert "attachment_ids" in result["note"]
-    request = team.requests[0]
+    assert team.requests[0]["path"] == "/internal/team/image/generate"
+    assert team.requests[0]["token"] == "trt_1"
+    request = team.requests[1]
     assert request["path"] == "/internal/team/tool" and request["token"] == "trt_1"
     assert request["name"] == "attachment_upload"
     assert request["args"] == {"content_base64": PNG_B64, "filename": Path(result["paths"][0]).name,
@@ -371,7 +374,7 @@ def test_mcp_uploads_a_team_attachment_for_digital_employees(tmp_path: Path) -> 
 
 def test_mcp_keeps_the_image_when_the_team_upload_fails(tmp_path: Path) -> None:
     team = FakeTeam(status=500)
-    out = mcp(tmp_path, FakeNode(), [tool(1, "image_generate", {"prompt": "a cat"})],
+    out = mcp(tmp_path, None, [tool(1, "image_generate", {"prompt": "a cat"})],
               env={"BEATRICE_TEAM_URL": team.url, "BEATRICE_TEAM_TOKEN": "trt_1"})
     assert "isError" not in out[1]["result"]
     result = json.loads(out[1]["result"]["content"][0]["text"])

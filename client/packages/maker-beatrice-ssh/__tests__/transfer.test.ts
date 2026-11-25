@@ -147,3 +147,33 @@ describe('beatrice_ssh transfer tools', () => {
     });
   });
 });
+
+it.skipIf(process.platform !== 'linux')('pins the local transfer directory and refuses redirects outside the workspace', async () => {
+  const { openWorkspaceParent } = await import('../src/tools/local_workspace.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-workspace-'));
+  try {
+    const workspace = path.join(root, 'workspace');
+    const other = path.join(root, 'other');
+    fs.mkdirSync(workspace);
+    fs.mkdirSync(other);
+    fs.symlinkSync(other, path.join(workspace, 'escape'));
+    expect(() => openWorkspaceParent(workspace, path.join(other, 'file'), false)).toThrow();
+    expect(() => openWorkspaceParent(workspace, path.join(workspace, 'escape', 'file'), false)).toThrow();
+
+    const dir = path.join(workspace, 'subdir');
+    fs.mkdirSync(dir);
+    const parent = openWorkspaceParent(workspace, path.join(dir, 'file'), false);
+    try {
+      const moved = path.join(workspace, 'moved');
+      fs.renameSync(dir, moved);
+      fs.symlinkSync(other, dir);
+      fs.writeFileSync(parent.file, 'workspace');
+      expect(fs.readFileSync(path.join(moved, 'file'), 'utf8')).toBe('workspace');
+      expect(fs.existsSync(path.join(other, 'file'))).toBe(false);
+    } finally {
+      parent.close();
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

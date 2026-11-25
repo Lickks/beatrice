@@ -24,6 +24,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
+from awb_node.session.runtime_scope import TeamRuntimeScope
+
 log = logging.getLogger("awb.team.engines")
 
 CCMGR_PROTOCOL_VERSION = 6
@@ -87,6 +89,7 @@ class TurnRequest:
     skill_packages: list[SkillContextPackage] = field(default_factory=list)
     context_sources: list[dict[str, Any]] = field(default_factory=list)
     report_context: Callable[[dict[str, Any]], None] | None = None
+    runtime_scope: TeamRuntimeScope | None = None
 
 
 def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str:
@@ -342,6 +345,25 @@ def _conversation_frame(frame: dict[str, Any]) -> dict[str, Any]:
     return clean(frame)
 
 
+def _with_daemon_lease(host_attr: str):
+    from functools import wraps
+
+    def decorate(operation):
+        @wraps(operation)
+        def wrapped(turn, *args, **kwargs):
+            scope = turn.req.runtime_scope
+            if scope is None:
+                return operation(turn, *args, **kwargs)
+            host = getattr(turn, host_attr)
+            host.scoped_leases.acquire(scope.key)
+            try:
+                return operation(turn, *args, **kwargs)
+            finally:
+                host.scoped_leases.release(scope.key, host.stop_scoped_daemon)
+        return wrapped
+    return decorate
+
+
 class ClaudeTurn(NativeConversation):
     def __init__(self, *, ccmgr: Any, operator: Any, req: TurnRequest, sink: TurnSink) -> None:
         self.ccmgr = ccmgr
@@ -555,12 +577,18 @@ class ClaudeTurn(NativeConversation):
         self.sink.message("error", content=error)
         self._finish()
 
+    def _ensure_daemon(self):
+        if self.req.runtime_scope is not None:
+            return self.ccmgr.ensure_daemon(self.operator, scope=self.req.runtime_scope)
+        return self.ccmgr.ensure_daemon(self.operator)
+
     # -- public --
 
+    @_with_daemon_lease("ccmgr")
     def run(self) -> TurnResult:
         try:
             # 起 / 连 cc-mgr 也在 try 里：连不上和中途断开一样报 runtime_recovery（可重试），和 Codex 一致
-            sock_path = self.ccmgr.ensure_daemon(self.operator)
+            sock_path = self._ensure_daemon()
             self._conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self._conn.connect(str(sock_path))
             threading.Thread(target=self._reader, name=f"cc-turn-{self.req.session_key}", daemon=True).start()
@@ -652,6 +680,7 @@ class ClaudeTurn(NativeConversation):
         self._start_native_turn(message["uuid"])
         self._call("query/send", {"sessionId": self.req.session_key, "message": message}, 60)
 
+    @_with_daemon_lease("ccmgr")
     def control(self, command: dict[str, Any]) -> dict[str, Any]:
         anchor = command.get("anchor") or {}
         if not anchor.get("session_id") or not anchor.get("user_uuid"):
@@ -659,7 +688,7 @@ class ClaudeTurn(NativeConversation):
         self.req.resume_id = str(anchor["session_id"])
         self.req.extra_options["enableFileCheckpointing"] = True
         self._result.session_id = None
-        sock_path = self.ccmgr.ensure_daemon(self.operator)
+        sock_path = self._ensure_daemon()
         self._conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._conn.connect(str(sock_path))
         threading.Thread(target=self._reader, daemon=True).start()
@@ -1151,7 +1180,7 @@ class CodexTurn(NativeConversation):
             return
         if method == "account/chatgptAuthTokens/refresh":
             try:
-                result = self.codex._refreshed_tokens(self.operator.id)  # noqa: SLF001 - 与桥同一份代答
+                result = self.codex._refreshed_tokens(self.req.runtime_scope.key if self.req.runtime_scope else self.operator.id)  # noqa: SLF001 - 与桥同一份代答
                 self._send({"id": req_id, "result": result})
             except Exception as error:  # noqa: BLE001
                 self._send({"id": req_id, "error": {"code": -32000, "message": str(error)}})
@@ -1402,7 +1431,8 @@ class CodexTurn(NativeConversation):
                 self._start_turn(*followup)
             if self.req.chat_id and self._turn_id and self._thread_id:
                 if reader is None or reader.turn != self._turn_id:
-                    reader = self.codex.retry_notice_reader(self.operator, self._thread_id, self._turn_id)
+                    scope_args = {"scope": self.req.runtime_scope} if self.req.runtime_scope else {}
+                    reader = self.codex.retry_notice_reader(self.operator, self._thread_id, self._turn_id, **scope_args)
                 notice = reader.read()
                 if notice and not self._done.is_set() and reader.turn == self._turn_id:
                     self._raw(notice)
@@ -1413,11 +1443,17 @@ class CodexTurn(NativeConversation):
                 self._fail(stalled, CODEX_SEMANTIC_INACTIVITY)
                 self._interrupt_turn()
 
+    def _ensure_daemon(self):
+        if self.req.runtime_scope is not None:
+            return self.codex.ensure_daemon(self.operator, scope=self.req.runtime_scope)
+        self.codex.ensure_daemon(self.operator)
+        return self.codex.control_socket(self.operator.id)
+
+    @_with_daemon_lease("codex")
     def run(self) -> TurnResult:
         from websockets.sync.client import unix_connect
 
-        self.codex.ensure_daemon(self.operator)
-        control = self.codex.control_socket(self.operator.id)
+        control = self._ensure_daemon()
         if control is None:
             self._fail("codex control socket unavailable", "runtime_recovery")
             return self._result
@@ -1446,6 +1482,7 @@ class CodexTurn(NativeConversation):
                         log.debug("codex team thread release failed: %s", error.reason)
         return self._result
 
+    @_with_daemon_lease("codex")
     def control(self, command: dict[str, Any]) -> dict[str, Any]:
         from websockets.sync.client import unix_connect
 
@@ -1454,8 +1491,7 @@ class CodexTurn(NativeConversation):
             raise EngineError("Codex control requires session_id", "invalid_anchor")
         if not anchor.get("turn_id") and not anchor.get("thread_start"):
             raise EngineError("Codex control requires a native turn boundary", "invalid_anchor")
-        self.codex.ensure_daemon(self.operator)
-        path = self.codex.control_socket(self.operator.id)
+        path = self._ensure_daemon()
         if path is None:
             raise EngineError("codex control socket unavailable", "runtime_recovery")
         with unix_connect(str(path), uri="ws://localhost/", compression=None, ping_interval=None,

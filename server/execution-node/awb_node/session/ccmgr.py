@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING, Any
 
 from awb_common import daemon_probe
 from awb_common.config import Settings
+from awb_common.fs_identity import root_only
+from awb_node.session.runtime_scope import ScopedDaemonLeases, TeamRuntimeScope
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
 from awb_common.logging_setup import daemon_current_log
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
@@ -278,6 +280,8 @@ class CcMgrHost:
         self._settings = settings
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
+        self._scopes: dict[str, TeamRuntimeScope] = {}
+        self.scoped_leases = ScopedDaemonLeases()
         self._lock = threading.Lock()
         # Serializes the ensure_daemon check+spawn flow per operator. Two WS
         # requests racing in concurrently both see "not running" and would
@@ -326,6 +330,8 @@ class CcMgrHost:
         return bundle
 
     def socket_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        if operator_id in self._scopes:
+            return Path("/tmp") / f"awb-cc-{operator_id}" / "daemon.sock"
         # Per-operator socket lives under the operator's own state tree so the
         # daemon (running as the operator uid) can write it — never a shared
         # supervisor-owned dir that would break os_user isolation.
@@ -378,7 +384,7 @@ class CcMgrHost:
         sock = self.socket_path(operator.id, operator)
         return self._daemon_socket_alive(sock) or self._daemon_process_alive(operator.id, sock)
 
-    def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
+    def _build_daemon_env(self, op: Operator | None, op_id: str, *, home: Path | None = None) -> dict[str, str]:
         """Allowlisted env for a cc-mgr daemon (never the full server env).
 
         Only allowlisted keys + ANTHROPIC_* gateway creds + CC_MGR_* knobs
@@ -403,17 +409,21 @@ class CcMgrHost:
         child_env = build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
-            home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
+            home_dir=home or (Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir),
             extra=extra,
             subscription_account=account,
         )
+        if home is not None:
+            child_env["CLAUDE_CONFIG_DIR"] = str(home / ".xdt-server" / "v1" / "claude-home")
         if "AWB_OAUTH_REFRESH_URL" not in child_env:
             child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
         if "AWB_OAUTH_REFRESH_SECRET" not in child_env:
             child_env["AWB_OAUTH_REFRESH_SECRET"] = extra["AWB_OAUTH_REFRESH_SECRET"]
         return child_env
 
-    def ensure_daemon(self, operator: Operator | str, *, for_claude: bool = True) -> Path:
+    @root_only
+    def ensure_daemon(self, operator: Operator | str, *, for_claude: bool = True,
+                      scope: TeamRuntimeScope | None = None) -> Path:
         """Idempotently start the operator's cc-mgr daemon; return socket path.
 
         Accepts either an ``Operator`` (product path: per-uid identity + env
@@ -431,12 +441,19 @@ class CcMgrHost:
             op = operator
         if not self.enabled:
             raise CcMgrError("cc-mgr hosting disabled", "ccmgr_disabled")
+        if scope is not None:
+            if op is None:
+                raise CcMgrError("Team runtime requires an operator", "ccmgr_operator_required")
+            self._scopes[scope.key] = scope
+            op_id = scope.key
         sock = self.socket_path(op_id, op)
         # Serialize the check+spawn so concurrent WS bridges can't both decide
         # the daemon is missing and spawn a second listener on the same path.
         with self._spawn_locks.lock(op_id):
             if for_claude and self.update_gate is not None and self.update_gate():
                 raise CcMgrError("Claude Code is updating", "engine_updating")
+            if scope is not None:
+                self._prepare_scope_socket(op, scope, sock)
             running = self._daemon_running(op_id, op)
 
             # Socket didn't answer even after unix_socket_alive's own retries —
@@ -464,11 +481,13 @@ class CcMgrHost:
             if running:
                 if not for_claude or not self._no_credential_marker(sock).exists():
                     if for_claude and op is not None and self.on_usage_directory_ready is not None:
-                        self.on_usage_directory_ready(op, sock.parent)
+                        self.on_usage_directory_ready(
+                            op, scope.socket_dir(self._settings, op, "ccmgr") if scope else sock.parent
+                        )
                     return sock
                 # 回连拉起的 daemon 没带 token，上面没有 Claude 会话。凭证还没来就原样拒绝，
                 # 不动它；来了才重起带上，Codex 的回连桥会自己接回来。
-                self._require_claude_credential(self._build_daemon_env(op, op_id))
+                self._require_claude_credential(self._build_daemon_env(op, op.id if op else op_id))
 
             # Either the process is genuinely gone, or it's alive but wedged
             # past the wait budget above, or it must restart to pick up the Claude
@@ -480,8 +499,30 @@ class CcMgrHost:
             self._kill_stale_daemons(op_id, sock)
             ready = self._spawn_daemon(op_id, op, sock, for_claude=for_claude)
             if for_claude and op is not None and self.on_usage_directory_ready is not None:
-                self.on_usage_directory_ready(op, ready.parent)
+                self.on_usage_directory_ready(
+                    op, scope.socket_dir(self._settings, op, "ccmgr") if scope else ready.parent
+                )
             return ready
+
+    def _prepare_scope_socket(self, op: Operator, scope: TeamRuntimeScope, sock: Path) -> None:
+        ident = operator_identity(op, self._settings)
+        target = scope.socket_dir(self._settings, op, "ccmgr")
+        target.mkdir(parents=True, exist_ok=True)
+        for parent in target.parents[:4]:
+            os.chown(parent, 0, 0)
+            parent.chmod(0o700)
+        os.chown(target, ident.unix_uid, ident.unix_gid)
+        target.chmod(0o700)
+        if not (sock.parent.is_symlink() and Path(os.readlink(sock.parent)) == target):
+            sock.parent.symlink_to(target, target_is_directory=True)
+
+    @root_only
+    def stop_scoped_daemon(self, key: str) -> None:
+        with self._spawn_locks.lock(key):
+            if key in self._scopes:
+                self.stop_daemon(key)
+                self.socket_path(key).parent.unlink(missing_ok=True)
+                self._scopes.pop(key, None)
 
     def _no_credential_marker(self, sock: Path) -> Path:
         """标记当前 daemon 没带 Claude token。节点重启后接回的 daemon 不在内存里，要落盘。"""
@@ -552,13 +593,14 @@ class CcMgrHost:
         """
         self._settings.cc_mgr_dir.mkdir(parents=True, exist_ok=True)
         self._settings.cc_mgr_log_dir.mkdir(parents=True, exist_ok=True)
+        scope = self._scopes.get(operator_id)
         # Per-operator state dir for socket/log; chown to the operator so the
         # os_user daemon can write it (EACCES otherwise on /data owned by awb).
         sock_dir = sock.parent
         sock_dir.mkdir(parents=True, exist_ok=True)
         if op is None:
             raise CcMgrError("operator is required for sandboxed cc-mgr", "ccmgr_operator_required")
-        if op.unix_user:
+        if op.unix_user and scope is None:
             import pwd  # noqa: PLC0415
 
             try:
@@ -581,22 +623,31 @@ class CcMgrHost:
             "--socket",
             str(sock),
             "--log-file",
-            str(self.log_path(operator_id, op)),
+            str(sock.with_name("ccmgr.log") if scope else self.log_path(operator_id, op)),
             # AWB-hosted mode: the daemon inherits allowlisted env from
             # build_child_env (gateway dummy+proxy, or subscription OAuth).
             # The desktop never holds credentials, so cc-mgr must NOT strip
             # inherited env (SSH path keeps the default strip behavior).
             "--no-strip-env",
         ]
-        log_file = self.log_path(operator_id, op)
+        log_file = self.log_path(operator_id, None if scope else op)
         log_handle = log_file.open("a", encoding="utf-8")
         log.info("spawning cc-mgr daemon operator=%s socket=%s", operator_id, sock)
 
         # Per-operator HOME + allowlisted env. Never inherit the server env
         # wholesale: AWB_MYSQL_*/AWB_ADMIN_TOKEN and control-plane config must
         # not leak into the cc-mgr/Claude process (prompt-proxy exfiltration).
-        ensure_os_tree(op, self._settings)
-        child_env = self._build_daemon_env(op, operator_id)
+        spawn_options = {}
+        if scope is None:
+            ensure_os_tree(op, self._settings)
+            child_env = self._build_daemon_env(op, operator_id)
+        else:
+            scope.prepare(op)
+            socket_dir = scope.socket_dir(self._settings, op, "ccmgr")
+            child_env = self._build_daemon_env(op, op.id, home=scope.home)
+            spawn_options = dict(scoped_root=scope.root, scoped_socket_root=socket_dir,
+                                 scoped_memory_bind=scope.memory_bind,
+                                 extra_tmp_bind_pairs=[(str(socket_dir), str(sock.parent))])
 
         try:
             if for_claude:
@@ -611,11 +662,12 @@ class CcMgrHost:
                 self._settings,
                 op,
                 cmd,
-                cwd=Path(op.personal_root),
+                cwd=scope.cwd if scope else Path(op.personal_root),
                 env=child_env,
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
+                **spawn_options,
             )
         except Exception as e:
             log_handle.close()
@@ -653,7 +705,7 @@ class CcMgrHost:
     def _tail_log(self, operator_id: str, lines: int = 20) -> str:
         with self._lock:
             op = self._op_refs.get(operator_id)
-        p = self.log_path(operator_id, op)
+        p = self.log_path(operator_id, None if operator_id in self._scopes else op)
         try:
             if not p.is_file():
                 return "(no log)"
@@ -714,6 +766,11 @@ class CcMgrHost:
                 stopped += 1
         return stopped
 
+    def daemon_keys_for(self, operator_id: str) -> list[str]:
+        with self._lock:
+            return [operator_id, *(key for key, op in self._op_refs.items()
+                                   if key != operator_id and op.id == operator_id)]
+
     def switch_account(self, op: Operator) -> bool:
         """这个用户被挪到了别的订阅账号：停掉 daemon，下次连上来按新号起。
 
@@ -721,13 +778,15 @@ class CcMgrHost:
         重起。只在旧号用满时挪，那时这个用户的会话在旧号上本来也跑不动了。节点重启后
         接回的 daemon 不在 ``_procs`` 里，按命令行找出来停。
         """
-        with self._spawn_locks.lock(op.id):
-            if self.stop_daemon(op.id):
-                return True
-            if not self._daemon_running(op.id, op):
-                return False
-            self._kill_stale_daemons(op.id, self.socket_path(op.id, op))
-            return True
+        changed = False
+        for key in self.daemon_keys_for(op.id):
+            with self._spawn_locks.lock(key):
+                if self.stop_daemon(key):
+                    changed = True
+                elif key == op.id and self._daemon_running(key, op):
+                    self._kill_stale_daemons(key, self.socket_path(key, op))
+                    changed = True
+        return changed
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后要跑 Claude 的

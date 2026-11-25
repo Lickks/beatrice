@@ -1054,8 +1054,28 @@ def test_svn_project_runs_in_each_employees_own_copy_and_records_commits() -> No
                                                                  "error": "svn: E170013: Unable to connect"}
 
 
+def test_scratch_memory_follows_the_task_project() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, "tis")
+        run = s.get(tm.TeamRun, run_id)
+        scopes = []
+        for project_id in (None, "tpj-a", "tpj-b"):
+            if project_id:
+                s.add(tm.TeamProject(id=project_id, space_id="tsp", title=project_id, description="",
+                                     icon="", status="planned", priority="none", created_by=x.alice["id"],
+                                     created_at=iso(), updated_at=iso()))
+                s.flush()
+            issue.project_id = project_id
+            scopes.append(x.runs._workspace_spec(s, run)["memory_scope"])
+        assert scopes == ["ssh:awb:awb://team-s-1", "ssh:awb:awb://team-project-tpj-a",
+                          "ssh:awb:awb://team-project-tpj-b"]
+
+
 def test_project_ssh_machines_go_with_every_run_and_are_no_working_directory() -> None:
-    """项目里的 SSH 机器（ADR-0045）：每次运行都带上，存了凭证的连同凭证；不当工作目录、不排队，
+    """项目里的 SSH 机器（ADR-0045）：每次运行带机器元数据，凭证由节点另取；不当工作目录、不排队，
     记忆照旧按第一台机器分区；SSH 开关关着的员工照样派，只是不给机器。"""
     from awb_cp.team.projects import resource_workspace
 
@@ -1081,11 +1101,24 @@ def test_project_ssh_machines_go_with_every_run_and_are_no_working_directory() -
     assert (spec["type"], spec["lock"]) == ("scratch", None) and "ssh" not in spec
     assert spec["memory_scope"] == f"ssh:awb:awb://{memory}"
     assert cmd["ssh_machines"] == [
-        {"host_id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22, "user": "deploy", "auth": "password",
-         "dir": "/srv/app", "secret": "pw", "label": "测试机"},
+        {"host_id": "deploy@10.0.9.50", "dir": "/srv/app", "label": "测试机"},
         {"host_id": "lab-02", "dir": "/srv/board", "label": "Lab"},
     ]
     assert "**SSH machine** `deploy@10.0.9.50`, usual directory `/srv/app` — 测试机" in cmd["brief"]
+
+    run_id = cmd["run_id"]
+    token = {"token": cmd["run_token"]}
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        run.context_json = {**run.context_json, "dispatch_received": True}
+    route = f"runs/{run_id}/ssh-targets"
+    received = node(h, route, token)
+    assert [(machine["host_id"], machine.get("secret")) for machine in received] == [
+        ("deploy@10.0.9.50", "pw"), ("lab-02", None),
+    ]
+    with h.ctx.session() as s:
+        s.delete(s.get(tm.TeamProjectResource, "tpr_new"))
+    assert [machine["host_id"] for machine in node(h, route, token)] == ["lab-02"]
 
     node(h, f"runs/{cmd['run_id']}/complete", {"output": "ok"})
     with h.ctx.session() as s:

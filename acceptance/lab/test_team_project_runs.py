@@ -78,6 +78,28 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
         assert git_sh(f"git --git-dir={bare} rev-parse main") == main_before, "main 被改了"
 
 
+@pytest.mark.case("W-1192")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_two_project_tasks_have_private_homes(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    marker = acc_name("home")
+    with git_daemon() as (url, bare), team_space(cp, me, engine) as (sid, emp):
+        for index in range(2):
+            project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("scope")}), "建项目")["id"]
+            must(team("POST", f"/projects/{project}/resources", me,
+                      {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
+            check = (f'printf draft > "$HOME/{marker}" && test -s "$HOME/{marker}"' if index == 0
+                     else f'test ! -e "$HOME/{marker}"')
+            script = f"test -d .git && {check} && echo checked > {marker}.txt"
+            issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                              description=fake({"tool": "repo_checkout", "input": {"url": url}},
+                                               {"bash": script}, {"text": "done"}))
+            run = wait_run(me, issue["id"])
+            assert run["status"] == "completed", run.get("error")
+            branch = f"agent/e{emp['number']}/{seg(issue['identifier'])}"
+            assert git_sh(f"git --git-dir={bare} show {branch}:{marker}.txt") == "checked"
+
+
 @pytest.mark.case("W-83")
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> None:

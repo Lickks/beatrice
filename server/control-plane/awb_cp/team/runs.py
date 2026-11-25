@@ -1042,12 +1042,23 @@ class RunService:
                     resume = None
             if resume and anchor.get("workspace_spec") and anchor["workspace_spec"]["workspace"] != spec["workspace"]:
                 resume = None
+        if resume and (run.chat_id or run.issue_id):
+            # Only a dispatch-time match authorizes restoring native history into this workspace.
+            expected = {spec["project_id"]} if spec.get("project_id") else set()
+            if resume_project_ids != expected:
+                resume = None
+            elif spec["type"] in ("scratch", "shared") and resume.get("work_dir"):
+                previous = str(resume["work_dir"]).rsplit("/workspaces/", 1)
+                if len(previous) != 2 or previous[1] != spec["workspace"]:
+                    resume = None
         if resume:
             project_ids.update(resume_project_ids)
         if pid := spec.get("project_id"):
             project_ids.add(pid)
         # 保存派发时的项目，项目此后改为私有或对话解绑时仍可重验权限。
-        run.context_json = {**(run.context_json or {}), "access_project_ids": sorted(project_ids)}
+        run.context_json = {**(run.context_json or {}), "access_project_ids": sorted(project_ids),
+                            "runtime_project_id": spec.get("project_id"),
+                            "runtime_workspace": spec["workspace"]}
         if run.issue_id:
             issue = session.get(tm.TeamIssue, run.issue_id)
             if issue is not None:
@@ -1080,6 +1091,11 @@ class RunService:
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         from awb_cp.team.vcs import space_gitlab_hosts
 
+        machines = self._project_machines(session, run, employee)
+        run.context_json = {
+            **(run.context_json or {}),
+            "ssh_resource_ids": {m["resource_id"]: self._ssh_target_identity(m) for m in machines},
+        }
         payload = {
             # 团队空间连过的 GitLab：节点检出 Git 项目时把员工的 GITLAB_TOKEN 发给这些主机
             "gitlab_hosts": space_gitlab_hosts(session, run.space_id),
@@ -1110,8 +1126,10 @@ class RunService:
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
             "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled)},
-            # 项目里的 SSH 机器（带凭证，同上面的 env 一样只给这次运行）：节点写进这次会话的 SSH 目标，运行结束删
-            "ssh_machines": self._project_machines(session, run, employee),
+            "ssh_machines": [
+                {k: v for k, v in m.items() if k in ("host_id", "label", "dir")}
+                for m in machines if m["kind"] == "ssh"
+            ],
             # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
             "mcp_servers": employee_mcp_servers(session, employee),
         }
@@ -1129,9 +1147,15 @@ class RunService:
         会话号只在同一引擎里有意义：员工换过引擎后，旧引擎的会话号交给新引擎只会报 No conversation found。"""
         principals = access.for_run(session, run)
 
-        def from_run(source: tm.TeamRun, resume: dict[str, Any]) -> dict[str, Any]:
-            if project_ids is not None and (resume.get("session_id") or (resume.get("resume_anchor") or {}).get("session_id")):
-                project_ids.update(access.run_projects(session, source))
+        def from_run(source: tm.TeamRun, resume: dict[str, Any]) -> dict[str, Any] | None:
+            if project_ids is not None:
+                previous = source.context_json or {}
+                # A task can move. Its current project does not identify the history being restored.
+                project_ids.update(previous.get("access_project_ids") or ())
+                if not previous.get("access_project_ids") and source.started_at and "access_project_ids" not in previous:
+                    return None
+            if "runtime_project_id" not in (source.context_json or {}) and resume.get("session_id"):
+                resume["legacy_history"] = True
             return resume
 
         if run.rerun_of_run_id:
@@ -1236,10 +1260,44 @@ class RunService:
         primary = projects.primary_resource(projects.project_resources(session, project_id))
         return primary is not None and primary.kind == "svn"
 
+    @staticmethod
+    def _legacy_scratch_workspace(
+        session: Session, run: tm.TeamRun, workspace: str, project_id: str | None,
+    ) -> bool:
+        """Keep an old subject directory when its dispatch history identifies exactly one project scope."""
+        R = tm.TeamRun
+        query = select(R.context_json).where(
+            R.employee_id == run.employee_id, R.id != run.id, R.started_at.is_not(None),
+            R.work_dir.like(f"%/workspaces/{workspace}"),
+        )
+        if run.issue_id:
+            query = query.where(R.issue_id == run.issue_id)
+        elif run.chat_id:
+            query = query.where(R.chat_id == run.chat_id)
+        else:
+            return False
+        histories = list(session.scalars(query))
+        if not histories:
+            return False
+        for context in histories:
+            context = context or {}
+            if "runtime_project_id" in context:
+                prior = context["runtime_project_id"]
+            elif spec := (context.get("chat_dispatch") or {}).get("workspace"):
+                prior = spec.get("project_id")
+            elif "access_project_ids" in context and len(ids := context["access_project_ids"] or []) <= 1:
+                prior = next(iter(ids), None)
+            else:
+                return False
+            if prior != project_id:
+                return False
+        return True
+
     def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
         """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""
         project_id = None
         identifier = None
+        unavailable_project = None
         if run.issue_id:
             issue = session.get(tm.TeamIssue, run.issue_id)
             if issue is not None:
@@ -1250,15 +1308,15 @@ class RunService:
             chat = session.get(tm.TeamChat, run.chat_id)
             principals = access.for_run(session, run)
             project_id = access.chat_project(session, chat, principals)
+            if chat and chat.project_id and not project_id:
+                unavailable_project = chat.project_id
             inherited = (chat.resume_anchor_json or {}).get("workspace_spec") if chat and (project_id or not chat.project_id) else None
             if inherited and inherited.get("project_id") == project_id:
                 return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
         elif run.kind == "goal" and run.goal_id:
             # 目标跨项目：目标的每一轮在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
-            memory_scope = "ssh:awb:awb://team-scratch"
-            if access.legacy_chat_memory(session, run.employee_id, memory_scope):
-                memory_scope += "-tasks"
+            memory_scope = f"ssh:awb:awb://team-goal-{run.goal_id}"
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": f"team-goal-{run.goal_id[-12:]}",
                     "memory_scope": memory_scope}
         projects = self.ctx.services.get("projects")
@@ -1288,18 +1346,31 @@ class RunService:
                     # 节点用员工自己的 SSH 账号在远程机上 checkout / update，收尾按任务编号挑出这次的提交
                     spec["svn"] = {"host_id": ref.get("host_id"), "url": ref.get("url"), "issue_key": identifier or ""}
                 memory_scope = f"ssh:awb:awb://{spec['workspace']}"
+                if exe["type"] == "shared" and not run.chat_id:
+                    legacy = spec["workspace"]
+                    subject = run.issue_id or run.id
+                    spec["workspace"] = f"team-shared-{legacy.removeprefix('tp-')}-{sha256_hex(subject)[:16]}"
+                    spec["lock"] = f"shared:{run.employee_id}:{primary.id}:{subject}"
+                    spec["legacy_shared_workspace"] = legacy
                 if not run.chat_id and access.legacy_chat_memory(session, run.employee_id, memory_scope):
                     memory_scope += "-tasks"
                 spec["memory_scope"] = memory_scope
                 return spec
         if run.issue_id and identifier:
-            ws = f"team-{identifier.lower()}"
+            legacy = f"team-{identifier.lower()}"
+            scope = project_id or ""
+            ws = f"team-issue-{sha256_hex(run.issue_id)[:16]}-{sha256_hex(scope)[:16]}"
         elif run.chat_id:
-            ws = f"team-chat-{run.chat_id[-12:]}"
+            legacy = f"team-chat-{run.chat_id[-12:]}"
+            scope = project_id or (f"unavailable:{unavailable_project}" if unavailable_project else "")
+            ws = f"{legacy}-scratch-{sha256_hex(scope)[:16]}"
         else:
+            legacy = None
             ws = f"team-run-{run.id[-12:]}"
+        if legacy and not unavailable_project and self._legacy_scratch_workspace(session, run, legacy, project_id):
+            ws = legacy
         # 对话记忆按对话分区；任务记忆按项目或员工自己的分区。
-        memory = ws if run.chat_id else "team-scratch"
+        memory = f"team-project-{project_id}" if project_id and not run.chat_id else ws
         if not run.chat_id and project_id and projects is not None:
             machine = next((r for r in projects.project_resources(session, project_id) if r.kind == "ssh"), None)
             if machine is not None:
@@ -1308,12 +1379,15 @@ class RunService:
         if not run.chat_id and access.legacy_chat_memory(session, run.employee_id, memory_scope):
             memory_scope += "-tasks"
         return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": ws,
+                **({"project_id": project_id} if project_id else {}),
                 "memory_scope": memory_scope}
 
+    @staticmethod
+    def _ssh_target_identity(target: dict[str, Any]) -> list[Any]:
+        return [target.get(key) for key in ("host_id", "host", "port", "user", "auth")]
+
     def _project_machines(self, session: Session, run: tm.TeamRun, employee: tm.TeamEmployee) -> list[dict[str, Any]]:
-        """这次运行能连的项目机器（ADR-0045）：任务（没有任务就对话）所在项目的 SSH 资源。存了凭证的连同凭证下发，
-        节点只在这次运行的会话里给 beatrice_ssh 用；没存凭证的老资源不带凭证，员工按自己登记的同 id 主机连。
-        SSH 开关关着的员工不给。"""
+        """运行当前可访问项目的 SSH 资源。"""
         if not employee.ssh_enabled:
             return []
         project_id = None
@@ -1322,17 +1396,23 @@ class RunService:
         elif run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
             project_id = access.chat_project(session, chat, access.for_run(session, run))
         projects = self.ctx.services.get("projects")
-        if not project_id or projects is None:
+        if not project_id or projects is None or not access.allows(
+            session, run.space_id, project_id, access.for_run(session, run)
+        ):
             return []
         out = []
         for r in projects.project_resources(session, project_id):
-            if r.kind != "ssh":
+            if r.kind not in {"ssh", "svn"}:
                 continue
             ref = dict(r.ref_json or {})
             item = {k: ref[k] for k in ("host_id", "host", "port", "user", "auth", "dir") if ref.get(k)}
             if r.secret:
                 item["secret"] = r.secret
-            out.append({**item, "label": r.label or ref.get("host_label") or ""})
+                if ref.get("ssh_fingerprint"):
+                    item["fingerprint"] = ref["ssh_fingerprint"]
+            if item.get("host_id"):
+                out.append({**item, "resource_id": r.id, "kind": r.kind,
+                            "label": r.label or ref.get("host_label") or ""})
         return out
 
     def _default_prompt(self, session: Session, run: tm.TeamRun) -> dict[str, str]:
@@ -1364,6 +1444,23 @@ class RunService:
             return False
         expires = parse_iso(receipt.expires_at)
         return expires is not None and expires > now_dt()
+
+    def ssh_targets(self, node_id: str, run_id: str, token: Any) -> list[dict[str, Any]]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            if (run.status not in {"dispatched", "running"}
+                    or (run.context_json or {}).get("dispatch_received") is not True
+                    or not self._valid_dispatch_token(session, run, token)
+                    or self.access_failure(session, run)):
+                raise TeamNotFound("run not found", "team_run_not_found")
+            employee = session.get(tm.TeamEmployee, run.employee_id)
+            if employee is None:
+                return []
+            dispatched = (run.context_json or {}).get("ssh_resource_ids") or {}
+            return [
+                target for target in self._project_machines(session, run, employee)
+                if dispatched.get(target["resource_id"]) == self._ssh_target_identity(target)
+            ]
 
     def report_claim(self, node_id: str, run_id: str, token: str) -> dict[str, bool]:
         """先确认本次派发，节点获准后才能准备工位。未确认的派发可撤销并复用运行 ID。"""
@@ -2291,6 +2388,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/runs/{run_id}/messages")
     def node_messages(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.report_messages(_node(request, authorization), run_id, list((body or {}).get("messages") or [])))
+
+    @router.post("/node/v1/runs/{run_id}/ssh-targets")
+    def node_ssh_targets(run_id: str, request: Request, body: dict,
+                         authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.ssh_targets(_node(request, authorization), run_id, body.get("token")))
 
     @router.post("/node/v1/runs/{run_id}/session")
     def node_session(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

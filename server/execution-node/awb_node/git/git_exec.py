@@ -422,7 +422,11 @@ def _spawn_operator(
     stdin_bytes: bytes,
     timeout: float,
     stdout_cap: int,
+    scoped_root: Path | None = None,
+    scoped_git_ro_binds: list[str] | None = None,
 ) -> tuple[bytes, bytes, int | None, bool, bool]:
+    scoped = ({"scoped_root": scoped_root, "scoped_git_ro_binds": scoped_git_ro_binds}
+              if scoped_root is not None else {})
     try:
         proc = spawn_as_operator(
             settings,
@@ -436,6 +440,7 @@ def _spawn_operator(
             include_agent_tools=False,
             hide_paths=discover_term_hide_paths(operator),
             new_session=False,
+            **scoped,
         )
     except IsolationError as e:
         raise GitExecError(e.message, e.code) from e

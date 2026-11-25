@@ -42,11 +42,11 @@ class FakeStore:
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     calls: list[tuple[list[str], dict[str, str]]] = []
 
-    def fake_run(settings, operator, args, *, cwd, config, timeout):  # noqa: ANN001
+    def fake_run(settings, operator, args, *, cwd, config, timeout, extra_env=None, executable="git", **kwargs):  # noqa: ANN001
         e = repos.with_git_config({"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1",
-                                   **GIT_ID}, config)
+                                   **GIT_ID, **(extra_env or {})}, config)
         calls.append((list(args), e))
-        p = subprocess.run(["git", *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([executable, *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout)
         return p.returncode, p.stdout, p.stderr
 
     monkeypatch.setattr(repos, "run_git", fake_run)
@@ -75,22 +75,45 @@ def code(fn) -> str:  # noqa: ANN001
     return info.value.code
 
 
+def checkout(env, workspace, branch, *, ref=None, start_from=None):  # noqa: ANN001
+    path = repos.issue_dir(env.store, env.op, workspace, branch)
+    refs = repos.checkout(env.settings, env.op, path, branch, git_url=str(env.bare), ref=ref,
+                          start_from=start_from, env={}, gitlab_hosts=[])
+    return path, refs
+
+
 def test_git_clone_then_fetch(env: SimpleNamespace) -> None:
-    r = prepare(env, workspace="tp-a-b", git_url=str(env.bare))
-    repo = Path(r["path"])
-    assert repo == Path(env.op.personal_root).resolve() / "workspaces" / "tp-a-b" / "repo"
-    assert r["is_git"] and r["base_ref"] == "origin/HEAD" and (repo / "a.txt").read_text() == "one\n"
-    assert ["clone", "--", str(env.bare), "repo"] in [c[0] for c in env.calls]
+    task, refs = checkout(env, "tp-a-b", "agent/e/s-1")
+    assert refs["base_ref"] == sh(env.src, "rev-parse", "HEAD")
+    assert (task / "a.txt").read_text() == "one\n"
+    assert (task / ".git").is_dir()
+    assert all("--no-local" in argv for argv, _ in env.calls if argv[0] == "clone")
+    assert sh(task, "remote", "get-url", "origin") == str(env.bare)
 
     (env.src / "b.txt").write_text("two\n")
     sh(env.src, "add", "-A")
     sh(env.src, "commit", "-q", "-m", "second")
     sh(env.src, "push", "-q", str(env.bare), "main")
-    r2 = prepare(env, workspace="tp-a-b", git_url=str(env.bare), ref="dev")
-    assert r2["path"] == r["path"] and r2["base_ref"] == "origin/dev"
-    assert sh(repo, "rev-parse", "origin/main") == sh(env.src, "rev-parse", "main")
-    assert code(lambda: prepare(env, workspace="tp-a-b", git_url=str(env.bare), ref="nope")) \
-        == "team_repo_ref_not_found"
+    second, second_refs = checkout(env, "tp-a-b", "agent/e/s-2", ref="dev")
+    assert second_refs["base_ref"] == sh(env.src, "rev-parse", "dev")
+    assert sh(second, "rev-parse", "origin/main") == sh(env.src, "rev-parse", "main")
+    assert not (task / "b.txt").exists()
+    assert code(lambda: checkout(env, "tp-a-b", "agent/e/s-3", ref="nope")) == "team_repo_ref_not_found"
+
+
+def test_deleted_remote_branch_objects_do_not_seed_new_checkouts(env: SimpleNamespace) -> None:
+    sh(env.src, "switch", "dev")
+    (env.src / "former-release.txt").write_text("formerly published")
+    sh(env.src, "add", "-A")
+    sh(env.src, "commit", "-qm", "release")
+    published = sh(env.src, "rev-parse", "HEAD")
+    sh(env.src, "push", str(env.bare), "dev")
+    first, _ = checkout(env, "tp-a-b", "agent/e/s-1", ref="dev")
+    assert (first / "former-release.txt").exists()
+    sh(env.src, "push", str(env.bare), "--delete", "dev")
+    second, _ = checkout(env, "tp-a-b", "agent/e/s-2")
+    assert subprocess.run(["git", "cat-file", "-e", published], cwd=second, capture_output=True).returncode != 0
+    assert sh(first, "rev-parse", "HEAD") == published
 
 
 def test_gitlab_token_only_goes_to_gitlab_host_and_never_into_argv(env: SimpleNamespace) -> None:
@@ -132,86 +155,144 @@ def test_symlinked_workspace_or_repo_refused(env: SimpleNamespace) -> None:
     env.store.rows["tp-link"] = Workspace("ws", "op1", "tp-link", str(link), "t")
     assert code(lambda: prepare(env, workspace="tp-link", git_url=str(env.bare))) == "fs_path_escape"
 
-    ws = Path(env.store.create_workspace(env.op, "tp-r").path)
-    (ws / "repo").symlink_to(outside)
+    root = Path(env.op.personal_root) / "workspaces"
+    (root / repos.CACHE_DIR).symlink_to(outside)
     assert code(lambda: prepare(env, workspace="tp-r", git_url=str(env.bare))) == "fs_path_escape"
-    assert code(lambda: repos.ensure_issue_worktree(None, env.op, str(env.src), "agent/e/t")) == "fs_path_escape"
+    assert code(lambda: repos.checkout_refs(None, env.op, env.src)) == "fs_path_escape"
 
 
-def test_issue_worktree_lifecycle(env: SimpleNamespace) -> None:
-    repo = prepare(env, workspace="tp-wt", git_url=str(env.bare))["path"]
+def test_independent_checkout_lifecycle(env: SimpleNamespace) -> None:
     branch = "agent/emp-a/eng-1"
-    wt = Path(repos.ensure_issue_worktree(None, env.op, repo, branch, base_ref="origin/HEAD"))
-    assert wt == Path(repo).parent / "worktrees" / "emp-a" / "eng-1"
-    assert sh(wt, "rev-parse", "--abbrev-ref", "HEAD") == branch and (wt / "a.txt").exists()
+    wt, refs = checkout(env, "tp-wt", branch)
+    assert wt == Path(env.op.personal_root) / "workspaces/tp-wt/worktrees/emp-a/eng-1"
+    assert sh(wt, "rev-parse", "--abbrev-ref", "HEAD") == branch
     assert subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{u}"], cwd=wt, capture_output=True).returncode != 0
-    assert sh(Path(repo), "status", "--porcelain") == ""  # 主检出看不到 worktree
-    assert repos.ensure_issue_worktree(None, env.op, repo, branch) == str(wt)
 
-    # 有未提交改动 → 保留
     (wt / "a.txt").write_text("changed\n")
-    assert repos.drop_empty_issue_branch(None, env.op, repo, branch) is False
-    # 提交了 → 分支承载成果，保留；删掉 worktree 后再开会接上这条分支
+    assert repos.drop_empty_issue_branch(None, env.op, wt, branch, base_ref=refs["start_ref"]) is False
     sh(wt, "commit", "-qam", "work")
-    assert repos.drop_empty_issue_branch(None, env.op, repo, branch) is False
-    sh(Path(repo), "worktree", "remove", str(wt))
-    wt2 = Path(repos.ensure_issue_worktree(None, env.op, repo, branch))
-    assert (wt2 / "a.txt").read_text() == "changed\n"
+    private = sh(wt, "rev-parse", "HEAD")
+    assert repos.drop_empty_issue_branch(None, env.op, wt, branch, base_ref=refs["start_ref"]) is False
+    wt2, refs2 = checkout(env, "tp-wt", branch)
+    assert wt2 == wt and refs2 == refs and (wt2 / "a.txt").read_text() == "changed\n"
 
-    # 没改动的运行 → worktree 和分支都删掉
     empty = "agent/emp-a/eng-2"
-    wt3 = Path(repos.ensure_issue_worktree(None, env.op, repo, empty))
-    assert repos.drop_empty_issue_branch(None, env.op, repo, empty) is True
-    assert not wt3.exists() and sh(Path(repo), "branch", "--list", empty) == ""
+    wt3, empty_refs = checkout(env, "tp-wt", empty)
+    assert subprocess.run(["git", "cat-file", "-e", private], cwd=wt3, capture_output=True).returncode != 0
+    assert repos.drop_empty_issue_branch(None, env.op, wt3, empty, base_ref=empty_refs["start_ref"]) is True
+    assert not list(wt3.iterdir())
 
-    # 同一分支已在别的 worktree
-    sh(Path(repo), "worktree", "remove", str(wt2))
-    sh(Path(repo), "worktree", "add", "-q", str(env.tmp / "op1" / "workspaces" / "tp-wt" / "elsewhere"), branch)
-    assert code(lambda: repos.ensure_issue_worktree(None, env.op, repo, branch)) == "team_repo_branch_busy"
-    assert code(lambda: repos.ensure_issue_worktree(None, env.op, repo, "beatrice/x")) == "bad_params"
-    assert code(lambda: repos.ensure_issue_worktree(None, env.op, repo, "agent/a/../../x")) == "bad_params"
+    chat, chat_refs = checkout(env, "team-chat-history", "agent/emp-a/chat-history")
+    sh(chat, "update-ref", "refs/beatrice/savepoints/team-chat-history", "HEAD")
+    assert repos.drop_empty_issue_branch(None, env.op, chat, "agent/emp-a/chat-history",
+                                        base_ref=chat_refs["start_ref"]) is False
+
+    assert code(lambda: checkout(env, "tp-wt", "beatrice/x")) == "bad_params"
+    assert code(lambda: checkout(env, "tp-wt", "agent/a/../../x")) == "bad_params"
 
 
 def test_branch_is_pushed_only_with_new_commits_and_handoff_starts_from_it(env: SimpleNamespace) -> None:
-    """A 推上去的分支，B 接手时从它开；没新提交的分支不推；推不上去报 git 原文。"""
-    repo = prepare(env, workspace="tp-a", git_url=str(env.bare))["path"]
-    base = "origin/HEAD"
-    wt = Path(repos.ensure_issue_worktree(env.settings, env.op, repo, "agent/e1/s-1", base_ref=base))
-    # 还没有新提交：不推
-    assert repos.push_issue_branch(env.settings, env.op, repo, "agent/e1/s-1", start_ref=base, auth=[]) is None
-    (wt / "temp.py").write_text("print('hi')\n")
-    sh(wt, "add", "-A")
-    sh(wt, "commit", "-q", "-m", "work")
-    pushed = repos.push_issue_branch(env.settings, env.op, repo, "agent/e1/s-1", start_ref=base, auth=[])
-    assert pushed == {"ok": True, "sha": sh(wt, "rev-parse", "HEAD")}
-    assert sh(env.bare, "rev-parse", "agent/e1/s-1") == pushed["sha"]
-    # 分支不存在（没改动被删了）：不推
-    assert repos.push_issue_branch(env.settings, env.op, repo, "agent/e9/none", start_ref=base, auth=[]) is None
+    branch_a, branch_b = "agent/e1/s-1", "agent/e2/s-1"
+    a, first = checkout(env, "tp-a", branch_a)
+    base = first["start_ref"]
+    assert repos.push_issue_branch(None, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare)) is None
+    (a / "temp.py").write_text("print('hi')\n")
+    sh(a, "add", "-A")
+    sh(a, "commit", "-q", "-m", "work")
+    pushed = repos.push_issue_branch(None, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare))
+    assert pushed == {"ok": True, "sha": sh(a, "rev-parse", "HEAD")}
+    assert sh(env.bare, "rev-parse", branch_a) == pushed["sha"]
 
-    # B 的工位：拉下来后新分支从 A 的分支开，看得到 A 的文件；起点之后没新提交就不推
-    repo_b = prepare(env, workspace="tp-b", git_url=str(env.bare))["path"]
-    start = repos.branch_start(env.settings, env.op, repo_b, "agent/e1/s-1")
-    assert start == "origin/agent/e1/s-1"
-    wt_b = Path(repos.ensure_issue_worktree(env.settings, env.op, repo_b, "agent/e2/s-1", base_ref=start))
-    assert (wt_b / "temp.py").read_text() == "print('hi')\n"
-    assert repos.push_issue_branch(env.settings, env.op, repo_b, "agent/e2/s-1", start_ref=start, auth=[]) is None
-    assert repos.branch_start(env.settings, env.op, repo_b, "agent/e7/missing") is None
-    assert repos.branch_start(env.settings, env.op, repo_b, None) is None
-
-    # 远端拒收：报 git 的原文
-    (wt_b / "b.txt").write_text("b\n")
-    sh(wt_b, "add", "-A")
-    sh(wt_b, "commit", "-q", "-m", "b")
-    sh(Path(repo_b), "remote", "set-url", "origin", str(env.tmp / "gone.git"))
-    failed = repos.push_issue_branch(env.settings, env.op, repo_b, "agent/e2/s-1", start_ref=start, auth=[])
+    b, second = checkout(env, "tp-b", branch_b, start_from=branch_a)
+    assert second["start_ref"] == pushed["sha"]
+    assert (b / "temp.py").read_text() == "print('hi')\n"
+    assert repos.push_issue_branch(None, env.op, b, branch_b, start_ref=second["start_ref"], auth=[], git_url=str(env.bare)) is None
+    (b / "b.txt").write_text("b\n")
+    sh(b, "add", "-A")
+    sh(b, "commit", "-q", "-m", "b")
+    sh(b, "remote", "set-url", "origin", str(env.tmp / "poisoned.git"))
+    hook = b / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\nexit 123\n")
+    hook.chmod(0o755)
+    pushed = repos.push_issue_branch(None, env.op, b, branch_b, start_ref=second["start_ref"], auth=[],
+                                    git_url=str(env.bare))
+    assert pushed["ok"] is True
+    failed = repos.push_issue_branch(None, env.op, b, branch_b, start_ref=second["start_ref"], auth=[],
+                                    git_url=str(env.tmp / "gone.git"))
     assert failed["ok"] is False and "gone.git" in failed["error"]
 
 
+def test_legacy_checkout_migration_preserves_dirty_files_index_and_private_commit(env: SimpleNamespace) -> None:
+    branch = "agent/e/s-1"
+    wt = repos.issue_dir(env.store, env.op, "tp-legacy", branch)
+    ws = wt.parents[2]
+    legacy = ws / repos.LEGACY_REPO_DIR
+    sh(ws, "clone", str(env.bare), str(legacy))
+    sh(legacy, "worktree", "add", "-b", branch, str(wt), "origin/HEAD")
+    (wt / "private").write_text("old private commit")
+    sh(wt, "add", "private")
+    sh(wt, "commit", "-qm", "private")
+    private = sh(wt, "rev-parse", "HEAD")
+    (wt / "private").write_text("staged")
+    sh(wt, "add", "private")
+    (wt / "private").write_text("unstaged")
+    (wt / "untracked").write_text("untracked")
+    sibling = repos.issue_dir(env.store, env.op, "tp-legacy", "agent/e/s-2")
+    sh(legacy, "worktree", "add", "-b", "agent/e/s-2", str(sibling), "origin/HEAD")
+    (sibling / "sibling").write_text("sibling secret")
+    sh(sibling, "add", "sibling")
+    sh(sibling, "commit", "-qm", "sibling")
+    sibling_tip = sh(sibling, "rev-parse", "HEAD")
+    (sibling / "sibling").write_text("another sibling secret")
+    sh(sibling, "add", "sibling")
+    staged_sibling = sh(sibling, "rev-parse", ":sibling")
+
+    # The original chat's rewind snapshots are private refs in the old common Git directory.
+    chat_ref = "refs/beatrice/savepoints/team-chat-tch_a"
+    sibling_snapshot = "refs/beatrice/savepoints/team-chat-tch_b"
+    sh(wt, "update-ref", chat_ref, private)
+    sh(sibling, "update-ref", sibling_snapshot, sibling_tip)
+    prior = sh(wt, "status", "--porcelain")
+    inode = wt.stat().st_ino
+    refs = repos.resume_checkout(None, env.op, wt, ws, branch, git_url=str(env.bare),
+                                  ref="agent/e/s-2", start_from=None, chat_id="tch_a")
+    assert refs["repo"] == str(wt) and (wt / ".git").is_dir() and wt.stat().st_ino == inode
+    assert sh(wt, "rev-parse", "HEAD") == private
+    assert sh(wt, "show", ":private") == "staged"
+    assert sh(wt, "status", "--porcelain") == prior
+    assert (wt / "private").read_text() == "unstaged"
+    assert (wt / "untracked").read_text() == "untracked"
+    assert sh(wt, "for-each-ref", "--format=%(refname)").splitlines() == [chat_ref, f"refs/heads/{branch}"]
+    assert sh(wt, "rev-parse", chat_ref) == private
+    for private_sibling in (sibling_tip, staged_sibling):
+        assert subprocess.run(["git", "cat-file", "-e", private_sibling], cwd=wt, capture_output=True).returncode != 0
+
+
+def test_legacy_private_branch_survives_removed_working_directory(env: SimpleNamespace) -> None:
+    branch = "agent/e/s-1"
+    wt = repos.issue_dir(env.store, env.op, "tp-legacy", branch)
+    workspace = wt.parents[2]
+    legacy = workspace / repos.LEGACY_REPO_DIR
+    sh(workspace, "clone", str(env.bare), str(legacy))
+    sh(legacy, "worktree", "add", "-b", branch, str(wt), "origin/HEAD")
+    (wt / "private").write_text("old private commit")
+    sh(wt, "add", "private")
+    sh(wt, "commit", "-qm", "private")
+    old_tip = sh(wt, "rev-parse", "HEAD")
+    sh(legacy, "worktree", "remove", str(wt))
+    repos.issue_dir(env.store, env.op, "tp-legacy", branch)
+    refs = repos.resume_checkout(None, env.op, wt, workspace, branch, git_url=str(env.bare),
+                                  ref=None, start_from=None)
+    assert refs["repo"] == str(wt) and (wt / ".git").is_dir()
+    assert sh(wt, "rev-parse", "HEAD") == old_tip
+    assert (wt / "private").read_text() == "old private commit"
+
+
 def test_coauthor_hook_follows_env_and_spares_foreign_hooks(env: SimpleNamespace) -> None:
-    repo = Path(prepare(env, workspace="tp-co", git_url=str(env.bare))["path"])
+    repo, _ = checkout(env, "tp-co", "agent/emp-a/eng-1")
     hook = repo / ".git" / "hooks" / "prepare-commit-msg"
     assert hook.read_text() == repos.COAUTHOR_HOOK and os.access(hook, os.X_OK)
-    wt = Path(repos.ensure_issue_worktree(None, env.op, repo, "agent/emp-a/eng-1", base_ref="origin/HEAD"))
+    wt = repo
     trailer = "Co-authored-by: Alice <alice@beatrice.invalid>"
 
     def commit(msg: str, **extra: str) -> str:
@@ -226,10 +307,10 @@ def test_coauthor_hook_follows_env_and_spares_foreign_hooks(env: SimpleNamespace
     assert commit("again", **{repos.COAUTHOR_ENV: trailer}).count(trailer) == 1
     # 仓库自带的 hook 不覆盖；旧版本的（带标记）会被换成最新的
     hook.write_text("#!/bin/sh\nexit 0\n")
-    prepare(env, workspace="tp-co", git_url=str(env.bare))
+    repos.install_coauthor_hook(env.op, repo)
     assert hook.read_text() == "#!/bin/sh\nexit 0\n"
     hook.write_text(f"#!/bin/sh\n{repos.COAUTHOR_HOOK_MARKER}\nold\n")
-    prepare(env, workspace="tp-co", git_url=str(env.bare))
+    repos.install_coauthor_hook(env.op, repo)
     assert hook.read_text() == repos.COAUTHOR_HOOK
     # hooks 目录被换成链接：不跟着写到别处
     other = env.tmp / "elsewhere"
@@ -237,7 +318,7 @@ def test_coauthor_hook_follows_env_and_spares_foreign_hooks(env: SimpleNamespace
     (repo / ".git" / "hooks" / "prepare-commit-msg").unlink()
     (repo / ".git" / "hooks").rename(repo / ".git" / "hooks.bak")
     (repo / ".git" / "hooks").symlink_to(other)
-    prepare(env, workspace="tp-co", git_url=str(env.bare))
+    repos.install_coauthor_hook(env.op, repo)
     assert list(other.iterdir()) == []
 
 
@@ -246,7 +327,8 @@ def test_empty_repository_has_no_base(env: SimpleNamespace) -> None:
     sh(env.tmp, "init", "-q", "--bare", str(empty_bare))
     r = prepare(env, workspace="tp-e", git_url=str(empty_bare))
     assert r["base_ref"] is None
-    assert code(lambda: repos.ensure_issue_worktree(None, env.op, r["path"], "agent/e/t-1")) == "team_repo_empty"
+    env.bare = empty_bare
+    assert code(lambda: checkout(env, "tp-e", "agent/e/t-1")) == "team_repo_empty"
 
 
 def test_admin_handler_registered_and_maps_errors(env: SimpleNamespace) -> None:
@@ -269,11 +351,13 @@ def test_real_spawn_git_runs_through_git_exec(tmp_path: Path, monkeypatch: pytes
     """
     import awb_node.git.git_exec as git_exec_mod
 
-    def spawn(settings, operator, cmd, *, cwd, env, include_agent_tools, hide_paths, new_session, **kw):  # noqa: ANN001
+    def spawn(settings, operator, cmd, *, cwd, env, include_agent_tools, hide_paths, new_session,
+              scoped_root, scoped_git_ro_binds, **kw):  # noqa: ANN001
         return subprocess.Popen(cmd, cwd=cwd, env={**env, "PATH": os.environ["PATH"]}, **kw)
 
     monkeypatch.setattr(git_exec_mod, "spawn_as_operator", spawn)
     monkeypatch.setattr(git_exec_mod, "build_git_env", lambda *_a: {"HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"})
+    monkeypatch.setattr(repos, "platform_git_scope", lambda *a, **kw: SimpleNamespace(root=tmp_path, home=tmp_path))
     monkeypatch.setattr(git_exec_mod, "discover_term_hide_paths", lambda _op: [])
     sh(tmp_path, "init", "-q", "-b", "main")
     sh(tmp_path, "commit", "-q", "--allow-empty", "-m", "init")
@@ -293,8 +377,7 @@ def test_real_spawn_git_runs_through_git_exec(tmp_path: Path, monkeypatch: pytes
 ])
 def test_auth_failures_are_told_apart(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, stderr: str) -> None:
     """认证不过（没带令牌、令牌 / 密钥被拒、没推送权限）报 team_repo_auth_failed，推送结果带 reason=auth；别的 git 错照旧。"""
-    repo = prepare(env, workspace="tp-auth", git_url=str(env.bare))["path"]
-    wt = Path(repos.ensure_issue_worktree(env.settings, env.op, repo, "agent/e1/s-1", base_ref="origin/HEAD"))
+    wt, refs = checkout(env, "tp-auth", "agent/e1/s-1")
     (wt / "x.txt").write_text("x\n")
     sh(wt, "add", "-A")
     sh(wt, "commit", "-q", "-m", "x")
@@ -302,7 +385,7 @@ def test_auth_failures_are_told_apart(env: SimpleNamespace, monkeypatch: pytest.
     monkeypatch.setattr(repos, "run_git", lambda s, o, args, **kw: (128, "", stderr) if args[0] in ("clone", "push")
                         else real(s, o, args, **kw))
     assert code(lambda: prepare(env, workspace="tp-new", git_url="http://10.0.9.222/a/b.git")) == "team_repo_auth_failed"
-    pushed = repos.push_issue_branch(env.settings, env.op, repo, "agent/e1/s-1", start_ref="origin/HEAD", auth=[])
+    pushed = repos.push_issue_branch(env.settings, env.op, wt, "agent/e1/s-1", start_ref=refs["start_ref"], auth=[], git_url=str(env.bare))
     assert pushed["ok"] is False and pushed["reason"] == "auth" and stderr.splitlines()[-1] in pushed["error"]
 
     monkeypatch.setattr(repos, "run_git", lambda s, o, args, **kw: (128, "", "fatal: repository not found")
@@ -382,13 +465,13 @@ def test_git_project_starts_empty_and_checks_out_on_demand(env: SimpleNamespace,
     got = runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": str(env.bare) + "/"}})
     assert got["path"] == str(cwd) and got["branch"] == "agent/e1/s-1"
     assert (cwd / "a.txt").read_text() == "one\n" and sh(cwd, "rev-parse", "--abbrev-ref", "HEAD") == "agent/e1/s-1"
-    assert prepared["repo"].endswith("/repo") and prepared["start_ref"] == "origin/HEAD"
-    # 再调一次只 fetch、接着用
+    assert prepared["repo"] == str(cwd) and prepared["start_ref"] == sh(env.src, "rev-parse", "HEAD")
+    # 再调一次接着用
     assert runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": str(env.bare)}})["path"] == str(cwd)
 
     env.calls.clear()
     again = runner.prepare_workspace(env.op, _git_payload(env, "r2"))
-    assert again["cwd"] == str(cwd) and again["repo"] == prepared["repo"] and again["start_ref"] == "origin/HEAD"
+    assert again["cwd"] == str(cwd) and again["repo"] == prepared["repo"] and again["start_ref"] == prepared["start_ref"]
     assert not any(c[0][0] in ("clone", "fetch") for c in env.calls)
 
 
@@ -422,7 +505,7 @@ def test_checkout_refuses_a_working_directory_with_files_and_explains_auth(
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="root 写入后交给 operator 的属主只能以 root 验")
 def test_root_created_issue_dir_is_operator_owned_and_writable(tmp_path: Path) -> None:
-    """开工时节点（root）建的空工作目录 worktrees/<员工>/<任务>：每一级都归 operator、0755，operator 能在里面写。"""
+    """开工时节点（root）建的空工作目录 worktrees/<员工>/<任务>：每一级都归 operator、0700，operator 能在里面写。"""
     uid = gid = 54321
     root = tmp_path / "op1"
     (root / "workspaces").mkdir(parents=True)
@@ -433,7 +516,7 @@ def test_root_created_issue_dir_is_operator_owned_and_writable(tmp_path: Path) -
     path = repos.issue_dir(FakeStore(), op, "tp-own", "agent/e1/s-1")
     for p in (path.parent.parent, path.parent, path):
         st = p.stat()
-        assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o755), p
+        assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o700), p
 
     def as_operator() -> None:
         os.setgid(gid)

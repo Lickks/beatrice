@@ -23,20 +23,22 @@ import { createInterface } from 'node:readline';
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
-import { createBeatriceSshMcpServer, SSH_BUNDLE_VERSION } from '../mcp.js';
+import { createBeatriceSshMcpServer, createSshToolRegistry, SSH_BUNDLE_VERSION } from '../mcp.js';
 import { startSshDaemon } from '../daemon/server.js';
 import { execOnRemote, hostKeyFingerprint, openClient, SshDiagError } from '../ssh2/connect.js';
 import type { HostEntry, SshAuth } from '../hoststore.js';
+import { errorPayload, mapSshError, okPayload, type ToolResult } from '../tools/_shared.js';
 import { SshPool } from '../ssh2/pool.js';
 import { projectFiles } from '../ssh2/remotefs.js';
 
 export async function createBeatriceSshMcpServerStdio(opts?: {
   home?: string;
   sessionId?: string | null;
+  proxy?: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
 }): Promise<void> {
   const home = opts?.home ?? os.homedir();
   const homeAbs = path.resolve(home);
-  const server = createBeatriceSshMcpServer({ home: homeAbs, sessionId: opts?.sessionId ?? null });
+  const server = createBeatriceSshMcpServer({ home: homeAbs, sessionId: opts?.sessionId ?? null, proxy: opts?.proxy });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
@@ -181,6 +183,81 @@ async function runProjectFiles(): Promise<void> {
   }
 }
 
+async function runTeamToolWorker(): Promise<void> {
+  const home = os.homedir();
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  type AuthorizedHost = HostEntry & { fingerprint?: string };
+  const createPool = () => new SshPool({
+    home,
+    connect: (entry, secret) => {
+      const host = entry as AuthorizedHost;
+      const pinned = host.fingerprint;
+      return openClient({
+        host, home, secret,
+        verifyHost: pinned ? (key) => {
+          if (hostKeyFingerprint(key) !== pinned) {
+            throw new SshDiagError('HOST_KEY_UNVERIFIED', 'SSH host key changed');
+          }
+          return true;
+        } : undefined,
+      });
+    },
+  });
+  let pool = createPool();
+  let inventory = '';
+  try {
+    for await (const line of input) {
+      const request = JSON.parse(line) as {
+        id: number; hosts: AuthorizedHost[]; target: { host: string; cwd?: string } | null;
+        name: string; args: Record<string, unknown>; cwd: string;
+        internalExec?: { host: string; command: string; timeoutMs: number; maxOutputBytes: number };
+      };
+      const nextInventory = createHash('sha256').update(JSON.stringify(request.hosts)).digest('hex');
+      if (inventory !== nextInventory) {
+        pool.closeAll();
+        pool = createPool();
+        inventory = nextInventory;
+      }
+      const registry = createSshToolRegistry({
+        home, pool, sessionId: null, hosts: () => request.hosts,
+        target: () => request.target, localWorkspace: request.cwd,
+      });
+      const exec = request.internalExec;
+      let result: ToolResult;
+      if (exec) {
+        const host = request.hosts.find((entry) => entry.id === exec.host);
+        try {
+          result = host
+            ? okPayload({ ...await pool.runInternal(host, exec.command, exec) })
+            : errorPayload('HOST_NOT_ALLOWED', '此运行无权使用该 SSH 主机。');
+        } catch (err) {
+          result = mapSshError(err);
+        }
+      } else {
+        result = await registry.call(request.name, request.args);
+      }
+      process.stdout.write(JSON.stringify({ id: request.id, result }) + '\n');
+    }
+  } finally {
+    input.close();
+    pool.closeAll();
+  }
+}
+
+function teamToolProxy(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const url = process.env.BEATRICE_TEAM_SSH_URL;
+  const token = process.env.BEATRICE_TEAM_SSH_TOKEN;
+  if (!url || !token) return Promise.resolve(errorPayload('INTERNAL', '缺少 SSH 运行授权。'));
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, args, token }),
+  }).then(async (response) => {
+    if (!response.ok) return errorPayload('HOST_NOT_ALLOWED', '此运行无权使用该 SSH 主机。');
+    return (await response.json() as { result: ToolResult }).result;
+  }).catch(() => errorPayload('SSH_CONNECT_FAILED', 'SSH 运行代理不可用。'));
+}
+
 /** Read `--flag value` from argv. */
 function argValue(flag: string): string | null {
   const idx = process.argv.indexOf(flag);
@@ -219,6 +296,10 @@ function main(): void {
     void runProbe();
     return;
   }
+  if (process.argv.includes('--team-tool-worker')) {
+    void runTeamToolWorker().catch(() => { process.exitCode = 1; });
+    return;
+  }
   if (process.argv.includes('--project-files')) {
     void runProjectFiles().catch(() => { process.exitCode = 1; });
     return;
@@ -232,7 +313,8 @@ function main(): void {
   }
   const overrideHome = process.env.BEATRICE_SSH_HOME;
   const sessionId = argValue('--session') ?? process.env.BEATRICE_SSH_SESSION_ID ?? null;
-  void createBeatriceSshMcpServerStdio({ home: overrideHome, sessionId }).catch((err) => {
+  const proxy = process.argv.includes('--team-proxy') ? teamToolProxy : undefined;
+  void createBeatriceSshMcpServerStdio({ home: overrideHome, sessionId, proxy }).catch((err) => {
     console.error(`[beatrice_ssh] fatal: ${String(err?.message ?? err)}`);
     process.exit(1);
   });

@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import deque
+from dataclasses import replace
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -930,6 +931,7 @@ class RunExecution(threading.Thread):
         self._steer_lock = threading.Lock()
         self._pending_steers: list[tuple[str, str]] = []
         #: 准备好的工位（repo_checkout 往里补主检出和分支起点，收尾据此提交、推送）
+        self.node_session_id: str | None = None
         self.op: Any = None
         self.prepared: dict[str, Any] | None = None
         self._checkout_lock = threading.Lock()
@@ -1086,6 +1088,7 @@ class RunExecution(threading.Thread):
                 if self.payload["engine"] == "claude":
                     sink.make_turn_changes = lambda: TurnChanges(op, cwd)
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
+            self.node_session_id = node_session_id
             sink.on_session = lambda sid, op=op, nsid=node_session_id: self.runner.store.bind_usage_session(
                 op, nsid, sid)
             sink.on_turn = lambda tid, op=op, nsid=node_session_id, engine=self.payload["engine"]: (
@@ -1107,7 +1110,7 @@ class RunExecution(threading.Thread):
                 raise EngineError("run start rejected", "cancelled")
             start_rejected = False
             self.status = "running"
-            req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
+            req = self.runner.build_scoped_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
                                                  ssh=prepared.get("ssh"))
             req.report_context = lambda receipt: self._report_context(sink, receipt)
             if isinstance(sink, RawEventSink):
@@ -1194,8 +1197,9 @@ class RunExecution(threading.Thread):
             guarded("reap processes", lambda: reaper.reap(self.runner.operator_uid(op), self.run_id))
         if op is not None and node_session_id:
             guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
-            guarded("drop ssh target", lambda: self.runner.drop_ssh_target(op, node_session_id))
         if not deliver:
+            if op is not None:
+                guarded("stop ssh worker", lambda: self.runner.ssh_helper.stop_team_tools(op, self.run_id))
             if gc_dir is not None:
                 guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
             return
@@ -1209,7 +1213,9 @@ class RunExecution(threading.Thread):
         svn_result = None
         if prepared.get("svn") and op is not None:
             # SVN 一提交就进主线，不替它提交；只记下这次提交了哪些版本、还剩哪些没提交
-            svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, prepared))
+            svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, self.payload, prepared))
+        if op is not None:
+            guarded("stop ssh worker", lambda: self.runner.ssh_helper.stop_team_tools(op, self.run_id))
         sync = None
         if prepared.get("shared") and cwd and op is not None and not self.payload.get("chat_id"):
             # 工位里的改动不算交付：传回共享文件夹，接手的人和评估才看得到
@@ -1299,7 +1305,10 @@ class _ControlSink:
 class TeamRunner:
     def __init__(self, *, settings: Any, store: Any, ccmgr: Any, codex: Any, credential: str,
                  resources: Callable[[], dict[str, Any] | None], provision: Any = None) -> None:
+        from awb_node.git.savepoints import configure_team_git
+
         self.settings = settings
+        configure_team_git(settings)
         #: 最近一次内存采样（memory_guard.latest），每次长轮询报给控制面决定还能放几条新运行
         self.resources = resources
         #: (user_id) -> 结果；数字员工刚建好、投影推送时的供给还没完成就被派了活时补一次
@@ -1512,10 +1521,10 @@ class TeamRunner:
                 workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
                 workspace_guard.__enter__()
                 prepared = self.prepare_workspace(op, payload, sync=False)
+                source_cwd = prepared["cwd"]
                 if command["type"] == "fork":
                     from awb_node.team.fork_workspace import prepare_fork_workspace, inherit_snapshots
 
-                    source_cwd = prepared["cwd"]
                     prepared = prepare_fork_workspace(op=op, payload=payload, command=command,
                         source_prepared=prepared, prepare_workspace=lambda o, p: self.prepare_workspace(o, p, sync=False))
                     prepared["snapshot_map"] = inherit_snapshots(Path(source_cwd), Path(prepared["cwd"]),
@@ -1526,7 +1535,7 @@ class TeamRunner:
                     prepared["media_map"] = republish_chat_media(op=op, source_cwd=source_cwd,
                         target_cwd=prepared["cwd"], source_chat_id=payload["chat_id"],
                         target_chat_id=command["target_chat_id"], source_mappings=command["history_media"]) if command.get("history_media") else []
-                req = self.build_turn_request(op, payload, cwd=prepared["cwd"],
+                req = self.build_scoped_request(op, payload, cwd=source_cwd,
                     node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"))
                 req.chat_id = None
                 req.session_key = f"team-control-{command_id}"
@@ -1541,6 +1550,7 @@ class TeamRunner:
                     raise EngineError("invalid file rewind mode", "invalid_anchor")
                 result = turn.control(command)
                 if command["type"] == "fork":
+                    self.transfer_fork_history(op, payload, req, prepared, command, result)
                     result.update(work_dir=prepared["cwd"], target_chat_id=command.get("target_chat_id"),
                                   workspace_spec=prepared["workspace_spec"],
                                   snapshot_map=prepared.get("snapshot_map", []),
@@ -1677,8 +1687,6 @@ class TeamRunner:
             payload = {**payload, "workspace": spec}
         kind = spec.get("type") or "scratch"
         name = gc.workspace_name(payload)
-        self.materialize_skills(op, payload.get("skills") or [])
-        self.apply_disabled_skills(op, payload.get("disabled_skills") or [])
         if kind == "git":
             from awb_node.team import repos
 
@@ -1688,8 +1696,10 @@ class TeamRunner:
             ws = self._workspace(op, name)
             prepared = {"cwd": str(cwd), "workspace": ws, "branch": branch, "git_url": spec.get("git_url"),
                         "spec": spec, "workspace_name": name}
-            if (cwd / ".git").exists():  # 前几轮检出过：接着在这份上干，收尾照样提交、推送
-                prepared.update(self._checkout_refs(op, spec, Path(ws.path) / repos.REPO_DIR))
+            prepared.update(repos.resume_checkout(
+                self.settings, op, cwd, Path(ws.path), branch, git_url=spec["git_url"],
+                ref=spec.get("ref") or None, start_from=spec.get("start_from"), chat_id=payload.get("chat_id"),
+            ))
             return prepared
         if kind == "shared":
             from awb_node.team import shared_folder
@@ -1708,7 +1718,7 @@ class TeamRunner:
 
             # 本地只是草稿目录；活在远程机上员工自己那份工作副本里，beatrice_ssh 默认落在那里
             ref = spec.get("svn") or {}
-            copy = svn.prepare(self.ssh_exec(op), str(ref["host_id"]), str(ref["url"]), name, op.id)
+            copy = svn.prepare(self.ssh_exec(op, payload, Path(ws.path)), str(ref["host_id"]), str(ref["url"]), name, op.id)
             out["ssh"] = {"host_id": ref["host_id"], "dir": copy["path"]}
             out["svn"] = {**ref, "path": copy["path"], "start": copy["revision"]}
         return out
@@ -1723,19 +1733,27 @@ class TeamRunner:
             helper = self._ssh_helper = SshHelperHost(self.settings)
         return helper
 
-    def ssh_exec(self, op: Any) -> Callable[..., dict[str, Any]]:
+    def ssh_exec(self, op: Any, payload: dict[str, Any], cwd: Path) -> Callable[..., dict[str, Any]]:
         def run(host: str, command: str, *, timeout: float, max_output_bytes: int) -> dict[str, Any]:
-            return self.ssh_helper.call(op, "exec", {"host": host, "command": command,
-                                                     "maxOutputBytes": max_output_bytes}, timeout=timeout)
+            result = self._ssh_tool(op, payload, cwd, {"host_id": host}, "ssh_exec", {}, internal_exec={
+                "host": host, "command": command, "timeoutMs": int(timeout * 1000),
+                "maxOutputBytes": max_output_bytes,
+            })
+            data = json.loads(result["content"][0]["text"])
+            if result.get("isError"):
+                raise EngineError(str(data.get("data", {}).get("hint") or "SSH command failed"),
+                                  "environment_prepare_failed")
+            return data
         return run
 
-    def collect_svn(self, op: Any, prepared: dict[str, Any]) -> dict[str, Any]:
+    def collect_svn(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any]) -> dict[str, Any]:
         from awb_node.team import svn
 
         ref = prepared["svn"]
         try:
-            return svn.collect(self.ssh_exec(op), str(ref["host_id"]), str(ref["url"]), str(ref["path"]),
-                               start=int(ref["start"]), issue_key=str(ref.get("issue_key") or ""))
+            return svn.collect(self.ssh_exec(op, payload, Path(prepared["cwd"])), str(ref["host_id"]),
+                               str(ref["url"]), str(ref["path"]), start=int(ref["start"]),
+                               issue_key=str(ref.get("issue_key") or ""))
         except Exception as error:  # noqa: BLE001 - 收集失败也要报上去，任务上看得到原因
             return {"url": ref["url"], "error": str(error)}
 
@@ -1794,7 +1812,7 @@ class TeamRunner:
             os.close(agents_fd)
             os.close(claude_fd)
 
-    def apply_disabled_skills(self, op: Any, disabled: list[str]) -> None:
+    def apply_disabled_skills(self, op: Any, disabled: list[str], *, reload_running: bool = True) -> None:
         """把工位里自带的 skill 开关对齐到这个数字员工的停用名单（两个引擎一起）。复用桌面技能开关
         ``fsmod.set_skill_enabled``：Claude 写 ``settings.json`` 的 ``skillOverrides``，Codex 写 ``config.toml`` 的
         ``[[skills.config]] enabled=false``。HOME 只归这个数字员工，名单外的一律打开；``team-*`` 是团队空间 Skills，不管。
@@ -1816,7 +1834,7 @@ class TeamRunner:
                 if bool(item.get("enabled", True)) == (name in off):
                     fsmod.set_skill_enabled(name=name, enabled=name not in off, **kw)
                     changed = True
-        if changed and self.codex is not None:
+        if changed and reload_running and self.codex is not None:
             try:
                 if self.codex.daemon_running(op):
                     self.codex.apply_plugin_config(op)
@@ -1926,14 +1944,46 @@ class TeamRunner:
         pair = self._payer_totals.get(run_id)
         return pair is None or pair[0] == pair[1]
 
+    def build_scoped_request(self, op, payload, *, cwd, node_session_id, ssh):
+        from awb_node.session.runtime_scope import TeamRuntimeScope
+        from awb_node.team.native_history import transfer
+
+        scope = TeamRuntimeScope.for_run(self.settings, op, payload, cwd)
+        scope.prepare(op)
+        scoped_op = replace(op, home_dir=str(scope.home))
+        self.materialize_skills(scoped_op, payload.get("skills") or [])
+        self.apply_disabled_skills(scoped_op, payload.get("disabled_skills") or [], reload_running=False)
+        req = self.build_turn_request(op, payload, cwd=cwd, node_session_id=node_session_id, ssh=ssh)
+        req.runtime_scope = scope
+        req.selected_skills = [replace(skill, path=str(scope.home / ".agents" / "skills" / skill.name / "SKILL.md"))
+                               for skill in req.selected_skills]
+        prior = payload.get("resume") or {}
+        if prior.get("legacy_history") and req.resume_id and prior.get("work_dir") == cwd:
+            transfer(op, payload["engine"], req.resume_id, Path(op.home_dir), Path(cwd), scope.home, scope.cwd)
+        return req
+
+    def transfer_fork_history(self, op, payload, req, prepared, command, result):
+        from awb_node.session.runtime_scope import TeamRuntimeScope
+        from awb_node.team.native_history import transfer
+
+        anchor = command.get("anchor") or {}
+        if payload["engine"] == "claude" and not anchor.get("assistant_uuid"):
+            return
+        target = TeamRuntimeScope.for_run(self.settings, op, {**payload, "chat_id": command["target_chat_id"],
+                                              "workspace": prepared["workspace_spec"]}, prepared["cwd"])
+        target.prepare(op)
+        if not transfer(op, payload["engine"], result["session_id"], req.runtime_scope.home,
+                        req.runtime_scope.cwd, target.home, target.cwd,
+                        through_assistant=anchor.get("assistant_uuid") if payload["engine"] == "claude" else None):
+            raise EngineError("could not transfer the selected conversation history", "invalid_anchor")
+
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
                            ssh: dict[str, Any] | None) -> TurnRequest:
         from awb_common.isolation import _host_bin
-        from awb_node.session.operator_path import resolve_operator_path
 
         engine = payload["engine"]
         env = filter_custom_env(payload.get("env") or {})
-        env["PATH"] = resolve_operator_path(self.settings, op, engine=engine)
+        env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
         # 两个引擎都走 req.env（Claude 进程环境 / Codex shell_environment_policy.set）；自定义环境变量里的同名键不算
         from awb_node.team.repos import COAUTHOR_ENV, agent_git_config, with_git_config
 
@@ -1958,7 +2008,11 @@ class TeamRunner:
             },
         }
         if builtin["ssh"]:
-            mcp["beatrice_ssh"] = {"command": "node", "args": [MCP_SSH_BUNDLE, "--session", node_session_id]}
+            mcp["beatrice_ssh"] = {
+                "command": "node", "args": [MCP_SSH_BUNDLE, "--team-proxy"],
+                "env": {"BEATRICE_TEAM_SSH_URL": f"http://127.0.0.1:{port}/internal/team/ssh",
+                        "BEATRICE_TEAM_SSH_TOKEN": str(payload.get("run_token") or "")},
+            }
         # beatrice_docs：文档工坊，输出钳在本次运行的工作目录内。节点没有 Chromium / pdfjs，
         # render_pdf、inspect_pdf 在 bundle 里不注册。
         if builtin["docs"]:
@@ -1980,7 +2034,6 @@ class TeamRunner:
 
             try:
                 if image_tool.available():
-                    image_tool.write_access(self.settings, op)
                     mcp[image_tool.MCP_SERVER] = {"command": python,
                                                   "args": [image_tool.MCP_SCRIPT, "--session", node_session_id],
                                                   "env": dict(mcp["beatrice_team"]["env"])}
@@ -2000,7 +2053,6 @@ class TeamRunner:
                                   "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}}
         machines = list(payload.get("ssh_machines") or []) if builtin["ssh"] else []
         if ssh and ssh.get("host_id") and builtin["ssh"]:
-            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""), machines)
             brief_parts.append(
                 "## SSH Project\n\n"
                 f"This project lives on the remote machine `{ssh['host_id']}` in `{ssh.get('dir') or '~'}`. "
@@ -2008,9 +2060,6 @@ class TeamRunner:
                 "machine through the `beatrice_ssh` MCP tools (its default target is already set to this host and "
                 "directory)."
             )
-        elif machines:
-            first = machines[0]
-            self._bind_ssh_target(op, node_session_id, str(first["host_id"]), str(first.get("dir") or ""), machines)
         if machines:
             brief_parts.append(
                 "## Project Machines\n\n"
@@ -2134,44 +2183,6 @@ class TeamRunner:
             return str(result.get("index") or result.get("content") or "")
         return str(result or "")
 
-    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str,
-                         machines: list[dict[str, Any]]) -> None:
-        """这次会话的 beatrice_ssh 默认目标；项目机器里存了凭证的一并写进 ``hosts``，只在这个会话里能连
-        （不进员工自己的 ``~/.ssh``），运行结束 :meth:`drop_ssh_target` 删掉。"""
-        from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
-
-        # state/ 归 operator：逐级不跟软链打开，target 目录 0700、文件 0600，MCP 以 operator 身份读
-        dir_fd = open_operator_dir(Path(op.home_dir).parent, ("state", "ssh", "targets"),
-                                   uid=op.unix_uid, gid=op.unix_gid, mode=0o700)
-        try:
-            os.fchmod(dir_fd, 0o700)
-            chown_fd_to_operator(dir_fd, uid=op.unix_uid, gid=op.unix_gid)
-            hosts = [{"id": str(m["host_id"]), "host": str(m["host"]), "port": int(m.get("port") or 22),
-                      "user": str(m["user"]), "auth": str(m["auth"]), "secret": str(m["secret"])}
-                     for m in machines if m.get("secret")]
-            data = {"host": host, **({"cwd": cwd} if cwd.startswith("/") else {}), **({"hosts": hosts} if hosts else {})}
-            write_operator_file(dir_fd, f"{session_id}.json", json.dumps(data).encode("utf-8"),
-                                uid=op.unix_uid, gid=op.unix_gid, mode=0o600)
-        finally:
-            os.close(dir_fd)
-
-    def drop_ssh_target(self, op: Any, session_id: str) -> None:
-        """运行结束：删掉这次会话的 SSH 目标（里面可能有项目机器的凭证）。下一次运行按那时的项目资源重写。"""
-        from awb_common.ownership import open_operator_dir
-
-        try:
-            dir_fd = open_operator_dir(Path(op.home_dir).parent, ("state", "ssh", "targets"),
-                                       uid=op.unix_uid, gid=op.unix_gid, mode=0o700, create=False)
-        except FileNotFoundError:
-            return
-        try:
-            os.unlink(f"{session_id}.json", dir_fd=dir_fd)
-        except FileNotFoundError:
-            pass
-        finally:
-            os.close(dir_fd)
-
-    @staticmethod
     def operator_uid(op: Any) -> int:
         import pwd
 
@@ -2223,36 +2234,24 @@ class TeamRunner:
         except Exception:  # noqa: BLE001 - 提交不了就保留 worktree，下一轮还能看到
             log.exception("team run %s: commit leftovers failed", payload.get("run_id"))
 
-    def _checkout_refs(self, op: Any, spec: dict[str, Any], repo: Path, ref: str | None = None) -> dict[str, Any]:
-        """主检出里只读本地引用：``base_ref`` 是项目的基线（员工点名的 ``ref`` 优先），``start_ref`` 是新任务分支的起点
-        （接手别人的任务从前一个人推上去的分支开；员工点名了 ``ref`` 就从它开）。"""
-        from awb_node.team import repos
-
-        base = repos.resolve_base_ref(self.settings, op, repo, ref or spec.get("ref") or None)
-        start = None if ref else repos.branch_start(self.settings, op, repo, spec.get("start_from"))
-        return {"repo": str(repo), "base_ref": base, "start_ref": start or base}
-
     def checkout_repo(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], args: dict[str, Any]
                       ) -> dict[str, Any]:
-        """员工 ``repo_checkout`` 本项目的仓库：克隆（之后只 fetch）到主检出，在工作目录开任务分支的 worktree
-        （已有就接着用）。带员工自己的 GitLab 令牌，见 ``repos.auth_config``。"""
+        """员工首次需要项目代码时，在本次运行的目录初始化独立检出。"""
         from awb_node.team import repos
 
         spec = prepared["spec"]
         ref = str(args.get("ref") or "").strip() or None
-        info = repos.prepare_project_workspace(
-            self.settings, self.store, op, workspace=prepared["workspace_name"], git_url=spec["git_url"],
-            ref=ref or spec.get("ref") or None, env=filter_custom_env(payload.get("env") or {}),
-            gitlab_hosts=payload["gitlab_hosts"],
+        refs = repos.checkout(
+            self.settings, op, Path(prepared["cwd"]), prepared["branch"], git_url=spec["git_url"],
+            ref=ref or spec.get("ref") or None, start_from=None if ref else spec.get("start_from"),
+            env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
         )
-        refs = self._checkout_refs(op, spec, Path(info["path"]), ref)
-        path = repos.ensure_issue_worktree(self.settings, op, refs["repo"], prepared["branch"], base_ref=refs["start_ref"])
         prepared.update(refs)
         note = ("Your working directory is this private checkout. The platform keeps changes local."
                 if payload.get("chat_id") else
                 "Your working directory is this checkout. Commit to this branch; when the run ends the "
                 "platform commits anything left over and pushes the branch.")
-        return {"path": path, "branch": prepared["branch"], "started_from": refs["start_ref"], "note": note}
+        return {"path": prepared["cwd"], "branch": prepared["branch"], "started_from": refs["start_ref"], "note": note}
 
     def push_branch(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], branch: str
                     ) -> dict[str, Any] | None:
@@ -2262,7 +2261,8 @@ class TeamRunner:
         if not repo or not git_url:
             return None
         auth = repos.auth_config(git_url, filter_custom_env(payload.get("env") or {}), payload["gitlab_hosts"])
-        return repos.push_issue_branch(self.settings, op, repo, branch, start_ref=prepared.get("start_ref"), auth=auth)
+        return repos.push_issue_branch(self.settings, op, repo, branch, start_ref=prepared.get("start_ref"),
+                                       auth=auth, git_url=git_url)
 
     def push_shared(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], cwd: str) -> dict[str, Any]:
         from awb_node.team import shared_folder
@@ -2270,6 +2270,74 @@ class TeamRunner:
         return shared_folder.push(self.settings, self.cp, op, payload, Path(cwd), prepared["shared"])
 
     # -- 回环工具代理（MCP → 节点 → CP） --
+
+    def proxy_ssh(self, body: dict[str, Any]) -> dict[str, Any]:
+        execution = self._execution_for_token(str(body.get("token") or ""))
+        if (execution is None or execution.op is None or execution.prepared is None
+                or execution.cancelled.is_set() or not execution.payload["builtin_tools"]["ssh"]):
+            raise CPError("SSH run is unavailable", "team_ssh_forbidden", 403)
+        prepared = execution.prepared
+        return self._ssh_tool(execution.op, execution.payload, Path(prepared["cwd"]), prepared.get("ssh"),
+                              body.get("name"), body.get("args"))
+
+    def _ssh_tool(self, op: Any, payload: dict[str, Any], cwd: Path, default: dict[str, Any] | None,
+                  name: Any, args: Any, *, internal_exec: dict[str, Any] | None = None) -> dict[str, Any]:
+        from awb_node.tools.sshhelper import SshHelperError
+        from awb_node.workspace.fs import FsError, get_ssh_host_secret, read_operator_file, ssh_dir_fd
+
+        targets = self.cp.post(f"/node/v1/runs/{payload['run_id']}/ssh-targets",
+                               {"token": payload["run_token"]})
+        hosts = {}
+        directories = {}
+        ssh_dir = Path(op.home_dir) / ".ssh"
+        fingerprints = None
+        for target in targets:
+            host_id = target["host_id"]
+            if target.get("secret"):
+                login = {k: target[k] for k in ("host", "port", "user", "auth", "secret", "fingerprint") if k in target}
+                login.setdefault("port", 22)
+            else:
+                try:
+                    login = get_ssh_host_secret(ssh_dir, id=host_id)
+                    if fingerprints is None:
+                        with ssh_dir_fd(ssh_dir) as fd:
+                            raw = read_operator_file(fd, "known_hosts.json") if fd is not None else None
+                        known = json.loads(raw or "{}")
+                        fingerprints = known if isinstance(known, dict) else {}
+                except (FsError, OSError, ValueError):
+                    continue
+                port, hostname = login["port"], login["host"]
+                if fingerprint := fingerprints.get(f"{hostname}:{port}") or (port == 22 and fingerprints.get(hostname)):
+                    login["fingerprint"] = fingerprint
+            if login.get("secret"):
+                hosts[host_id] = {**login, "id": host_id}
+                directories[host_id] = target.get("dir")
+        target_id = (default or {}).get("host_id") or next(iter(hosts), None)
+        target = None
+        if target_id in hosts:
+            remote_cwd = (default or {}).get("dir") or directories[target_id]
+            target = {"host": target_id}
+            if isinstance(remote_cwd, str) and remote_cwd.startswith("/"):
+                target["cwd"] = remote_cwd
+        try:
+            return self.ssh_helper.team_tool(op, payload["run_id"], cwd, {
+                "hosts": list(hosts.values()), "target": target, "name": name,
+                "args": args if isinstance(args, dict) else {}, "cwd": str(cwd), "internalExec": internal_exec,
+            })
+        except SshHelperError as error:
+            raise CPError(str(error), error.code, 502) from error
+
+    def generate_image(self, body: dict[str, Any]) -> dict[str, Any]:
+        from awb_node import image_tool
+
+        token = body.get("token")
+        execution = self._execution_for_token(token) if isinstance(token, str) else None
+        if (execution is None or execution.status != "running" or execution.cancelled.is_set()
+                or execution.payload["engine"] != "claude" or not execution.node_session_id):
+            raise CPError("inactive image session", "team_run_token_invalid", 403)
+        self.cp.post("/node/v1/tools/list", {"token": token})
+        return image_tool.generate_for_operator(self.store, execution.op, session_id=execution.node_session_id,
+                                                **{k: body.get(k) for k in ("prompt", "images", "size", "quality")})
 
     def proxy_tool(self, body: dict[str, Any]) -> Any:
         if body.get("list"):

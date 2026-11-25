@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { resolveHostOrTarget } from './resolve.js';
 import { errorPayload, mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
+import { openWorkspaceParent } from './local_workspace.js';
 import { sftpPutAtomic, sftpStat, sftpStatOrNull } from '../ssh2/connect.js';
 import { SFTP_TRANSFER_TIMEOUT_MS } from '../ssh2/pool.js';
 
@@ -43,9 +44,17 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
+      let parent: ReturnType<typeof openWorkspaceParent> | undefined;
+      let fd: number | undefined;
       try {
         const local = path.resolve(String(serverPath));
-        if (fs.statSync(local).isDirectory()) {
+        let source = local;
+        if (ctx.localWorkspace) {
+          parent = openWorkspaceParent(ctx.localWorkspace, local, false);
+          fd = fs.openSync(parent.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+          if (!fs.fstatSync(fd).isFile()) throw new Error('only regular files can be uploaded');
+          source = `/proc/self/fd/${fd}`;
+        } else if (fs.statSync(local).isDirectory()) {
           throw new Error(`local path is a directory; only regular files can be uploaded`);
         }
         const remote = String(remotePath);
@@ -53,7 +62,7 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
           const existing = await sftpStatOrNull(sftp, remote);
           if (existing?.isDirectory()) throw new Error(`remote path is a directory: ${remote}`);
           if (existing && overwrite !== true) return null;
-          await sftpPutAtomic(sftp, local, remote, existing ? existing.mode : null);
+          await sftpPutAtomic(sftp, source, remote, existing ? existing.mode : null);
           return (await sftpStat(sftp, remote)).size;
         }, undefined, { timeoutMs: SFTP_TRANSFER_TIMEOUT_MS });
         if (bytes === null) {
@@ -67,6 +76,9 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
         });
       } catch (err) {
         return mapSshError(err);
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+        parent?.close();
       }
     },
   });

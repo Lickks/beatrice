@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { resolveHostOrTarget } from './resolve.js';
 import { errorPayload, mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
+import { openWorkspaceParent } from './local_workspace.js';
 import { sftpGet } from '../ssh2/connect.js';
 import { SFTP_TRANSFER_TIMEOUT_MS } from '../ssh2/pool.js';
 
@@ -45,31 +46,40 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       let tmp: string | undefined;
+      let parent: ReturnType<typeof openWorkspaceParent> | undefined;
+      let tmpFd: number | undefined;
       try {
         const local = path.resolve(String(serverPath));
         const remote = String(remotePath);
-        const existing = fs.lstatSync(local, { throwIfNoEntry: false });
+        if (!ctx.localWorkspace) fs.mkdirSync(path.dirname(local), { recursive: true });
+        parent = openWorkspaceParent(ctx.localWorkspace, local, true);
+        const existing = fs.lstatSync(parent.file, { throwIfNoEntry: false });
         if (existing?.isDirectory()) throw new Error(`local path is a directory: ${local}`);
         if (existing && overwrite !== true) {
           return errorPayload('INTERNAL', `${local} 已存在。确认要覆盖就传 overwrite: true。`);
         }
-        // `logs/access.log` should not fail because `logs/` isn't there yet.
-        fs.mkdirSync(path.dirname(local), { recursive: true });
         // Download into a same-directory temp file first, then rename over
         // the target: a transfer cut off halfway leaves the target untouched,
         // and a symlink sitting at `local` gets replaced, never followed.
         tmp = path.join(
-          path.dirname(local),
+          parent.directory,
           `.${path.basename(local)}.${crypto.randomBytes(6).toString('hex')}.tmp`,
         );
-        await pool.withSftp(entry, (sftp) => sftpGet(sftp, remote, tmp as string), undefined, {
+        if (ctx.localWorkspace) {
+          tmpFd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+        }
+        const destination = tmpFd === undefined ? tmp : `/proc/self/fd/${tmpFd}`;
+        await pool.withSftp(entry, (sftp) => sftpGet(sftp, remote, destination), undefined, {
           timeoutMs: SFTP_TRANSFER_TIMEOUT_MS,
         });
-        fs.renameSync(tmp, local);
+        const bytes = tmpFd === undefined ? fs.statSync(tmp).size : fs.fstatSync(tmpFd).size;
+        if (ctx.localWorkspace && overwrite !== true) {
+          fs.linkSync(tmp, parent.file);
+          fs.unlinkSync(tmp);
+        } else {
+          fs.renameSync(tmp, parent.file);
+        }
         tmp = undefined;
-        // Size comes from the local file we just wrote — the remote SFTP
-        // session cannot stat a path on this machine.
-        const bytes = fs.statSync(local).size;
         return okPayload({
           host: entry.id,
           remotePath: remote,
@@ -79,6 +89,9 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       } catch (err) {
         if (tmp) fs.rmSync(tmp, { force: true });
         return mapSshError(err);
+      } finally {
+        if (tmpFd !== undefined) fs.closeSync(tmpFd);
+        parent?.close();
       }
     },
   });

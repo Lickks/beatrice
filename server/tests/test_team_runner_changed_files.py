@@ -110,7 +110,7 @@ def _execution(work: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, result: A
         prepare_workspace=lambda op, payload: {"cwd": str(work.clone), "workspace": "ws", "branch": branch,
                                                "repo": str(work.clone), "base_ref": "origin/HEAD"},
         create_session=lambda *a: "nsid", admit_payer=lambda *a: None,
-        build_turn_request=lambda *a, **k: SimpleNamespace(env={}),
+        build_scoped_request=lambda *a, **k: SimpleNamespace(env={}),
         record_usage=lambda *a: None, commit_leftovers=lambda *a, **k: None,
         push_branch=lambda op, payload, prepared, br: {"ok": True, "sha": "abc"},
         changed_files=lambda *a, **k: real(SimpleNamespace(settings=None), *a, **k),
@@ -158,66 +158,27 @@ def _runner_with_home(tmp_path: Path) -> tuple[TeamRunner, Operator]:
     return TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential=""), op
 
 
-def _target(op: Operator, sid: str) -> Path:
-    return Path(op.home_dir).parent / "state" / "ssh" / "targets" / f"{sid}.json"
-
-
-def test_bind_ssh_target_writes_host_and_cwd(tmp_path: Path) -> None:
+def test_project_ssh_credentials_stay_in_private_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner, op = _runner_with_home(tmp_path)
-    runner._bind_ssh_target(op, "s1", "web-1", "/srv/app", [])
-    target = _target(op, "s1")
-    assert json.loads(target.read_text()) == {"host": "web-1", "cwd": "/srv/app"}
-    st = target.stat()
-    assert oct(st.st_mode & 0o777) == "0o600" and (st.st_uid, st.st_gid) == (op.unix_uid, op.unix_gid)
+    sent = []
+    monkeypatch.setattr(runner, "_ssh_helper", SimpleNamespace(
+        team_tool=lambda operator, run_id, cwd, frame: sent.append((operator, run_id, cwd, frame)) or {"content": []},
+    ), raising=False)
+    target = {"host_id": "project", "host": "example.com", "port": 22, "user": "deploy",
+              "auth": "password", "secret": "private-password", "dir": "/srv/app"}
+    calls = []
 
+    def post(path, body):
+        calls.append((path, body))
+        return [target] if len(calls) == 1 else []
 
-@pytest.mark.parametrize("ssh", [None, {"host_id": "web-1", "dir": "/srv/app"}])
-def test_turn_request_binds_target_only_for_ssh_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                         ssh: dict | None) -> None:
-    runner, op = _runner_with_home(tmp_path)
-    monkeypatch.setattr(runner, "resolve_model", lambda *a: "m")
-    monkeypatch.setattr("awb_node.session.operator_path.resolve_operator_path", lambda *a, **k: "/usr/bin")
-    base = {"engine": "claude", "run_id": "r1", "builtin_tools": {"ssh": True, "docs": False}, "prompt": "p", "fresh_prompt": "p"}
-    runner.build_turn_request(op, base, cwd=str(tmp_path), node_session_id="s", ssh=ssh)
-    assert _target(op, "s").exists() == bool(ssh)
-
-
-MACHINES = [{"host_id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22, "user": "deploy", "auth": "password",
-             "dir": "/srv/app", "secret": "pw", "label": "测试机"},
-            {"host_id": "lab-02", "dir": "/srv/board", "label": ""}]
-
-
-def test_project_machines_are_handed_to_this_session_only_and_dropped_at_the_end(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """项目里的 SSH 机器（ADR-0045）：存了凭证的写进这次会话的目标文件（600、归员工），默认连第一台；
-    不进员工自己的 ~/.ssh；运行结束删掉。SSH 开关关着就什么都不写。"""
-    runner, op = _runner_with_home(tmp_path)
-    monkeypatch.setattr(runner, "resolve_model", lambda *a: "m")
-    monkeypatch.setattr("awb_node.session.operator_path.resolve_operator_path", lambda *a, **k: "/usr/bin")
-    base = {"engine": "claude", "run_id": "r1", "builtin_tools": {"ssh": True, "docs": False}, "prompt": "p",
-            "fresh_prompt": "p", "ssh_machines": MACHINES}
-    req = runner.build_turn_request(op, base, cwd=str(tmp_path), node_session_id="s", ssh=None)
-    target = _target(op, "s")
-    assert json.loads(target.read_text()) == {
-        "host": "deploy@10.0.9.50", "cwd": "/srv/app",
-        "hosts": [{"id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22, "user": "deploy", "auth": "password",
-                   "secret": "pw"}]}
-    st = target.stat()
-    assert oct(st.st_mode & 0o777) == "0o600" and (st.st_uid, st.st_gid) == (op.unix_uid, op.unix_gid)
-    assert not (Path(op.home_dir) / ".ssh" / "hosts.json").exists()
-    assert "## Project Machines" in req.brief and "`deploy@10.0.9.50` (测试机), usual directory `/srv/app`" in req.brief
-    assert "pw" not in req.brief
-    runner.drop_ssh_target(op, "s")
-    assert not target.exists()
-    runner.drop_ssh_target(op, "s")  # 没有也不报错
-
-    # SVN 项目：默认目标是员工自己的工作副本，项目机器照样带上
-    runner.build_turn_request(op, base, cwd=str(tmp_path), node_session_id="s2",
-                              ssh={"host_id": "etx", "dir": "/home/eve/beatrice/tp-x"})
-    data = json.loads(_target(op, "s2").read_text())
-    assert (data["host"], data["cwd"], [h["id"] for h in data["hosts"]]) == ("etx", "/home/eve/beatrice/tp-x",
-                                                                            ["deploy@10.0.9.50"])
-
-    off = {**base, "builtin_tools": {"ssh": False, "docs": False}}
-    req = runner.build_turn_request(op, off, cwd=str(tmp_path), node_session_id="s3", ssh=None)
-    assert not _target(op, "s3").exists() and "Project Machines" not in req.brief
+    monkeypatch.setattr(runner.cp, "post", post)
+    payload = {"run_id": "r1", "run_token": "run-token"}
+    for _ in range(2):
+        result = runner._ssh_tool(op, payload, tmp_path, None, "ssh_list_hosts", {})
+        assert "private-password" not in json.dumps(result)
+    assert sent[0][3]["hosts"][0]["secret"] == "private-password"
+    assert sent[0][3]["target"] == {"host": "project", "cwd": "/srv/app"}
+    assert sent[1][3]["hosts"] == [] and sent[1][3]["target"] is None
+    assert calls == [("/node/v1/runs/r1/ssh-targets", {"token": "run-token"})] * 2
+    assert not (Path(op.personal_root) / "state").exists()

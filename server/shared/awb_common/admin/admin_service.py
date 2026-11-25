@@ -461,6 +461,16 @@ class AdminService:
                 removed_root = True
             except OSError as e:
                 root_error = str(e)
+        if getattr(op, "kind", None) == "ai":
+            from awb_common.team_runtime import employee_runtime_root
+
+            runtime = employee_runtime_root(self.settings.data_dir, op.id)
+            if runtime.exists():
+                try:
+                    import shutil
+                    shutil.rmtree(runtime)
+                except OSError as error:
+                    root_error = str(error)
         userdel_ok = False
         userdel_error = ""
         if op.unix_user:

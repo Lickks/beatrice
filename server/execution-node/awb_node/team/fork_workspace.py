@@ -279,7 +279,7 @@ def inherit_snapshots(source: Path, target: Path, op: Any, payload: dict, comman
     for snapshot, match, entries in trusted:
         source_commit = snapshot["commit"]
         if not same_repo:
-            fd, index_path = tempfile.mkstemp(prefix="fork-index-", dir=str(savepoints._state_dir(op)))
+            fd, index_path = tempfile.mkstemp(prefix="fork-index-", dir=str(savepoints._state_dir(op, target)))
             os.close(fd)
             os.unlink(index_path)
             try:

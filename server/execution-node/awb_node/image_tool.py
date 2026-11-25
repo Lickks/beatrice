@@ -169,7 +169,12 @@ def generate(
     quality: Any = None,
 ) -> dict[str, Any]:
     """文生图（无 ``images``）或改图。返回 ``{"images": [base64, ...]}``。"""
-    operator = verify_token(store, settings, token)
+    return generate_for_operator(store, verify_token(store, settings, token), session_id=session_id, prompt=prompt,
+                                 images=images, size=size, quality=quality)
+
+
+def generate_for_operator(store: Store, operator: Operator, *, session_id: str, prompt: Any,
+                          images: Any = None, size: Any = None, quality: Any = None) -> dict[str, Any]:
     if not available():
         raise ImageToolError("image generation needs Codex subscription mode on this node",
                              "image_tool_unavailable", 409)

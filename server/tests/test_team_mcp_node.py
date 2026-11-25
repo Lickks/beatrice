@@ -116,7 +116,7 @@ def test_runner_mounts_image_tool_for_claude_on_subscription(monkeypatch: pytest
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": engine, "model": "m", "run_token": "trt_1"}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="sess_1", ssh=None).mcp_servers
-    assert ("beatrice_image" in got) is mounted and bool(written) is mounted
+    assert ("beatrice_image" in got) is mounted and not written
     if mounted:
         assert got["beatrice_image"]["args"] == [image_tool.MCP_SCRIPT, "--session", "sess_1"]
         assert got["beatrice_image"]["env"] == {"BEATRICE_TEAM_URL": "http://127.0.0.1:1/internal/team",
@@ -128,8 +128,7 @@ def test_runner_survives_image_tool_failure(monkeypatch: pytest.MonkeyPatch) -> 
     from awb_node.session import operator_path
 
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
-    monkeypatch.setattr(image_tool, "available", lambda: True)
-    monkeypatch.setattr(image_tool, "write_access", lambda settings, op: (_ for _ in ()).throw(OSError("disk")))
+    monkeypatch.setattr(image_tool, "available", lambda: (_ for _ in ()).throw(OSError("unavailable")))
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": "claude", "model": "m", "run_token": "t"}
@@ -196,8 +195,6 @@ def test_runner_mounts_only_the_builtin_tools_switched_on(monkeypatch: pytest.Mo
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
-    bound: list[tuple[str, ...]] = []
-    monkeypatch.setattr(runner, "_bind_ssh_target", lambda *a: bound.append(a))
     payload = {"run_id": "r1", "engine": "claude", "model": "m", "run_token": "t",
                "builtin_tools": {"ssh": ssh_on, "docs": docs_on}}
     # SSH 项目：开关关着时既不挂 beatrice_ssh，也不把运行绑到远程机上
@@ -205,7 +202,8 @@ def test_runner_mounts_only_the_builtin_tools_switched_on(monkeypatch: pytest.Mo
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w/ws", node_session_id="s", ssh=ssh).mcp_servers
     assert ("beatrice_ssh" in got) is ssh_on and ("beatrice_docs" in got) is docs_on
     assert "beatrice_team" in got
-    assert bool(bound) is ssh_on
+    if ssh_on:
+        assert "--team-proxy" in got["beatrice_ssh"]["args"]
 
 
 def test_runner_refuses_a_payload_without_the_switches(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2257,3 +2257,96 @@ def test_minimal_nss_logs_write_failure(tmp_path: Path, caplog) -> None:
     ident = OperatorIdentity(unix_user="awb_alice", unix_uid=30001, unix_gid=30001, home_dir=tmp_path)
     assert ensure_minimal_nss(make_settings(data_dir=tmp_path), ident) is None
     assert "minimal nss generation failed for awb_alice" in caplog.text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="需要 POSIX 路径")
+def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
+    personal = tmp_path / "operators" / "alice"
+    home = personal / "home"
+    workspace = personal / "workspaces" / "assigned"
+    private_workspace = workspace.with_name("private")
+    platform_runtime = tmp_path / "team-runtime"
+    scoped_root = platform_runtime / "alice" / "scope"
+    memory = personal / "state" / "maker-memory" / "ssh-awb-0123456789abcdef"
+    memory_target = scoped_root / "state" / "maker-memory" / memory.name
+    skill = home / ".agents" / "skills" / "team-assigned"
+    skill_target = scoped_root / "home" / ".agents" / "skills" / skill.name
+    socket_dir = tmp_path / "daemon-sockets" / "alice" / "team" / "scope" / "codex"
+    for directory in (workspace, private_workspace, memory, skill, socket_dir, scoped_root):
+        directory.mkdir(parents=True)
+    op = make_operator(personal_root=str(personal), home_dir=str(home))
+    options = {
+        "cwd": workspace,
+        "uid": 30001,
+        "gid": 30001,
+        "scoped_root": scoped_root,
+        "scoped_base": platform_runtime,
+        "scoped_memory_bind": (str(memory), str(memory_target)),
+        "extra_ro_bind_pairs": [(str(skill), str(skill_target))],
+        "socket_root": socket_dir,
+        "extra_tmp_bind_pairs": [(str(socket_dir), "/tmp/assigned-socket")],
+    }
+    for engine in ("claude", "codex"):
+        command = build_bwrap_command(op, [engine], **options)
+        binds = {
+            (flag, command[index + 1], command[index + 2])
+            for index, flag in enumerate(command)
+            if flag in ("--bind", "--ro-bind")
+        }
+        assert ("--bind", str(workspace), str(workspace)) in binds
+        assert ("--bind", str(scoped_root), str(scoped_root)) in binds
+        assert ("--bind", str(memory), str(memory_target)) in binds
+        assert ("--ro-bind", str(skill), str(skill_target)) in binds
+        assert ("--bind", str(socket_dir), "/tmp/assigned-socket") in binds
+        assert not {
+            str(personal), str(home), str(private_workspace), str(memory.parent),
+            str(skill.parent), str(scoped_root.parent), str(socket_dir.parent),
+        } & {source for _flag, source, _dest in binds}
+        assert ["--tmpfs", "/tmp"] == command[command.index("/tmp") - 1:command.index("/tmp") + 1]
+
+    with pytest.raises(IsolationError):
+        build_bwrap_command(op, ["codex"], **(options | {"extra_binds": [str(home)]}))
+    with pytest.raises(IsolationError):
+        build_bwrap_command(op, ["claude"], **(options | {
+            "extra_ro_bind_pairs": [(str(home), str(skill_target))],
+        }))
+    with pytest.raises(IsolationError):
+        build_bwrap_command(op, ["codex"], **(options | {
+            "extra_tmp_bind_pairs": [(str(socket_dir.parent), "/tmp/other")],
+        }))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="需要 POSIX 路径")
+def test_team_git_platform_mounts_explicit_sources_only(tmp_path: Path) -> None:
+    personal = tmp_path / "operators" / "alice"
+    workspace = personal / "workspaces" / "tp-demo"
+    task = workspace / "worktrees" / "eve" / "task-one"
+    sibling = task.with_name("task-two")
+    cache = personal / "workspaces" / ".team-git-cache" / ("a" * 64)
+    legacy = workspace / "repo" / ".git"
+    objects = sibling / ".git" / "objects"
+    ssh = personal / "home" / ".ssh"
+    runtime = tmp_path / "team-runtime" / "alice" / "git-platform"
+    for path in (task, legacy, cache, objects, ssh, runtime):
+        path.mkdir(parents=True)
+    op = make_operator(personal_root=str(personal), home_dir=str(ssh.parent))
+    allowed = [str(path) for path in (cache, legacy, objects, ssh)]
+    options = {
+        "cwd": task, "uid": 30001, "gid": 30001, "scoped_root": runtime,
+        "scoped_base": runtime.parents[1], "include_agent_tools": False,
+    }
+    command = build_bwrap_command(op, ["git"], **options, scoped_git_ro_binds=allowed)
+    mounts = {
+        (flag, command[index + 1], command[index + 2])
+        for index, flag in enumerate(command)
+        if flag in ("--bind", "--ro-bind")
+    }
+    assert all(("--ro-bind", path, path) in mounts for path in allowed)
+    assert not {str(personal), str(ssh.parent), str(workspace), str(sibling), str(objects.parent)} & {
+        source for _flag, source, _dest in mounts
+    }
+    for denied in (personal, ssh.parent, workspace, sibling, objects.parent):
+        with pytest.raises(IsolationError):
+            build_bwrap_command(op, ["git"], **options, scoped_git_ro_binds=[str(denied)])
+    with pytest.raises(IsolationError):
+        build_bwrap_command(op, ["codex"], **(options | {"include_agent_tools": True}), scoped_git_ro_binds=allowed)

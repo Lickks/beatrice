@@ -151,6 +151,22 @@ def test_private_project_run_principals_are_checked_on_claim_and_tool_after_remo
     assert [p["run_id"] for p in payloads] == [second["run_id"]]
     assert "private-context" in payloads[0]["brief"]
     token = payloads[0]["run_token"]
+    other = project(e, "Another team project", visibility="workspace")
+    tool_path = "/team/node/v1/tool"
+    def project_tool(name, args):
+        return e.h.client.post(tool_path, headers=e.h.default_node["headers"],
+                               json={"token": token, "name": name, "args": args})
+    resource_url = "https://example.invalid/another/project.git"
+    added = api(e, e.member, "POST", f"/projects/{other['id']}/resources", {
+        "kind": "awb", "ref": {"source": "git", "git_url": resource_url}})
+    assert added["id"]
+    assert project_tool("repo_list", {}).json()["result"]["repos"] == []
+    assert project_tool("repo_checkout", {"url": resource_url}).status_code == 404
+    assert project_tool("project_get", {"project_id": other["id"]}).status_code == 404
+    listed = project_tool("project_list", {})
+    assert listed.status_code == 200, listed.text
+    assert {row["id"] for row in listed.json()["result"]["projects"]} == {pid}
+
     response = e.h.client.post("/team/node/v1/tool", headers=e.h.default_node["headers"],
                                json={"token": token, "name": "issue_get", "args": {"issue_id": issue["id"]}})
     assert response.status_code == 200, response.text
@@ -195,10 +211,10 @@ def test_chat_run_checks_projects_injected_at_claim(project_context):
 
     (payload,) = runs.claim_for_node(node_id, None)
     assert payload["run_id"] == run_id
-    assert payload["workspace"].get("project_id") == (pid if project_context == "git" else None)
+    assert payload["workspace"].get("project_id") == (pid if project_context in ("git", "prompt") else None)
     assert ("private-context" in payload["brief"]) is (project_context in ("prompt", "git"))
     if project_context == "resume":
-        assert payload["resume"]["session_id"] == "previous-session"
+        assert payload["resume"] is None
     assert e.h.start_dispatch(payload, {"generation": payload["generation"]})["status"] == "running"
 
     if not private_before_claim:
@@ -209,11 +225,11 @@ def test_chat_run_checks_projects_injected_at_claim(project_context):
     runs.sweep()
     with e.h.ctx.session() as session:
         run = session.get(tm.TeamRun, run_id)
-        assert run.context_json["access_project_ids"] == ([] if private_before_claim else [pid])
-        assert project_access.run_projects(session, run) == (set() if private_before_claim else {pid})
-        assert run.status == ("running" if private_before_claim else "cancelled")
+        assert run.context_json["access_project_ids"] == ([] if project_context in ("revoked", "resume") else [pid])
+        assert project_access.run_projects(session, run) == (set() if project_context in ("revoked", "resume") else {pid})
+        assert run.status == ("running" if project_context in ("revoked", "resume") else "cancelled")
     poll = runs.poll(node_id, {"resources": None, "runs": [{"run_id": run_id, "status": "running"}]})
-    assert poll["commands"] == ([] if private_before_claim else [{"type": "cancel", "run_id": run_id}])
+    assert poll["commands"] == ([] if project_context in ("revoked", "resume") else [{"type": "cancel", "run_id": run_id}])
 
 
 def test_chat_keeps_history_and_rechecks_project_for_native_commands():

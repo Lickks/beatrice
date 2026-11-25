@@ -297,7 +297,7 @@ class SshHelperHost:
         self._forget_project_worker(operator_id, resource_id, worker)
         worker.proc.wait()
 
-    def _project_worker(self, op: Operator, resource_id: str) -> _ProjectFilesWorker:
+    def _project_worker(self, op: Operator, resource_id: str, *, workspace: Path | None = None) -> _ProjectFilesWorker:
         with self._spawn_locks.lock(op.id):
             workers = self._project_workers.get(op.id, {})
             existing = workers.get(resource_id)
@@ -307,7 +307,15 @@ class SshHelperHost:
             channel, child = socket.socketpair()
             try:
                 with child:
-                    proc = self._spawn_project_files(op, stdin=child, stdout=child)
+                    if workspace is None:
+                        proc = self._spawn_project_files(op, stdin=child, stdout=child)
+                    else:
+                        proc = spawn_as_operator(
+                            self._settings, op, [self.node_bin, str(self.bundle), "--team-tool-worker"],
+                            cwd=workspace, env=self._build_env(op), stdin=child, stdout=child,
+                            stderr=subprocess.DEVNULL, include_agent_tools=False, writable_root=workspace,
+                            extra_ro_binds=[str(self.bundle)], new_session=False,
+                        )
             except BaseException:
                 channel.close()
                 raise
@@ -348,6 +356,31 @@ class SshHelperHost:
         except (ValueError, KeyError, TypeError):
             return {"error": "unavailable"}
         return payload if proc.returncode == 0 and isinstance(payload, dict) else {"error": "unavailable"}
+
+    @root_only
+    def team_tool(self, op: Operator, run_id: str, cwd: Path, frame: dict[str, Any]) -> dict[str, Any]:
+        worker = self._project_worker(op, f"team-run:{run_id}", workspace=cwd)
+        # Tool calls may have side effects. A lost reply must not replay the command.
+        try:
+            result = worker.request(frame, time.monotonic() + 600)
+            if not isinstance(result.get("content"), list):
+                raise EOFError("Team SSH worker returned no tool result")
+            return result
+        except (EOFError, TimeoutError, OSError) as exc:
+            self.stop_team_tools(op, run_id)
+            raise SshHelperError("Team SSH worker did not reply", "ssh_helper_unavailable") from exc
+
+    def stop_team_tools(self, op: Operator, run_id: str) -> None:
+        with self._spawn_locks.lock(op.id):
+            workers = self._project_workers.get(op.id)
+            worker = workers.pop(f"team-run:{run_id}", None) if workers is not None else None
+            if workers == {}:
+                del self._project_workers[op.id]
+        if worker is not None:
+            worker.stopping = True
+            worker.disconnect()
+            if worker.proc.poll() is None:
+                worker.proc.terminate()
 
     def _prepare_state_dir(self, op: Operator, sock: Path) -> None:
         """Create the socket dir owned by the operator, and clear a stale socket."""

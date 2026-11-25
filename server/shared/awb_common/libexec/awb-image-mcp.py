@@ -103,6 +103,8 @@ def session_id() -> str:
 
 
 def access() -> tuple[str, str]:
+    if team := os.environ.get("BEATRICE_TEAM_URL"):
+        return team.rstrip("/") + "/image", os.environ.get("BEATRICE_TEAM_TOKEN", "")
     home = os.environ.get("HOME") or os.path.expanduser("~")
     path = os.path.join(os.path.dirname(os.path.abspath(home)), "state", "image", "access.json")
     try:

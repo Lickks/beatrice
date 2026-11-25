@@ -420,7 +420,7 @@ def test_production_run_wrapper_reports_start_raw_finish_then_complete(monkeypat
         prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1',
         capture_chat_files=lambda *a: None,
         create_session=lambda *a: 'node-session', admit_payer=lambda *a: None,
-        build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: None)
+        build_scoped_request=lambda *a, **kw: req, record_usage=lambda *a: None)
 
     def make(engine, *, sink, **kwargs):
         def run():
@@ -699,7 +699,7 @@ def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path
     runner.executions = {'run-1': Execution('run-1'), 'run-2': Execution('run-2')}
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
-    runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='original', cwd='/w', model='m',
+    runner.build_scoped_request = lambda *a, **kw: TurnRequest(session_key='original', cwd='/w', model='m',
         prompt='no resend', brief='', env={}, mcp_servers={})
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
         control=lambda command: actions.append(('control', kw['req'].session_key)) or {'session_id': 'source'}))
@@ -744,7 +744,7 @@ def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture
         prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
         prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1', capture_chat_files=capture,
         create_session=lambda *a: 'node', admit_payer=lambda *a: None,
-        build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: None)
+        build_scoped_request=lambda *a, **kw: req, record_usage=lambda *a: None)
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
         run=lambda: TurnResult(output='done', session_id='actual')))
     RunExecution(runner, data).run()
@@ -760,7 +760,7 @@ def test_after_rollback_restores_end_snapshot_for_both_engines(monkeypatch, tmp_
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
-    runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
+    runner.build_scoped_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
         prompt='', brief='', env={}, mcp_servers={})
     snapshot = {'session_id': 'team-chat-chat-1', 'commit': 'end', 'run_id': 'run-1'}
     restored = []
@@ -794,7 +794,7 @@ def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatc
     runner.executions['run-1'] = ancestor
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
-    runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
+    runner.build_scoped_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
         prompt='', brief='', env={}, mcp_servers={})
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(control=lambda c: {'session_id': 'actual'}))
     canonical = {**payload(), 'generation': 'current-gen', 'chat_revision': 4}
@@ -993,7 +993,9 @@ def codex_plan_run(monkeypatch):
         server = PlanAppServer()
         server.eager_frames = eager_frames
         monkeypatch.setattr(client, 'unix_connect', lambda *a, **kw: server)
-        obj = CodexTurn(codex=SimpleNamespace(ensure_daemon=lambda _: None, control_socket=lambda _: '/socket'),
+        obj = CodexTurn(codex=SimpleNamespace(ensure_daemon=lambda _: None, control_socket=lambda _: '/socket',
+                                            retry_notice_reader=lambda _op, _thread, turn: SimpleNamespace(
+                                                turn=turn, read=lambda: None)),
                         operator=SimpleNamespace(id='op'), req=req, sink=sink, shell_env={})
         results = []
         worker = threading.Thread(target=lambda: results.append(obj.run()), daemon=True)
