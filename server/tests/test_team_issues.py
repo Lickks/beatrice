@@ -216,11 +216,11 @@ def test_facet_counts_drop_own_dimension() -> None:
     assert r["facets"]["priority"] == {"urgent": 2, "low": 1}
     assert r["facets"]["assignee"] == {f"member:{e.bob['id']}": 1, "none": 2}
     assert r["facets"]["creator"] == {f"member:{e.alice['id']}": 2, f"member:{e.bob['id']}": 1}
-    assert r["facets"]["project"] == {"none": 3} and r["facets"]["label"] == {label["id"]: 2}
+    assert r["facets"]["project"] == {"none": 3} and r["facets"]["label"] == {label["id"]: 2, "none": 1}
     # 已选 priority=urgent：priority 这一维不受自己限制（low 仍有 1），其余维度只算 urgent 的
     r = facets("priority=urgent")
     assert r["total"] == 2 and r["facets"]["priority"] == {"urgent": 2, "low": 1}
-    assert r["facets"]["label"] == {label["id"]: 1}
+    assert r["facets"]["label"] == {label["id"]: 1, "none": 1}
     assert sum(r["facets"]["status"].values()) == 2
     # 我的任务口径：scope 跟列表一致
     mine = facets("scope=created")
