@@ -187,7 +187,12 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
             <PropertyRow label={t('field.dueDate')}>
               <span className="flex min-w-0 items-center gap-1.5">
                 {canManage ? (
-                  <DateChip label={t('field.dueDate')} value={goal.due_date} onChange={(due_date) => void run(() => goalApi.patch(goal.id, { due_date }))} />
+                  <DateChip
+                    label={t('field.dueDate')}
+                    value={goal.due_date}
+                    onChange={(due_date) => void run(() => goalApi.patch(goal.id, { due_date }))}
+                    className="pl-0 [&>svg]:size-4 [&>svg]:shrink-0"
+                  />
                 ) : (
                   goal.due_date ?? dim('—')
                 )}

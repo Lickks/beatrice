@@ -15,6 +15,7 @@ import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { cn } from '@/lib/utils';
 
 import { ActorAvatar } from '../avatar/ActorAvatar';
+import { PropertyButton } from '../issues/pickers';
 import { teamSettingsPath } from '../nav';
 import { useSpace } from '../spaces/useSpace';
 import { useHandlerName } from './ColumnHandoff';
@@ -47,14 +48,12 @@ export function IssueFlowCard({
   return <>{wrap(
     <Popover>
       <PopoverTrigger asChild>
-        <button
-          type="button"
+        <PropertyButton
           title={name}
-          className="-ml-1 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-[var(--surface-hover)] data-[state=open]:bg-[var(--surface-hover)]"
-        >
-          <WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
-          <span className="truncate">{name}</span>
-        </button>
+          icon={<WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />}
+          label={name}
+          className="data-[state=open]:bg-[var(--surface-hover)]"
+        />
       </PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-72 max-w-[calc(100vw-16px)] p-3" aria-label={name}>
         <p className="mb-2 break-words text-12 text-muted-foreground">{t('detail.cardTitle', { workflow: name, project: project.title })}</p>

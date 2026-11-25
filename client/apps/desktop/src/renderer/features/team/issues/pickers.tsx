@@ -969,6 +969,7 @@ export function DateChip({
   start = false,
   defaultOpen = false,
   overdue = false,
+  className,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
@@ -981,6 +982,7 @@ export function DateChip({
   defaultOpen?: boolean;
   /** 已逾期：日期用红字 */
   overdue?: boolean;
+  className?: string;
 }) {
   const Icon = start ? CalendarPlus : CalendarDays;
   const trigger = (
@@ -991,7 +993,7 @@ export function DateChip({
         label={value ?? undefined}
         placeholder={placeholder ?? label}
         data-overdue={overdue || undefined}
-        className={overdue ? 'text-[var(--error-fg)]' : undefined}
+        className={cn(overdue && 'text-[var(--error-fg)]', className)}
       />
     </TeamTip>
   );
