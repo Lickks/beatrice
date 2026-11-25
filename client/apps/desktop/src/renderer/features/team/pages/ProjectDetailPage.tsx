@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, qs, teamApi } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
+import { ActivityRow } from '../components/ActivityRow';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
@@ -33,7 +34,6 @@ import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { DateField } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
-import { useIssueCatalog } from '../issues/catalog';
 import { useTeamEvents } from '../events';
 import type { TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -260,71 +260,38 @@ function useProjectActivity(spaceId: string, projectId: string, enabled: boolean
   return { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage };
 }
 
-function activityTime(timestamp: string, language: string): string {
-  const seconds = Math.round((Date.parse(timestamp) - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
-  if (!Number.isFinite(seconds)) return '';
-  if (Math.abs(seconds) < 60) return formatter.format(0, 'second');
-  if (Math.abs(seconds) < 3600) return formatter.format(Math.trunc(seconds / 60), 'minute');
-  if (Math.abs(seconds) < 86400) return formatter.format(Math.trunc(seconds / 3600), 'hour');
-  return formatter.format(Math.trunc(seconds / 86400), 'day');
-}
-
 function ProjectActivityList({ activity, onOpen, compact = false }: {
   activity: ReturnType<typeof useProjectActivity>;
   onOpen: (id: string) => void;
   compact?: boolean;
 }) {
-  const { t, i18n } = useTranslation('teamProjects');
-  const catalog = useIssueCatalog();
+  const { t } = useTranslation('teamProjects');
   const { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = activity;
   if (compact && !entries.length && data && !isError) return <p className="text-xs text-[var(--text-secondary)]">{t('activity.empty')}</p>;
   if (isError) return <LoadFailed message={t('activity.loadFailed')} onRetry={() => void refetch()} />;
   if (!data) return <SkeletonDetail />;
   if (!entries.length && !hasNextPage) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
   return (
-    <div className={compact ? undefined : "px-5"}>
-    <ul className="divide-y divide-[var(--border-default)]">
-      {(compact ? entries.slice(0, 5) : entries).map((entry) => {
-        const actor = catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system');
-        return compact ? (
-        <li key={entry.id} className="flex min-w-0 items-start gap-2 py-2 text-xs">
-          <span aria-hidden className="shrink-0"><ActorFace type={entry.actor_type} id={entry.actor_id} /></span>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[var(--text-secondary)]">
-              <span className="max-w-full truncate" title={actor}>{actor}</span>
-              <span>{t(`activity.${entry.action}`)}</span>
-            </div>
-            <button type="button" className="block max-w-full truncate text-left hover:underline" title={entry.issue.title}
-              onClick={() => onOpen(entry.issue.id)}>{entry.issue.identifier} {entry.issue.title}</button>
-          </div>
-          <time dateTime={entry.created_at} title={new Date(entry.created_at).toLocaleString(i18n.language)}
-            className="max-w-[36%] shrink-0 truncate text-[var(--text-secondary)]">
-            {activityTime(entry.created_at, i18n.language)}
-          </time>
-        </li>
-      ) : (
-        <li key={entry.id} className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2", compact ? "text-xs" : "text-sm")}>
-          <span className="max-w-full truncate" title={actor}>{actor}</span>
-          <span className="text-muted-foreground">{t(`activity.${entry.action}`)}</span>
-          <button type="button" className="max-w-full truncate text-left hover:underline" title={entry.issue.title}
-            onClick={() => onOpen(entry.issue.id)}>
-            {entry.issue.identifier} {entry.issue.title}
-          </button>
-          {!compact && entry.action === 'title_changed' && entry.details.from && (
-            <span className="max-w-full truncate text-xs text-muted-foreground" title={entry.details.from}>
-              {t('activity.formerTitle', { title: entry.details.from })}
-            </span>
-          )}
-          <time dateTime={entry.created_at} className="text-xs text-muted-foreground">
-            {new Date(entry.created_at).toLocaleString(i18n.language)}
-          </time>
-        </li>
-        );
-      })}
-    </ul>
-    {!compact && hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
-      onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}
+    <div className={compact ? undefined : 'max-w-4xl px-5'}>
+      <ol className="divide-y divide-[var(--border-default)]">
+        {(compact ? entries.slice(0, 5) : entries).map((entry) => (
+          <ActivityRow key={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
+            systemLabel={t('activity.system')} action={<span>{t(`activity.${entry.action}`)}</span>}
+            timestamp={entry.created_at}>
+            <button type="button" className="block max-w-full truncate text-left hover:underline"
+              title={`${entry.issue.identifier} ${entry.issue.title}`} onClick={() => onOpen(entry.issue.id)}>
+              {entry.issue.identifier} {entry.issue.title}
+            </button>
+            {!compact && entry.action === 'title_changed' && entry.details.from && (
+              <p className="truncate text-xs text-muted-foreground" title={entry.details.from}>
+                {t('activity.formerTitle', { title: entry.details.from })}
+              </p>
+            )}
+          </ActivityRow>
+        ))}
+      </ol>
+      {!compact && hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
+        onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}
     </div>
   );
 }

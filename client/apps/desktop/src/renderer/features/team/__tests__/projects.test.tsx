@@ -616,6 +616,12 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.activity' }));
     expect((await screen.findAllByRole('button', { name: 'ACM-1 Plan' })).length).toBeGreaterThan(0);
+    const rows = screen.getAllByRole('button', { name: 'ACM-1 Plan' }).map((button) => button.closest('li')!);
+    for (const row of rows) {
+      expect(row.querySelector<HTMLElement>('[data-avatar="member"]')?.style.borderRadius).toBe('4px');
+      expect(row.querySelector('time')?.dateTime).toBe('2026-11-24T10:00:00Z');
+      expect(row.querySelector('time')?.title).toBeTruthy();
+    }
     cleanup();
     renderAt('/team/s1/projects/p1');
     expect((await screen.findAllByRole('button', { name: 'ACM-1 Plan' })).length).toBeGreaterThan(0);

@@ -1527,6 +1527,9 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(model.textContent).toContain('m2');
     const ins = document.querySelector('[data-revision-field="instructions"]') as HTMLElement;
     expect(within(ins).getByText('revisions.byEmployee')).toBeTruthy();
+    expect(ins.querySelector<HTMLElement>('[data-avatar="employee"]')?.style.borderRadius).toBe('4px');
+    expect(ins.querySelector('time')?.dateTime).toBe('2026-10-26T02:00:00Z');
+    expect(ins.querySelector('time')?.title).toBeTruthy();
     fireEvent.click(within(ins).getByText('revisions.showDiff'));
     expect([...ins.querySelectorAll('[data-diff]')].map((n) => n.getAttribute('data-diff'))).toEqual(['same', 'del', 'add']);
     fireEvent.click(within(ins).getByText('revisions.openRun'));
