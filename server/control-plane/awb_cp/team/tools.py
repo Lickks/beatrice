@@ -2657,7 +2657,7 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
 
 
 @_tool("attachment_download", "attachment", "Download an attachment from a task, comment, or Team chat message. "
-       "Private chat attachments are available only to their creator or a run in their own chats. "
+       "A digital employee can download private attachments from its current chat. "
        "The file is saved into output_dir (default: your working directory) and its path is returned. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
@@ -2672,8 +2672,11 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
     run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
     actor = ident.employee_id if ident.actor_type == ACTOR_MEMBER else access.chat_creator_for_run(session, run)
+    message = session.get(tm.TeamChatMessage, att.chat_message_id) if run and att and att.chat_message_id else None
+    if run and att and att.chat_message_id and (message is None or message.chat_id != run.chat_id):
+        raise TeamNotFound("attachment not found", "team_attachment_not_found")
     if not access.allows_blob(session, blob, access.for_identity(session, ident), chat_user_id=actor,
-                              upload_user_id=ident.originator_user_id):
+                              upload_user_id=ident.originator_user_id, chat_run=run):
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
     if int(blob.size_bytes) > MAX_TOOL_BYTES:
         raise TeamError(f"attachment is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")

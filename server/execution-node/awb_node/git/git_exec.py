@@ -425,9 +425,13 @@ def _spawn_operator(
     scoped_root: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    writable_root: Path | None = None,
+    workspace_git_views: tuple[Path, ...] = (),
 ) -> tuple[bytes, bytes, int | None, bool, bool]:
     scoped = ({"scoped_root": scoped_root, "scoped_git_ro_binds": scoped_git_ro_binds,
                "scoped_team_git_objects": scoped_team_git_objects} if scoped_root is not None else {})
+    if writable_root is not None:
+        scoped.update(writable_root=writable_root, workspace_git_views=workspace_git_views)
     try:
         proc = spawn_as_operator(
             settings,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import posixpath
+import re
 import uuid
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -970,6 +971,7 @@ class NativeChatService:
                 run_map[source_id] = cloned_id
             session.flush()
             copied_run_seqs = {}
+            copied_inline: set[tuple[str, str]] = set()
             for envelope in history:
                 event = dict(envelope["event"])
                 if event.get("type") in {"team_native_turn_started", "team_native_turn_completed"}:
@@ -984,6 +986,11 @@ class NativeChatService:
                     pair = next((p for p in result.get("media_map", []) if p.get("source") == event), None)
                     if pair is None:
                         raise TeamError("fork ACK is missing a target-owned media copy")
+                    blob_id = event.get("blob_id")
+                    if blob_id is not None:
+                        if pair["event"].get("blob_id") != blob_id or pair["event"].get("path") != "":
+                            raise TeamError("fork ACK changed the inherited media blob")
+                        copied_inline.add((envelope["run_id"], blob_id))
                     event = {**pair["event"], "source_path": event["source_path"]}
                 if event.get("type") == "team_turn_change_set":
                     event["cwd"] = target.work_dir
@@ -995,20 +1002,27 @@ class NativeChatService:
                 envelope["generation"] = target.generation
             _write_fork_batches(self.ctx, session, target, history)
             copied_messages: dict[str, str] = {}
+            copied_message_for_run: dict[str, str] = {}
             for message in session.scalars(select(tm.TeamChatMessage).where(
                     tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.run_id.in_(selected_runs))
                     .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id)):
                 cloned_id = new_id("tcmsg")
                 copied_messages[message.id] = cloned_id
+                copied_message_for_run[message.run_id] = cloned_id
+                copied_inline.update((message.run_id, blob_id) for blob_id in re.findall(
+                    r"attachment://([a-zA-Z0-9_-]{1,128})\)", message.content or ""
+                ))
                 session.add(tm.TeamChatMessage(id=cloned_id, chat_id=target.id, role=message.role,
                     content=message.content, run_id=run_map.get(message.run_id), failure_reason=message.failure_reason,
                     elapsed_ms=message.elapsed_ms, quick_actions_json=message.quick_actions_json,
                     created_at=message.created_at))
             # 附件跟着消息一起派生：只克隆消息行的话，派生对话里用户上传的截图 /
             # zip 卡片会凭空消失。blob 复用（内容不可变），只换 attachment / message id。
+            copied_blob_ids: set[str] = set()
             if copied_messages:
                 for attachment in session.scalars(select(tm.TeamAttachment).where(
                         tm.TeamAttachment.chat_message_id.in_(list(copied_messages)))):
+                    copied_blob_ids.add(attachment.blob_id)
                     session.add(tm.TeamAttachment(
                         id=new_id("tatt"), space_id=target.space_id, blob_id=attachment.blob_id,
                         chat_message_id=copied_messages[attachment.chat_message_id],
@@ -1019,6 +1033,27 @@ class NativeChatService:
                         image_width=attachment.image_width, image_height=attachment.image_height,
                         created_at=attachment.created_at,
                     ))
+            # Inline publications may have no source attachment row. The fork
+            # grants just the referenced, authorized blobs in the selected history.
+            for source_id, blob_id in sorted(copied_inline):
+                if blob_id in copied_blob_ids or source_id not in copied_message_for_run:
+                    continue
+                blob = session.get(tm.TeamBlob, blob_id)
+                source_run = session.get(tm.TeamRun, source_id)
+                if (blob is None or source_run is None or blob.space_id != chat.space_id
+                        or not access.allows_blob(session, blob, access.for_runtime(session, source_run),
+                                                  chat_user_id=chat.user_id, chat_run=source_run,
+                                                  upload_user_id=chat.user_id)):
+                    continue
+                session.add(tm.TeamAttachment(
+                    id=new_id("tatt"), space_id=target.space_id, blob_id=blob.id,
+                    chat_message_id=copied_message_for_run[source_id], run_id=run_map[source_id],
+                    uploader_type=blob.created_by_type, uploader_id=blob.created_by_id,
+                    filename=blob.filename, content_type=blob.content_type, size_bytes=blob.size_bytes,
+                    image_width=blob.image_width, image_height=blob.image_height, embedded=True,
+                    created_at=blob.created_at,
+                ))
+                copied_blob_ids.add(blob.id)
             _publish_chat(session, target, "chat:session_created")
             return
         # 节点先停止并 flush；现在旧代际彻底封口，排队中的旧轮次也不能再被领取。

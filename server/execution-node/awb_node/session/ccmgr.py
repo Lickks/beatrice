@@ -462,7 +462,7 @@ class CcMgrHost:
 
                 scope.prepare(op)
                 self._prepare_scope_socket(op, scope, sock)
-                mount_identity = (scope.mount_identity(), engine_auth.get_mode(ENGINE_CLAUDE))
+                mount_identity = (scope.mount_key(), engine_auth.get_mode(ENGINE_CLAUDE))
                 compatible = self._scope_mounts.get(op_id) == mount_identity
             running = compatible and self._daemon_running(op_id, op)
 
@@ -663,10 +663,12 @@ class CcMgrHost:
             child_env = self._build_daemon_env(op, operator_id)
         else:
             socket_dir = scope.socket_dir(self._settings, op, "ccmgr")
+            scope.user_settings.apply_claude(scope.home, op)
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=socket_dir,
                                  scoped_memory_bind=scope.memory_bind,
                                  scoped_team_git_objects=scope.git_objects,
+                                 extra_ro_bind_pairs=list(scope.user_assets),
                                  extra_tmp_bind_pairs=[(str(socket_dir), str(sock.parent))])
 
         try:

@@ -1068,3 +1068,38 @@ def test_forked_runs_do_not_count_usage_again():
         assert clones and all((c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens) == (0, 0, 0, 0)
                               for c in clones)
         assert s.get(tm.TeamRun, rid).input_tokens == 100
+
+
+def test_fork_explicitly_shares_only_the_selected_inline_media_blobs():
+    from awb_cp.team.blobs import save_blob
+
+    h, x, chat, rid, dispatch = native_setup()
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk", "work_dir": "/source"})
+    with h.ctx.session() as s:
+        def save(name):
+            return save_blob(s, h.ctx, space_id="tsp", filename=name, content_type="image/png",
+                             data=b"synthetic image", created_by_type="employee", created_by_id=x.emp,
+                             run_id=rid).id
+        visible_id, unreferenced_id = save("visible.png"), save("unreferenced.png")
+    media = {"type": "team_media", "source_path": "visible.png", "path": "", "blob_id": visible_id}
+    seqs = report_control_history(h, chat, rid, dispatch, [
+        envelope(chat, rid, dispatch, event=media),
+        envelope(chat, rid, dispatch, seq=2, event={
+            "type": "assistant", "uuid": "a1", "message": {"content": [{"type": "text", "text": "answer"}]},
+        }),
+    ])
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "fork", "request_id": "inline-media-fork", "expected_revision": 1,
+        "anchor": {"kind": "assistant", "session_id": "sdk", "run_id": rid, "seq": seqs[1],
+                   "user_uuid": "u1", "assistant_uuid": "a1"},
+    })
+    sent = next(c["command"] for c in poll(h) if c["type"] == "chat_command")
+    target = sent["target_chat_id"]
+    ack_command(h, command, {"session_id": "fork-sdk", "target_chat_id": target,
+                             "media_map": [{"source": sent["history_media"][0], "event": media}]})
+    with h.ctx.session() as s:
+        bindings = s.scalars(select(tm.TeamAttachment)
+            .join(tm.TeamChatMessage, tm.TeamAttachment.chat_message_id == tm.TeamChatMessage.id)
+            .where(tm.TeamChatMessage.chat_id == target)).all()
+        assert [(binding.blob_id, binding.embedded) for binding in bindings] == [(visible_id, True)]
+        assert unreferenced_id not in {binding.blob_id for binding in bindings}

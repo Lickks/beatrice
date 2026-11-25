@@ -8,6 +8,9 @@ result so the file tree never depends on this RPC.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +32,16 @@ KIND_PRIORITY = {
 }
 
 _EMPTY = {"is_git_repo": False, "files": [], "truncated": False}
+_runner = ContextVar("_runner", default=None)
+
+
+@contextmanager
+def using_runner(runner: Callable[..., subprocess.CompletedProcess[bytes]] | None):
+    token = _runner.set(runner)
+    try:
+        yield
+    finally:
+        _runner.reset(token)
 
 
 def _run(
@@ -44,7 +57,8 @@ def _run(
 
     ``GIT_OPTIONAL_LOCKS=0``：文件树装饰是旁路读，不该为了刷新 index 去抢仓库锁。
     """
-    return run_git(
+    runner = _runner.get() or run_git
+    return runner(
         root,
         args,
         uid=uid,

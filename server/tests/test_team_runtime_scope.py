@@ -109,3 +109,92 @@ def test_runtime_mount_identity_detects_replaced_workspace_and_memory(tmp_path):
     git.symlink_to(root, target_is_directory=True)
     with pytest.raises(ValueError, match="not a directory"):
         scope.mount_identity()
+
+
+def test_user_assets_project_only_native_capability_paths(tmp_path):
+    import json
+    import os
+
+    personal = tmp_path / "employee"
+    cwd = personal / "workspaces" / "task"
+    cwd.mkdir(parents=True)
+    home = personal / "home"
+    claude = home / ".xdt-server" / "v1" / "claude-home"
+    codex = claude.with_name("codex-home")
+    plugin = home / ".claude" / "plugins" / "cache" / "market" / "demo" / "v1"
+    skill = home / ".agents" / "skills" / "user-skill"
+    for path in (claude, codex, plugin / ".claude-plugin", skill, home / ".codex"):
+        path.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("user built skill")
+    (skill.with_name("team-reserved")).mkdir()
+    skill.with_name("symlink").symlink_to(cwd, target_is_directory=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text("{}")
+    (plugin.parents[3] / "installed_plugins.json").write_text(json.dumps({
+        "plugins": {"demo@market": [
+            {"installPath": str(plugin), "scope": "user", "omitted": "credential"},
+            {"installPath": str(cwd), "scope": "user"},
+        ]}
+    }))
+    (claude / "settings.json").write_text(json.dumps({
+        "enabledPlugins": {"demo@market": True},
+        "env": {"ANTHROPIC_API_KEY": "secret"},
+    }))
+    (claude / "CLAUDE.md").write_text("claude role")
+    (home / ".codex" / "AGENTS.md").write_text("codex role")
+    (codex / "config.toml").write_text(
+        'model_provider = "private"\n'
+        '[plugins."example@market"]\nenabled = true\n'
+        '[hooks.state."example@market:plugin.json:Stop:0"]\ntrusted_hash = "approved"\n'
+        '[hooks.state."unrelated:plugin.json:Stop:0"]\ntrusted_hash = "excluded"\n'
+    )
+    op = SimpleNamespace(id="op", name="employee", personal_root=str(personal), unix_uid=os.getuid(), unix_gid=os.getgid())
+    user_payload = {"chat_id": "chat", "disabled_skills": ["user-skill"]}
+    scope = runtime_scope.TeamRuntimeScope.for_run(SimpleNamespace(data_dir=tmp_path), op, user_payload, cwd)
+
+    assert {source for source, _ in scope.user_assets} == {str(skill), str(plugin)}
+    assert {Path(target).parent.parent.name for source, target in scope.user_assets if source == str(skill)} == {
+        ".claude", ".agents"
+    }
+    assert len(scope.disabled_paths) == 2
+    assert scope.user_settings.claude_role == b"claude role"
+    assert scope.user_settings.codex_role == b"codex role"
+    assert scope.user_settings.claude_plugins == (("demo@market", True),)
+    assert scope.user_settings.codex_plugins == (("example@market", True),)
+    assert scope.user_settings.codex_hooks == (("example@market:plugin.json:Stop:0", "approved"),)
+    registry = scope.user_settings.claude_registry
+    assert b"credential" not in registry and bytes(cwd) not in registry
+    assert bytes(scope.home / plugin.relative_to(home)) in registry
+
+
+def test_codex_preferences_revoke_only_projected_sections(tmp_path, monkeypatch):
+    import os
+    import tomllib
+
+    from awb_common.engine import codex_auth
+    from awb_node.session.runtime_assets import UserRuntimeSettings
+
+    home = tmp_path / "home"
+    config = home / ".xdt-server" / "v1" / "codex-home" / "config.toml"
+    config.parent.mkdir(parents=True)
+    (home / ".codex").mkdir()
+    config.write_text('[plugins]\n"employee@market" = false\n"local@market" = true\n'
+                      '[hooks.state."workspace:script.sh:Stop:0"]\ntrusted_hash = "workspace-trust"\n')
+    monkeypatch.setattr(codex_auth, "_atomic_write", lambda path, text, **_: path.write_text(text))
+    operator = SimpleNamespace(unix_uid=os.getuid(), unix_gid=os.getgid())
+    skill_path = str(home / ".agents" / "skills" / "demo" / "SKILL.md")
+    settings = UserRuntimeSettings(
+        codex_role=b"employee role",
+        codex_plugins=(("employee@market", True),),
+        codex_hooks=(("employee@market:script.sh:Stop:0", "employee-trust"),),
+    )
+    settings.apply_codex(home, operator, (skill_path,))
+    loaded = tomllib.loads(config.read_text())
+    assert loaded["plugins"]["employee@market"]["enabled"] is True
+    assert loaded["skills"]["config"] == [{"path": skill_path, "enabled": False}]
+    assert (home / ".codex" / "AGENTS.md").read_bytes() == b"employee role"
+
+    UserRuntimeSettings().apply_codex(home, operator, ())
+    loaded = tomllib.loads(config.read_text())
+    assert loaded == {"plugins": {"local@market": True},
+                      "hooks": {"state": {"workspace:script.sh:Stop:0": {"trusted_hash": "workspace-trust"}}}}
+    assert not (home / ".codex" / "AGENTS.md").exists()

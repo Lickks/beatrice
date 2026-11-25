@@ -110,6 +110,8 @@ def _excluded(rel_posix: str) -> bool:
         if parts[1] not in {"views", "snapshots"} or any(part.startswith(".") for part in parts[1:]):
             return True
         return len(parts) > 3 and parts[1] == "views" and parts[3:] != ["binding.json"]
+    if rel_posix == "team-runtime/git-transport" or rel_posix.startswith("team-runtime/git-transport/"):
+        return True
     if rel_posix.startswith("team-runtime/"):
         parts = rel_posix.split("/", 2)
         if len(parts) == 3:

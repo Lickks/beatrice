@@ -47,12 +47,13 @@ class Env:
         return r.json()["result"]["id"]
 
     def token(self, *, issue_id: str | None = None, trigger_comment_id: str | None = None,
-              employee: str | None = None, space: str | None = None) -> tuple[str, str]:
+              employee: str | None = None, space: str | None = None,
+              chat_id: str | None = None) -> tuple[str, str]:
         run_id, token = f"trun_{uuid.uuid4().hex}", new_token("trt")
         with self.h.ctx.session() as s:
             owner_id = s.get(tm.TeamEmployee, employee or self.emp).owner_id
-            s.add(tm.TeamRun(id=run_id, space_id=space or self.space, employee_id=employee or self.emp, kind="issue",
-                             issue_id=issue_id, status="running", trigger_source="mention" if trigger_comment_id
+            s.add(tm.TeamRun(id=run_id, space_id=space or self.space, employee_id=employee or self.emp, kind="chat" if chat_id else "issue",
+                             chat_id=chat_id, issue_id=issue_id, node_id=self.h.default_node["id"], status="running", trigger_source="mention" if trigger_comment_id
                              else "assign", trigger_comment_id=trigger_comment_id, coalesced_comment_ids_json=[],
                              delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
                              originator_user_id=owner_id, created_at=iso()))
@@ -435,3 +436,73 @@ def test_issue_update_description_requires_current_revision() -> None:
     latest = e.ok(token, "issue_get", reference)
     assert latest["description"] == "human update"
     assert e.ok(token, "issue_update", {**payload, "expected_revision": latest["revision"]})["description"] == "employee update"
+
+
+def test_private_attachment_is_scoped_to_the_exact_chat() -> None:
+    e = Env()
+    h = e.h
+
+    def chat() -> str:
+        response = h.client.post(f"/team/v1/spaces/{e.space}/chats", json={"employee_id": e.emp},
+                                 headers=e.alice["headers"])
+        assert response.status_code == 200, response.text
+        return response.json()["result"]["id"]
+
+    source, sibling = chat(), chat()
+    source_token, source_run = e.token(chat_id=source)
+    sibling_token, sibling_run = e.token(chat_id=sibling)
+    attachment = e.ok(source_token, "attachment_upload", {"filename": "private.txt", "content": "private"})
+    blob_id = attachment["blob_id"]
+    route = f"/team/node/v1/blobs/{blob_id}"
+
+    assert e.ok(source_token, "attachment_download", {"attachment_id": blob_id})["blob_id"] == blob_id
+    assert e.call(sibling_token, "attachment_download", {"attachment_id": blob_id}).status_code == 404
+    assert h.client.get(route, params={"run_id": source_run}, headers=h.default_node["headers"]).content == b"private"
+    assert h.client.get(route, params={"run_id": sibling_run}, headers=h.default_node["headers"]).status_code == 404
+    assert h.client.get(f"/team/v1/blobs/{blob_id}", headers=e.alice["headers"]).content == b"private"
+
+    # An explicit fork stores a new attachment to the same immutable blob.
+    with h.ctx.session() as s:
+        for chat_id, run_id, suffix in ((source, source_run, "source"), (sibling, sibling_run, "fork")):
+            message_id = f"tcmsg_{suffix}"
+            s.add(tm.TeamChatMessage(id=message_id, chat_id=chat_id, role="user", content="attached",
+                                    run_id=run_id, created_at=iso()))
+            s.add(tm.TeamAttachment(id=f"tatt_{suffix}", space_id=e.space, blob_id=blob_id,
+                                    chat_message_id=message_id, run_id=run_id, uploader_type="member",
+                                    uploader_id=e.alice["id"], filename="private.txt", content_type="text/plain",
+                                    size_bytes=7, created_at=iso()))
+    assert e.ok(sibling_token, "attachment_download", {"attachment_id": "tatt_fork"})["blob_id"] == blob_id
+    assert e.call(sibling_token, "attachment_download", {"attachment_id": "tatt_source"}).status_code == 404
+    assert h.client.get(route, params={"run_id": sibling_run}, headers=h.default_node["headers"]).content == b"private"
+
+
+def test_project_bound_issue_cannot_clear_or_reroute_its_project() -> None:
+    e = Env()
+
+    def project(title: str) -> str:
+        response = e.h.client.post(f"/team/v1/spaces/{e.space}/projects", json={"title": title},
+                                   headers=e.alice["headers"])
+        assert response.status_code == 200, response.text
+        return response.json()["result"]["id"]
+
+    assigned, unrelated = project("Assigned"), project("Unrelated")
+    issue = e.issue(project_id=assigned)
+    foreign_issue = e.issue(project_id=unrelated)
+    token, run_id = e.token(issue_id=issue["id"])
+    with e.h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        run.context_json = {"runtime_project_id": assigned, "access_project_ids": [assigned]}
+    for proposed, expected in ((None, 403), ("", 403), (unrelated, 404)):
+        assert e.call(token, "issue_update", {"issue_id": issue["id"], "project": proposed}).status_code == expected
+    assert e.ok(token, "issue_get", {"issue_id": issue["id"]})["project_id"] == assigned
+    assert e.call(token, "issue_get", {"issue_id": foreign_issue["id"]}).status_code == 404
+
+    created = e.ok(token, "issue_create", {"title": "Scoped child", "no_start": True})
+    assert created["project_id"] == assigned
+    assert e.call(token, "issue_create", {"title": "Projectless child", "project": None, "no_start": True}).status_code == 403
+    # A signed-in member can still move an issue through the usual UI path.
+    response = e.h.client.patch(f"/team/v1/issues/{issue['id']}", json={"project_id": None},
+                                headers=e.alice["headers"])
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["project_id"] is None
+    assert e.call(token, "issue_get", {"issue_id": issue["id"]}).status_code == 403

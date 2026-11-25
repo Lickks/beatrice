@@ -643,6 +643,8 @@ def _apply_fields(
         new["parent_id"] = parent_id
     if "project_id" in f:
         project_id = f["project_id"] or None
+        if isinstance(principals, access.ProjectRunMembers) and project_id != principals.project_id:
+            raise TeamForbidden("this run can only write issues in its assigned project", "team_project_access_blocked")
         if project_id:
             entering = issue.project_id != project_id
             lock = entering and not preview
@@ -1096,7 +1098,10 @@ def create_issue(
     if not str(f.get("title") or "").strip():
         raise _bad("title is required")
     f["status"] = f.get("status") or "todo"
-    if f.get("parent_id") and not f.get("project_id"):
+    principals = access.for_actor(session, actor_type, actor_id, run_id)
+    if isinstance(principals, access.ProjectRunMembers):
+        f.setdefault("project_id", principals.project_id)
+    elif f.get("parent_id") and not f.get("project_id"):
         parent = session.get(tm.TeamIssue, f["parent_id"])
         if parent is not None and parent.space_id == space_id:
             f["project_id"] = parent.project_id
