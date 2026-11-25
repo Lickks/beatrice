@@ -646,11 +646,12 @@ export function registerFileBrowserIpc(): void {
       if (args.origin.kind === 'local') throw new Error('BAD_ARGS');
       const host = args.origin.remoteHostId;
       const sshDir = sshProjectWorkdir(root, host);
-      if (sshDir) return sshStat(sshDir, relPath);
+      if (sshDir) return { ...await sshStat(sshDir, relPath), relPath };
       if (isAwbRemoteHostId(host) || parseEmployeeRemoteHostId(host)) {
-        return withEmployeeScope(host, () => awbStat(root, relPath));
+        return { ...await withEmployeeScope(host, () => awbStat(root, relPath)), relPath };
       }
-      return statSshPreviewMetadata(getRemoteFileBrowser(), args, root, relPath, signal);
+      const stat = await statSshPreviewMetadata(getRemoteFileBrowser(), args, root, relPath, signal);
+      return { ...stat, relPath };
     },
     read: (args, root, entry, signal) => {
       const deviceId = args.origin.kind === 'device' ? args.origin.deviceId : undefined;

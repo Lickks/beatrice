@@ -31,13 +31,12 @@ export async function statSshPreviewMetadata(
 ) {
   signal?.throwIfAborted();
   if (args.origin.kind !== 'ssh') throw new Error('BAD_ARGS');
-  const options = { beforeSend: () => signal?.throwIfAborted() };
   await browser.request(args.origin.remoteHostId, 'stat', {
     workdir: args.workdir,
     relPath: toWorkdirRel(args.workdir, args.absPath)!,
-  }, options);
+  });
   signal?.throwIfAborted();
-  return browser.request(args.origin.remoteHostId, 'stat', { workdir: root, relPath }, options);
+  return browser.request(args.origin.remoteHostId, 'stat', { workdir: root, relPath });
 }
 
 /** Closed vocabulary; never expose the remote error text or path to the UI. */

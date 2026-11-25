@@ -10,14 +10,11 @@ import {
 } from './html-preview.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { getSensitiveMediaBlocklist, isPathAllowedAgainst } from '../filePathPolicy.js';
-import { ingestMedia } from '../cindy-media/ingest.js';
-import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { createLogger } from '../logger.js';
 import {
   captureDataOwnerBroadcastScope,
   isDataOwnerBroadcastScopeCurrent,
 } from '../device-link/broadcast-tap.js';
-import { getDbClient } from '../localDb/client/current.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { isIpcError } from '../../shared/ipc-errors.js';
 import { previewTransportErrorCode, readPreviewMetadata } from './html-preview-read.js';
@@ -77,7 +74,6 @@ export function registerHtmlPreviewIpc(remote: RemoteSource): void {
         !shuttingDown &&
         !request.controller.signal.aborted &&
         isDataOwnerBroadcastScopeCurrent(scope);
-      const db = getDbClient().drizzle;
       // Finished snapshots are a bounded cache, not concurrent preparation slots.
       // External browsers cannot report tab closure; evict the oldest snapshot so
       // sequential opens (or failed browser launches) never block new previews for hours.
@@ -124,35 +120,8 @@ export function registerHtmlPreviewIpc(remote: RemoteSource): void {
           return real;
         },
         materialize: async (source, dest, expectedSize) => {
-          // The temporary tree is a view of managed media, not another persistent media store.
           await copyPreviewFile(source, dest, expectedSize);
-          const file = await fs.open(dest, 'r');
-          const probe = Buffer.alloc(8192);
-          let mime: string | null;
-          try {
-            const { bytesRead } = await file.read(probe);
-            mime = sniffMediaMime(probe.subarray(0, bytesRead));
-          } finally {
-            await file.close();
-          }
           if (!isCurrent()) throw new Error('PREVIEW_CANCELLED');
-          if (mime) {
-            const assertStillValid = () => {
-              if (!isCurrent()) throw new Error('PREVIEW_CANCELLED');
-            };
-            await ingestMedia(
-              {
-                filePath: dest,
-                mimeType: mime,
-                isCache: true,
-                assertStillValid,
-                // The server owns dest, not the managed blob. Cache eviction cannot
-                // interrupt this snapshot, so it needs no persistent business ref.
-                refs: [],
-              },
-              db,
-            );
-          }
           return dest;
         },
       });
