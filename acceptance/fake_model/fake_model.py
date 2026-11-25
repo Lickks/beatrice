@@ -391,7 +391,15 @@ def responses_reply(step: dict | None, body: dict) -> dict:
             # MCP 工具被延迟加载：先搜出来，下一次请求里它就在 tool_search_output 里了（这一步不算脚本里的一次回话）
             return {"type": "tool_search_call", "id": f"tsc_acc{secrets.token_hex(8)}", "call_id": call_id,
                     "status": "completed", "execution": "client", "arguments": {"query": step["tool"], "limit": 8}}
-        ns = next((t["_ns"] for t in tools if t.get("_ns") and _tool_name(t) == name), None)
+        tool = next((t for t in tools if _tool_name(t) == name), {})
+        if tool.get("type") == "custom":
+            # Codex apply_patch accepts raw patch text over Responses.
+            patch = args.get("patch")
+            if name != "apply_patch" or not isinstance(patch, str):
+                raise ValueError(f"unsupported fake custom tool: {name}")
+            return {"type": "custom_tool_call", "id": f"ctc_acc{secrets.token_hex(8)}", "call_id": call_id,
+                    "name": name, "input": patch, "status": "completed"}
+        ns = tool.get("_ns")
         if ns:
             return _function_call(name[len(ns) + 2:], args, call_id, namespace=ns)
         return _function_call(name, args, call_id)
