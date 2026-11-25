@@ -320,7 +320,10 @@ export default function SpaceDetail({
                 {transferChoices(transfer.emp).map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
               </select>
             </label>
-            <p className="muted">新所有者可以使用和管理这名数字员工。其他成员按「使用权限」使用。</p>
+            <p className="muted">
+              新所有者可以管理这名数字员工。团队成员按「使用权限」使用。
+              {transfer.emp.state === "archived" && "这名数字员工已归档，恢复后才能使用。"}
+            </p>
           </form>
         )}
       </Modal>
