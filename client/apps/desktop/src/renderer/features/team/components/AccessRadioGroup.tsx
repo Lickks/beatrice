@@ -12,7 +12,7 @@ export function AccessRadioGroup<T extends string>({
   onChange,
 }: {
   label: string;
-  options: { value: T; label: string; icon: LucideIcon }[];
+  options: { value: T; label: string; icon: LucideIcon; description?: string }[];
   value: T;
   disabled?: boolean;
   compact?: boolean;
@@ -22,7 +22,7 @@ export function AccessRadioGroup<T extends string>({
 
   return (
     <div role="radiogroup" aria-label={label} className={cn('flex flex-col', compact ? 'gap-1' : 'divide-y divide-[var(--settings-theme-card-border)]')}>
-      {options.map(({ value: choice, label: text, icon: Icon }) => (
+      {options.map(({ value: choice, label: text, icon: Icon, description }) => (
         <label
           key={choice}
           className={cn(
@@ -33,6 +33,7 @@ export function AccessRadioGroup<T extends string>({
           )}
         >
           <input className="peer sr-only" type="radio" name={name} value={choice} checked={value === choice}
+            aria-label={text} aria-describedby={description ? `${name}-${choice}-description` : undefined}
             disabled={disabled} onChange={() => onChange(choice)} />
           <span
             className={cn(
@@ -49,7 +50,12 @@ export function AccessRadioGroup<T extends string>({
           )} aria-hidden>
             <Icon size={compact ? 13 : 15} strokeWidth={1.8} />
           </span>
-          <span className={cn('min-w-0 font-medium text-[var(--text-primary)]', compact ? 'text-13 leading-[18px]' : 'text-14')}>{text}</span>
+          <span className="min-w-0">
+            <span className={cn('block font-medium text-[var(--text-primary)]', compact ? 'text-13 leading-[18px]' : 'text-14')}>{text}</span>
+            {description && (
+              <span id={`${name}-${choice}-description`} className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
+            )}
+          </span>
         </label>
       ))}
     </div>

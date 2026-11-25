@@ -323,6 +323,23 @@ describe('SquadDetailPage', () => {
     </MemoryRouter>,
   );
 
+  it('saves the collaboration mode from the radio group and omits the handoff limits copy', async () => {
+    const path = '/team/v1/squads/q1';
+    const data = routes();
+    serve('member', data);
+    api.patch.mockImplementation(async (_path, patch) => {
+      data[path] = { ...data[path], ...patch };
+    });
+    renderIt();
+
+    const group = await screen.findByRole('radiogroup', { name: 'handoff.mode' });
+    expect(within(group).getByRole('radio', { name: 'handoff.leader', checked: true })).toBeTruthy();
+    fireEvent.click(within(group).getByRole('radio', { name: 'handoff.direct' }));
+    await within(group).findByRole('radio', { name: 'handoff.direct', checked: true });
+    expect(api.patch).toHaveBeenCalledWith(path, { collaboration_mode: 'direct' });
+    expect(screen.queryByText('handoff.limits')).toBeNull();
+  });
+
   it('keeps a custom avatar and restores the member collage after reset', async () => {
     const extra = { can_manage: true, member_preview: [sm('employee', 'e-lead', 'Lead', 'leader')] };
     const path = '/team/v1/squads/q1';
@@ -462,6 +479,8 @@ describe('SquadDetailPage', () => {
     const section = await screen.findByRole('region', { name: 'instructions.title' });
     expect(within(section).getByText('old')).toBeTruthy();
     expect(within(section).queryByRole('button', { name: 'instructions.edit' })).toBeNull();
+    const mode = screen.getByRole('radiogroup', { name: 'handoff.mode' });
+    expect(within(mode).getAllByRole('radio').every((radio) => radio.hasAttribute('disabled'))).toBe(true);
     cleanup();
     teamQueryClient.clear();
     serve('member', routes({ '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, instructions: '' }) }));

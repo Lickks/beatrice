@@ -2,7 +2,6 @@
   "handoff": {
     "leaderDescription": "The captain assigns each step and collects the result.",
     "directDescription": "The captain starts the work. Members hand off to the next teammate.",
-    "limits": "Up to {{rounds}} rounds between two employees and {{daily}} handoffs per task in 24 hours. Failed or unclaimed handoffs return to the captain.",
 
     "mode": "Collaboration",
     "leader": "Leader coordinates",

@@ -2,7 +2,6 @@
   "handoff": {
     "leaderDescription": "隊長逐步派工並收回結果。",
     "directDescription": "隊長派出第一步，成員可以把下一步交給隊友。",
-    "limits": "兩名員工之間最多交接 {{rounds}} 輪，每項任務 24 小時內最多交接 {{daily}} 次。失敗或無人接手時交回隊長。",
 
     "mode": "協作方式",
     "leader": "由隊長派工",

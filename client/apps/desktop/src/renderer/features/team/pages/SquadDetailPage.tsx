@@ -7,7 +7,7 @@
  * 右侧一张卡片，不分页签：上面「成员」，下面「最近工作」（见 `SquadRecentWork`），整栏一起滚动。宽度不够时两张卡片上下排。
  * 收到本小队的 `squad:*`、`run:*`、`employee:*`、`issue:*` 或 `reset` 重取。
  */
-import { MoreHorizontal } from 'lucide-react';
+import { ArrowRightLeft, GitBranch, MoreHorizontal } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { AccessRadioGroup } from '../components/AccessRadioGroup';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
@@ -297,23 +298,17 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           </div>
           <section className="space-y-2 border-t border-[var(--settings-theme-card-border)] px-5 py-4" aria-label={t('handoff.mode')}>
             <h2 className="text-13 font-medium">{t('handoff.mode')}</h2>
-            <div role="group" aria-label={t('handoff.mode')} className="grid gap-2">
-              {(['leader', 'direct'] as const).map((mode) => {
-                const selected = (squad.collaboration_mode ?? 'leader') === mode;
-                return (
-                  <button key={mode} type="button" disabled={!canManage || selected} aria-pressed={selected}
-                    onClick={() => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
-                    className={cn('space-y-1 rounded-md border px-3 py-2 text-left',
-                      selected ? 'border-[var(--focus-ring)]' : 'border-[var(--border-default)] enabled:hover:bg-[var(--surface-hover)]')}>
-                    <span className="block text-13 font-medium">{t(`handoff.${mode}`)}</span>
-                    <span className="block text-xs text-muted-foreground">{t(`handoff.${mode}Description`)}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {squad.collaboration_mode === 'direct' && (
-              <p className="text-xs text-muted-foreground">{t('handoff.limits', { rounds: 3, daily: 20 })}</p>
-            )}
+            <AccessRadioGroup<Squad['collaboration_mode']>
+              compact
+              label={t('handoff.mode')}
+              options={[
+                { value: 'leader', label: t('handoff.leader'), description: t('handoff.leaderDescription'), icon: GitBranch },
+                { value: 'direct', label: t('handoff.direct'), description: t('handoff.directDescription'), icon: ArrowRightLeft },
+              ]}
+              value={squad.collaboration_mode ?? 'leader'}
+              onChange={(mode) => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
+              disabled={!canManage}
+            />
           </section>
           <div className="border-t border-[var(--settings-theme-card-border)]">
             <SquadInstructions squadId={squad.id} value={squad.instructions} canManage={canManage}

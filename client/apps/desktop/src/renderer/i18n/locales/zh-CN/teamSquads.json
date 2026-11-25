@@ -2,7 +2,6 @@
   "handoff": {
     "leaderDescription": "队长逐步派活并收回结果。",
     "directDescription": "队长派出第一步，成员可以把下一步交给队友。",
-    "limits": "两名员工之间最多交接 {{rounds}} 轮，每条任务 24 小时内最多交接 {{daily}} 次。失败或无人接手时交回队长。",
 
     "mode": "协作方式",
     "leader": "由队长派活",
