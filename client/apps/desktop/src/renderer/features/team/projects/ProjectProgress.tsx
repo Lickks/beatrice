@@ -146,6 +146,10 @@ function ProgressTrend({ history, dueDate, estimate, format }: {
     return () => { observer.disconnect(); theme.disconnect(); };
   }, [history, estimate, first, latest, end]);
 
+  const pointLabel = (point: ProgressPoint) => t('insights.weeklyPoint', {
+    date: format(point.date), completed: point.completed, scope: point.scope,
+  });
+
   return (
     <figure className="space-y-1.5 border-t border-[var(--border-default)] pt-2">
       <figcaption className="text-xs text-[var(--text-secondary)]">{t('insights.weekly')}</figcaption>
@@ -153,6 +157,17 @@ function ProgressTrend({ history, dueDate, estimate, format }: {
         <canvas ref={canvasRef} className="block h-20 w-full" aria-hidden />
         {deadline && <div className="absolute inset-y-0 border-l border-dashed border-[var(--error-fg)]"
           style={{ left: `${fraction(deadline) * 100}%` }} aria-hidden />}
+        <div className="absolute inset-0" aria-hidden>
+          {history.map((point, index) => {
+            const center = fraction(point.date);
+            const previous = history[index - 1];
+            const next = history[index + 1];
+            const left = previous ? (fraction(previous.date) + center) / 2 : 0;
+            const right = next ? (fraction(next.date) + center) / 2 : Math.min(1, center + 0.025);
+            return <div key={point.date} title={pointLabel(point)} className="absolute inset-y-0"
+              style={{ left: `${left * 100}%`, right: `${(1 - right) * 100}%` }} />;
+          })}
+        </div>
       </div>
       <div className="flex justify-between gap-1 text-xs text-[var(--text-secondary)]">
         <span>{format(first.date)}</span><span>{format(end)}</span>
@@ -162,9 +177,7 @@ function ProgressTrend({ history, dueDate, estimate, format }: {
         {t('insights.deadline', { date: format(deadline) })}
       </div>}
       <ol className="sr-only">
-        {history.map((point) => <li key={point.date}>{t('insights.weeklyPoint', {
-          date: format(point.date), completed: point.completed, scope: point.scope,
-        })}</li>)}
+        {history.map((point) => <li key={point.date}>{pointLabel(point)}</li>)}
       </ol>
     </figure>
   );

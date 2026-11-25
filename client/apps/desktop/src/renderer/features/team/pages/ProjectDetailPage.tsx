@@ -285,12 +285,15 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   return (
     <div className={compact ? undefined : "px-5"}>
     <ul className="divide-y divide-[var(--border-default)]">
-      {(compact ? entries.slice(0, 5) : entries).map((entry) => compact ? (
+      {(compact ? entries.slice(0, 5) : entries).map((entry) => {
+        const actor = catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system');
+        return compact ? (
         <li key={entry.id} className="flex min-w-0 items-start gap-2 py-2 text-xs">
           <span aria-hidden className="shrink-0"><ActorFace type={entry.actor_type} id={entry.actor_id} /></span>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[var(--text-secondary)]">
-              {catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system')}{' '}{t(`activity.${entry.action}`)}
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[var(--text-secondary)]">
+              <span className="max-w-full truncate" title={actor}>{actor}</span>
+              <span>{t(`activity.${entry.action}`)}</span>
             </div>
             <button type="button" className="block max-w-full truncate text-left hover:underline" title={entry.issue.title}
               onClick={() => onOpen(entry.issue.id)}>{entry.issue.identifier} {entry.issue.title}</button>
@@ -302,7 +305,7 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
         </li>
       ) : (
         <li key={entry.id} className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2", compact ? "text-xs" : "text-sm")}>
-          <span className="max-w-full truncate">{catalog.actorName(entry.actor_type, entry.actor_id) || t('activity.system')}</span>
+          <span className="max-w-full truncate" title={actor}>{actor}</span>
           <span className="text-muted-foreground">{t(`activity.${entry.action}`)}</span>
           <button type="button" className="max-w-full truncate text-left hover:underline" title={entry.issue.title}
             onClick={() => onOpen(entry.issue.id)}>
@@ -317,7 +320,8 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
             {new Date(entry.created_at).toLocaleString(i18n.language)}
           </time>
         </li>
-      ))}
+        );
+      })}
     </ul>
     {!compact && hasNextPage && <Button size="sm" variant="secondary" compact className="my-3" loading={isFetchingNextPage}
       onClick={() => void fetchNextPage()}>{t('activity.more')}</Button>}
