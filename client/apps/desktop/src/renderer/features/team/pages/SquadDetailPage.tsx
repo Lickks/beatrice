@@ -279,6 +279,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
               </Prop>
               <Prop label={t('handoff.mode')}>
                 {canManage ? <SelectField ariaLabel={t('handoff.mode')} value={squad.collaboration_mode ?? 'leader'}
+                  className="-ml-1 h-5 gap-1.5 rounded border-0 bg-transparent px-1 text-[var(--text-primary)] enabled:hover:bg-[var(--surface-hover)] focus:ring-0 focus-visible:ring-2 [&>svg]:size-3 [&>svg]:text-[var(--text-tertiary)]"
                   onValueChange={(mode) => void patch({ collaboration_mode: mode }, t('handoff.saved'))}
                   options={[{ value: 'leader', label: t('handoff.leader') }, { value: 'direct', label: t('handoff.direct') }]} />
                   : t(squad.collaboration_mode === 'direct' ? 'handoff.direct' : 'handoff.leader')}
