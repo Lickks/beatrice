@@ -41,6 +41,9 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
   const desktopWidgets = installDesktopWidgets(appPath, arch);
   const liveActivity = buildAgentActivityAddon(path.join(resourcesDir, AGENT_ACTIVITY_ADDON_RELATIVE_PATH), arch)
     && installAgentActivityExtension(appPath, arch);
+  if (!liveActivity && process.env.BEATRICE_REQUIRE_LIVE_ACTIVITY === '1') {
+    throw new Error('The macOS package requires the Beatrice Live Activity extension.');
+  }
   const plist = path.join(contents, 'Info.plist');
   const plistBuddy = '/usr/libexec/PlistBuddy';
   try {
