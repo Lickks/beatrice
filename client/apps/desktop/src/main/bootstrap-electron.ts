@@ -1,3 +1,4 @@
+import { disposeMacRegionRecording, recordMacRegion, stopMacRegionRecording } from './mac-region-recording';
 import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../shared/macLocalNetwork';
 import { hasActiveLegacyMigrationWorker, stopLegacyMigrationWorkers } from './awb/legacyConversationMigrationClient.js';
 import { registerAccessibilitySupportIpc } from './accessibility-support-ipc.js';
@@ -2371,6 +2372,16 @@ function installApplicationMenu(
         }, {
           label: locale.startsWith('zh') ? '取消滚动截图' : 'Cancel Scrolling Screenshot',
           click: () => { macScrollCapture = undefined; },
+        }, {
+          label: locale.startsWith('zh') ? '录制屏幕选区' : 'Record Screen Region',
+          click: () => { void recordMacRegion(mainWindow, 'mov', locale.startsWith('zh')); },
+        }, {
+          label: locale.startsWith('zh') ? '录制屏幕选区为 GIF' : 'Record Screen Region as GIF',
+          click: () => { void recordMacRegion(mainWindow, 'gif', locale.startsWith('zh')); },
+        }, {
+          label: locale.startsWith('zh') ? '停止录屏' : 'Stop Screen Recording',
+          accelerator: 'Command+Control+Shift+R',
+          click: stopMacRegionRecording,
         }, {
           label: locale.startsWith('zh') ? '安装 beatrice 命令' : 'Install beatrice Command',
           click: () => { void installMacCli(mainWindow, locale.startsWith('zh')); },
@@ -7332,6 +7343,8 @@ app.on('ready', async () => {
         void captureMacScreenRegion(owner, getPreferredApplicationLocale().startsWith('zh'));
       }
     });
+    globalShortcut.register('Command+Control+Shift+R', stopMacRegionRecording);
+    app.once('will-quit', () => globalShortcut.unregister('Command+Control+Shift+R'));
     if (registered) {
       app.once('will-quit', () => globalShortcut.unregister(MAC_SCREEN_CAPTURE_SHORTCUT));
     }
@@ -8066,6 +8079,7 @@ onQuit(
 //                           codex 子进程之后, 这里并发跑最坏是 log noise。
 // (clean-exit-snapshot 已移除 — 退出时不再做 db.backup, 容灾改由 SQLite WAL crash
 //  recovery 兜底, 详见 localDb/index.ts 文件头 ADR-FE7 修订说明。)
+onQuit('mac-region-recording', disposeMacRegionRecording, 'sync');
 onQuit('shutdown-maker', shutdownMaker, 'async');
 onQuit('review-artifact-snapshots', cleanupActiveReviewArtifactSnapshots, 'async');
 onQuit('orca-idle-watcher', () => stopOrcaIdleWatcher(), 'sync');

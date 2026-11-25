@@ -116,6 +116,7 @@ export function finishMacPackage({ packagedDir, artifactDir, baseName, appName, 
       'tools/agent-island/xdt-macos-agent-island-helper',
       'tools/computer-permission-guide/xdt-macos-computer-permission-guide-helper',
       'tools/session-drag-release/xdt-macos-session-drag-release-helper',
+      'tools/region-gif/xdt-macos-region-gif-helper',
     ]) {
       fs.accessSync(path.join(extractedResources, file), fs.constants.X_OK);
     }

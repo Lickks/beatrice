@@ -988,6 +988,7 @@ const config: ForgeConfig = {
           ['agent-island', '14.0'],
           ['computer-permission-guide', '13.0'],
           ['session-drag-release', '12.0'],
+          ['region-gif', '12.0'],
         ]) {
           const name = `macos-${component}-helper`;
           const destination = path.join(__dirname, 'resources/tools', component);
