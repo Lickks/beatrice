@@ -309,3 +309,12 @@ def test_step_sleep_is_not_spent_on_the_tool_search_padding(url):
     _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred + [{"name": "mcp__beatrice_team__call_tool"}], "messages": loaded})
     assert json.loads(text)["content"][0]["name"] == "mcp__beatrice_team__call_tool"
     assert time.monotonic() - started >= 1.5, "真调工具那次没睡"
+
+
+def test_responses_apply_patch_uses_raw_custom_input(url):
+    patch = "*** Begin Patch\n*** Add File: example.txt\n+example\n*** End Patch\n"
+    prompt = "ACC-FAKE " + json.dumps([{"tool": "apply_patch", "input": {"patch": patch}}])
+    body = {"model": "m", "stream": False, "tools": [{"type": "custom", "name": "apply_patch"}],
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}]}
+    call = json.loads(post(url, "/v1/responses", body)[1])["output"][0]
+    assert (call["type"], call["name"], call["input"]) == ("custom_tool_call", "apply_patch", patch)

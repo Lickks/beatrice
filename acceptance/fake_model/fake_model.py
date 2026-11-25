@@ -422,9 +422,11 @@ def _args(item: dict) -> dict:
     return a if isinstance(a, dict) else {}
 
 
-def _code_mode_target(name: str, args: dict, body: Any) -> tuple[str, dict]:
+def _code_mode_target(name: str, args: dict, body: Any) -> tuple[str, dict | str]:
     """code mode 下 tools.<名字> 用哪个：写了完整的 mcp__服务__工具 就用它；请求里提到过 mcp__*__<名字> 就用那个；
     都没有交给 _code_mode_js 运行时在 ALL_TOOLS 里找（延迟加载的工具描述里不写，但在 ALL_TOOLS 里）。"""
+    if name == "apply_patch":
+        return name, args["patch"]
     if name.startswith("mcp__"):
         return name, args
     hit = re.search(rf"\bmcp__\w+?__{re.escape(name)}\b", "\n".join(strings(body)))
@@ -433,7 +435,7 @@ def _code_mode_target(name: str, args: dict, body: Any) -> tuple[str, dict]:
     return "", args
 
 
-def _code_mode_js(target: str, args: dict, name: str | None) -> str:
+def _code_mode_js(target: str, args: dict | str, name: str | None) -> str:
     a = json.dumps(args, ensure_ascii=False)
     if target:
         return f"const r = await tools.{target}({a});\ntext(JSON.stringify(r));"

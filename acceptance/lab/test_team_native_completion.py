@@ -210,7 +210,8 @@ def test_turn_change_ack_bytes_state_conflicts_and_fork_isolation(cp: Cp, me: No
                                " && git -c user.name=acc -c user.email=acc@example.com commit -qm acc-base")
         else:
             baseline_shell += " && ! git rev-parse --show-toplevel"
-        scripted_turn(me, cid, {"bash": baseline_shell}, {"text": "acc-base-ready"})
+        checkout = [{"tool": "repo_checkout", "input": {"url": git_url}}] if git and project_kind == "awb" else []
+        scripted_turn(me, cid, *checkout, {"bash": baseline_shell}, {"text": "acc-base-ready"})
         source_cwd, is_git, initial = observe_workspace(me, cid, [name])
         assert is_git is git, "实际cwd的Git状态与参数不符"
         assert initial == [before.encode()]
