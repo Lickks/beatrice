@@ -306,3 +306,13 @@ def test_rejected_dispatch_never_runs_an_engine(monkeypatch, tmp_path, engine, r
     assert not any(p.endswith(("/complete", "/fail")) for p in f.cp.paths)
     if rejection != "claim":
         assert len(f.released) == 1
+
+
+def test_cleanup_resolves_the_employee_uid_on_the_runner():
+    import os
+    import pwd
+    from awb_node.team.runner import TeamRunner
+
+    runner = TeamRunner.__new__(TeamRunner)
+    uid = os.getuid()
+    assert runner.operator_uid(SimpleNamespace(unix_user=pwd.getpwuid(uid).pw_name)) == uid

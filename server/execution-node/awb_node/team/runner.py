@@ -2227,6 +2227,7 @@ class TeamRunner:
             return str(result.get("index") or result.get("content") or "")
         return str(result or "")
 
+    @staticmethod
     def operator_uid(op: Any) -> int:
         import pwd
 
