@@ -863,10 +863,8 @@ function InboxBody() {
   const [retained, setRetained] = useState<{ spaceId: string; item: InboxItem; view: InboxView; reason?: 'agent_triggered' | 'issue_status_terminal'; index?: number } | null>(null);
   const preserveTabNavigation = useRef(false);
   const undoLatest = useRef<(() => void) | null>(null);
-  const undoTimer = useRef<number | undefined>(undefined);
   const [undoItem, setUndoItem] = useState<string | null>(null);
   const canUndo = undoItem !== null;
-  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
   const [snoozeMenuKey, setSnoozeMenuKey] = useState('');
@@ -874,6 +872,9 @@ function InboxBody() {
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const { key: navKey, pathname } = useLocation();
   const scope = `${spaceId}:${view}:${navKey}`;
+  const undoScope = `${viewerId}:${scope}`;
+  const currentUndoScope = useRef(undoScope);
+  useLayoutEffect(() => { currentUndoScope.current = undoScope; }, [undoScope]);
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useInboxIssuePrefetch(scope, viewerId);
   // 横幅、命令面板与从任务页返回都用地址还原收件箱视图和选中项。
   useLayoutEffect(() => {
@@ -886,9 +887,8 @@ function InboxBody() {
     setSnoozeMenuKey('');
     setRetained(null);
     undoLatest.current = null;
-    window.clearTimeout(undoTimer.current);
     setUndoItem(null);
-  }, [spaceId, urlIssue, navKey]);
+  }, [spaceId, urlIssue, navKey, viewerId]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -1115,6 +1115,24 @@ function InboxBody() {
     setRequestedKey((current) => current === key ? (next ? groupKey(next) : '') : current);
   };
 
+  const rememberUndo = (item: InboxItem, reverse: () => void) => {
+    let used = false;
+    const undo = () => {
+      if (used) return;
+      used = true;
+      if (undoLatest.current === undo) {
+        undoLatest.current = null;
+        setUndoItem(null);
+      }
+      reverse();
+    };
+    if (currentUndoScope.current === undoScope) {
+      undoLatest.current = undo;
+      setUndoItem(item.title);
+    }
+    return undo;
+  };
+
   const changeSnooze = async (item: InboxItem, until: string | null, undo = false) => {
     if (!item.issue_id) return;
     try {
@@ -1122,9 +1140,11 @@ function InboxBody() {
         `/team/v1/issues/${encodeURIComponent(item.issue_id)}/inbox/snooze`, { until });
       if ((view === 'snoozed') !== Boolean(until)) selectAdjacent(item);
       if (!undo) {
+        const reverse = () => void changeSnooze(item, result.previous_until, true);
+        const undoAction = view === 'inbox' && until ? rememberUndo(item, reverse) : reverse;
         toast.info(t(until ? 'snooze.snoozed' : 'snooze.returned'), {
           duration: TOAST_ACTION_MS,
-          action: { label: t('toast.undo'), onClick: () => void changeSnooze(item, result.previous_until, true) },
+          action: { label: t('toast.undo'), onClick: undoAction },
         });
       }
     } catch {
@@ -1145,14 +1165,10 @@ function InboxBody() {
           const result = await teamApi.post<{ unsubscribed_at: string | null }>(path, { scope });
           selectAdjacent(item);
           patch((items) => items.filter((row) => groupKey(row) !== groupKey(item)));
+          const undo = scope === 'issue' ? rememberUndo(item, () => void undoUnsubscribeArchive(path, result.unsubscribed_at)) : undefined;
           toast.info(t('toast.unsubscribed_archived'), {
             duration: TOAST_ACTION_MS,
-            ...(scope === 'issue' && { action: {
-              label: t('toast.undo'),
-              onClick: async () => {
-                await undoUnsubscribeArchive(path, result.unsubscribed_at);
-              },
-            } }),
+            ...(undo && { action: { label: t('toast.undo'), onClick: undo } }),
           });
         } catch (error) {
           toast.error(decodeTeamError(error).message);
@@ -1179,25 +1195,9 @@ function InboxBody() {
         return;
       }
       const archived = run(`/team/v1/inbox/${id}/archive`, 'errors.archive_failed');
-      const expires = Date.now() + TOAST_ACTION_MS;
-      let used = false;
-      const undo = () => {
-        if (used || Date.now() >= expires) return;
-        used = true;
-        if (undoLatest.current === undo) {
-          undoLatest.current = null;
-          window.clearTimeout(undoTimer.current);
-          setUndoItem(null);
-        }
+      const undo = rememberUndo(item, () => {
         void archived.then((saved) => saved && run(`/team/v1/inbox/${id}/unarchive`, 'errors.unarchive_failed'));
-      };
-      undoLatest.current = undo;
-      window.clearTimeout(undoTimer.current);
-      setUndoItem(item.title);
-      undoTimer.current = window.setTimeout(() => {
-        undoLatest.current = null;
-        setUndoItem(null);
-      }, TOAST_ACTION_MS);
+      });
       toast.info(t('toast.archived'), {
         duration: TOAST_ACTION_MS,
         action: { label: t('toast.undo'), onClick: undo },

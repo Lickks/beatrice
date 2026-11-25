@@ -22,6 +22,12 @@
     "project_changed": "moved"
   },
   "insights": {
+    "onDeadline": "On the due date",
+    "daysEarly_one": "{{count}} day early",
+    "daysEarly_other": "{{count}} days early",
+    "daysLate_one": "{{count}} day late",
+    "daysLate_other": "{{count}} days late",
+
     "deadline": "Due {{date}}",
     "descriptionContext": "Shared with digital employees",
     "summary": "{{completed}} completed, {{started}} in progress, {{pending}} pending, {{cancelled}} cancelled",

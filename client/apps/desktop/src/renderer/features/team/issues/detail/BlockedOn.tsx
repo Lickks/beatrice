@@ -75,8 +75,8 @@ export function BlockersSection({ issue, onAdd, onRemove }: {
   const catalog = useIssueCatalog();
   const navigate = useNavigate();
   const [open, setOpen] = useState(true);
-  const blockers = issue.unblock?.issues;
-  if (!blockers?.length) return null;
+  const blockers = issue.unblock?.issues ?? [];
+  if (!isBlocked(issue.status) || issue.unblock?.owner_id) return null;
   return (
     <section aria-label={t('blocked.waiting')}>
       <SidebarSectionHeader title={t('blocked.waiting')} count={blockers.length} open={open}

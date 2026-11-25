@@ -345,6 +345,8 @@ describe('AutopilotsPage', () => {
     await waitFor(() => expect(titles()).toEqual(['Audit']));
     fireEvent.keyDown(screen.getByRole('button', { name: 'page.scope' }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /page\.scopes\.all/ }));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: /page\.scopes\.all/ })).toBeNull());
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'list.filter' }), { key: 'Enter' });
     const panel = await screen.findByRole('menu', { name: 'list.filter' });

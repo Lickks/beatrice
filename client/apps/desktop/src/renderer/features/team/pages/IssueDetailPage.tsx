@@ -65,6 +65,7 @@ import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
 import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { ArchivedLine } from '../issues/detail/ArchivedLine';
+import { IssueDetailContent, IssueDiscussion } from '../issues/detail/IssueDetailContent';
 import { AddBlockerDialog, BlockersSection, BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { ParentLine } from '../issues/detail/ParentLine';
 import { StatusIcon } from '../issues/icons';
@@ -499,8 +500,17 @@ export function IssueDetailBody({
 
   const pinAction = () => void togglePin().catch((e) => toast.error(decodeTeamError(e).message));
   const sidebarUser = catalog.me?.user_id ?? '';
+  const wakeupProps = {
+    issueId: issue.id,
+    closed: category === 'done' || category === 'closed',
+    defaultEmployeeId: issue.assignee_type === 'employee' ? issue.assignee_id ?? undefined : undefined,
+  };
   const aside = (
     <IssueSidebarLayout key={sidebarUser} userId={sidebarUser} reveal={params.has('deliverable') ? 'deliverables' : undefined}
+      emptyActions={[
+        { id: 'wakeups', content: <WakeupsSection {...wakeupProps} emptyMode="only" /> },
+        { id: 'pullRequests', content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} emptyMode="only" /> },
+      ]}
       sections={[
         { id: 'properties', label: t('detail.properties'), content: (
           <IssueProperties issue={issue} runFailed={Boolean(latestFailedRun(detail.runs))}
@@ -518,10 +528,9 @@ export function IssueDetailBody({
         { id: 'parent', label: t('field.parent'), content: <ParentSection issue={issue} parent={parent} onChange={changeProps} /> },
         { id: 'duplicates', label: t('relations.duplicates'), content: <DuplicatesSection issue={issue} onChange={change} /> },
         { id: 'wakeups', label: t('sidebar.wakeups'), content: (
-          <WakeupsSection issueId={issue.id} compactEmpty closed={category === 'done' || category === 'closed'}
-            defaultEmployeeId={issue.assignee_type === 'employee' ? (issue.assignee_id ?? undefined) : undefined} />
+          <WakeupsSection {...wakeupProps} emptyMode="hide" />
         ) },
-        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} /> },
+        { id: 'pullRequests', label: t('sidebar.pullRequests'), content: <PullRequestsSection issueId={issue.id} identifier={issue.identifier} emptyMode="hide" /> },
         { id: 'deliverables', label: t('sidebar.deliverables'), content: (
           <DeliverablesSection key={issue.id} issueId={issue.id} identifier={issue.identifier} requested={params.get('deliverable')}
             onLocate={(commentId) => navigate(`${teamPath(spaceId, `issues/${issue.id}`)}?comment=${encodeURIComponent(commentId)}`)} />
@@ -553,11 +562,13 @@ export function IssueDetailBody({
     <TeamPage
       title={breadcrumb}
       aside={peek ? undefined : aside}
-      collapsedAsideActions={!tight && (
+      collapsedAsideActions={!peek && (
         <>
-          <StatusPicker value={issue.status} projectId={issue.project_id} issue={issue}
-            onChange={(status, handoff) => void changeProps({ status }, handoff)} />
-          <AssigneeField issue={issue} onChange={changeProps} className="max-w-28" />
+          {!tight && <>
+            <StatusPicker value={issue.status} projectId={issue.project_id} issue={issue}
+              onChange={(status, handoff) => void changeProps({ status }, handoff)} />
+            <AssigneeField issue={issue} onChange={changeProps} className="max-w-28" />
+          </>}
           <QuickActionsSection spaceId={spaceId} issueId={issue.id} compact />
         </>
       )}
@@ -680,7 +691,7 @@ export function IssueDetailBody({
     >
       <FindQueryProvider find={find}>
         <div ref={setFindRoot} className="min-h-full">
-          <div className="mx-auto max-w-3xl px-6 py-4">
+          <IssueDetailContent>
             <div data-outline="overview">
               <IssueTitleField issue={issue} onMerge={mergeIssue} />
             </div>
@@ -699,12 +710,7 @@ export function IssueDetailBody({
             <PreviewSequenceProvider items={attachmentSequence}>
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
-            <section className="mt-8" aria-label={t('detail.activity')} data-timeline-end data-timeline-find>
-              {/* 照 Multica：订阅按钮和订阅者头像在「动态」标题右边 */}
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-medium">{t('detail.activity')}</h2>
-                <SubscribeButton issueId={issue.id} />
-              </div>
+            <IssueDiscussion timeline actions={<SubscribeButton issueId={issue.id} />}>
               {detail.olderError ? <LoadFailed onRetry={detail.loadOlder} /> : detail.hasOlder && (
                 <Button type="button" size="sm" variant="secondary" className="mb-2"
                   disabled={detail.loadingOlder} onClick={detail.loadOlder}>
@@ -730,7 +736,7 @@ export function IssueDetailBody({
                 )}
                 {!detail.timelineLoaded && <TimelineSkeleton />}
               </CommentFocusContext.Provider>
-            </section>
+            </IssueDiscussion>
             </PreviewSequenceProvider>
             <CreateIssueDialog
               spaceId={spaceId}
@@ -763,12 +769,12 @@ export function IssueDetailBody({
                 }}
               />
             </div>
-          </div>
+          </IssueDetailContent>
         </div>
       </FindQueryProvider>
       {addingBlocker && <AddBlockerDialog issue={issue} onClose={() => setAddingBlocker(false)} onAdd={(id) => {
         const ids = [...(issue.unblock?.issues ?? []).map((item) => item.issue_id), id];
-        void change({ unblock: { issue_ids: ids }, expected_revision: issue.revision });
+        void change({ status: 'blocked', unblock: { issue_ids: ids }, expected_revision: issue.revision });
       }} />}
       <UnblockDialog
         issue={issue}

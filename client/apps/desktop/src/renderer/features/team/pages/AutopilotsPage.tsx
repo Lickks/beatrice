@@ -342,7 +342,7 @@ export function AutopilotsPage() {
     </>
   );
   const scopeTitle = (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={t('page.scope')} className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 hover:bg-sidebar-item-hover [-webkit-app-region:no-drag]">
           <span className="truncate">{t(`page.scopes.${view.scope}`)}</span>

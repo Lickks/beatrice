@@ -70,18 +70,18 @@ export function NotificationsSettings() {
     save(key, enabled ? (key === 'status_changes' || key === 'auto_archive_agent_trigger' ? 'all' : undefined) : 'muted');
 
   const renderGroup = (key: (typeof NOTIFICATION_GROUPS)[number] | 'squad_handoffs', nested = false) => (
-            <div className={cn("flex items-center gap-4 px-4 py-3", nested && "pl-8")}>
-              <div className="min-w-0 flex-1">
-                <div className="text-13 font-medium">{t(`settings.groups.${key}.label`)}</div>
-                <div className="mt-0.5 text-12 text-muted-foreground">{t(`settings.groups.${key}.description`)}</div>
-              </div>
-              <Switch
-                checked={isEnabled(prefs ?? {}, key)}
-                disabled={!prefs}
-                aria-label={t(`settings.groups.${key}.label`)}
-                onCheckedChange={(checked) => void toggle(key, checked)}
-              />
-            </div>
+    <div className={cn("flex items-center gap-4 px-4 py-3", nested && "pl-8")}>
+      <div className="min-w-0 flex-1">
+        <div className="text-13 font-medium">{t(`settings.groups.${key}.label`)}</div>
+        <div className="mt-0.5 text-12 text-muted-foreground">{t(`settings.groups.${key}.description`)}</div>
+      </div>
+      <Switch
+        checked={isEnabled(prefs ?? {}, key)}
+        disabled={!prefs}
+        aria-label={t(`settings.groups.${key}.label`)}
+        onCheckedChange={(checked) => void toggle(key, checked)}
+      />
+    </div>
   );
 
   return (

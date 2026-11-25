@@ -4,6 +4,7 @@ import { SmilePlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
+import { IssueDetailContent, IssueDiscussion } from '../issues/detail/IssueDetailContent';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { Button } from '@/components/ui/button';
@@ -134,7 +135,7 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
       <TeamPage title={<TeamBreadcrumb segments={[{ label: space.name, to: projectsPath }]}
         leaf={issue?.identifier ?? selected?.title ?? t(showNotices ? 'guest.notifications' : participating ? 'guest.participating' : 'guest.projects')} />}
         embedded windowInset={false}>
-      <div className="mx-auto w-full max-w-4xl px-5 py-4">
+      <div className={issueId ? undefined : 'mx-auto w-full max-w-4xl px-5 py-4'}>
       {showNotices && <section className="mb-4 grid gap-1 rounded border border-[var(--border-default)] p-3">
         {prefs.data && <label className="flex items-center gap-2">
           <input type="checkbox" checked={prefs.data.archive_on_comment} disabled={busy}
@@ -155,13 +156,13 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
         <>
           {detail.isError ? <LoadFailed message={t('guest.loadFailed')} onRetry={() => void detail.refetch()} />
             : !issue ? <SkeletonDetail /> : (
-              <section className="max-w-4xl">
-                <h1 className="break-words text-xl font-semibold">{issue.identifier} {issue.title}</h1>
+              <IssueDetailContent>
+                <h2 className="break-words text-xl font-semibold">{issue.title}</h2>
                 <p className="my-3 whitespace-pre-wrap break-words">{issue.description}</p>
                 {issue.active_employee && <p className="mb-2 text-muted-foreground">
                   {t('guest.employeeWorking', { name: issue.active_employee.name })}
                 </p>}
-                <div className="flex flex-wrap gap-2">
+                <IssueDiscussion actions={<div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => subscribe(issue.subscribed ? 'unsubscribe' : 'subscribe')}>
                     {t(issue.subscribed ? 'guest.unsubscribe' : 'guest.subscribe')}
                   </Button>
@@ -171,7 +172,7 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                   {issue.can_undo_unsubscribe && <Button size="sm" variant="ghost" disabled={busy} onClick={() => subscribe('undo')}>
                     {t('guest.undoUnsubscribe')}
                   </Button>}
-                </div>
+                </div>}>
                 <ul className="my-4 divide-y divide-[var(--border-default)]">
                   {issue.comments.map((entry) => (
                     <li key={entry.id} className="py-3">
@@ -239,7 +240,8 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                     stopEditing();
                   })}>{t(editing ? 'guest.save' : 'guest.send')}</Button>
                 </div>
-              </section>
+              </IssueDiscussion>
+              </IssueDetailContent>
             )}
         </>
       ) : projects.isError ? <LoadFailed message={t('guest.loadFailed')} onRetry={() => void projects.refetch()} /> : (

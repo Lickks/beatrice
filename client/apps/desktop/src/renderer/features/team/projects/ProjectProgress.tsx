@@ -39,6 +39,9 @@ export function ProjectProgress({ data, dueDate }: {
 }) {
   const { t, i18n } = useTranslation('teamProjects');
   const { scope, completed, started, cancelled, history, completion_date: estimate } = data;
+  const daysToDeadline = estimate && dueDate
+    ? (Date.parse(dueDate.slice(0, 10)) - Date.parse(estimate.slice(0, 10))) / 86_400_000
+    : null;
   const pending = scope - completed - started;
   const formatter = new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const format = (day: string) => formatter.format(new Date(day));
@@ -70,6 +73,10 @@ export function ProjectProgress({ data, dueDate }: {
       )}
       {estimate && <p className="text-xs text-[var(--text-secondary)]">
         {t('insights.estimate', { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(estimate)) })}
+        {daysToDeadline != null && Number.isFinite(daysToDeadline) && (
+          <span className="ml-1">{t(daysToDeadline === 0 ? 'insights.onDeadline'
+            : daysToDeadline > 0 ? 'insights.daysEarly' : 'insights.daysLate', { count: Math.abs(daysToDeadline) })}</span>
+        )}
       </p>}
     </div>
   );

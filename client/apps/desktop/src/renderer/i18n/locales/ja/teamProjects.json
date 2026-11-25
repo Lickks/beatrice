@@ -22,6 +22,12 @@
     "project_changed": "移動"
   },
   "insights": {
+    "onDeadline": "期限当日",
+    "daysEarly_one": "{{count}} 日早い",
+    "daysEarly_other": "{{count}} 日早い",
+    "daysLate_one": "{{count}} 日遅れ",
+    "daysLate_other": "{{count}} 日遅れ",
+
     "deadline": "期限 {{date}}",
     "descriptionContext": "デジタル従業員に共有",
     "summary": "完了 {{completed}}、進行中 {{started}}、未着手 {{pending}}、キャンセル {{cancelled}}",

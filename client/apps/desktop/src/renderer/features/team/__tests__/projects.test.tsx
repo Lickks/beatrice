@@ -679,7 +679,7 @@ describe('ProjectDetailPage', () => {
     expect(screen.queryByText('detail.notFound')).toBeNull();
     fail = false;
     fireEvent.click(retry);
-    expect(await screen.findByTestId('issues-view')).toBeTruthy();
+    expect((await screen.findByRole('button', { name: 'tabs.overview' })).getAttribute('aria-current')).toBe('page');
   });
 
   it('keeps the private project lead and saves member removals only on confirmation', async () => {

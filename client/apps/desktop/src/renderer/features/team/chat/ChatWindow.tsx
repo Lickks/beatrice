@@ -729,7 +729,7 @@ export function ChatWindow({
     },
     renderFailure: (clientId) => {
       const metadata = metadataById.get(clientId);
-      return metadata ? <><RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /><ReplyTime value={metadata.created_at} /></> : null;
+      return metadata ? <><RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /><ReplyTime value={metadata.created_at} elapsedMs={metadata.elapsed_ms} failed /></> : null;
     },
     turnChangeSets,
     turnChangeActions: {
@@ -1165,14 +1165,14 @@ export function ChatWindow({
   );
 }
 
-function ReplyTime({ value, elapsedMs }: { value: string; elapsedMs?: number | null }) {
+function ReplyTime({ value, elapsedMs, failed = false }: { value: string; elapsedMs?: number | null; failed?: boolean }) {
   const { t, i18n } = useTranslation('teamChat');
   const { t: common } = useTranslation();
   const time = formatTeamReplyTime(value, i18n?.language || undefined);
   if (!time) return null;
   return (
     <div className="flex items-center gap-1.5 text-xs tabular-nums text-[var(--text-tertiary)]">
-      {elapsedMs != null && <span>{t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
+      {elapsedMs != null && <span>{failed ? formatSessionDuration(elapsedMs, common) : t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
       <time dateTime={value}>{time}</time>
     </div>
   );
