@@ -195,7 +195,7 @@ export function useFileContent(
   ): Promise<FileContent> => {
     transferObserver.current?.dispose();
     const report = ({ received, total, phase }: FileTransferProgress) => {
-      if (!visibleRef.current || phase === 'pack' || phase === 'extract') return;
+      if (!visibleRef.current) return;
       setTransfer({
         scope: contentCacheScope, relPath: file.relPath,
         progress: { kind: 'fetching', requestId: observer.requestId, received, total, phase },

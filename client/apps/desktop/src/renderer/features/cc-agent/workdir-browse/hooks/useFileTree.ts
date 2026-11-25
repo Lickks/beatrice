@@ -340,7 +340,7 @@ async function fetchDirOnce(store: FileTreeStore, relPath: string): Promise<void
 
   // loadingPaths 设置
   try {
-    const list = await fileBrowserApiFor(store.deviceId).listDir({
+    const list: DirEntry[] = await fileBrowserApiFor(store.deviceId).listDir({
       workdir: store.workdir,
       remoteHostId: store.remoteHostId,
       relPath,

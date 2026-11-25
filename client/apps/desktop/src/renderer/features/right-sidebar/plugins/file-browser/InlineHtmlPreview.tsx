@@ -30,7 +30,10 @@ export function InlineHtmlPreview({ workdir, relPath, deviceId, remoteHostId, se
   const origin = useMemo(() => {
     if (deviceId === undefined && !remoteHostId) return null;
     const fileOrigin = resolveSessionFileOrigin(deviceId ?? undefined, remoteHostId);
-    return fileOrigin.kind === 'awb' && remoteHostId ? { kind: 'ssh' as const, remoteHostId } : fileOrigin;
+    if (fileOrigin.kind === 'awb') {
+      return remoteHostId ? { kind: 'ssh' as const, remoteHostId } : null;
+    }
+    return fileOrigin;
   }, [deviceId, remoteHostId]);
   const useAwbPath = !deviceId && !workdir.startsWith('ssh://') &&
     (isAwbRemoteHostId(remoteHostId) || parseEmployeeRemoteHostId(remoteHostId));
