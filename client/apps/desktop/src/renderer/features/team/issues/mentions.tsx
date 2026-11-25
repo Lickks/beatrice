@@ -152,8 +152,8 @@ const TEAM_REMARK_PLUGINS = [remarkHighlight, remarkBreaks, remarkTeamHtmlImages
  * 团队空间里的 Markdown（描述、评论、对话）：复用聊天的 MarkdownRenderer，不开本地路径特权；```html 就地渲染（Solo 不开）；
  * 外链悬停出地址卡片（复制 / 打开）；正文里的裸任务编号（ABC-12）查得到就渲染成任务提及（issueRefs）；`==文字==` 显示成高亮（Solo 聊天不开）。
  */
-export const TeamMarkdown = memo(function TeamMarkdown({ content, attachments, compactImages = false }: {
-  content: string; attachments?: readonly TeamAttachment[]; compactImages?: boolean;
+export const TeamMarkdown = memo(function TeamMarkdown({ content, attachments, compactImages = false, cacheStaticComment = false }: {
+  content: string; attachments?: readonly TeamAttachment[]; compactImages?: boolean; cacheStaticComment?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const linkCard = useLinkHoverCard(box);
@@ -178,6 +178,7 @@ export const TeamMarkdown = memo(function TeamMarkdown({ content, attachments, c
         workingDir=""
         content={attachmentLinks(chipMentions(linked))}
         allowPrivilegedLinks={false}
+        cacheStaticComment={cacheStaticComment}
         renderLink={renderMentionLink}
         renderImage={renderImage}
         renderCodeBlock={renderTeamCodeBlock}
