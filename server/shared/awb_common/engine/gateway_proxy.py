@@ -37,7 +37,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
+
+from awb_common.engine.gateway_url import gateway_request_target
 
 from awb_common import json_codec
 
@@ -229,7 +231,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             body,
         )
 
-        upstream = urlparse(cfg.upstream_base)
+        upstream = urlsplit(cfg.upstream_base)
         if upstream.scheme not in ("http", "https") or not upstream.hostname:
             self.send_error(502, "bad upstream")
             return
@@ -268,7 +270,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if body:
             headers["Content-Length"] = str(len(body))
 
-        path = self.path or "/"
+        path = gateway_request_target(upstream, self.path or "/")
         status, reason, resp_headers, stream = self._upstream_exchange(
             upstream, path, body, headers
         )

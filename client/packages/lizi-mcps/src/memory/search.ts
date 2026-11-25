@@ -21,11 +21,11 @@ export function registerMemorySearchTool(registry: MemoryToolRegistry, deps: Mem
     category: 'search',
     description:
       'FTS5 全文检索当前 workdir 的 memory (按 title/description/body)。返回按相关度排序的命中列表 ' +
-      '(filename / type / title / snippet 高亮 / score)。query 当前走精确短语匹配, ' +
+      '(filename / type / title / snippet 高亮 / score)。query 优先短语匹配，短语和子串无结果时按词查找（同条记忆须命中所有词）， ' +
       '可选 type 限定类目, limit 默认 10 (上限 50)。' +
       ' 拿到候选后走 memory_read 拉全文。',
     inputShape: {
-      query: z.string().min(1).describe('搜索关键词 (短语精确匹配)'),
+      query: z.string().min(1).describe('搜索关键词（优先短语匹配）'),
       type: z
         .enum(['user', 'feedback', 'project', 'reference'])
         .optional()

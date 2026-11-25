@@ -43,6 +43,7 @@ from typing import Any
 
 from awb_common import json_codec
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, DEFAULT_ENGINE, VALID_ENGINES
+from awb_common.engine.gateway_url import gateway_endpoint
 from awb_common.engine.models import effort_ids_for_engine
 from awb_common.admin import platform_settings as platset
 
@@ -225,8 +226,8 @@ def _native_endpoint(engine: str) -> tuple[str, str]:
     """该引擎原生通道的 URL 与协议标签。"""
     base = (platset.gateway_base() or "").rstrip("/")
     if engine == ENGINE_CODEX:
-        return f"{base}/v1/responses", PROTOCOL_RESPONSES
-    return f"{base}/v1/messages", PROTOCOL_MESSAGES
+        return gateway_endpoint(base, "/v1/responses"), PROTOCOL_RESPONSES
+    return gateway_endpoint(base, "/v1/messages"), PROTOCOL_MESSAGES
 
 
 #: 会被当成「上游在解析 effort 取值」的确定性状态码 —— 400/422 = 这个取值非法。
@@ -284,7 +285,7 @@ def probe_model_efforts(
         spec, extra = _chat_request_spec(level)
         spec["model"] = model_id
         return _request(
-            f"{base}/v1/chat/completions", {**base_headers, **extra}, spec, timeout=timeout_sec
+            gateway_endpoint(base, "/v1/chat/completions"), {**base_headers, **extra}, spec, timeout=timeout_sec
         )
 
     # ── 阶段 1：原生通道的非法值 → 这条通道认不认 effort（通道效力）────────

@@ -25,8 +25,9 @@ export function redactSensitiveText(input: string): string {
   );
   output = output.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
   output = output.replace(/\b(?:sk|pk|rk)-[A-Za-z0-9][A-Za-z0-9._-]{6,}\b/g, '[REDACTED_KEY]');
+  output = output.replace(/(https?:\/\/)[^/\s?@"#]+@/gi, '$1[REDACTED]@');
   output = output.replace(
-    /([?&](?:api[-_]?key|access[-_]?token|refresh[-_]?token|token)=)[^&#\s]+/gi,
+    /([?&](?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|(?:x-amz-|x-goog-)?signature|sig)=)[^&#\s"']+/gi,
     '$1[REDACTED]',
   );
   // Gateway principals (`aigw:...`) are stable per-user identifiers; quota and
@@ -282,5 +283,73 @@ export function requiresAgentErrorConfigurationChange(message: string): boolean 
   return code === 'REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED'
     || code === 'REMOTE_COMPAT_MODE_UNSUPPORTED'
     || code === 'REMOTE_LOCAL_ONLY_PROVIDER'
-    || code === 'DEVICE_LINK_CONTROL_DISABLED';
+    || code === 'DEVICE_LINK_CONTROL_DISABLED'
+    || readProviderAccountAccessDenial(message) !== null;
+}
+
+export const ACCOUNT_ACCESS_DENIED_REASON = 'account_access_denied';
+
+const ACCOUNT_ACCESS_DENIED_CODE = 'ACCOUNT_SHARING_ACCESS_DENIED';
+const PROVIDER_MESSAGE_FIELDS = ['user_message', 'detail', 'message', 'error'] as const;
+const MAX_PROVIDER_ERROR_CHARS = 8192;
+const MAX_PROVIDER_EXPLANATION_CHARS = 1500;
+const ERROR_ENVELOPE_PREFIX =
+  /^(?:(?:Azure )?OpenAI API error \(\d{3}\):|API Error\s*:?\s*\d{3}\s*:?|(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+status)?|unexpected\s+status(?:\s+code)?|last\s+status(?:\s+code)?)\s*:?\s*\d{3}(?:\s+[\w -]+)?\s*:?|\d{3}:|[\w.]*(?:Error|Exception)\s*(?:-|:))$/i;
+
+function providerErrorRecords(value: unknown, depth = 0): Record<string, unknown>[] {
+  if (depth > 8) return [];
+  if (typeof value === 'string') {
+    if (value.length > MAX_PROVIDER_ERROR_CHARS) return [];
+    const start = value.indexOf('{');
+    const end = value.lastIndexOf('}');
+    if (start < 0 || end <= start) return [];
+    const prefix = value.slice(0, start).trim();
+    if (prefix && !ERROR_ENVELOPE_PREFIX.test(prefix)) return [];
+    try {
+      return providerErrorRecords(JSON.parse(value.slice(start, end + 1)), depth + 1);
+    } catch {
+      return [];
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+  const record = value as Record<string, unknown>;
+  return [
+    ...providerErrorRecords(record.error, depth + 1),
+    ...providerErrorRecords(record.message, depth + 1),
+    record,
+  ];
+}
+
+function providerGuidanceFromRecord(record: Record<string, unknown>): string | null {
+  for (const field of PROVIDER_MESSAGE_FIELDS) {
+    const value = record[field];
+    if (typeof value !== 'string' || value.length > MAX_PROVIDER_EXPLANATION_CHARS) continue;
+    const text = value.trim();
+    if (!text || /^[\[{]/.test(text) || /\b(?:HTTP\s*\d{3}|litellm\.[\w.]+Error)\b/i.test(text)
+        || /^\w*(?:Error|Exception)\s*[-:]|\n\s+at\s+\S/m.test(text)
+        || /^[A-Za-z0-9_.:-]+$/.test(text)) continue;
+    return redactSensitiveText(text);
+  }
+  return null;
+}
+
+/** Only explicitly structured provider guidance may be shown outside error details. */
+export function readProviderErrorExplanation(message: string): string | null {
+  for (const record of providerErrorRecords(message)) {
+    const guidance = providerGuidanceFromRecord(record);
+    if (guidance !== null) return guidance;
+  }
+  return null;
+}
+
+/** Return a bounded, credential-free envelope only for an explicit account denial. */
+export function readProviderAccountAccessDenial(message: string): string | null {
+  const denial = providerErrorRecords(message).find((record) => record.code === ACCOUNT_ACCESS_DENIED_CODE);
+  if (!denial) return null;
+  return JSON.stringify({
+    error: {
+      code: ACCOUNT_ACCESS_DENIED_CODE,
+      message: providerGuidanceFromRecord(denial) ?? undefined,
+    },
+  });
 }

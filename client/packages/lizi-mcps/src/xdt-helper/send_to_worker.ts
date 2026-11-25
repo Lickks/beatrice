@@ -71,6 +71,7 @@ export interface SendToWorkerDeps {
 
 const DESCRIPTION =
   '向指定 worker 投递消息(派活/追问)。' +
+  '用户明确指定启动时已核验的 Worker，可直接传已核验的 target_session_id；按角色、标签或旧映射派单先用 get_workspace_info 查实时地址。' +
   'worker 正忙时消息自动排队(wake_kind=queued)并回传 queued_message_id;' +
   '在它被消费前可用 get_worker_queue_status / update_queued_message / cancel_queued_message 查看、修改或撤回。' +
   '纠错或 worker 正在等的信息可用 delivery=steer 插进其当前 turn(返回 steered=true);新任务保持默认。' +

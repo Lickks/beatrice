@@ -454,6 +454,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         description: payload.message || t(descriptionKey),
         confirmText: t('logic.confirm.sessionExpiredConfirm'),
         showCancel: false,
+        blocking: true,
       }).then(() => {
         activeUserIdRef.current = null;
         sessionsStore.reset();

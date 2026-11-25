@@ -416,6 +416,7 @@ export async function recordSchedulerTurnCost(
   },
   deps: SchedulerTurnCostFallbackDeps = defaultSchedulerTurnCostFallbackDeps,
 ): Promise<string | null> {
+  const ownerScope = captureOwnerScope();
   const { clientId, turnOrigin } = args;
   if (clientId) {
     const recorded = await deps.recordOnMessage({
@@ -425,6 +426,7 @@ export async function recordSchedulerTurnCost(
     if (recorded) return null;
   }
   if (
+    !isOwnerScopeCurrent(ownerScope) ||
     turnOrigin?.kind !== 'scheduler' ||
     typeof turnOrigin.runId !== 'string' ||
     !turnOrigin.runId

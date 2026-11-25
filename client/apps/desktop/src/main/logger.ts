@@ -349,7 +349,9 @@ export function isTransientNetworkError(err: unknown): boolean {
     case 'UND_ERR_CONNECT_TIMEOUT':
       return true;
     default:
-      return false;
+      // ws emits this exact uncoded error if an upgrade times out after its
+      // SDK owner detached the error listener. Other handshake faults stay fatal.
+      return code === undefined && err instanceof Error && err.message === 'Opening handshake has timed out';
   }
 }
 

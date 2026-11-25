@@ -894,6 +894,7 @@
       "macRestartNote": "macOS 上需要重启应用才能生效。"
     },
     "language": {
+      "saveFailed": "无法保存显示语言，请重试。",
       "title": "语言",
       "label": "显示语言",
       "hint": "仅影响应用界面。Agent 回复语言由 Agent 自身决定。",
@@ -6994,6 +6995,7 @@
       "diagnoseTitle": "在新任务中诊断这个错误",
       "diagnosePrompt": "请帮我诊断这个错误：找出原因，并告诉我怎么解决。\n\n出错任务：{{sessionUrl}}\n错误提示：{{message}}\n错误详情：\n{{details}}\n\n如果确认是 Beatrice 本身的问题，请告诉我，我可以选择通过 beatrice_issue 向 Beatrice 团队提交反馈。",
       "modelAccessDenied": "当前上游账号无权访问此模型。请切换模型，或向供应商确认模型访问权限",
+      "accountAccessDenied": "上游账号访问被拒绝。请联系管理员或供应商确认账号权限。",
       "silentStopContinue": "继续",
       "silentStopContinueTitle": "继续当前任务",
       "awbQuotaAutoResumeAt": "{{resetAt}} 重置后自动继续",
@@ -8136,6 +8138,7 @@
         "cancel": "取消"
       },
       "confirmArchive": {
+        "namedTitle": "归档「{{name}}」",
         "title": "归档任务",
         "description": "确定要归档这个任务吗？归档后将从列表中移除。",
         "dirtyWorktreeWarning": "该任务的 worktree 有未提交的更改；归档前会自动保存为 git 快照，之后可在任务内一键恢复。",
@@ -8821,6 +8824,7 @@
       }
     },
     "projectAutomation": {
+      "reloadFileMissing": "找不到项目自动化配置文件，本次未加载。",
       "toast": {
         "summary": "新增 {{inserted}} · 更新 {{updated}} · 删除 {{deleted}}",
         "installed": "项目「{{projectName}}」自动化已安装（{{summary}}）",
@@ -8947,6 +8951,14 @@
         "fail": "失败"
       },
       "preRun": {
+        "node": "在执行节点运行",
+        "nextRun": "下次计划运行：{{time}}",
+        "failure": {
+          "timedOut": "检查超时",
+          "aborted": "检查已取消",
+          "launchFailed": "无法启动检查",
+          "commandFailed": "检查命令失败"
+        },
         "status": {
           "passed": "前置检查通过",
           "skipped": "条件不满足",

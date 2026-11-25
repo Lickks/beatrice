@@ -343,3 +343,16 @@ it('re-establishes the same report after reliability returns and preserves compl
   expect(next.latestRate).toBe(50);
   expect(next.samples.map((sample) => sample.durationMs)).toEqual([1000, 2000]);
 });
+
+it('keeps the sample timestamp when a host snapshot is replayed on remount', () => {
+  const speed = { tokens: 36, rate: 36, average: 36, elapsedMs: 1000, streaming: true };
+  const recorded = recordTokenSpeed(emptyRateHistory(1), { startedAt: 1, speed, now: 1000 });
+  const replayed = recordTokenSpeed(recorded, { startedAt: 1, speed: { ...speed }, now: 61_001 });
+  expect(replayed.latestSampleAt).toBe(1000);
+  expect(replayed.samples).toEqual(recorded.samples);
+  expect(recordTokenSpeed(replayed, {
+    startedAt: 1,
+    speed: { ...speed, tokens: 72, elapsedMs: 2000 },
+    now: 62_000,
+  }).latestSampleAt).toBe(62_000);
+});

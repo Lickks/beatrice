@@ -148,7 +148,12 @@ import { useProjectAliases } from './hooks/useProjectAliases';
 import { ProjectAppearanceContext } from './ProjectAppearance';
 import { useCollapsedProjects } from './hooks/useCollapsedProjects';
 import { useOrcaLeadWorkerMap } from './hooks/useOrcaLeadWorkerMap';
-import { mergeOrcaLeadNotifications, useOrcaLeadWorkerAttention, useSessionAttentionKindsWithOrcaLeads } from './lib/orcaLeadWorkerAttention';
+import {
+  mergeOrcaLeadNotifications,
+  pendingOrcaWorkerQuestion,
+  useOrcaLeadWorkerAttention,
+  useSessionAttentionKindsWithOrcaLeads,
+} from './lib/orcaLeadWorkerAttention';
 import { useOrcaWorkerAttentionWatcher } from './hooks/useOrcaWorkerAttentionWatcher';
 import { usePublishedAutomationScheduleSessionIndex } from './hooks/useAutomationScheduleSessionIndex';
 import { markScheduleRunsReadAndSync } from '../scheduler/lib/scheduleRunReadSync';
@@ -176,7 +181,7 @@ import {
   useLocalHostProjectOrder,
   useRemoteHostProjectOrders,
 } from './hooks/useRemoteHostProjectOrders';
-import { isOrcaWorkerSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
+import { isOrcaWorkerSession, orcaWorkerSessionRoute, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import {
   buildProjectKeyComparisonSet,
   isProjectHidden,
@@ -205,7 +210,7 @@ import {
 import { advanceViewedPriorityHold, sortSessionsForMainList } from './lib/mainListModel';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
-import { toStoredSessionTitle } from './lib/sessionDisplayTitle';
+import { getSessionDisplayTitle, toStoredSessionTitle } from './lib/sessionDisplayTitle';
 import {
   getVisibleSidebarSessionIds,
   pickSessionIdAfterRemoval,
@@ -777,6 +782,7 @@ interface ConfirmState {
   open: boolean;
   sessionId: string;
   action: 'delete' | 'archive';
+  sessionTitle?: string;
   /** P1: 会话 worktree 有未提交更改 → 确认文案追加警告(打开前预检)。 */
   dirtyWorktree: boolean;
   /** 绑定的 active 自动化名称,后续运行会恢复原任务(仅 archive;为空则不提示)。 */
@@ -2314,6 +2320,17 @@ function ExpandedView({
       clearNotification(id);
       markAutomationSessionRunsRead(id);
       clearSystemSessionAttention(id);
+      if (target?.orcaRole === 'lead') {
+        const workerSessionId = pendingOrcaWorkerQuestion(id);
+        if (workerSessionId) {
+          makerChatStore.setAskUserViewerState(workerSessionId, 'expanded');
+          navigate(orcaWorkerSessionRoute(id, workerSessionId));
+          return;
+        }
+        if (makerChatStore.getRunningSnapshot().get(id)?.hasPendingAskUser) {
+          makerChatStore.setAskUserViewerState(id, 'expanded');
+        }
+      }
       if (id === activeSessionIdRef.current) return; // No duplicate navigate.
       if (import.meta.env.DEV) perfLog.debug(`sidebar:click sid=${id}`); // 纯诊断,生产剔除
       navigate(await resolveSessionRoute(id, target));
@@ -3157,6 +3174,7 @@ function ExpandedView({
             open: true,
             sessionId,
             action: 'archive',
+            sessionTitle: session ? getSessionDisplayTitle(session, t('ccAgent.common.unnamedSession')).trim() : undefined,
             dirtyWorktree: preflight === 'dirty',
             scheduleNames,
           });
@@ -3835,7 +3853,9 @@ function ExpandedView({
         title={
           confirm.action === 'delete'
             ? t('ccAgent.sidebar.confirmDelete.title')
-            : t('ccAgent.sidebar.confirmArchive.title')
+            : confirm.sessionTitle?.trim()
+              ? t('ccAgent.sidebar.confirmArchive.namedTitle', { name: confirm.sessionTitle })
+              : t('ccAgent.sidebar.confirmArchive.title')
         }
         description={
           confirm.action === 'delete'

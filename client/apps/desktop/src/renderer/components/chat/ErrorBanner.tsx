@@ -20,6 +20,7 @@ import { codexRateLimitNotice } from '@/lib/codexRateLimitNotice';
 import { useEffect, useRef, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
 import {
+  ACCOUNT_ACCESS_DENIED_REASON,
   parseAgentErrorCode,
   parseQuotaRejection,
   requiresAgentErrorConfigurationChange,
@@ -49,6 +50,7 @@ import { isQuotaExhaustedErrorMessage } from '@/utils/quotaError';
 import { parseTerminalRateLimitRetryProgress } from '@/utils/rateLimitRetry';
 import type { UsageLimitRecoveryHint } from '@/lib/usageLimitRecovery';
 import { errorReasonI18nKeyFor } from './errorReasonI18n';
+import { renderProviderErrorExplanation } from './ProviderErrorExplanation';
 import {
   CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON,
   CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON,
@@ -403,6 +405,7 @@ export function ErrorBanner({
   // 原文含 "503"，会命中下面的 isNetworkishError；判据必须排在那之前，否则用户看到的是
   // 「网络不可达」这种错文案。确定性失败：重试同一个模型必然再失败，不给 Retry。
   const isModelUnavailable = errorReason === MODEL_UNAVAILABLE_REASON;
+  const isAccountAccessDenied = errorReason === ACCOUNT_ACCESS_DENIED_REASON;
   // 订阅套餐错误保留 Retry：用户重新连接 Anthropic 后可从当前错误卡片重试；
   // Gateway 错误则隐藏 Retry，改走切换到 Claude.ai 的明确恢复动作。
   const hideRetry =
@@ -411,6 +414,7 @@ export function ErrorBanner({
     isSilentStopExhausted ||
     isClaudeGatewayOpusPlanMismatch ||
     isModelUnavailable ||
+    isAccountAccessDenied ||
     isCodexThreadStale ||
     showInvalidEncryptedContentRecovery ||
     (isCodexRemoteAuthMissing && !syncedSinceError) ||
@@ -464,6 +468,9 @@ export function ErrorBanner({
     displayError = quotaRejectionHint ?? error;
   } else if (quotaRejectionHint) {
     displayError = quotaRejectionHint;
+  } else if (isAccountAccessDenied) {
+    displayError = t('chat.errorBanner.accountAccessDenied');
+    hasSpecialGuidance = false;
   } else if (!isCodexUsageLimitError && isAccountUsageLimitReachedText(error)) {
     displayError = usageLimitResetAt
       ? t('chat.errorBanner.accountUsageReachedWithReset', { resetAt: usageLimitResetAt })
@@ -721,7 +728,8 @@ export function ErrorBanner({
           : undefined) ??
         (showInvalidEncryptedContentRecovery && onForkStripEncrypted
           ? t('chat.errorBanner.readableHistoryRecoveryDescription')
-          : undefined)
+          : undefined) ??
+        renderProviderErrorExplanation(error, displayError, t)
       }
       details={canShowErrorDetails ? error : undefined}
       onDiagnose={

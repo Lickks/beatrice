@@ -197,6 +197,37 @@ async function pruneEvidence(outputRoot, current) {
   await Promise.all(stale.map((run) => rm(run.dir, { recursive: true, force: true })));
 }
 
+const SCRATCH_PREFIX = 'cindy-ui-check-';
+
+// Temporary profiles without an owner PID were created by older runners.
+// They may still belong to a live preview, so leave them alone.
+export async function sweepUiCheckScratch(root = os.tmpdir()) {
+  const entries = await readdir(root, { withFileTypes: true });
+  const expired = entries.filter(entry => {
+    if (!entry.isDirectory() || !entry.name.startsWith(SCRATCH_PREFIX)) return false;
+    const owner = /^(\d+)-/.exec(entry.name.slice(SCRATCH_PREFIX.length));
+    if (!owner) return false;
+    const pid = Number(owner[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return error.code === 'ESRCH';
+    }
+  });
+  const uid = process.getuid?.();
+  await Promise.all(expired.map(async entry => {
+    const folder = path.join(root, entry.name);
+    try {
+      if (uid !== undefined && (await stat(folder)).uid !== uid) return;
+      await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Another runner may already be sweeping this directory.
+    }
+  }));
+}
+
 /**
  * Runs every variant of every selected page in one owned runtime, then exits.
  * Preview mode keeps the single variant open and rebuilds on source changes.
@@ -208,7 +239,8 @@ export async function runPlan(plan, options, externalSignal) {
   const label = plan.label ?? plan.pages.map((item) => item.definition.name).join('+');
   const evidence = await mkdtemp(path.join(outputRoot, `${label}-`));
   if (!options.output) await pruneEvidence(outputRoot, evidence);
-  const scratch = await mkdtemp(path.join(os.tmpdir(), 'cindy-ui-check-'));
+  await sweepUiCheckScratch().catch(() => {});
+  const scratch = await mkdtemp(path.join(os.tmpdir(), `${SCRATCH_PREFIX}${process.pid}-`));
   const summary = {
     status: 'failed',
     mode: options.mode,
@@ -361,6 +393,7 @@ export async function runPlan(plan, options, externalSignal) {
           timeout: options.timeout,
           env: {
             ...env,
+            CINDY_UI_OWNER_PID: String(process.pid),
             CINDY_UI_PROFILE: path.join(scratch, 'profile'),
             CINDY_UI_BUNDLE_DIR: path.join(scratch, 'bundle'),
             CINDY_UI_EVIDENCE_DIR: evidence,
@@ -841,13 +874,21 @@ export async function runPlan(plan, options, externalSignal) {
   } finally {
     externalSignal?.removeEventListener('abort', abort);
     const closingAt = performance.now();
+    const cleanupErrors = [];
     try {
       await stopRuntime();
+    } catch (error) {
+      cleanupErrors.push(error.message);
+    }
+    try {
       await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
       summary.cleanup.scratchRemoved = !existsSync(scratch);
     } catch (error) {
+      cleanupErrors.push(error.message);
+    }
+    if (cleanupErrors.length) {
       summary.status = 'failed';
-      summary.cleanup.error = error.message;
+      summary.cleanup.error = cleanupErrors.join('\n');
     }
     if (!browser && !app) summary.cleanup.runtimeClosed = true;
     summary.timings.closeMs = Math.round(performance.now() - closingAt);

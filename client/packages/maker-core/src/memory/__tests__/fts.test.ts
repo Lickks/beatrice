@@ -92,6 +92,12 @@ describe('MemoryFts', () => {
     expect(filtered[0].filename).toBe('feedback_b.md');
   });
 
+  it('requires all terms when an exact multi-word phrase has no result', () => {
+    fts.upsert(record('project_deploy.md', 'Deploy the app on Fridays'));
+    fts.upsert(record('project_other.md', 'Deploy on Tuesdays'));
+    expect(fts.search('deploy app').map(hit => hit.filename)).toEqual(['project_deploy.md']);
+  });
+
   it('空查询返回空', () => {
     fts.upsert(record('project_a.md', '内容'));
     expect(fts.search('')).toEqual([]);

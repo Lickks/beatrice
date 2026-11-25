@@ -475,6 +475,21 @@ def test_each_engine_lists_its_own_catalog(
     assert seen == [engine]
 
 
+@pytest.mark.parametrize(
+    ("engine", "expected_path"),
+    [("claude", "messages"), ("codex", "responses")],
+)
+def test_gateway_oneshot_keeps_base_prefix_with_one_version_segment(
+    monkeypatch: pytest.MonkeyPatch, engine: str, expected_path: str,
+) -> None:
+    monkeypatch.setattr(model_oneshot.platset, "gateway_base", lambda: "http://gw/proxy/v1/?region=lab")
+    monkeypatch.setattr(model_oneshot.platset, "gateway_api_key", lambda: "k")
+
+    url, _, _ = model_oneshot._oneshot_target(engine, account="test")
+
+    assert url == f"http://gw/proxy/v1/{expected_path}?region=lab"
+
+
 def test_codex_speaks_the_responses_wire(monkeypatch: pytest.MonkeyPatch) -> None:
     """Codex 走 Responses 协议：路径、请求体字段、正文位置都与 Messages 不同。"""
     monkeypatch.setattr(model_oneshot.platset, "gateway_base", lambda: "http://gw")

@@ -342,6 +342,28 @@ describe('AppServerClient auth invalidation', () => {
 });
 
 describe('AppServerClient request timeout', () => {
+  it('reports a successful late thread start without resolving the expired caller', async () => {
+    vi.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      const client = new AppServerClient({ createTransport: () => transport, logger });
+      client.start();
+      const onLateResult = vi.fn();
+      const pending = client.request('thread/start', {}, { timeoutMs: 25, onLateResult });
+      const timedOut = expect(pending).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(25);
+      await timedOut;
+      const result = { thread: { id: 'created-after-timeout' } };
+      const id = JSON.parse(transport.lines[0]!).id;
+      transport.emitLine({ id, result });
+      transport.emitLine({ id, result });
+      expect(onLateResult).toHaveBeenCalledExactlyOnceWith(result);
+      await client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects and removes a pending request when the server stays connected without responding', async () => {
     vi.useFakeTimers();
     try {

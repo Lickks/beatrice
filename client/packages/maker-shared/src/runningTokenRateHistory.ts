@@ -25,6 +25,7 @@ export interface RateHistory {
   latestSampleAt?: number;
   speedOffsetMs?: number;
   speedElapsedMs?: number;
+  lastHostMeasurement?: Pick<TokenSpeedSnapshot, 'elapsedMs' | 'tokens' | 'rate'>;
 }
 
 export function emptyRateHistory(startedAt: number | null): RateHistory {
@@ -69,8 +70,11 @@ export function recordRunningTokenRate(
         baseline: null,
         lastReport: null,
         latestRate: null,
+        latestSampleAt: undefined,
+        peak: history.startedAt === startedAt ? history.peak : 0,
         speedOffsetMs: undefined,
         speedElapsedMs: undefined,
+        lastHostMeasurement: undefined,
       }
     : history;
   if (
@@ -127,7 +131,7 @@ export function recordRunningTokenRate(
     ...observed,
     baseline,
     samples,
-    peak: Math.max(...samples.map((sample) => sample.rate)),
+    peak: Math.max(...samples.filter((sample) => sample.turnStartedAt === startedAt).map((sample) => sample.rate)),
     latestRate: rate,
     latestSampleAt: input.now ?? Date.now(),
   };
@@ -244,6 +248,10 @@ export function recordTokenSpeed(
     baseOffset + speed.elapsedMs < lastSampleDuration
     ? lastSampleDuration - speed.elapsedMs
     : baseOffset;
+  const measured = speed.streaming && speed.rate > 0;
+  const previousMeasurement = reset ? undefined : history.lastHostMeasurement;
+  const repeatedMeasurement = previousMeasurement?.elapsedMs === speed.elapsedMs &&
+    previousMeasurement.tokens === speed.tokens && previousMeasurement.rate === speed.rate;
   const next: RateHistory = {
     ...history,
     startedAt,
@@ -251,6 +259,9 @@ export function recordTokenSpeed(
     lastReport: null,
     speedOffsetMs: offset,
     speedElapsedMs: speed.elapsedMs,
+    lastHostMeasurement: measured
+      ? { elapsedMs: speed.elapsedMs, tokens: speed.tokens, rate: speed.rate }
+      : previousMeasurement,
     peak: Math.max(history.startedAt !== startedAt ? 0 : history.peak, speed.peak ?? 0,
       speed.streaming ? speed.rate : 0),
     // The final average has its own UI field. It is not a new recent-speed sample.
@@ -258,8 +269,8 @@ export function recordTokenSpeed(
     latestRate: speed.streaming
       ? (speed.rate > 0 ? speed.rate : null)
       : (reset ? null : history.latestRate),
-    latestSampleAt: speed.streaming
-      ? (speed.rate > 0 ? (input.now ?? Date.now()) : undefined)
+    latestSampleAt: measured && !repeatedMeasurement
+      ? (input.now ?? Date.now())
       : (reset ? undefined : history.latestSampleAt),
   };
   const at = offset + speed.elapsedMs;

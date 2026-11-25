@@ -197,7 +197,7 @@ interface CodexTokenSnapshot {
   total: number;
 }
 
-let codexTodaySnapshot: CodexTokenSnapshot = blankCodexSnapshot();
+const codexTodayByOwner = new Map<string, CodexTokenSnapshot>();
 
 function blankCodexSnapshot(): CodexTokenSnapshot {
   return {
@@ -228,11 +228,10 @@ export function recordCodexTurnUsage(usage: unknown): void {
   if (!usage || typeof usage !== 'object') return;
   const u = usage as CodexTurnUsage;
 
-  // 切日检测: localDayKey 与 snapshot.day 不一致 → 整体 reset 后再累加
-  const today = localDayKey();
-  if (today !== codexTodaySnapshot.day) {
-    codexTodaySnapshot = blankCodexSnapshot();
-  }
+  const owner = currentAccountUsageOwner();
+  if (!owner) return;
+  const codexTodaySnapshot = readCodexTodaySnapshot(owner);
+  const today = codexTodaySnapshot.day;
 
   const promptDelta = Number(u.promptTokens) || 0;
   const completionDelta = Number(u.completionTokens) || 0;
@@ -240,7 +239,7 @@ export function recordCodexTurnUsage(usage: unknown): void {
   const cachedDelta = Number(u.cachedTokens) || 0;
   const cacheCreationDelta = Number(u.cacheCreationTokens) || 0;
 
-  codexTodaySnapshot = {
+  const next: CodexTokenSnapshot = {
     day: today,
     promptTokens: codexTodaySnapshot.promptTokens + promptDelta,
     completionTokens: codexTodaySnapshot.completionTokens + completionDelta,
@@ -251,23 +250,27 @@ export function recordCodexTurnUsage(usage: unknown): void {
       codexTodaySnapshot.total + promptDelta + completionDelta + cachedDelta + cacheCreationDelta,
   };
 
-  broadcastCodexTokens(codexTodaySnapshot);
+  codexTodayByOwner.delete(owner);
+  codexTodayByOwner.set(owner, next);
+  for (const [key, snapshot] of codexTodayByOwner) {
+    if (snapshot.day !== today) codexTodayByOwner.delete(key);
+  }
+  if (codexTodayByOwner.size > 32) {
+    const oldest = codexTodayByOwner.keys().next();
+    if (!oldest.done) codexTodayByOwner.delete(oldest.value);
+  }
+  broadcastCodexTokens(next);
 }
 
 /** 重新广播当前 Codex token 快照, 用于延迟模型用量写入后触发 renderer 刷新。 */
 export function rebroadcastCodexTodayUsage(): void {
-  const today = localDayKey();
-  if (today !== codexTodaySnapshot.day) {
-    codexTodaySnapshot = blankCodexSnapshot();
-  }
-  broadcastCodexTokens(codexTodaySnapshot);
+  broadcastCodexTokens(readCodexTodaySnapshot());
 }
 
 /** Codex 今日 token 累计 (供 IPC handler / 内部消费)。renderer 拉取时也做切日兜底。 */
-function readCodexTodaySnapshot(): CodexTokenSnapshot {
-  const today = localDayKey();
-  if (today !== codexTodaySnapshot.day) codexTodaySnapshot = blankCodexSnapshot();
-  return codexTodaySnapshot;
+function readCodexTodaySnapshot(owner = currentAccountUsageOwner()): CodexTokenSnapshot {
+  const snapshot = owner ? codexTodayByOwner.get(owner) : undefined;
+  return snapshot?.day === localDayKey() ? snapshot : blankCodexSnapshot();
 }
 
 // ── 跨 agent 统一查询 (maker:usage:today(agentKind) handler 用) ───────────────

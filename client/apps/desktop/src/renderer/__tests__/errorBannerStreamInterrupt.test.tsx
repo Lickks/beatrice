@@ -15,8 +15,9 @@ const { useCodexRuntimeRouteMock } = vi.hoisted(() => ({
   useCodexRuntimeRouteMock: vi.fn(),
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react-i18next')>(),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { exists: () => false } }),
 }));
 
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
@@ -33,6 +34,7 @@ vi.mock('@/hooks/useCodexSessionExpiredPrompt', () => ({
 }));
 
 import { ErrorBanner } from '@/components/chat/ErrorBanner';
+import { ErrorMessageCard } from '@/components/chat/ErrorMessageCard';
 import { UPSTREAM_STREAM_INTERRUPTED_REASON } from '@/utils/streamInterruptError';
 
 const STREAM_RAW =
@@ -110,5 +112,44 @@ describe('ErrorBanner — LiteLLM 外壳拆封', () => {
     expect(screen.queryByText(XAI_REJECTED_RAW)).toBeNull();
     fireEvent.click(screen.getByText('chat.errorBanner.networkShowRaw'));
     expect(screen.getByText(XAI_REJECTED_RAW)).toBeTruthy();
+  });
+});
+
+describe('structured provider guidance', () => {
+  const guideUrl = 'https://example.com/help/account';
+  const nested = JSON.stringify({
+    error: {
+      code: 'ACCOUNT_SHARING_ACCESS_DENIED',
+      user_message: `Request access at ${guideUrl}. Authorization: Bearer credential-value`,
+      diagnostic: 'PRIVATE_GATEWAY_DETAIL',
+    },
+  });
+  const raw = `unexpected status 407 Proxy Authentication Required: ${JSON.stringify({
+    error: { code: '407', message: `VendorException - ${nested}` },
+  })}, url: http://127.0.0.1/v1/responses`;
+
+  it.each(['live', 'history'])('displays bounded guidance and a safe link in %s', (surface) => {
+    render(surface === 'live'
+      ? createElement(ErrorBanner, {
+        error: raw, errorReason: 'account_access_denied', retryText: 'retry', onRetry: vi.fn(), agentKind: 'codex',
+      })
+      : createElement(ErrorMessageCard, { message: raw, reason: 'account_access_denied' }));
+
+    expect(screen.getByText('chat.errorBanner.accountAccessDenied')).toBeTruthy();
+    expect(screen.getByRole('link').getAttribute('href')).toBe(guideUrl);
+    expect(screen.queryByText(/credential-value|PRIVATE_GATEWAY_DETAIL/)).toBeNull();
+    expect(screen.queryByTitle('chat.errorBanner.retryTitle')).toBeNull();
+    expect(screen.getByText('chat.errorBanner.networkShowRaw')).toBeTruthy();
+  });
+
+  it.each(['live', 'history'])('keeps diagnostic-only fields folded in %s', (surface) => {
+    const error = '502: {"input":{"message":"request body"},"url":"https://debug.example.com"}';
+    render(surface === 'live'
+      ? createElement(ErrorBanner, { error, onRetry: vi.fn(), agentKind: 'claude-code' })
+      : createElement(ErrorMessageCard, { message: error }));
+
+    expect(screen.queryByText(/request body/)).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('chat.errorBanner.networkShowRaw')).toBeTruthy();
   });
 });

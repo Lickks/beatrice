@@ -62,7 +62,129 @@ let snapshot: GhostCardSnapshot = { version, byCallId, liveCards };
 const listeners = new Set<() => void>();
 let subscribed = false;
 /** 已批量取过卡的会话(ensureSessionCards 幂等,避免重复打 IPC)。 */
-const loadedSessions = new Set<string>();
+const HISTORY_SESSION_LIMIT = 12;
+const HISTORY_CARD_LIMIT = 512;
+const HISTORY_BYTE_LIMIT = 16 * 1024 * 1024;
+const loadedSessions = new Map<string, Set<string>>();
+const activeSessions = new Map<string, number>();
+const pushSessions = new Map<string, string>();
+const persistedEntries = new WeakSet<GhostCardEntry>();
+const verifyAfter = new WeakMap<GhostCardEntry, number>();
+const readySizes = new Map<string, number>();
+const textEncoder = new TextEncoder();
+let readyBytes = 0;
+let trimScheduled = false;
+let trimRetryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function setReady(id: string, entry: Extract<GhostCardEntry, { status: 'ready' }>, persisted = false): void {
+  const size = textEncoder.encode(entry.html).length +
+    (entry.animatedHtml ? textEncoder.encode(entry.animatedHtml).length : 0);
+  readyBytes += size - (readySizes.get(id) ?? 0);
+  readySizes.delete(id);
+  readySizes.set(id, size);
+  byCallId.set(id, entry);
+  if (persisted) persistedEntries.add(entry);
+  trimHistory();
+}
+
+function isPinnedHistory(id: string, entry: GhostCardEntry): boolean {
+  if (entry.status === 'ready' && entry.state === 'working') return true;
+  const owner = pushSessions.get(id);
+  if (owner && activeSessions.has(owner)) return true;
+  const root = id.split(GHOST_CARD_SPAWN_SEP)[0] ?? id;
+  for (const session of activeSessions.keys()) {
+    const ids = loadedSessions.get(session);
+    if (ids?.has(id) || ids?.has(root)) return true;
+  }
+  return liveCards.some((card) => card.callId === id || card.callId === root);
+}
+
+function evictCard(id: string): void {
+  byCallId.delete(id);
+  pushSessions.delete(id);
+  readyBytes -= readySizes.get(id) ?? 0;
+  readySizes.delete(id);
+}
+
+function overHistoryBudget(): boolean {
+  return readySizes.size > HISTORY_CARD_LIMIT || readyBytes > HISTORY_BYTE_LIMIT;
+}
+
+function trimHistory(): void {
+  let changed = false;
+  sweepLive(Date.now());
+  for (const [sessionId, cards] of loadedSessions) {
+    if (loadedSessions.size <= HISTORY_SESSION_LIMIT) break;
+    if (activeSessions.has(sessionId)) continue;
+    loadedSessions.delete(sessionId);
+    for (const id of cards) {
+      const entry = byCallId.get(id);
+      if (!entry || isPinnedHistory(id, entry) ||
+          [...loadedSessions.values()].some((other) => other.has(id)) ||
+          (entry.status === 'ready' && !persistedEntries.has(entry))) continue;
+      evictCard(id);
+      changed = true;
+    }
+  }
+  if (changed) bump();
+  if (trimScheduled || !overHistoryBudget()) return;
+  trimScheduled = true;
+  queueMicrotask(() => { void trimReadyHistory(); });
+}
+
+async function trimReadyHistory(): Promise<void> {
+  let changed = false;
+  let nextCheckAt = Infinity;
+  clearTimeout(trimRetryTimer);
+  trimRetryTimer = undefined;
+  try {
+    for (const id of [...readySizes.keys()]) {
+      if (!overHistoryBudget()) break;
+      const entry = byCallId.get(id);
+      if (entry?.status !== 'ready' || isPinnedHistory(id, entry)) continue;
+      if (!persistedEntries.has(entry)) {
+        // The publication can race its SQLite write. Only evict a push after
+        // verifying the matching static HTML can actually be read back.
+        const retryAt = verifyAfter.get(entry) ?? 0;
+        if (retryAt > Date.now()) {
+          nextCheckAt = Math.min(nextCheckAt, retryAt);
+          continue;
+        }
+        const saved = await window.electronAPI?.ghosts?.getCard?.(id).catch(() => null);
+        if (saved?.card?.html !== entry.html || saved.card.ghostId !== entry.ghostId) {
+          const next = Date.now() + 60_000;
+          verifyAfter.set(entry, next);
+          nextCheckAt = Math.min(nextCheckAt, next);
+          continue;
+        }
+        if (byCallId.get(id) !== entry || isPinnedHistory(id, entry)) continue;
+      }
+      for (const [session, cards] of loadedSessions) {
+        if (cards.has(id)) loadedSessions.delete(session);
+      }
+      evictCard(id);
+      changed = true;
+    }
+  } finally {
+    trimScheduled = false;
+    if (overHistoryBudget() && Number.isFinite(nextCheckAt)) {
+      trimRetryTimer = setTimeout(trimHistory, Math.max(1, nextCheckAt - Date.now()));
+    }
+    if (changed) bump();
+  }
+}
+
+/** Keep currently mounted streams warm, including multiple panels of one session. */
+export function retainSessionCards(sessionId: string): () => void {
+  activeSessions.set(sessionId, (activeSessions.get(sessionId) ?? 0) + 1);
+  ensureSessionCards(sessionId);
+  return () => {
+    const remaining = (activeSessions.get(sessionId) ?? 1) - 1;
+    if (remaining > 0) activeSessions.set(sessionId, remaining);
+    else activeSessions.delete(sessionId);
+    trimHistory();
+  };
+}
 
 function bump(): void {
   version += 1;
@@ -78,6 +200,7 @@ function sweepLive(now: number): void {
 /** 推送入口(preload onCardUpdated 消费;导出供单测直喂)。 */
 export function ingestCardPush(payload: {
   callId: string;
+  sessionId?: string | null;
   ghostId: string;
   toolUseId: string | null;
   html: string;
@@ -92,7 +215,8 @@ export function ingestCardPush(payload: {
 }): void {
   const now = Date.now();
   sweepLive(now);
-  byCallId.set(payload.callId, {
+  if (payload.sessionId) pushSessions.set(payload.callId, payload.sessionId);
+  setReady(payload.callId, {
     status: 'ready',
     ghostId: payload.ghostId,
     html: payload.html,
@@ -133,8 +257,16 @@ export function ingestCardPush(payload: {
  * 推送先到者(ready)不覆盖。
  */
 export function ensureSessionCards(sessionId: string): void {
-  if (!sessionId || loadedSessions.has(sessionId)) return;
-  loadedSessions.add(sessionId);
+  if (!sessionId) return;
+  const loaded = loadedSessions.get(sessionId);
+  if (loaded) {
+    loadedSessions.delete(sessionId);
+    loadedSessions.set(sessionId, loaded);
+    return;
+  }
+  const sessionCards = new Set<string>();
+  loadedSessions.set(sessionId, sessionCards);
+  trimHistory();
   ensureSubscribed();
   const api = (window as unknown as {
     electronAPI?: {
@@ -149,18 +281,23 @@ export function ensureSessionCards(sessionId: string): void {
   void api.ghosts
     .listCardsBySession(sessionId)
     .then(({ cards }) => {
+      if (loadedSessions.get(sessionId) !== sessionCards) return;
       let changed = false;
       for (const c of cards) {
+        sessionCards.add(c.callId);
         const cur = byCallId.get(c.callId);
-        if (cur?.status === 'ready') continue; // 推送先到,以更新者为准
-        byCallId.set(c.callId, { status: 'ready', ghostId: c.ghostId, html: c.html, height: c.height });
+        if (cur?.status === 'ready') {
+          if (cur.html === c.html && cur.ghostId === c.ghostId) persistedEntries.add(cur);
+          continue;
+        }
+        setReady(c.callId, { status: 'ready', ghostId: c.ghostId, html: c.html, height: c.height }, true);
         changed = true;
       }
       if (changed) bump();
     })
     .catch(() => {
       // 取件失败:退回逐条 ensureCard 的懒路径(下次允许重试)。
-      loadedSessions.delete(sessionId);
+      if (loadedSessions.get(sessionId) === sessionCards) loadedSessions.delete(sessionId);
     });
 }
 
@@ -214,10 +351,13 @@ export function listSpawnCards(
  * 历史卡片按需取件(幂等):未知 → loading → invoke → ready/missing。
  * missing 结果缓存(不反复打 IPC);推送先到则直接 ready,不再取。
  */
-export function ensureCard(callId: string): void {
-  if (!callId || byCallId.has(callId)) return;
+export function ensureCard(callId: string, sessionId?: string): void {
+  if (!callId) return;
+  if (sessionId) loadedSessions.get(sessionId)?.add(callId);
+  if (byCallId.has(callId)) return;
   ensureSubscribed();
-  byCallId.set(callId, { status: 'loading' });
+  const request: GhostCardEntry = { status: 'loading' };
+  byCallId.set(callId, request);
   const api = (window as unknown as {
     electronAPI?: {
       ghosts?: {
@@ -237,16 +377,13 @@ export function ensureCard(callId: string): void {
     .then(({ card }) => {
       // 推送竞态:取件在途时推送已把它置 ready,以更新者为准,不回退。
       const current = byCallId.get(callId);
-      if (current && current.status === 'ready') return;
-      byCallId.set(
-        callId,
-        card
-          ? { status: 'ready', ghostId: card.ghostId, html: card.html, height: card.height }
-          : { status: 'missing' },
-      );
+      if (current !== request) return;
+      if (card) setReady(callId, { status: 'ready', ghostId: card.ghostId, html: card.html, height: card.height }, true);
+      else byCallId.set(callId, { status: 'missing' });
       bump();
     })
     .catch(() => {
+      if (byCallId.get(callId) !== request) return;
       byCallId.set(callId, { status: 'missing' });
       bump();
     });
@@ -262,7 +399,9 @@ export function ensureCard(callId: string): void {
 export function noteCardMeasuredHeight(callId: string, measured: number): void {
   const entry = byCallId.get(callId);
   if (!entry || entry.status !== 'ready' || entry.height === measured) return;
-  byCallId.set(callId, { ...entry, height: measured });
+  const measuredEntry = { ...entry, height: measured };
+  if (persistedEntries.has(entry)) persistedEntries.add(measuredEntry);
+  byCallId.set(callId, measuredEntry);
   bump();
 }
 
@@ -275,4 +414,10 @@ export function __resetGhostCardStoreForTest(): void {
   listeners.clear();
   subscribed = false;
   loadedSessions.clear();
+  activeSessions.clear();
+  pushSessions.clear();
+  readySizes.clear();
+  readyBytes = 0;
+  clearTimeout(trimRetryTimer);
+  trimRetryTimer = undefined;
 }

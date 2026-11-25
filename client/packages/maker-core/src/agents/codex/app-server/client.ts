@@ -397,6 +397,7 @@ export class AppServerClient {
    * error remains correlated without keeping the already-rejected Promise.
    */
   private readonly writeFailureTombstones = new Map<JsonRpcId, string>();
+  private readonly lateResultHandlers = new Map<JsonRpcId, (value: unknown) => void>();
   private readonly notificationHandlers = new Map<string, NotificationHandler>();
   private readonly requestHandlers = new Map<string, ServerRequestHandler>();
 
@@ -487,6 +488,7 @@ export class AppServerClient {
     }
     this.pending.clear();
     this.writeFailureTombstones.clear();
+    this.lateResultHandlers.clear();
 
     if (this.transport) {
       try {
@@ -506,7 +508,7 @@ export class AppServerClient {
   request<R = unknown>(
     method: string,
     params?: unknown,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; onLateResult?: (value: R) => void },
   ): Promise<R> {
     if (this.closed) {
       return Promise.reject(new Error(`AppServerClient.request(${method}) after close()`));
@@ -538,6 +540,13 @@ export class AppServerClient {
         pending.timeoutId = setTimeout(() => {
           if (this.pending.get(id) !== pending) return;
           this.pending.delete(id);
+          if (opts?.onLateResult) {
+            this.lateResultHandlers.set(id, opts.onLateResult as (value: unknown) => void);
+            if (this.lateResultHandlers.size > MAX_WRITE_FAILURE_TOMBSTONES) {
+              const oldest = this.lateResultHandlers.keys().next();
+              if (!oldest.done) this.lateResultHandlers.delete(oldest.value);
+            }
+          }
           reject(new AppServerRequestTimeoutError(method, timeoutMs));
         }, timeoutMs);
         pending.timeoutId.unref?.();
@@ -694,6 +703,18 @@ export class AppServerClient {
   private dispatchResponse(id: JsonRpcId, result: unknown, error: JsonRpcErrorObject | null): void {
     const pending = this.pending.get(id);
     if (!pending) {
+      const lateResult = this.lateResultHandlers.get(id);
+      if (lateResult) {
+        this.lateResultHandlers.delete(id);
+        if (!error) {
+          try {
+            lateResult(result);
+          } catch (failure) {
+            this.logger.warn('late app-server result handler failed', { id, error: String(failure) });
+          }
+        }
+        return;
+      }
       const failedWriteMethod = this.writeFailureTombstones.get(id);
       if (failedWriteMethod !== undefined) {
         this.writeFailureTombstones.delete(id);

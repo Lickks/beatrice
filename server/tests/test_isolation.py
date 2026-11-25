@@ -334,7 +334,16 @@ def test_gateway_proxy_close_does_not_recurse() -> None:
         up.server_close()
 
 
-def test_gateway_proxy_rewrites_auth_header() -> None:
+@pytest.mark.parametrize(
+    ("base_suffix", "expected_path"),
+    [
+        ("", "/v1/messages?beta=true"),
+        ("/v1", "/v1/messages?beta=true"),
+        ("/proxy/v1/?region=lab", "/proxy/v1/messages?region=lab&beta=true"),
+        ("/proxy", "/proxy/v1/messages?beta=true"),
+    ],
+)
+def test_gateway_proxy_rewrites_auth_header(base_suffix: str, expected_path: str) -> None:
     """End-to-end: child-facing dummy token is rewritten to the real key upstream."""
     import http.server
     import socketserver
@@ -365,19 +374,19 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
     up_port = up.server_address[1]
     t = threading.Thread(target=up.serve_forever, daemon=True)
     t.start()
-    try:
-        proxy = GatewayProxy(
-            GatewayProxyConfig(
-                upstream_base=f"http://127.0.0.1:{up_port}",
-                upstream_key="sk-REAL-UPSTREAM",
-                bind_host="127.0.0.1",
-                bind_port=0,
-                purpose="gateway",
-            )
+    proxy = GatewayProxy(
+        GatewayProxyConfig(
+            upstream_base=f"http://127.0.0.1:{up_port}{base_suffix}",
+            upstream_key="sk-REAL-UPSTREAM",
+            bind_host="127.0.0.1",
+            bind_port=0,
+            purpose="gateway",
         )
+    )
+    try:
         url = proxy.start()
         req = urllib.request.Request(
-            url + "/v1/messages",
+            url + "/v1/messages?beta=true",
             data=b'{"model":"foo[1m]","metadata":{"model":"nested[1m]"}}',
             headers={
                 "Content-Type": "application/json",
@@ -392,13 +401,14 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
         assert captured["x-api-key"] == "sk-REAL-UPSTREAM"
         assert "sk-REAL-UPSTREAM" in captured["authorization"]
         assert OPERATOR_DUMMY_TOKEN not in captured["x-api-key"]
+        assert captured["path"] == expected_path
         assert json.loads(captured["body"]) == {
             "model": "foo",
             "metadata": {"model": "nested[1m]"},
         }
         assert captured["content-length"] == str(len(captured["body"]))
-        proxy.stop()
     finally:
+        proxy.stop()
         up.shutdown()
         up.server_close()
 

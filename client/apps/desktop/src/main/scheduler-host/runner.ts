@@ -294,6 +294,7 @@ export interface MakerScheduleRunnerDeps {
    * 返回的函数在本次运行收尾时写回不碰运行时的那部分,运行模型留到下一次发送再换回。
    */
   preserveModelPreferences?: (sessionId: string) => Promise<() => Promise<void>>;
+  isScheduledTargetSwitchPending?: (sessionId: string) => boolean;
   /** 本次输入真正派发时记下实际模型(只在模型变了时插分隔)。 */
   onModelDispatched?: (sessionId: string, clientId: string) => void;
   /**
@@ -2220,7 +2221,17 @@ export class MakerScheduleRunner implements ScheduleRunner {
           blockAcceptedDispatch(undefined, 'session unavailable for queued route sync');
           return;
         }
-        const acceptedRow = await getSessionRowSnapshot(sessionId);
+        const [acceptedRow, acceptedMeta] = await Promise.all([
+          getSessionRowSnapshot(sessionId),
+          this.deps.maker.getSessionMeta(sessionId).catch(() => null),
+        ]);
+        if (!schedule.model?.trim() && this.deps.isScheduledTargetSwitchPending?.(sessionId)) {
+          const pending = new QueuedSlotUnavailableError('The scheduled target’s model switch has not settled');
+          failAfterAccept(pending);
+          failDispatch(pending);
+          blockAcceptedDispatch(live, 'pending model switch');
+          return;
+        }
         if (acceptedRow) {
           acceptedSnapshot = {
             session: live,
@@ -2240,7 +2251,13 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // 的 4.4.1/4.4.2 语义,不让"任务改了模型且每轮都撞忙"的用户被静默忽略
         // (PR #972 review P2)。凭证形态需要切换的场景无法热切,跳过并留日志。
         try {
-          await this.applyQueuedHeartbeatRouting(schedule, live, routingBaseline);
+          await this.applyQueuedHeartbeatRouting(schedule, live, routingBaseline.resolvedSelection ? routingBaseline : {
+            ...routingBaseline,
+            model: live.model || acceptedRow?.model || acceptedMeta?.model || routingBaseline.model,
+            providerId: acceptedRow ? acceptedRow.providerId : routingBaseline.providerId,
+            effort: acceptedMeta?.effort ?? routingBaseline.effort,
+            fastMode: acceptedMeta?.fastMode ?? routingBaseline.fastMode,
+          });
         } catch (err) {
           if (err instanceof QueuedRouteDisabledError || err instanceof QueuedPiRouteSyncError) {
             // 停用轴准入拒绝(PR #744 review 第六轮):这次排队心跳是新的付费调用,

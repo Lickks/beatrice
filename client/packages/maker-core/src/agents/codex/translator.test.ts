@@ -690,6 +690,45 @@ describe('app-server transport close copy', () => {
 });
 
 describe('translateErrorNotification', () => {
+  it('reports the nested account-access refusal as terminal and drops diagnostic siblings', async () => {
+    const q = createAsyncQueue<AgentEvent>();
+    const nested = JSON.stringify({
+      error: { code: 'ACCOUNT_SHARING_ACCESS_DENIED', message: 'Ask an administrator to grant access.' },
+    });
+    const body = JSON.stringify({
+      error: { code: '407', message: `NovaException - ${nested}`, detail: 'PRIVATE_DIAGNOSTIC' },
+    });
+    const params = makeParams({
+      willRetry: true, message: 'Reconnecting... 1/5',
+      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 407 } },
+    });
+    translateErrorNotification({
+      ...params, error: { ...params.error, additionalDetails: `unexpected status 407: ${body}` },
+    }, q, makeCtx(newCodexRuntimeState()));
+
+    const events = await collect(q);
+    expect(events).toMatchObject([{
+      type: 'error', data: {
+        reason: 'account_access_denied', isTerminal: true, willRetry: false,
+        message: nested,
+      },
+    }]);
+    expect(JSON.stringify(events)).not.toContain('PRIVATE_DIAGNOSTIC');
+  });
+
+  it('treats generic or unstructured HTTP 407 messages as different errors', async () => {
+    for (const message of [
+      'HTTP 407 Proxy Authentication Required',
+      'HTTP 407: ACCOUNT_SHARING_ACCESS_DENIED',
+      'HTTP 407: {"metadata":{"code":"ACCOUNT_SHARING_ACCESS_DENIED"}}',
+    ]) {
+      const q = createAsyncQueue<AgentEvent>();
+      translateErrorNotification(makeParams({ willRetry: false, message }), q, makeCtx(newCodexRuntimeState()));
+      const [event] = await collect(q);
+      expect(event?.data).not.toMatchObject({ reason: 'account_access_denied' });
+    }
+  });
+
   it('redacts producer logs and preserves non-secret error signals', async () => {
     const rt = newCodexRuntimeState();
     const warnings: Record<string, unknown>[] = [];

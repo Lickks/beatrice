@@ -6,6 +6,13 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const owner = vi.hoisted(() => ({ current: 'a', generation: 0 }));
+vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => `${owner.current}:${owner.generation}`,
+  getActiveAppSession: () => ({ dataOwnerId: owner.current }),
+  isAppSessionBoundaryPending: () => false,
+}));
+
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }));
@@ -35,6 +42,8 @@ import {
 } from '../sessionAutoTitle.js';
 
 beforeEach(() => {
+  owner.current = 'a';
+  owner.generation = 0;
   __resetSessionAutoTitleStateForTest();
   registerSessionAutoTitleHooks({ isUserMessageScreeningActive: () => false });
 });
@@ -514,4 +523,17 @@ describe('runSessionAutoTitle — 同会话串行', () => {
     // 串行化保证后一个任务读到前一个写完的归属 → 文字标题成功覆盖附件描述。
     expect(titles[titles.length - 1]).toBe('这个报错怎么修');
   });
+});
+
+it('drops a late title after replacing the account while the title model is running', async () => {
+  let finish!: (title: string) => void;
+  const generateTitle = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+  const deps = makeDeps({ generateTitle });
+  const result = runSessionAutoTitle({ sessionId: 'same-id', text: 'first prompt', agentKind: 'codex' }, deps);
+  await vi.waitFor(() => expect(generateTitle).toHaveBeenCalledOnce());
+  owner.current = 'b';
+  owner.generation += 1;
+  finish('stale title');
+  expect(await result).toEqual({ applied: false, done: false });
+  expect(persistCalls(deps)).toEqual([['first prompt', 'New Maker']]);
 });
