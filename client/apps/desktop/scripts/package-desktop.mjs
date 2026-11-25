@@ -247,7 +247,7 @@ function runForgeMake({ region, version, noSign }) {
   // Node 不认 PATHEXT);helper 用环境变量传参,路径里的元字符同样不会被展开。
   const bunMake = resolveBunInvocation(
     // Linux 只要应用目录,tar.gz / deb 由 finishLinux 自己出,不走 forge makers。
-    ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', TARGET_PLATFORM === 'win32' ? 'make' : 'package', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
+    [...(TARGET_PLATFORM === 'darwin' ? ['--bun'] : []), 'run', '--cwd', DESKTOP_ROOT, 'electron-forge', TARGET_PLATFORM === 'win32' ? 'make' : 'package', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
     { bunExecPath: usableBunExecPath(process.env.npm_execpath, (target) => fs.existsSync(target)) },
   );
   execFileSync(bunMake.command, bunMake.args, {
