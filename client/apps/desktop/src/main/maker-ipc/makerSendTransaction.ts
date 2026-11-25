@@ -2,6 +2,7 @@ import {
   AUTO_REVIEW_SOURCE_CONTENT,
   AUTO_REVIEW_USER_INTENT,
   CodexResumePreparationBlockedError,
+  SessionRuntimeRetiredError,
   type AgentKind,
   type AutoReviewUserIntent,
   type Session,
@@ -131,6 +132,7 @@ export interface MakerSendTransactionSession {
   model?: string;
   /** Error sessions stay registered while their underlying handle cleanup is retried. */
   getStatus?(): 'active' | 'aborting' | 'closed' | 'error';
+  isRuntimeRetired?(): boolean;
   isTurnRunning(): boolean;
   send(message: UserMessage | string, opts?: SessionSendOptions): Promise<SessionSendResult>;
 }
@@ -720,6 +722,11 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         requestedOpts.origin?.kind === 'scheduler';
       await deps.applyPendingAgentSwitch?.(sessionId, scheduled ? { scheduled: true } : undefined);
       let sess = deps.getSession(sessionId);
+      const resumeRetiredRuntime = sess?.isRuntimeRetired?.() === true;
+      if (resumeRetiredRuntime) {
+        await deps.withRehydrateCloseSuppressed(sessionId, () => deps.closeSession(sessionId));
+        sess = undefined;
+      }
       // Maker keeps a failed Session registered until its real handle cleanup
       // succeeds. It is not a reusable send target: route it through the
       // existing lazy bootstrap path so Maker.createSession() can retry close
@@ -815,7 +822,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         }
       }
 
-      if (!sess) {
+      const openSession = async (resumeRetiredRuntime = false): Promise<ResolveSessionResult> => {
         if (!createOpts)
           throwIpcError('NOT_FOUND', `Session ${sessionId} not found and no createOpts provided`);
         // 顺序不可反:先按 DB 行校正执行字段(引擎 / resume / 凭证 / effort),最后再走
@@ -830,11 +837,23 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           await deps.reconcileCreateOptsWithDb?.(sessionId, seeded);
         } catch (error) {
           if (!(error instanceof CodexMessageForkPreparationError)) throw error;
-          return toCompatibleMakerSendResult(createHostSendFailure('LAZY_CREATE_FAILED', error.message));
+          return {
+            kind: 'failure',
+            result: toCompatibleMakerSendResult(createHostSendFailure('LAZY_CREATE_FAILED', error.message)),
+          };
         }
         const co = deps.buildCreateOptsWithStderr(seeded);
         phases.mark('liveChecks');
-        const lazy = await lazyCreateSession(sessionId, co);
+        if (resumeRetiredRuntime) {
+          if (co.agentKind !== 'codex') {
+            throw new SessionRuntimeRetiredError('The session engine changed during recovery');
+          }
+          co.requireNativeResume = true;
+        }
+        return lazyCreateSession(sessionId, co);
+      };
+      if (!sess) {
+        const lazy = await openSession(resumeRetiredRuntime);
         if (lazy.kind === 'failure') return lazy.result;
         sess = lazy.session;
         phases.mark('lazyCreate');
@@ -1201,7 +1220,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         // resolves, so the old-turn ack must use this strictly earlier value.
         // Every accepted send acks the old interrupted marker, not only Continue.
         const interruptedAckAt = Math.max(0, Date.now() - 1);
-        const sendResult = await sess.send(outgoing as never, {
+        const dispatch = (session: MakerSendTransactionSession) => session.send(outgoing as never, {
           ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
             ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
             : {}),
@@ -1259,9 +1278,10 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             : {}),
           onAccepted: persistUserMessage
             ? async () => {
+                if (userMessagePersisted) return;
                 phases.mark('sessionReserve');
                 persistUserMessage.onPersisting?.();
-                deps.previewUserPrompt?.(sess, persistUserMessage.content, {
+                deps.previewUserPrompt?.(session, persistUserMessage.content, {
                   source: 'maker_send:onPersisting',
                   clientId: persistUserMessage.clientId,
                 });
@@ -1350,6 +1370,35 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             }
           },
         });
+        let sendResult: SessionSendResult;
+        try {
+          sendResult = await dispatch(sess);
+        } catch (error) {
+          if (!(error instanceof SessionRuntimeRetiredError) || !createOpts || so.signal?.aborted) {
+            throw error;
+          }
+          if (deps.getSession(sessionId) === sess) {
+            await deps.withRehydrateCloseSuppressed(sessionId, () => deps.closeSession(sessionId));
+          }
+          if (so.signal?.aborted) throw error;
+          deps.assertBeforeVendorDispatch?.(sessionId, finalFenceSendOpts);
+          const recovered = await openSession(true);
+          if (recovered.kind === 'failure') {
+            await rewindPersistedUserMessageAfterClearIfStale();
+            await cleanupRejectedMaterialization();
+            if (userPromptPreviewSessionId && userPromptPreviewClientId) {
+              deps.rollbackUserPromptPreview?.(
+                userPromptPreviewSessionId,
+                userPromptPreviewClientId,
+                'maker_send:failed-before-dispatch',
+              );
+            }
+            if (directPreDispatchHookStarted) deps.onUndispatchedDirectUserTurn?.(sessionId);
+            return recovered.result;
+          }
+          sess = recovered.session;
+          sendResult = await dispatch(sess);
+        }
         sendAccepted = sendResult.accepted;
         if (sendAccepted) {
           appContext?.consume();

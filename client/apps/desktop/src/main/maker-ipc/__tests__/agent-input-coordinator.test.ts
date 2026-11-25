@@ -3417,7 +3417,7 @@ describe('AgentInputCoordinator send transaction', () => {
     expect(h.sendToAgent.mock.calls[1]?.[1]).toEqual({ type: 'user', content: 'next' });
   });
 
-  it('preserveInputBoundary keeps the replacement input alive until the replacement turn ends (#1930)', async () => {
+  it.each([false, true])('preserves input across planned close (retired before dispatch: %s)', async (retiredBeforeDispatch) => {
     const h = createHarness();
     const sid = 'session-close-preserve-input-boundary';
     const sendStarted = deferred<void>();
@@ -3425,6 +3425,7 @@ describe('AgentInputCoordinator send transaction', () => {
     let capturedSignal: AbortSignal | undefined;
     h.sendToAgent.mockImplementationOnce(async (_sid, _msg, _createOpts, sendOpts) => {
       capturedSignal = sendOpts?.signal;
+      if (retiredBeforeDispatch) await sendOpts?.persistUserMessage?.onPersisted?.();
       sendStarted.resolve();
       return sendGate.promise;
     });
@@ -3436,7 +3437,7 @@ describe('AgentInputCoordinator send transaction', () => {
     expect(h.sendToAgent).toHaveBeenCalledTimes(1);
 
     // rehydrate 窗口内 close:preserveInputBoundary=true → signal 不被 abort。
-    h.coordinator.onSessionClosed(sid, { preserveInputBoundary: true });
+    h.coordinator.onSessionClosed(sid, { preserveInputBoundary: true, retiredBeforeDispatch });
     await flush();
     expect(capturedSignal?.aborted).toBe(false);
 

@@ -57,6 +57,7 @@ import type {
 import {
   ASYNC_QUESTION_ANSWER,
   AUTO_REVIEW_USER_INTENT,
+  SessionRuntimeRetiredError,
   TurnDispatchRejectedError,
   TurnDispatchUnconfirmedError,
 } from './agents/base-agent.js';
@@ -369,6 +370,7 @@ type SendReservation = {
   generation: number;
   phase: 'accepting' | 'dispatching';
   cancelled: boolean;
+  runtimeRetired?: boolean;
   abortController: AbortController;
   settled: Promise<SendReservationOutcome>;
   settle(outcome: SendReservationOutcome): void;
@@ -439,6 +441,7 @@ export class Session {
    * for a self-close even when no Maker close reason was recorded.
    */
   private runtimeInitiatedClose = false;
+  private runtimeRetiredBeforeDispatch = false;
   private eventLoopStarted = false;
   /**
    * 最近一次已观察到的终态事件属于哪个 turn generation；事件迭代器可能在上一轮
@@ -632,6 +635,7 @@ export class Session {
       ? { type: 'user', content: message }
       : message;
     this.logger.debug('send', summarizeUserMessage(msg));
+    this.assertRuntimeAvailableForSend();
     this.ensureActive();
     if (this.terminalErrorDrainGeneration !== null) {
       throw this.createSessionRunningError();
@@ -678,6 +682,9 @@ export class Session {
     const turnLifecycleObserver = this.turnLifecycleObserver;
     let turnLifecyclePrepared = false;
     const finishCancelledBeforeDispatch = (): SessionSendResult | null => {
+      if (!handleOpts.signal?.aborted && (!reservation.cancelled || reservation.runtimeRetired)) {
+        this.assertRuntimeAvailableForSend();
+      }
       if (!reservation.cancelled && this.sendReservation === reservation) return null;
       if (this.sendReservation === reservation) this.sendReservation = null;
       return { accepted: false, reason: 'cancelled-before-dispatch' };
@@ -697,9 +704,9 @@ export class Session {
       const cancelledBeforeAcceptance = finishCancelledBeforeDispatch();
       if (cancelledBeforeAcceptance !== null) return cancelledBeforeAcceptance;
       await onAccepted?.();
-      this.ensureActive();
       const cancelledAfterAcceptance = finishCancelledBeforeDispatch();
       if (cancelledAfterAcceptance !== null) return cancelledAfterAcceptance;
+      this.ensureActive();
       if (resolveAutoReviewUserIntent) {
         handleOpts = { ...handleOpts, [AUTO_REVIEW_USER_INTENT]: await resolveAutoReviewUserIntent() };
         const cancelledAfterAuthorization = finishCancelledBeforeDispatch();
@@ -749,6 +756,9 @@ export class Session {
         // 取消不能把「明确模糊」的供应商结果降级成 cancelled-before-dispatch —— 那样
         // 会跳过强制的传输围栏,让已被接下的工作在看不见的地方继续跑。
         if (e instanceof TurnDispatchUnconfirmedError) throw e;
+        if (e instanceof SessionRuntimeRetiredError && reservation.runtimeRetired && !handleOpts.signal?.aborted) {
+          throw e;
+        }
         if (reservation.cancelled) {
           return { accepted: false, reason: 'cancelled-before-dispatch' };
         }
@@ -769,6 +779,10 @@ export class Session {
     } catch (e) {
       if (this.sendReservation === reservation) {
         this.sendReservation = null;
+      }
+      if (e instanceof SessionRuntimeRetiredError) {
+        this.runtimeRetiredBeforeDispatch = true;
+        dispatchConfirmedUndispatched = true;
       }
       if (e instanceof TurnDispatchUnconfirmedError) {
         dispatchUnconfirmed = true;
@@ -1101,6 +1115,10 @@ export class Session {
     return this.runtimeInitiatedClose;
   }
 
+  wasRuntimeRetiredBeforeDispatch(): boolean {
+    return this.runtimeRetiredBeforeDispatch;
+  }
+
   /** Self-close: only claims the cause when no teardown has started yet. */
   private closeFromRuntime(): Promise<void> {
     if (!this.terminationStarted && this.status !== 'closed') this.runtimeInitiatedClose = true;
@@ -1255,6 +1273,16 @@ export class Session {
    */
   getStatus(): SessionStatus {
     return this.status;
+  }
+
+  isRuntimeRetired(): boolean {
+    return this.handle.isRuntimeRetired?.() === true;
+  }
+
+  private assertRuntimeAvailableForSend(): void {
+    if (this.isRuntimeRetired()) {
+      throw new SessionRuntimeRetiredError('The session runtime retired before dispatch');
+    }
   }
 
   /**
@@ -2618,9 +2646,15 @@ export class Session {
     //
     // 仅当当前 status 还是 'active' 时切 — 'closed' / 'error' 已经表达终态, 不覆盖。
     if (this.terminationStarted || this.status === 'closed' || this.status === 'error') return;
+    const retirementBeforeDispatch = this.sendReservation !== null
+      && !this.sendReservation.cancelled
+      && this.isRuntimeRetired()
+      && (this.sendReservation.phase === 'accepting' || this.handle.retiredWithoutActiveTurn?.() === true);
+    if (retirementBeforeDispatch) this.runtimeRetiredBeforeDispatch = true;
     const unfinishedTurn =
       this.status === 'active' &&
       this.isTurnRunning() &&
+      !retirementBeforeDispatch &&
       this.terminalEventObservedGeneration !== this.turnGeneration;
     this.logger.debug('event loop ended (handle dead), auto-closing session', { unfinishedTurn });
     this.runtimeInitiatedClose = true;
@@ -2638,6 +2672,9 @@ export class Session {
       });
     }
     this.clearTurnStallWatchdog();
+    if (this.sendReservation && retirementBeforeDispatch) {
+      this.sendReservation.runtimeRetired = true;
+    }
     this.cancelSendReservation(this.sendReservation);
     this.sendReservation = null;
     this.currentTurnOrigin = null;

@@ -6145,10 +6145,8 @@ describe('CodexAgent MCP thread context hooks', () => {
   });
 
   it('idle session send after force-retire rejects with stale-host error', async () => {
-    // P2 (chatgpt-codex-connector on #1720): 静默失效的空闲会话在 force-retire 后
-    // 下次 send 会因 isCurrentHost()===false 抛 stale-host 错误, 不会透明重建。
-    // 这是本 PR 的已知边界: 透明重建(换 host + 重新 thread)属于独立改动, 这里
-    // 只把行为钉死, 防止未来无意的语义漂移。
+    // Retired handles tell the caller that no turn/start was sent. The desktop
+    // send transaction owns recovery of the logical session.
     const agent = new CodexAgent(createDeps());
     const handle = await agent.startSession({
       sessionId: 'session-force-retire-idle-then-send',
@@ -6163,6 +6161,37 @@ describe('CodexAgent MCP thread context hooks', () => {
 
     await handle.close();
     await agent.dispose();
+  });
+
+  it('reports retirement as undispatched when the host is retired during input persistence', async () => {
+    const deps = createDeps();
+    const agent = new CodexAgent(deps);
+    const handle = await agent.startSession({
+      sessionId: 'session-retired-before-dispatch', model: 'gpt-5.4', workingDir: '/repo-local',
+    });
+    const providerSend = vi.spyOn(handle, 'send');
+    const session = new Session({ id: 'session-retired-before-dispatch', agentKind: 'codex',
+      workDir: '/repo-local', handle, capabilities: {} as never, logger: deps.logger });
+    const events: CoreAgentEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const accepted = deferred<void>();
+    const persisted = deferred<void>();
+    const pending = session.send('continue', {
+      onAccepted: async () => {
+        accepted.resolve();
+        await persisted.promise;
+      },
+    });
+    const rejected = expect(pending).rejects.toMatchObject({ name: 'SessionRuntimeRetiredError' });
+
+    await accepted.promise;
+    await agent.forceDisposeLocalHostForAuthChange('retire while persisting');
+    await waitForExpectation(() => expect(session.getStatus()).toBe('closed'));
+    expect(session.wasRuntimeRetiredBeforeDispatch()).toBe(true);
+    persisted.resolve();
+    await rejected;
+    expect(providerSend).not.toHaveBeenCalled();
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
   });
 
   it('collapses a pending turn/start session with terminal error + Done when the local host is force-retired', async () => {
