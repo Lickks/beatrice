@@ -460,6 +460,7 @@ def test_files_scope_rejects_other_chat_and_traversal(tmp_path):
 
 def test_persistent_reply_ack_uses_engine_id_and_rejects_stale(tmp_path):
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner.cp = SimpleNamespace(post=lambda *a: {"allowed": True})
     calls = []
     execution = SimpleNamespace(payload=payload(), turn=SimpleNamespace(
         reply=lambda native_id, response: calls.append((native_id, response)) or {'session_id': 'sdk'}),
@@ -681,6 +682,7 @@ def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path
     from awb_node.team import runner as mod
 
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner.cp = SimpleNamespace(post=lambda *a: {"allowed": True})
     actions = []
 
     class Execution:
@@ -758,6 +760,7 @@ def test_after_rollback_restores_end_snapshot_for_both_engines(monkeypatch, tmp_
     from awb_node.team import runner as mod
 
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner.cp = SimpleNamespace(post=lambda *a: {"allowed": True})
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
     runner.build_scoped_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
@@ -790,6 +793,7 @@ def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatc
     from awb_node.team import runner as mod
 
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner.cp = SimpleNamespace(post=lambda *a: {"allowed": True})
     ancestor = SimpleNamespace(payload=payload(), sink=None, is_alive=lambda: False)
     runner.executions['run-1'] = ancestor
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')

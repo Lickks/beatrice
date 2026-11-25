@@ -118,6 +118,7 @@
     "autopilot_paused": "オートメーション一時停止",
     "autopilot_quota_exceeded": "オートメーションの実行回数を使い切りました",
     "children_done": "サブタスクがすべて終了",
+    "unblock_resolved": "前提タスクがすべて終了しました",
     "unblock_request": "あなたの対応待ち",
     "quota_warning": "5 時間クォータが残りわずかです",
     "quota_exhausted": "5 時間クォータを使い切りました",

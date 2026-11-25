@@ -954,16 +954,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                  run_id: str, *, sync_write: bool = False) -> tuple[tm.TeamProjectResource, tm.TeamRun]:
         node_id = authenticate_node(ctx, request, authorization)
         row = shared_resource(session, resource_id)
-        run = session.get(tm.TeamRun, run_id) if run_id else None
+        from awb_cp.team.runs import RunService
+
+        run = session.get(tm.TeamRun, run_id, with_for_update=sync_write, populate_existing=sync_write) if run_id else None
         if run is None or run.node_id != node_id or run.space_id != row.space_id:
             raise TeamNotFound("run not found", "team_run_not_found")
         if sync_write and run.chat_id:
             raise TeamError("private chat workspaces cannot sync changes to projects",
                             "team_chat_project_sync_forbidden", status=403)
-        principals = access.for_run(session, run)
+        if sync_write and not RunService.delivery_allowed(session, run):
+            raise TeamForbidden("run is no longer authorized to deliver", "team_project_access_blocked")
+        principals = access.for_runtime(session, run)
         project = session.get(tm.TeamProject, row.project_id)
-        if project is None or (project.visibility == access.PRIVATE and (
-                row.project_id not in access.run_projects(session, run) or not access.project_visible(session, project, principals))):
+        if (project is None or not access.project_visible(session, project, principals)
+                or project.visibility == access.PRIVATE and row.project_id not in access.run_projects(session, run)):
             raise TeamNotFound("project resource not found", "team_project_file_not_found")
         return row, run
 

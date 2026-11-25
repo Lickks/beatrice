@@ -513,6 +513,38 @@ def _triggers(session: Session, autopilot_id: str) -> list[tm.TeamAutopilotTrigg
                                 .order_by(tm.TeamAutopilotTrigger.created_at)))
 
 
+def backfill_project_scope(session: Session) -> None:
+    """Recover old delivery scopes from the original task and its project audit trail."""
+    R, A, I, H = tm.TeamAutopilotRun, tm.TeamAutopilot, tm.TeamIssue, tm.TeamActivity
+    rows = session.execute(select(R, I).join(A, A.id == R.autopilot_id).join(I, I.id == R.issue_id).where(
+        R.project_scope_json.is_(None), I.space_id == A.space_id,
+        I.origin_type == "autopilot", I.origin_id == A.id,
+    ).options(defer(R.raw_body), defer(R.response_body), defer(R.trigger_payload_json)))
+    for record, issue in rows:
+        created = session.scalar(select(H.id).where(
+            H.issue_id == issue.id, H.space_id == issue.space_id, H.action == "created",
+        ).limit(1))
+        if created is None:
+            continue
+        moves = list(session.scalars(select(H).where(
+            H.issue_id == issue.id, H.space_id == issue.space_id, H.action == "project_changed",
+        ).order_by(H.created_at).limit(2)))
+        if moves:
+            details = moves[0].details_json or {}
+            if "from" not in details or (len(moves) > 1 and moves[0].created_at == moves[1].created_at):
+                continue
+            project_id = details["from"]
+        else:
+            # Deleting a project clears the relation and bumps the issue revision without a move event.
+            if issue.project_id is None and issue.revision != 1:
+                continue
+            project_id = issue.project_id
+        if project_id is None:
+            record.project_scope_json = []
+        elif isinstance(project_id, str) and project_id:
+            record.project_scope_json = [project_id]
+
+
 def history_visible(session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRun,
                     principals: access.Principals) -> bool:
     scope = row.project_scope_json
@@ -843,11 +875,15 @@ class AutopilotService:
         return out
 
     @staticmethod
-    def _validate_project(session: Session, space_id: str, project_id: Any, user_id: str) -> str | None:
+    def _validate_project(session: Session, space_id: str, project_id: Any, user_id: str,
+                          principals: access.Principals = None) -> str | None:
+        principals = access.member(user_id) if principals is None else principals
         if not project_id:
+            if isinstance(principals, access.ProjectRunMembers):
+                raise TeamForbidden("the rule must stay in this run's project", "team_project_access_blocked")
             return None
         project = session.get(tm.TeamProject, str(project_id), with_for_update=True, populate_existing=True)
-        if project is None or project.space_id != space_id or not access.project_visible(session, project, access.member(user_id)):
+        if project is None or project.space_id != space_id or not access.project_visible(session, project, principals):
             raise _bad("project_id must reference a project in this team space")
         if project.archived_at:
             raise _bad("this project is archived", "team_project_archived")
@@ -858,7 +894,7 @@ class AutopilotService:
     # ------------------------------------------------------------------
 
     def create(self, session: Session, space_id: str, user_id: str, body: dict[str, Any], *,
-               via_employee: str | None = None) -> dict[str, Any]:
+               via_employee: str | None = None, principals: access.Principals = None) -> dict[str, Any]:
         title = str(body.get("title") or "").strip()
         if not title:
             raise _bad("title is required")
@@ -869,13 +905,14 @@ class AutopilotService:
         validate_title_template(template)
         a_type, a_id = self._validate_assignee(session, space_id, body.get("assignee_type"), body.get("assignee_id"),
                                                user_id)
+        project_id = body.get("project_id", principals.project_id if isinstance(principals, access.ProjectRunMembers) else None)
         now = iso()
         ap = tm.TeamAutopilot(
             id=new_id("tap"), space_id=space_id, title=check_len(title, "title", 256, "team_autopilot_invalid"),
             description=check_len(str(body.get("description") or ""), "description", LONG_TEXT_MAX,
                                   "team_autopilot_invalid"),
             assignee_type=a_type, assignee_id=a_id, status="active", execution_mode=mode,
-            issue_title_template=template, project_id=self._validate_project(session, space_id, body.get("project_id"), user_id),
+            issue_title_template=template, project_id=self._validate_project(session, space_id, project_id, user_id, principals),
             subscriber_ids_json=self._validate_people(session, space_id, body.get("subscriber_ids"), "subscriber_ids"),
             collaborator_ids_json=[], created_by=user_id, created_at=now, updated_at=now,
         )
@@ -900,7 +937,7 @@ class AutopilotService:
         if ("project_id" in body or (body.get("status", ap.status) == "active"
                                      and body.get("execution_mode", ap.execution_mode) == "create_issue")):
             # 项目归档先锁项目、再暂停规则。先验证目标项目，避免刷新规则时倒过来拿锁。
-            next_project = self._validate_project(session, ap.space_id, next_project, user_id)
+            next_project = self._validate_project(session, ap.space_id, next_project, user_id, history_principals)
         before = {k: getattr(ap, k) for k in VERSIONED}
         if "title" in body:
             title = str(body["title"] or "").strip()
@@ -923,8 +960,9 @@ class AutopilotService:
             template = str(body["issue_title_template"] or "")
             validate_title_template(template)
             ap.issue_title_template = template
-        if "project_id" in body:
+        if "project_id" in body and ap.project_id != next_project:
             ap.project_id = next_project
+            self._cancel_moved_runs(session, ap)
         if "subscriber_ids" in body:
             ap.subscriber_ids_json = self._validate_people(session, ap.space_id, body["subscriber_ids"], "subscriber_ids")
         if "status" in body:
@@ -941,6 +979,17 @@ class AutopilotService:
             _record_version(session, ap, user_id, changed)
         _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
         return autopilot_view(session, ap, user_id, principals=history_principals)
+
+    def _cancel_moved_runs(self, session: Session, ap: tm.TeamAutopilot) -> None:
+        runs = self.ctx.services.get("runs")
+        if runs is None:
+            return
+        R = tm.TeamRun
+        ids = list(session.scalars(select(R.id).join(
+            tm.TeamAutopilotRun, tm.TeamAutopilotRun.id == R.autopilot_run_id,
+        ).where(tm.TeamAutopilotRun.autopilot_id == ap.id, R.status.in_(PENDING + ACTIVE))))
+        for run_id in ids:
+            runs.cancel(session, run_id, actor_type=ACTOR_SYSTEM, actor_id="", reason="project_access_blocked")
 
     def archive(self, session: Session, ap: tm.TeamAutopilot, user_id: str, *,
                 history_principals: access.Principals = None) -> dict[str, Any]:
@@ -1826,7 +1875,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     @tool("autopilot_create", "Create an autopilot together with its triggers in ONE call (multica autopilot create + "
           "trigger-add). An executor is required: provide either employee or squad. Use it whenever the user asks for an automation or scheduled / recurring work (自动化、定时、"
           "每天、每周、每月、每年, every day …) and names no existing issue — not `issue_create` + `issue_wakeup_create`; "
-          "wakeups are only for reminders on an existing issue. Acts with your owner's permissions. An autopilot "
+          "wakeups are only for reminders on an existing issue. Uses your acting user and run project permissions. An autopilot "
           "without a trigger never runs by itself: when "
           "the user gives a time or a recurrence, pass it as a schedule trigger here (cron + timezone, default "
           f"{DEFAULT_TZ}); pass a webhook trigger when they want an external system to start it." + reply_rule,
@@ -1838,7 +1887,8 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
             raise TeamError("employee or squad is required", "INVALID_ARGS")
         body["triggers"] = [trigger_body(t) for t in args.get("triggers") or []]
         view = svc.create(session, ident.space_id, _owner(session, ident), body,
-                          via_employee=None if ident.actor_type == ACTOR_MEMBER else ident.employee_id)
+                          via_employee=None if ident.actor_type == ACTOR_MEMBER else ident.employee_id,
+                          principals=access.for_identity(session, ident))
         return {**view, "for_reply": for_reply(view)}
 
     @tool("autopilot_trigger_add", "Add a schedule or webhook trigger to an existing autopilot (multica autopilot "
@@ -1850,7 +1900,7 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         view["triggers"] = [{**t, **added} if t["id"] == added["id"] else t for t in view["triggers"]]
         return {**view, "for_reply": for_reply(view)}
 
-    @tool("autopilot_update", "Update an autopilot (multica autopilot update). Allowed when your owner may edit it.",
+    @tool("autopilot_update", "Update an autopilot (multica autopilot update). Its destination must be allowed by your run project permissions.",
           {"autopilot_id": ap_ref, **common, "status": _p("string", "New status", enum=["active", "paused"]),
            "clear_subscribers": _p("boolean", "Remove all subscribers")}, ("autopilot_id",))
     def autopilot_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

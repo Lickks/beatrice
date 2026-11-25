@@ -55,7 +55,7 @@ import { ChatPage } from '../../pages/ChatPage';
 import { issueChatLayout } from '../../pages/IssueDetailPage';
 import { IssueChatDock } from '../IssueChatDock';
 import { parseRawError } from '../../issues/detail/RunFailureNotice';
-import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
+import { formatChatTime, formatTeamReplyTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 import { __resetAppliedRestoresForTest } from '../ChatWindow';
 import { RenameInput } from '../ChatMenu';
 
@@ -211,6 +211,14 @@ describe('chat list helpers', () => {
     expect(content).toBe('[UX-16 Demo x](mention://issue/i16)\n\nsum it up');
     expect(splitIssueRef(content)).toEqual({ ref: { id: 'i16', label: 'UX-16 Demo x' }, text: 'sum it up' });
     expect(splitIssueRef('plain [UX-1](mention://issue/i1)').ref).toBeNull();
+  });
+
+  it('includes the date and year of older replies while keeping the time of day', () => {
+    const now = new Date(2026, 10, 25, 13);
+    const date = (year: number, day: number) => new Date(year, 10, day, 10, 45).toISOString();
+    expect(formatTeamReplyTime(date(2026, 25), 'en-GB', now)).toBe('10:45');
+    expect(formatTeamReplyTime(date(2026, 24), 'en-GB', now)).toMatch(/24.*11.*10:45/);
+    expect(formatTeamReplyTime(date(2025, 24), 'en-GB', now)).toMatch(/24.*11.*2025.*10:45/);
   });
 
   it('formats list times like an IM: clock today, month/day this year, full date before', () => {

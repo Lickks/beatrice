@@ -3,6 +3,8 @@
     "mode": "Collaboration",
     "leader": "Leader coordinates",
     "direct": "Members hand off directly",
+    "preview": "Member briefing",
+    "previewMember": "Digital employee",
     "saved": "Collaboration mode saved"
   },
   "page": {

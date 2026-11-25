@@ -44,6 +44,7 @@ from awb_cp.team.core import (
     member_role,
     require_member,
     user_dependency,
+    unblock_issue_ids,
 )
 from awb_cp.team.mentions import is_note, parse_mentions
 from awb_cp.team.statuses import effective_status
@@ -123,6 +124,7 @@ class IssueChange:
     entered_handoff_step: bool = False
     handoff_note: str = ""
     workflow_step: str | None = None
+    dependencies_released: bool = False
 
 
 def _outcome(target_type: str, target_id: str, status: str, reason: str) -> dict[str, str]:
@@ -275,6 +277,8 @@ class TriggerService:
         prev = effective_status(session, issue.space_id, change.prev_status or issue.status)
         if change.is_create or change.assignee_changed:
             source = "assign"
+        elif change.dependencies_released and current not in ("backlog", "done", "cancelled"):
+            source = "unblock_resolved"
         elif change.status_changed and prev == "backlog" and current not in ("backlog", "done", "cancelled"):
             source = "status"
         else:
@@ -295,14 +299,16 @@ class TriggerService:
             return _outcome(*assigned_to, "blocked", reason)
         if current == "backlog":
             return _outcome(*assigned_to, "deferred", "issue_in_backlog")
-        if (source == "status" and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
+        if current == "blocked" and unblock_issue_ids(issue.unblock_json):
+            return _outcome(*assigned_to, "deferred", "issue_blocked_by_dependencies")
+        if (source in ("status", "unblock_resolved") and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
                 and self._is_same_issue_run(session, change.run_id, issue, emp.user_id)):
             return _outcome(*assigned_to, "deferred", "already_active")
         if (squad_id is None and source == "assign" and not change.is_create and not change.entered_handoff_step
                 and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
                 and self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN)):
             return _outcome(*assigned_to, "deferred", "already_active")
-        if (source == "status" or (change.entered_handoff_step and not squad_id)) and issue.id and \
+        if (source in ("status", "unblock_resolved") or (change.entered_handoff_step and not squad_id)) and issue.id and \
                 self._has_run(session, issue.id, emp.user_id, PENDING_RUN,
                              self.review_head_sha(session, issue), squad_id=squad_id):
             return _outcome(*assigned_to, "coalesced", "coalesced")
@@ -375,6 +381,8 @@ class TriggerService:
             issue, prev.get("status") or issue.status, False,
             bool(changes & {"assignee_type", "assignee_id"}), "status" in changes,
             actor_type, actor_id, run_id, issue.project_id,
+            dependencies_released=("unblock_json" in changes and bool(unblock_issue_ids(prev.get("unblock_json")))
+                                   and not issue.unblock_json),
         )
         self._on_issue_write(session, change, suppress_run, outcomes if outcomes is not None else [])
         previous_status = effective_status(session, issue.space_id, change.prev_status) if change.status_changed else None
@@ -783,6 +791,11 @@ class TriggerService:
         new_type, new_id_ = changes.get("assignee_type") or None, changes.get("assignee_id") or None
         has_assignee = bool(new_type and new_id_)
         status = changes.get("status") or None
+        unblock = changes.get("unblock")
+        if unblock is not None and not isinstance(unblock, dict):
+            raise TeamError("unblock must be an object", "team_issue_invalid")
+        if unblock is not None:
+            unblock = {"issue_id": unblock.get("issue_id"), "issue_ids": unblock.get("issue_ids") or []}
         out: list[dict[str, str]] = []
 
         def add(post: Any, change: IssueChange) -> None:
@@ -794,7 +807,8 @@ class TriggerService:
         if changes.get("is_create"):
             post = SimpleNamespace(id=None, space_id=space_id, status=status or "todo",
                                    assignee_type=new_type if has_assignee else None,
-                                   assignee_id=new_id_ if has_assignee else None, project_id=changes.get("project_id"))
+                                   assignee_id=new_id_ if has_assignee else None, project_id=changes.get("project_id"),
+                                   unblock_json=unblock)
             add(post, IssueChange(post, post.status, True, False, False, actor[0], actor[1], run_id,
                                   post.project_id, preview=True))
         else:
@@ -805,7 +819,8 @@ class TriggerService:
                 post = SimpleNamespace(id=loaded.id, space_id=space_id, status=status or loaded.status,
                                        assignee_type=new_type if has_assignee else loaded.assignee_type,
                                        assignee_id=new_id_ if has_assignee else loaded.assignee_id,
-                                       project_id=loaded.project_id)
+                                       project_id=loaded.project_id,
+                                       unblock_json=unblock if "unblock" in changes else loaded.unblock_json)
                 add(post, IssueChange(
                     post, loaded.status, False,
                     has_assignee and (loaded.assignee_type, loaded.assignee_id) != (new_type, new_id_),

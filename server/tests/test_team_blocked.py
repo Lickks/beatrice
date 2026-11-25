@@ -258,3 +258,52 @@ def test_editing_visible_blockers_preserves_a_private_dependency() -> None:
     assert {row["issue_id"] for row in e.get(waiting["id"])["unblock"]["issues"]} == {
         hidden["id"], first["id"], second["id"],
     }
+
+
+def test_assignment_waits_for_all_dependencies_and_informs_human() -> None:
+    e = Env()
+    first, last = e.issue(), e.issue()
+    blocked = {"status": "blocked", "unblock": {"issue_ids": [first["id"], last["id"]]}}
+    waiting = e.issue(assignee_type="employee", assignee_id=e.emp, **blocked)
+    human = e.issue(assignee_type="member", assignee_id=e.bob["id"], **blocked)
+    assert not [r for r in e.runs(e.emp, "assign") if r.issue_id == waiting["id"]]
+
+    preview = e.h.client.post(f"/team/v1/spaces/{e.space}/issues/trigger-preview", headers=e.alice["headers"],
+                              json={"issue_ids": [waiting["id"]], "assignee_type": "employee", "assignee_id": e.helper})
+    assert preview.status_code == 200 and preview.json()["result"]["total_count"] == 0
+
+    def notices():
+        response = e.inbox(e.bob)
+        return [item for group in response for item in (group.get("items") or [group])
+                if item.get("type") == "unblock_resolved" and item["issue_id"] == human["id"]]
+
+    e.patch(first["id"], status="done")
+    assert not e.runs(e.emp, "unblock_resolved")
+    assert not notices()
+    finished = e.h.client.patch(f"/team/v1/issues/{last['id']}", json={"status": "done"}, headers=e.bob["headers"])
+    assert finished.status_code == 200, finished.text
+    assert [r.issue_id for r in e.runs(e.emp, "unblock_resolved")] == [waiting["id"]]
+    assert len(notices()) == 1
+    e.patch(last["id"], status="done")
+    assert len(notices()) == 1
+
+
+def test_removing_last_dependency_releases_waiting_assignment() -> None:
+    e = Env()
+    prerequisite = e.issue()
+    blocked = e.issue(assignee_type="employee", assignee_id=e.emp, status="blocked",
+                      unblock={"issue_ids": [prerequisite["id"]]})
+    assert not e.runs(e.emp, "assign")
+    e.patch(blocked["id"], status="todo")
+    assert [run.issue_id for run in e.runs(e.emp, "unblock_resolved")] == [blocked["id"]]
+
+
+def test_employee_releasing_own_dependency_does_not_enqueue_itself() -> None:
+    e = Env()
+    prerequisite = e.issue()
+    blocked = e.issue(assignee_type="employee", assignee_id=e.emp, status="blocked",
+                      unblock={"issue_ids": [prerequisite["id"]]})
+    token, _ = e.token(issue_id=blocked["id"])
+    result = e.call(token, "issue_status", {"issue_id": blocked["id"], "status": "todo"})
+    assert result.status_code == 200, result.text
+    assert not e.runs(e.emp, "unblock_resolved")

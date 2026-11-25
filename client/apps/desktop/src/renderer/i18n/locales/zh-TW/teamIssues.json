@@ -468,6 +468,7 @@
       "blocked": "未觸發"
     },
     "reason": {
+      "issue_blocked_by_dependencies": "等待前置任務結束",
       "issue_in_backlog": "任務仍在待規劃，尚未開始執行",
       "run_suppressed": "已選擇暫不開始執行",
       "coalesced": "已合併到排隊中的執行",
@@ -600,6 +601,9 @@
     "addDependency": "新增阻塞任務",
     "removeDependency": "移除 {{id}}",
     "onOwner": "等 {{name}}：{{ask}}",
+    "afterUnassigned": "目前沒有負責人。",
+    "afterNotify": "前置任務全部結束後會通知負責人。",
+    "afterResume": "前置任務全部結束後，負責人可以繼續處理。",
     "onIssue": "等任務 {{identifier}}",
     "notSet": "未寫明",
     "dialogTitle": "{{id}} 受阻：在等誰？",

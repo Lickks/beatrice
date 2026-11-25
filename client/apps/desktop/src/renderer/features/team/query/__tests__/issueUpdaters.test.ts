@@ -45,6 +45,15 @@ describe('applyIssueChange', () => {
     expect(read().issues[1]).toBe(b);
   });
 
+  it('invalidates lists showing a prerequisite whose title or status changed', () => {
+    const waiting = mk('waiting', { unblock: { issues: [{ issue_id: 'pre', identifier: 'S-1', title: 'Old', status: 'todo' }] } });
+    qc.setQueryData(key(), data([waiting]));
+    const patch = { id: 'pre', title: 'New' };
+    expect(applyIssueChange(qc, 'S', patch, { changes: ['title'] })).toEqual([key()]);
+    expect(applyIssueChange(qc, 'S', patch, { changes: ['title'], optimistic: true })).toEqual([]);
+    expect(applyIssueChange(qc, 'S', { id: 'pre', priority: 'high' }, { changes: ['priority'] })).toEqual([]);
+  });
+
   it('revision 比缓存旧或一样的事件整条丢掉', () => {
     qc.setQueryData(key(), data([mk('a', { revision: 5, title: 'x' })]));
     applyIssueChange(qc, 'S', mk('a', { revision: 5, title: 'same' }), { revision: 5, changes: ['title'] });

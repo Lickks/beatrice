@@ -104,7 +104,7 @@ const TYPE_GROUP: Record<string, string> = {
   mentioned: 'mention', new_comment: 'comment', reaction_added: 'comment',
   issue_assigned: 'assign', unassigned: 'assign', assignee_changed: 'assign', issue_subscribed: 'assign',
   review_requested: 'review', issue_created: 'change', status_changed: 'change', priority_changed: 'change',
-  start_date_changed: 'change', due_date_changed: 'change', children_done: 'change',
+  start_date_changed: 'change', due_date_changed: 'change', children_done: 'change', unblock_resolved: 'change',
   task_completed: 'run', task_failed: 'run', agent_blocked: 'run', agent_completed: 'run',
 };
 const RECEIVED = { today: 1, last_7_days: 7, last_30_days: 30 };

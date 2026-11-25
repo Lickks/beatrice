@@ -217,6 +217,8 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
       const reason = d.reason != null ? String(d.reason) : '';
       return reason ? t(`labels.goal_paused.${reason}`) : t('types.goal_paused');
     }
+    case 'unblock_resolved':
+      return t('types.unblock_resolved');
     case 'unblock_request':
       return d.ask ? t('labels.unblock_request', { ask: String(d.ask) }) : t('types.unblock_request');
     case 'children_done': {

@@ -118,6 +118,7 @@
     "autopilot_paused": "자동화 일시 중지",
     "autopilot_quota_exceeded": "자동화 실행 횟수 소진",
     "children_done": "하위 작업 모두 종료",
+    "unblock_resolved": "모든 선행 작업이 종료됨",
     "unblock_request": "확인 대기 중",
     "quota_warning": "5시간 할당량 거의 소진",
     "quota_exhausted": "5시간 할당량 소진",

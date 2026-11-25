@@ -4,8 +4,9 @@ import type { EditorView } from '@tiptap/pm/view';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { readBlob, saveBlob, toast } = vi.hoisted(() => ({
+const { readBlob, readBlobThumbnail, saveBlob, toast } = vi.hoisted(() => ({
   readBlob: vi.fn(),
+  readBlobThumbnail: vi.fn(),
   saveBlob: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -15,7 +16,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/lib/toast', () => ({ toast }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { readBlob, saveBlob } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { readBlob, readBlobThumbnail, saveBlob } }));
 vi.mock('../../issues/attachments', () => ({
   AttachmentPreviewLayer: () => <div data-testid="preview" />,
   useOpenPreviewItem: () => undefined,
@@ -146,6 +147,43 @@ describe('图片悬停工具条', () => {
     fireEvent.click(view.getByLabelText('image.copyLink'));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('![shot.png](attachment://b1)'));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('image.linkCopied'));
+  });
+
+  it('复制缩略图时读取并解码原图', async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const decode = vi.fn().mockResolvedValue(undefined);
+    const drawImage = vi.fn();
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation((callback) => callback(new Blob(['original'], { type: 'image/png' })));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+    vi.stubGlobal('ClipboardItem', class { constructor(readonly payload: unknown) {} });
+    vi.stubGlobal('Image', class {
+      src = '';
+      naturalWidth = 1280;
+      naturalHeight = 720;
+      decode = decode;
+    });
+    try {
+      readBlobThumbnail.mockResolvedValue(new Uint8Array([1]));
+      const view = render(<AttachmentImage src="attachment://compact-original" alt="shot.png" compact />);
+      await view.findByRole('img');
+      expect(readBlobThumbnail).toHaveBeenCalled();
+      expect(readBlob).not.toHaveBeenCalled();
+      fireEvent.click(view.getByLabelText('image.copyImage'));
+      await waitFor(() => expect(drawImage).toHaveBeenCalled());
+      expect(readBlob.mock.calls[0][0]).toBe('compact-original');
+      expect(decode).toHaveBeenCalledOnce();
+      expect(drawImage.mock.calls[0][0].naturalWidth).toBe(1280);
+    } finally {
+      getContext.mockRestore();
+      toBlob.mockRestore();
+      vi.unstubAllGlobals();
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 
   it('悬停和键盘聚焦才浮动，触屏编辑时点图打开工具条而非预览', async () => {

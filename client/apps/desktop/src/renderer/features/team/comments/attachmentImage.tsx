@@ -97,14 +97,26 @@ export function AttachmentImageSizes({ attachments, children }: { attachments: r
 }
 
 /** 把已显示的图片画到画布上，以 PNG 写进剪贴板（剪贴板只收 PNG） */
-async function copyImageElement(img: HTMLImageElement) {
+async function imageAsPng(img: HTMLImageElement): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
   canvas.getContext('2d')?.drawImage(img, 0, 0);
   const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!png) throw new Error('toBlob');
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  return png;
+}
+
+async function originalPng(blobId: string, name: string): Promise<Blob> {
+  const url = await blobImageUrl(blobId, name);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return await imageAsPng(image);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /**
@@ -225,7 +237,8 @@ export function AttachmentImage({ src, alt, selected, onDelete, dimensions, comp
             {tool(t('image.copyLink'), <Link2 className="h-3.5 w-3.5" />, () => void copy(blobId ? `![${alt}](${attachmentRef(blobId)})` : src))}
             {tool(t('image.copyImage'), <ImageIcon className="h-3.5 w-3.5" />, () => {
               if (!img.current) return;
-              copyImageElement(img.current).then(
+              const png = blobId && compact ? originalPng(blobId, alt) : imageAsPng(img.current);
+              navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(
                 () => toast.success(t('image.imageCopied')),
                 () => toast.error(t('image.copyImageFailed')),
               );

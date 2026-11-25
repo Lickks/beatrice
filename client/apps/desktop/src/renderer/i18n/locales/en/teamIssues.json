@@ -474,6 +474,7 @@
       "blocked": "not triggered"
     },
     "reason": {
+      "issue_blocked_by_dependencies": "Waiting for prerequisite tasks",
       "issue_in_backlog": "The issue is in the backlog",
       "run_suppressed": "The run was left for later",
       "coalesced": "Merged into an existing queued run",
@@ -609,6 +610,9 @@
     "addDependency": "Add blocking issues",
     "removeDependency": "Remove {{id}}",
     "onOwner": "Waiting on {{name}}: {{ask}}",
+    "afterUnassigned": "There is no assignee to notify.",
+    "afterNotify": "The assignee will be notified when all prerequisites end.",
+    "afterResume": "The assignee can resume when all prerequisites end.",
     "onIssue": "Waiting on {{identifier}}",
     "notSet": "Not specified",
     "dialogTitle": "{{id}} is blocked — who needs to act?",

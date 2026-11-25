@@ -557,7 +557,7 @@ USER_TOOLS = GUEST_TOOLS | frozenset({
     "employee_channel_list", "employee_channel_connect", "employee_channel_disconnect",
     "employee_own_mcp_list", "employee_own_mcp_set", "employee_own_mcp_remove", "employee_local_mcp_list",
     "squad_copy", "squad_create", "squad_delete", "squad_get", "squad_list", "squad_member_add", "squad_member_list",
-    "squad_member_remove", "squad_member_set_role", "squad_update",
+    "squad_member_remove", "squad_member_set_role", "squad_member_brief", "squad_update",
     "skill_create", "skill_delete", "skill_files_delete", "skill_files_list", "skill_files_upsert", "skill_get",
     "skill_import", "skill_label_add", "skill_label_list", "skill_label_remove", "skill_list", "skill_refresh",
     "skill_search", "skill_update",

@@ -546,6 +546,16 @@ def command_view(row, chat):
 _COMMAND_PROJECT_DENIED = "project access was withdrawn"
 
 
+def _command_source_projects(run):
+    context = run.context_json or {}
+    if "runtime_project_id" in context:
+        return {context["runtime_project_id"]} - {None}
+    workspace = (context.get("chat_dispatch") or {}).get("workspace") or {}
+    if workspace.get("project_id"):
+        return {workspace["project_id"]}
+    return set(context.get("access_project_ids") or ())
+
+
 def _command_projects_allowed(session, chat, run, inherited=()):
     principals = access.for_run(session, run)
     if principals:
@@ -570,6 +580,14 @@ def _publish_command_result(session, chat, row):
 
 def _withdraw_project_command(session, chat, row, reason=_COMMAND_PROJECT_DENIED):
     row.status, row.error, row.completed_at = "failed", reason, iso()
+    if row.type == "fork":
+        target_id = (row.result_json or {}).get("target_chat_id")
+        target = session.get(tm.TeamChat, target_id, with_for_update=True) if target_id else None
+        if (target is not None and target.session_id is None and target.work_dir is None
+                and target.user_id == chat.user_id and target.employee_id == chat.employee_id
+                and not session.scalar(select(tm.TeamRun.id).where(tm.TeamRun.chat_id == target.id).limit(1))
+                and not session.scalar(select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == target.id).limit(1))):
+            session.delete(target)
     _publish_command_result(session, chat, row)
 
 
@@ -756,6 +774,44 @@ class NativeChatService:
         session.flush()
         return command_view(row, chat)
 
+    def _command_allowed(self, session, chat, row, run, history=None):
+        from awb_cp.team.chat import own_chat, require_chat_writable
+
+        if (row.generation != chat.generation or row.revision != chat.revision
+                or run is None or run.chat_id != chat.id or run.employee_id != chat.employee_id):
+            return False
+        try:
+            own_chat(session, chat.id, chat.user_id)
+            require_chat_writable(session, chat, chat.user_id, allow_archived_chat=row.type == "fork")
+        except (TeamNotFound, TeamForbidden, TeamConflict):
+            return False
+        if _command_source_projects(run) != ({chat.project_id} if chat.project_id else set()):
+            return False
+        inherited = ()
+        if row.type == "fork":
+            target_id = (row.result_json or {}).get("target_chat_id")
+            target = session.get(tm.TeamChat, target_id, with_for_update=True) if target_id else None
+            if (target is None or target.project_id != chat.project_id or target.user_id != chat.user_id
+                    or target.employee_id != chat.employee_id or target.session_id or target.work_dir):
+                return False
+            if history is None:
+                history = _History(all_events(self.ctx, session, chat.id))
+            anchor = resolve_anchor(session, history, row.body_json)
+            inherited = fork_history(session, history, anchor)
+        return _command_projects_allowed(session, chat, run, inherited)
+
+    def command_permission(self, node_id, command_id):
+        with self.ctx.session() as session:
+            row = session.get(tm.TeamChatCommand, command_id, with_for_update=True)
+            if row is None or row.node_id != node_id or row.status != "pending":
+                return {"allowed": False}
+            chat = locked_chat(session, row.chat_id)
+            run = session.get(tm.TeamRun, row.run_id)
+            allowed = self._command_allowed(session, chat, row, run)
+            if not allowed:
+                _withdraw_project_command(session, chat, row)
+            return {"allowed": allowed}
+
     def commands(self, session, node_id):
         out, histories = [], {}
         for row in session.scalars(select(tm.TeamChatCommand).where(
@@ -763,11 +819,11 @@ class NativeChatService:
                 .order_by(tm.TeamChatCommand.created_at, tm.TeamChatCommand.id)):
             run = session.get(tm.TeamRun, row.run_id)
             chat = session.get(tm.TeamChat, row.chat_id)
-            if run is None or chat is None or row.generation != chat.generation:
-                row.status, row.error, row.completed_at = "failed", "chat generation changed", iso()
+            if chat is None:
+                row.status, row.error, row.completed_at = "failed", "chat deleted", iso()
                 continue
-            if not _command_projects_allowed(session, chat, run):
-                _withdraw_project_command(session, chat, row)
+            if run is None or row.generation != chat.generation or row.revision != chat.revision:
+                _withdraw_project_command(session, chat, row, "chat revision changed")
                 continue
             command = {key: value for key, value in row.body_json.items()
                        if key not in ("_desktop_host", "legacy_native_history")}
@@ -777,21 +833,15 @@ class NativeChatService:
                 if chat.id not in histories:
                     histories[chat.id] = _History(all_events(self.ctx, session, chat.id))
                 history = histories[chat.id]
+            if not self._command_allowed(session, chat, row, run, histories.get(chat.id)):
+                _withdraw_project_command(session, chat, row)
+                continue
             if row.type == "turn_change":
                 _, command["record"] = resolve_turn_change(session, chat, history, row.body_json)
             elif row.type != "reply":
                 command["anchor"] = resolve_anchor(session, history, row.body_json)
                 context = run.context_json or {}
                 workspace = command["run"].get("workspace") or {}
-                if "runtime_project_id" in context:
-                    source_projects = {context["runtime_project_id"]} - {None}
-                elif workspace.get("project_id"):
-                    source_projects = {workspace["project_id"]}
-                else:
-                    source_projects = set(context.get("access_project_ids") or ())
-                if source_projects != ({chat.project_id} if chat.project_id else set()):
-                    _withdraw_project_command(session, chat, row, "the anchor belongs to a different project")
-                    continue
                 if ("runtime_project_id" not in context
                         and command["anchor"]["session_id"] == run.session_id and run.work_dir):
                     command["legacy_native_history"] = {"run_id": run.id, "session_id": run.session_id,
@@ -803,9 +853,6 @@ class NativeChatService:
                 command["engine_request_id"] = interaction.request_id_json
             elif row.type == "fork":
                 inherited = fork_history(session, history, command["anchor"])
-                if not _command_projects_allowed(session, chat, run, inherited):
-                    _withdraw_project_command(session, chat, row)
-                    continue
                 command["target_chat_id"] = row.result_json["target_chat_id"]
                 snapshots = []
                 for source_id, rows in history.visible_by_run.items():
@@ -868,17 +915,19 @@ class NativeChatService:
                     continue
                 chat = locked_chat(session, row.chat_id)
                 if row.generation != chat.generation or row.revision != chat.revision:
-                    row.status, row.error, row.completed_at = "failed", "chat revision changed", iso()
-                    _publish_command_result(session, chat, row)
+                    _withdraw_project_command(session, chat, row, "chat revision changed")
                     continue
                 result = item.get("result") or {}
                 if not isinstance(result, dict):
                     raise TeamError("command result must be an object")
                 if item["status"] == "completed":
-                    row.status = "completed"
-                    session.flush()
                     if row.type != "reply" and chat.id not in histories:
                         histories[chat.id] = _History(all_events(self.ctx, session, chat.id))
+                    if not self._command_allowed(session, chat, row, session.get(tm.TeamRun, row.run_id), histories.get(chat.id)):
+                        _withdraw_project_command(session, chat, row)
+                        continue
+                    row.status = "completed"
+                    session.flush()
                     self._commit_command(session, row, chat, result, histories.get(chat.id))
                 row.status = item["status"]
                 row.result_json = {**(row.result_json or {}), **result}
@@ -1312,6 +1361,10 @@ def register(router: APIRouter, ctx: TeamContext):
             if row is None or row.chat_id != chat.id:
                 raise TeamNotFound("command not found", "team_chat_command_not_found")
             return ok({**command_view(row, chat), "result": row.result_json, "error": row.error})
+
+    @router.post("/node/v1/chat-commands/{command_id}/permission")
+    def command_permission(command_id: str, request: Request, authorization: str | None = Header(default=None)):
+        return ok(service.command_permission(authenticate_node(ctx, request, authorization), command_id))
 
     @router.post("/node/v1/runs/{run_id}/raw-events")
     def raw_events(run_id: str, request: Request, body: dict = Body(), authorization: str | None = Header(default=None)):

@@ -267,6 +267,11 @@ def test_branch_is_pushed_only_with_new_commits_and_handoff_starts_from_it(env: 
     (a / "temp.py").write_text("print('hi')\n")
     sh(a, "add", "-A")
     sh(a, "commit", "-q", "-m", "work")
+    blocked = repos.push_issue_branch(env.settings, env.op, a, branch_a, start_ref=base, auth=[],
+                                      git_url=str(env.bare), authorize=lambda: False)
+    assert blocked["ok"] is False and blocked["reason"] == "access_revoked"
+    assert subprocess.run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch_a}"],
+                          cwd=env.bare).returncode == 1
     pushed = repos.push_issue_branch(env.settings, env.op, a, branch_a, start_ref=base, auth=[], git_url=str(env.bare))
     assert pushed == {"ok": True, "sha": sh(a, "rev-parse", "HEAD")}
     assert sh(env.bare, "rev-parse", branch_a) == pushed["sha"]
