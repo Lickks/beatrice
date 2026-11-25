@@ -25,7 +25,7 @@ _SQL_DIR = _REPO / "deploy" / "production" / "sql"
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mysql-1.7.0" / "init-schema-control.sql"
 _FIXTURE_SHA256 = "bbd56d5c6afa79fd33f410f88d8adae62b21318583ac81b8e07c3cba004fa988"
 _ALTER = _SQL_DIR / "alter-control-1.7.1-to-2.0.0.sql"
-_ALTER_2_0_TO_2_1 = _SQL_DIR / "alter-control-2.0.0-to-2.1.0.sql"
+_ALTER_2_1_TO_2_2 = _SQL_DIR / "alter-control-2.1.0-to-2.2.0.sql"
 
 
 def test_frozen_1_7_0_schema_matches_release() -> None:
@@ -91,7 +91,7 @@ def test_1_7_0_database_upgrades_to_current_schema(monkeypatch: pytest.MonkeyPat
               "('e', 's', 'u', 'Reviewer', '', '', '原有指令', '[]', 'codex', '', '', 'private', '[]', '{}', '{}', '[]', 't', 't')")
         _run_sql_file(old, _ALTER)
         _run_sql_file(old, _ALTER)  # 可重入
-        _run_sql_file(old, _ALTER_2_0_TO_2_1)
+        _run_sql_file(old, _ALTER_2_1_TO_2_2)
         _run_sql_file(now, _SQL_DIR / "init-schema-control.sql")
 
         got, want = _shape(old), _shape(now)
@@ -113,7 +113,7 @@ def test_1_7_0_database_upgrades_to_current_schema(monkeypatch: pytest.MonkeyPat
             {"instructions": "原有指令"},
         ]
         _exec(old, "UPDATE team_employees SET instructions = REPEAT('📝', 32000) WHERE user_id = 'e'")
-        _run_sql_file(old, _ALTER_2_0_TO_2_1)  # 重跑不能改掉既有长指令
+        _run_sql_file(old, _ALTER_2_1_TO_2_2)  # 重跑不能改掉既有长指令
         assert _fetch_all(old, "SELECT instructions FROM team_employees WHERE user_id = 'e'") == [
             {"instructions": "📝" * 32_000},
         ]

@@ -151,15 +151,15 @@ def assert_rejected(release, result, reason):
     assert all(command[1] not in {"build", "save", "run"} for command in release.commands())
 
 
-def test_candidate_exports_employee_instructions_upgrade(release):
-    filename = "alter-control-2.0.0-to-2.1.0.sql"
+def test_2_2_exports_control_plane_upgrade(release):
+    filename = "alter-control-2.1.0-to-2.2.0.sql"
     relative_path = Path("deploy/production/sql") / filename
     migration = (EXPORTER.parents[3] / relative_path).read_text(encoding="utf-8")
     write(release.repo / relative_path, migration)
     release.checkpoint()
 
-    assert_ok(release.run(version="2.1.0"))
-    sql = release.release("2.1.0") / "sql"
+    assert_ok(release.run(version="2.2.0"))
+    sql = release.release("2.2.0") / "sql"
     assert {p.name for p in sql.iterdir()} == INIT_SQL | {filename}
     assert (sql / filename).read_text(encoding="utf-8") == migration
 
