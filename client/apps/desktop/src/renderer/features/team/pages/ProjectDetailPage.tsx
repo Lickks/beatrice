@@ -272,7 +272,7 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   if (!data) return <SkeletonDetail />;
   if (!entries.length && !hasNextPage) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
   return (
-    <div className={compact ? undefined : 'max-w-4xl px-5'}>
+    <div className={compact ? undefined : 'mx-auto w-full max-w-3xl px-5'}>
       <ol className="divide-y divide-[var(--border-default)]">
         {(compact ? entries.slice(0, 5) : entries).map((entry) => (
           <ActivityRow key={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
