@@ -272,6 +272,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【落回本机】beatrice_browser(浏览器自动化)、beatrice_computer(桌面 GUI 操作)、beatrice_host(在用户本机执行命令)这三类工具, 调用会从 Server 透传回用户正在用的那台桌面机器执行。所以它们看到的路径是用户本机的路径（例如 Windows 或 macOS）, 和你自己的工作区路径完全不通: 不要把 awb:// 或 Server 上的绝对路径当成它们的参数。唯一的例外是 beatrice_host 的 host_upload / host_download: 它们专门在用户本机和 Server 之间搬文件(二进制安全), hostPath 写本机路径, serverPath 写 Server 路径(绝对路径不限工作区, 你账号能读写的位置都行; 相对路径按当前工作区解析)。',
       '【读网页】用 beatrice_browser 的 browser 工具 action=read 获取网页可见正文，支持现有标签、单个 URL 或最多四个临时地址。',
       '【连续操作】页面和定位条件已知时，beatrice_browser 的 browser action=batch 可串联最多八步，在同一标签页打开、筛选和读取。失败时查看已完成步骤，再从当前页面继续。',
+      '【网页操作与登录】直接使用 beatrice_browser 的 call_tool 调用 browser。用户已明确授权的步骤直接执行。登录时到确需用户输入密码、验证码、扫码或本人授权的步骤再交接，完成后在原标签页继续。配方按需用 siteguide 查询，编写配方时用 recipeHelp。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
       '【数字员工】数字员工的 beatrice_host 调用只回到本次运行发起时使用的桌面。该电脑须在线且开启「本机命令执行」，每项操作须本人确认。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。无桌面发起设备的运行没有此工具。',

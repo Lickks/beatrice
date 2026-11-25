@@ -304,9 +304,31 @@ describe('createBrowserMcpServer', () => {
     const result = await h.client.listTools();
 
     expect(result.tools.map((tool) => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
+    const description = result.tools.find((tool) => tool.name === 'call_tool')?.description;
+    expect(description).toContain('用户已明确授权的操作直接执行');
+    expect(description).toContain('本任务主动发起的授权流程生成的设备码');
     await h.cleanup();
   });
 
+  it('returns recipe authoring instructions only on demand', async () => {
+    const h = await makeHarness();
+    try {
+      const discovery = await h.client.callTool({ name: 'list_tools', arguments: { category: 'browser' } });
+      const listed = JSON.parse((discovery.content as Array<{ text: string }>)[0].text);
+      expect(Object.keys(listed.rules)).toEqual(['browser-workflow']);
+      expect(listed.tools).toMatchObject([{ name: 'browser', rules: ['browser-workflow'] }]);
+      expect(listed.rules['browser-workflow']).toContain('用户已明确授权的操作直接执行');
+
+      const help = await h.client.callTool({
+        name: 'call_tool', arguments: { name: 'browser', args: { action: 'recipeHelp' } },
+      });
+      expect(help.isError).not.toBe(true);
+      expect(JSON.parse((help.content as Array<{ text: string }>)[0].text)).toMatchObject({
+        ok: true, action: 'recipeHelp', rules: expect.stringContaining('recipeDraft'),
+      });
+      expect(h.calls).toEqual([]);
+    } finally { await h.cleanup(); }
+  });
 
   it('dispatches browser calls through the injected runtime', async () => {
     const h = await makeHarness();
