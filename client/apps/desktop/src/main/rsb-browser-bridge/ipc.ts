@@ -102,7 +102,7 @@ export function registerRsbBrowserBridgeIpc(opts: RegisterRsbBrowserBridgeOption
 
   const reportGuest = (sender: WebContents, payload: unknown, previewOnly: boolean) => {
     const obj = requireObject(payload, 'report payload');
-    const sessionId = requireString(obj.sessionId, 'sessionId');
+    const sessionId = previewOnly && obj.sessionId === '' ? '' : requireString(obj.sessionId, 'sessionId');
     const tabId = requireString(obj.tabId, 'tabId');
     const webContentsId = requireNonNegativeInt(obj.webContentsId, 'webContentsId');
 

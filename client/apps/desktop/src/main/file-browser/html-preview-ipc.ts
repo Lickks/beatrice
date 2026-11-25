@@ -22,7 +22,7 @@ import { previewTransportErrorCode, readPreviewMetadata } from './html-preview-r
 const log = createLogger('html-preview');
 export const HTML_PREVIEW_CHANNEL = 'maker:html-preview:open';
 interface RemoteSource {
-  cached?(args: HtmlPreviewArgs, root: string, rel: string): Promise<string | null>;
+  cached?(args: HtmlPreviewArgs, root: string, rel: string, owner: string): Promise<string | null>;
   stat(
     args: HtmlPreviewArgs,
     root: string,
@@ -30,7 +30,7 @@ interface RemoteSource {
     signal?: AbortSignal,
   ): Promise<Omit<DirEntry, 'name'>>;
   /** Validate the source even when size/mtime match; they are not a complete version. */
-  read(args: HtmlPreviewArgs, root: string, entry: DirEntry, signal?: AbortSignal): Promise<string>;
+  read(args: HtmlPreviewArgs, root: string, entry: DirEntry, owner: string | undefined, signal?: AbortSignal): Promise<string>;
 }
 
 const active = new Set<() => Promise<void>>();
@@ -69,7 +69,7 @@ export function registerHtmlPreviewIpc(remote: RemoteSource): void {
     try {
       previewLocation(args);
       const scope = captureDataOwnerBroadcastScope();
-      const cacheable = !!scope.ownerScopeKey && args.origin.kind !== 'device';
+      const cacheOwner = scope.ownerScopeKey;
       const isCurrent = () =>
         !shuttingDown &&
         !request.controller.signal.aborted &&
@@ -88,9 +88,9 @@ export function registerHtmlPreviewIpc(remote: RemoteSource): void {
         isCurrent,
         // Log status only: paths, signed URLs and page contents are not diagnostics.
         onResourceError: (status) => log.warn('Preview resource request failed', { status }),
-        cached: args.origin.kind === 'local' || !cacheable ? undefined : async (root, rel) => {
+        cached: args.origin.kind === 'local' || !cacheOwner ? undefined : async (root, rel) => {
           if (!isCurrent()) return null;
-          const cached = await remote.cached?.(args, root, rel);
+          const cached = await remote.cached?.(args, root, rel, cacheOwner);
           return isCurrent() ? cached ?? null : null;
         },
         stat: async (root, rel, signal) => {
@@ -108,7 +108,7 @@ export function registerHtmlPreviewIpc(remote: RemoteSource): void {
         },
         read: async (root, entry, signal) => {
           if (args.origin.kind !== 'local') {
-            return remote.read(args, root, entry, signal);
+            return remote.read(args, root, entry, cacheOwner, signal);
           }
           const source = path.join(root, entry.relPath);
           const [rootReal, real] = await Promise.all([fs.realpath(root), fs.realpath(source)]);

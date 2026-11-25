@@ -1,4 +1,6 @@
 import { registerHtmlPreviewIpc } from './html-preview-ipc.js';
+import type { HtmlPreviewArgs } from './html-preview.js';
+import { parseEmployeeRemoteHostId } from '../../shared/awbProfile.js';
 import { statSshPreviewMetadata } from './html-preview-read.js';
 /**
  * registerFileBrowserIpc — main-side handlers for the workdir file-browser.
@@ -322,6 +324,7 @@ async function fetchRemoteBigFile(
   onProgress: (received: number, total: number, phase?: 'upload' | 'download') => void,
   /** 调用方放弃时本调用立刻失败;所有等待者都放弃才停掉底层取回(见 fetchRemoteFileToCache)。 */
   signal?: AbortSignal,
+  previewEndpointId?: string,
 ): Promise<string> {
   if (!args.workdir || !args.relPath || !Number.isFinite(args.size)) {
     throw new Error('bad fetch-remote args');
@@ -331,7 +334,7 @@ async function fetchRemoteBigFile(
     return fetchRemoteFileToCache(
       {
         transport: 'device',
-        endpointId: deviceId,
+        endpointId: previewEndpointId ?? deviceId,
         workdir: args.workdir,
         relPath: args.relPath,
         size: args.size,
@@ -417,6 +420,7 @@ async function fetchRemoteBigFile(
       },
       onProgress,
       signal,
+      { revalidate: previewEndpointId !== undefined },
     );
   }
   const sshProjectDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
@@ -427,7 +431,7 @@ async function fetchRemoteBigFile(
     return fetchRemoteFileToCache(
       {
         transport: 'ssh',
-        endpointId,
+        endpointId: previewEndpointId ?? endpointId,
         workdir: args.workdir,
         relPath: args.relPath,
         size: args.size,
@@ -451,6 +455,7 @@ async function fetchRemoteBigFile(
       },
       onProgress,
       signal,
+      { revalidate: previewEndpointId !== undefined },
     );
   }
   if (args.remoteHostId && isAwbRemoteHostId(args.remoteHostId)) {
@@ -458,7 +463,7 @@ async function fetchRemoteBigFile(
     return fetchRemoteFileToCache(
       {
         transport: 'ssh',
-        endpointId: context.endpointId,
+        endpointId: previewEndpointId ?? context.endpointId,
         workdir: args.workdir,
         relPath: args.relPath,
         size: args.size,
@@ -487,6 +492,7 @@ async function fetchRemoteBigFile(
       },
       onProgress,
       signal,
+      { revalidate: previewEndpointId !== undefined },
     );
   }
   if (args.remoteHostId) {
@@ -496,7 +502,7 @@ async function fetchRemoteBigFile(
     return fetchRemoteFileToCache(
       {
         transport: 'ssh',
-        endpointId: hostId,
+        endpointId: previewEndpointId ?? hostId,
         workdir: args.workdir,
         relPath: args.relPath,
         size: args.size,
@@ -510,6 +516,7 @@ async function fetchRemoteBigFile(
       ),
       onProgress,
       signal,
+      { revalidate: previewEndpointId !== undefined },
     );
   }
   throw new Error('fetch-remote requires remoteHostId or deviceId');
@@ -623,6 +630,10 @@ function beginChatTransfer(wc: WebContents, requestId: unknown) {
  * during bootstrap. The handlers themselves are stateless beyond the
  * watcherManager singleton.
  */
+function htmlPreviewCacheId(origin: HtmlPreviewArgs['origin'], owner: string): string {
+  return JSON.stringify(['html-preview', owner, origin]);
+}
+
 export function registerFileBrowserIpc(): void {
   // 员工工位（ADR-0028）：remoteHostId=awb-employee:<id> 的调用换回 'awb'，并切到员工那张工位票
   const handle: typeof ipcMain.handle = (channel, listener) =>
@@ -634,6 +645,16 @@ export function registerFileBrowserIpc(): void {
   // 日志设施由宿主注入——desktop 侧接统一 logger(规则 12),scope 与抽包前一致。
   setFileBrowserCoreLoggerFactory(createLogger);
   registerHtmlPreviewIpc({
+    cached: (args, root, relPath, owner) => {
+      if (args.origin.kind !== 'ssh' || parseEmployeeRemoteHostId(args.origin.remoteHostId)) {
+        return Promise.resolve(null);
+      }
+      return findStaleCached({
+        transport: 'ssh',
+        endpointId: htmlPreviewCacheId(args.origin, owner),
+        workdir: root, relPath,
+      });
+    },
     stat: async (args, root, relPath, signal) => {
       signal?.throwIfAborted();
       if (args.origin.kind === 'device') {
@@ -651,12 +672,13 @@ export function registerFileBrowserIpc(): void {
         return { ...stat, relPath };
       });
     },
-    read: (args, root, entry, signal) => {
+    read: (args, root, entry, owner, signal) => {
+      if (!owner) throw new Error('HTML preview has no active owner');
       const deviceId = args.origin.kind === 'device' ? args.origin.deviceId : undefined;
       const host = args.origin.kind === 'ssh' ? args.origin.remoteHostId : undefined;
       return withEmployeeScope(host, (remoteHostId) => fetchRemoteBigFile({
         workdir: root, relPath: entry.relPath, size: entry.size, mtimeMs: entry.mtimeMs, deviceId, remoteHostId,
-      }, () => {}, signal));
+      }, () => {}, signal, htmlPreviewCacheId(args.origin, owner)));
     },
   });
 

@@ -295,6 +295,7 @@ export async function fetchRemoteFileToCache(
   executor: FetchExecutor,
   onProgress: FetchProgressFn,
   signal?: AbortSignal,
+  options: { revalidate?: boolean } = {},
 ): Promise<string> {
   if (signal?.aborted) throw new Error(FETCH_CANCELLED);
   const dest = cachePathFor(id);
@@ -322,20 +323,22 @@ export async function fetchRemoteFileToCache(
     for (const progress of owner.consumers) progress(...args);
   };
   const run = (async () => {
-    try {
-      const st = await fs.stat(dest);
-      if (st.size === id.size) {
-        // 命中:touch 更新 LRU 位次,秒回。
-        const now = new Date();
-        await fs.utimes(dest, now, now).catch(() => undefined);
-        report(id.size, id.size);
-        return dest;
+    if (!options.revalidate) {
+      try {
+        const st = await fs.stat(dest);
+        if (st.size === id.size) {
+          // 命中:touch 更新 LRU 位次,秒回。
+          const now = new Date();
+          await fs.utimes(dest, now, now).catch(() => undefined);
+          report(id.size, id.size);
+          return dest;
+        }
+        assertActive();
+        await fs.rm(dest, { force: true });
+      } catch (err) {
+        if (isFetchCancelled(err)) throw err;
+        // miss
       }
-      assertActive();
-      await fs.rm(dest, { force: true });
-    } catch (err) {
-      if (isFetchCancelled(err)) throw err;
-      // miss
     }
     assertActive();
     await fs.mkdir(path.dirname(dest), { recursive: true });
