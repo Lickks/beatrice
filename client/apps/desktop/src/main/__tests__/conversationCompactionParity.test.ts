@@ -12,6 +12,7 @@ import { TeamConversationReplayService, type TeamRawConversationEvent } from '..
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import * as persistence from '../messagePersistBroadcaster.js';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap.js';
 
 // Only durable IO is replaced; the real broadcaster still allocates/flushes text blocks.
 vi.mock('../localDb/client/current.js', () => ({ getDbClient: vi.fn(() => ({ drizzle: {} })) }));
@@ -58,6 +59,7 @@ function soloWire(engine: 'claude' | 'codex') {
   const noop = vi.fn();
   const deps = {
     ...persistence, MAKER_PUSH, log, isAwbBackedSession,
+    captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent,
     captureAwbCodexUsageOwner: () => () => true,
     BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send } }] },
     getActiveDataOwnerPushStamp: () => undefined, tapWindowBroadcast: tap,

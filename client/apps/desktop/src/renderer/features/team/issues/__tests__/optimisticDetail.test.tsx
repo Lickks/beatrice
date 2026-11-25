@@ -31,6 +31,7 @@ vi.mock('../detail/IssueProperties', () => ({
       <button onClick={() => onChange({ assignee_type: 'employee', assignee_id: 'e1' })}>set-assignee</button>
     </div>
   ),
+  AssigneeField: () => null,
   PropertyStrip: () => null,
   ParentSection: () => null,
 }));

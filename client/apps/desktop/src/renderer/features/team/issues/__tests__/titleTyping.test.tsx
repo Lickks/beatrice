@@ -25,6 +25,7 @@ vi.mock('../detail/IssueProperties', () => ({
       <button onClick={() => onChange({ priority: 'urgent' })}>set-urgent</button>
     </div>
   ),
+  AssigneeField: () => null,
   PropertyStrip: () => null,
   ParentSection: () => null,
 }));

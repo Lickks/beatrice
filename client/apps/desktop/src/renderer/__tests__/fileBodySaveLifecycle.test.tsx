@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({ write: vi.fn(), success: vi.fn(), error: vi.fn
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => mocks }));
 vi.mock('@/lib/fileBrowserTransport', () => ({ fileBrowserApiFor: () => ({ writeFile: mocks.write }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: mocks.success, error: mocks.error } }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 vi.mock('@/hooks/useAppShortcut', () => ({ useAppShortcut: () => {} }));
 vi.mock('@/components/find-in-page/findInPageOwnership', () => ({ acquireFindInPage: () => () => {}, getTextPreviewSearchHost: () => null }));
 vi.mock('@/components/markdown/PlaintextEditor', async () => {

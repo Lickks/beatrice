@@ -114,6 +114,7 @@ vi.mock('@/lib/makerChatStore', () => ({
     subscribeAll: () => () => {},
     subscribe: () => () => {},
     isContinuationPreparing: () => false,
+    hasPendingIssueConfirm: () => false,
     getRunningSnapshot: () =>
       new Map(
         [...mocks.pendingPluginSetupSessionIds].map((sessionId) => [
