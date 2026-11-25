@@ -1,3 +1,5 @@
+import os
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,6 +37,41 @@ def test_runtime_key_scopes_employee_project_subject_and_workspace(tmp_path):
     alias.symlink_to(cwd, target_is_directory=True)
     with pytest.raises(ValueError, match="canonical"):
         runtime_scope.TeamRuntimeScope.for_run(settings, operator, payload, alias)
+
+
+def test_chat_temp_scope_selects_one_directory_and_detects_replacement(tmp_path):
+    personal = tmp_path / "operator"
+    cwd = personal / "workspaces" / "repo"
+    cwd.mkdir(parents=True)
+    settings = SimpleNamespace(data_dir=tmp_path)
+    operator = SimpleNamespace(id="employee", name="user", personal_root=str(personal),
+                               unix_uid=os.getuid(), unix_gid=os.getgid())
+    build = runtime_scope.TeamRuntimeScope.for_run
+    chat = build(settings, operator, {"chat_id": "chat_1"}, cwd)
+    chat.root.mkdir(parents=True)
+    target = personal / "tmp" / "chats" / "chat_1"
+    assert chat.chat_dir == target
+    for key in ("issue_id", "goal_id"):
+        assert build(settings, operator, {key: "task", "chat_id": "chat_1"}, cwd).chat_dir is None
+    with pytest.raises(ValueError, match="invalid chat id"):
+        build(settings, operator, {"chat_id": "../chat"}, cwd)
+
+    prepare = runtime_scope.prepare_chat_temp_path
+    assert prepare(personal, "chat_1", uid=os.getuid(), gid=os.getgid()) == target
+    assert not target.with_name("other-chat").exists()
+    before = chat.mount_identity()
+    target.rename(target.with_name("old"))
+    prepare(personal, "chat_1", uid=os.getuid(), gid=os.getgid())
+    assert before != chat.mount_identity()
+
+    chat_parent = target.parent
+    real_parent = chat_parent.with_name("real-chats")
+    chat_parent.rename(real_parent)
+    chat_parent.symlink_to(real_parent, target_is_directory=True)
+    with pytest.raises(OSError):
+        prepare(personal, "chat_1", uid=os.getuid(), gid=os.getgid())
+    with pytest.raises(ValueError, match="canonical"):
+        chat.mount_identity()
 
 
 def test_codex_control_socket_alias_fits_linux_unix_address():

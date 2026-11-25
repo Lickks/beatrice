@@ -1640,24 +1640,14 @@ class TeamRunner:
 
     @staticmethod
     def prepare_chat_temp_dir(op: Any, chat_id: str) -> str:
-        from awb_common.ownership import open_operator_dir
-
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", chat_id):
-            raise EngineError("invalid chat id", "invalid_chat_id")
+        from awb_common.team_runtime import prepare_chat_temp_path
 
         if not os.path.isabs(op.personal_root) or any(value is None for value in (op.unix_uid, op.unix_gid)):
             raise EngineError("chat temp directory requires operator identity", "environment_prepare_failed")
-        root = Path(op.personal_root)
-        fd = open_operator_dir(root, ("tmp", "chats", chat_id), uid=op.unix_uid, gid=op.unix_gid, mode=0o700)
         try:
-            os.fchown(fd, int(op.unix_uid), int(op.unix_gid))
-            os.fchmod(fd, 0o700)
-            info = os.fstat(fd)
-            if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (int(op.unix_uid), int(op.unix_gid), 0o700):
-                raise EngineError("chat temp directory ownership mismatch", "environment_prepare_failed")
-        finally:
-            os.close(fd)
-        return str(root / "tmp" / "chats" / chat_id)
+            return str(prepare_chat_temp_path(Path(op.personal_root), chat_id, uid=op.unix_uid, gid=op.unix_gid))
+        except ValueError as exc:
+            raise EngineError(str(exc), "invalid_chat_id") from exc
 
     # -- 准备 --
 

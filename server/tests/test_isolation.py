@@ -2279,10 +2279,12 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
     scoped_root = platform_runtime / "alice" / "scope"
     memory = personal / "state" / "maker-memory" / "ssh-awb-0123456789abcdef"
     memory_target = scoped_root / "state" / "maker-memory" / memory.name
+    chat = personal / "tmp" / "chats" / "current"
+    sibling_chat = chat.with_name("other")
     skill = home / ".agents" / "skills" / "team-assigned"
     skill_target = scoped_root / "home" / ".agents" / "skills" / skill.name
     socket_dir = tmp_path / "daemon-sockets" / "alice" / "team" / "scope" / "codex"
-    for directory in (workspace, private_workspace, memory, skill, socket_dir, scoped_root):
+    for directory in (workspace, private_workspace, memory, chat, sibling_chat, skill, socket_dir, scoped_root):
         directory.mkdir(parents=True)
     op = make_operator(personal_root=str(personal), home_dir=str(home))
     options = {
@@ -2291,6 +2293,7 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         "gid": 30001,
         "scoped_root": scoped_root,
         "scoped_base": platform_runtime,
+        "scoped_chat_dir": chat,
         "scoped_memory_bind": (str(memory), str(memory_target)),
         "extra_ro_bind_pairs": [(str(skill), str(skill_target))],
         "socket_root": socket_dir,
@@ -2305,14 +2308,22 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         }
         assert ("--bind", str(workspace), str(workspace)) in binds
         assert ("--bind", str(scoped_root), str(scoped_root)) in binds
+        assert ("--bind", str(chat), str(chat)) in binds
         assert ("--bind", str(memory), str(memory_target)) in binds
         assert ("--ro-bind", str(skill), str(skill_target)) in binds
         assert ("--bind", str(socket_dir), "/tmp/assigned-socket") in binds
         assert not {
             str(personal), str(home), str(private_workspace), str(memory.parent),
+            str(chat.parent), str(chat.parent.parent), str(sibling_chat),
             str(skill.parent), str(scoped_root.parent), str(socket_dir.parent),
         } & {source for _flag, source, _dest in binds}
         assert ["--tmpfs", "/tmp"] == command[command.index("/tmp") - 1:command.index("/tmp") + 1]
+
+    alias = chat.with_name("alias")
+    alias.symlink_to(chat, target_is_directory=True)
+    for invalid in (chat.parent, chat.parent.parent, alias, chat.parent / ".." / "chats" / chat.name):
+        with pytest.raises(IsolationError, match="invalid Team chat temp mount"):
+            build_bwrap_command(op, ["codex"], **(options | {"scoped_chat_dir": invalid}))
 
     with pytest.raises(IsolationError):
         build_bwrap_command(op, ["codex"], **(options | {"extra_binds": [str(home)]}))

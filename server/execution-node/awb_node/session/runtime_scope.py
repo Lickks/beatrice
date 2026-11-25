@@ -13,7 +13,7 @@ from typing import Any
 
 from awb_common.fs_identity import as_operator, root_only
 from awb_common.isolation import claude_home_link_target, codex_home_links, platform_socket_root
-from awb_common.team_runtime import employee_runtime_root
+from awb_common.team_runtime import chat_temp_path, employee_runtime_root, prepare_chat_temp_path
 from awb_common.ownership import open_operator_dir
 from awb_node.session.runtime_assets import UserRuntimeSettings
 
@@ -103,6 +103,7 @@ class TeamRuntimeScope:
     user_assets: tuple[tuple[str, str], ...] = ()
     user_settings: UserRuntimeSettings = UserRuntimeSettings()
     disabled_paths: tuple[str, ...] = ()
+    chat_dir: Path | None = None
 
     @property
     def home(self) -> Path:
@@ -133,6 +134,9 @@ class TeamRuntimeScope:
         workspace = cwd.relative_to(Path(operator.personal_root))
         digest = _digest(owner, project, field, str(payload[field]), workspace.as_posix())
         root = cls.employee_root(settings, operator) / digest
+        chat_dir = None
+        if field == "chat_id" and not (payload.get("issue_id") or payload.get("goal_id")):
+            chat_dir = chat_temp_path(Path(operator.personal_root), payload[field])
         memory = payload.get("memory") or {}
         memory_key = memory.get("scope_key")
         memory_bind = None
@@ -157,7 +161,8 @@ class TeamRuntimeScope:
         )
         return cls(root=root, cwd=cwd, key=scope_key(digest), memory_bind=memory_bind,
                    git_objects=git_objects, user_assets=assets,
-                   user_settings=UserRuntimeSettings.read(operator, home), disabled_paths=disabled_paths)
+                   user_settings=UserRuntimeSettings.read(operator, home), disabled_paths=disabled_paths,
+                   chat_dir=chat_dir)
 
     def claude_local_plugins(self) -> list[dict[str, str]]:
         enabled = dict(self.user_settings.claude_plugins)
@@ -174,6 +179,10 @@ class TeamRuntimeScope:
             paths.append(Path(self.memory_bind[0]))
         if self.git_objects is not None:
             paths.append(self.git_objects)
+        if self.chat_dir is not None:
+            if self.chat_dir.resolve(strict=True) != self.chat_dir:
+                raise ValueError("Team chat temp mount must be a canonical path")
+            paths.append(self.chat_dir)
         identity = []
         for path in [*paths, *(Path(source) for source, _ in self.user_assets)]:
             info = path.lstat()
@@ -193,6 +202,11 @@ class TeamRuntimeScope:
         if operator.unix_uid is None or operator.unix_gid is None:
             raise ValueError("Team runtime requires an operator OS identity")
         uid, gid = operator.unix_uid, operator.unix_gid
+        if self.chat_dir is not None:
+            personal = Path(operator.personal_root)
+            if self.chat_dir != chat_temp_path(personal, self.chat_dir.name):
+                raise ValueError("invalid Team chat temp mount")
+            prepare_chat_temp_path(personal, self.chat_dir.name, uid=uid, gid=gid)
         opened: list[int] = []
         try:
             base = os.open(self.root.parents[2], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

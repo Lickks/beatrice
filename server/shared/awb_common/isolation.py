@@ -884,6 +884,7 @@ def build_bwrap_command(
     scoped_root: Path | None = None,
     scoped_base: Path | None = None,
     scoped_memory_bind: tuple[str, str] | None = None,
+    scoped_chat_dir: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
     workspace_git_views: tuple[Path, ...] = (),
@@ -988,6 +989,23 @@ def build_bwrap_command(
         ):
             raise IsolationError("invalid Team runtime mount scope", "isolation_sandbox_scope_invalid")
         scoped_root = scope
+
+    if scoped_chat_dir is not None:
+        from awb_common.team_runtime import chat_temp_path
+
+        source = Path(scoped_chat_dir)
+        try:
+            expected = chat_temp_path(personal, source.name)
+        except ValueError as exc:
+            raise IsolationError("invalid Team chat temp mount", "isolation_sandbox_scope_invalid") from exc
+        if (
+            scoped_root is None
+            or not include_agent_tools
+            or source != expected
+            or source.resolve() != source
+            or not source.is_dir()
+        ):
+            raise IsolationError("invalid Team chat temp mount", "isolation_sandbox_scope_invalid")
 
     jail: Path | None = None
     if writable_root is not None:
@@ -1144,6 +1162,9 @@ def build_bwrap_command(
         _declare_bind_parent_dirs(args, list(map(str, paths)))
         for path in paths:
             args.extend([bind_flag, str(path), str(path)])
+        if scoped_chat_dir is not None:
+            _declare_bind_parent_dirs(args, [str(scoped_chat_dir)])
+            args.extend([bind_flag, str(scoped_chat_dir), str(scoped_chat_dir)])
         if scoped_team_git_objects is not None:
             source = Path(scoped_team_git_objects)
             published = scope_base.parent / "team-git-published"
@@ -1482,6 +1503,7 @@ def spawn_as_operator(
     scoped_root: Path | None = None,
     scoped_socket_root: Path | None = None,
     scoped_memory_bind: tuple[str, str] | None = None,
+    scoped_chat_dir: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
     workspace_git_views: tuple[Path, ...] = (),
@@ -1591,6 +1613,7 @@ def spawn_as_operator(
             scoped_root=scoped_root,
             scoped_base=Path(settings.data_dir) / "team-runtime",
             scoped_memory_bind=scoped_memory_bind,
+            scoped_chat_dir=scoped_chat_dir,
             scoped_git_ro_binds=scoped_git_ro_binds,
             scoped_team_git_objects=scoped_team_git_objects,
             workspace_git_views=workspace_git_views,

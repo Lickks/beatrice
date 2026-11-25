@@ -667,6 +667,7 @@ class CcMgrHost:
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=socket_dir,
                                  scoped_memory_bind=scope.memory_bind,
+                                 scoped_chat_dir=scope.chat_dir,
                                  scoped_team_git_objects=scope.git_objects,
                                  extra_ro_bind_pairs=list(scope.user_assets),
                                  extra_tmp_bind_pairs=[(str(socket_dir), str(sock.parent))])
