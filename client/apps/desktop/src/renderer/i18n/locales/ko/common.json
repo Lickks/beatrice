@@ -10289,6 +10289,27 @@
     "eventsHeading": "이벤트 ({{count}})",
     "noEvents": "이벤트가 없습니다. 세션을 만들고 메시지를 보내 스트림을 확인하세요."
   },
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "{{time}} 남음",
+    "attempt": "{{attempt}}번째 시도",
+    "phase": {
+      "preparing": "다운로드 준비 중",
+      "queued": "다운로드 대기 중",
+      "verifying": "검증 중",
+      "installing": "설치 중",
+      "paused": "일시 정지",
+      "completed": "완료",
+      "failed": "다운로드 실패",
+      "cancelled": "취소됨"
+    },
+    "retry": {
+      "slow": "다운로드가 너무 느려 다시 시도하는 중…",
+      "network": "연결이 끊겨 다시 시도하는 중…",
+      "timeout": "다운로드 시간이 초과되어 다시 시도하는 중…",
+      "server": "다운로드 서비스를 사용할 수 없어 다시 시도하는 중…"
+    }
+  },
   "logic": {
     "toasts": {
       "googleConnected": "Google에 연결됨",
@@ -10341,6 +10362,7 @@
       "dingtalkBotDisconnectFailed": "DingTalk 봇 연동 해제 실패"
     },
     "errors": {
+      "toolUseLoopDetected": "도구 호출이 반복되어 작업을 일시 정지했습니다.",
       "openFileFailed": "시스템에서 파일을 열 수 없습니다",
       "emptyResponse": "모델이 내용을 반환하지 않았습니다. 다시 시도해 주세요. 맥락이 길면 모델을 바꿔 보세요.",
       "turnFailed": "작업 실행에 실패했습니다(모델이 오류 상세 정보를 반환하지 않았습니다). 다시 시도해 주세요.",

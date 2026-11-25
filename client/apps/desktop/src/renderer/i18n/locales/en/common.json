@@ -10309,6 +10309,27 @@
     "eventsHeading": "Events ({{count}})",
     "noEvents": "No events yet. Create a session and send a message to see the stream."
   },
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "{{time}} left",
+    "attempt": "Attempt {{attempt}}",
+    "phase": {
+      "preparing": "Preparing download",
+      "queued": "Waiting to download",
+      "verifying": "Verifying",
+      "installing": "Installing",
+      "paused": "Paused",
+      "completed": "Complete",
+      "failed": "Download failed",
+      "cancelled": "Canceled"
+    },
+    "retry": {
+      "slow": "Download too slow. Retrying…",
+      "network": "Connection interrupted. Retrying…",
+      "timeout": "Download timed out. Retrying…",
+      "server": "Download service unavailable. Retrying…"
+    }
+  },
   "logic": {
     "toasts": {
       "googleConnected": "Google connected",
@@ -10361,6 +10382,7 @@
       "dingtalkBotDisconnectFailed": "Failed to unbind DingTalk bot"
     },
     "errors": {
+      "toolUseLoopDetected": "The task paused after detecting repeated tool calls.",
       "openFileFailed": "Cannot open file in system",
       "emptyResponse": "The model returned no content. Try again. If the context is very long, switch models.",
       "turnFailed": "The task failed (the model returned no error detail) — please retry.",

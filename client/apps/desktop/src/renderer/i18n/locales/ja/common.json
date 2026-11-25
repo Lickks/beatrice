@@ -10289,6 +10289,27 @@
     "eventsHeading": "イベント ({{count}})",
     "noEvents": "イベントがありません。セッションを作成し、メッセージを送信してストリームを表示します。"
   },
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "残り {{time}}",
+    "attempt": "{{attempt}} 回目の試行",
+    "phase": {
+      "preparing": "ダウンロードを準備中",
+      "queued": "ダウンロードを待機中",
+      "verifying": "検証中",
+      "installing": "インストール中",
+      "paused": "一時停止中",
+      "completed": "完了",
+      "failed": "ダウンロードに失敗しました",
+      "cancelled": "キャンセル済み"
+    },
+    "retry": {
+      "slow": "ダウンロードが遅いため、再試行中…",
+      "network": "接続が切断されたため、再試行中…",
+      "timeout": "ダウンロードがタイムアウトしたため、再試行中…",
+      "server": "ダウンロードサービスに接続できないため、再試行中…"
+    }
+  },
   "logic": {
     "toasts": {
       "googleConnected": "Google に接続しました",
@@ -10341,6 +10362,7 @@
       "dingtalkBotDisconnectFailed": "DingTalk ボットの連携解除に失敗しました"
     },
     "errors": {
+      "toolUseLoopDetected": "ツール呼び出しの繰り返しを検出したため、タスクを一時停止しました。",
       "openFileFailed": "システムでファイルを開けません",
       "emptyResponse": "モデルから内容が返りませんでした。再試行してください。文脈が長い場合は、モデルを変えてみてください。",
       "turnFailed": "タスクの実行に失敗しました（モデルからエラーの詳細が返されませんでした）。再試行してください。",

@@ -10291,6 +10291,27 @@
     "eventsHeading": "事件 ({{count}})",
     "noEvents": "尚无事件。创建任务并发送消息以查看流。"
   },
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "剩余 {{time}}",
+    "attempt": "第 {{attempt}} 次尝试",
+    "phase": {
+      "preparing": "准备下载",
+      "queued": "等待下载",
+      "verifying": "校验中",
+      "installing": "安装中",
+      "paused": "已暂停",
+      "completed": "已完成",
+      "failed": "下载失败",
+      "cancelled": "已取消"
+    },
+    "retry": {
+      "slow": "下载速度过慢，正在重试…",
+      "network": "连接中断，正在重试…",
+      "timeout": "下载超时，正在重试…",
+      "server": "下载服务暂时不可用，正在重试…"
+    }
+  },
   "logic": {
     "toasts": {
       "googleConnected": "Google 已连接",
@@ -10343,6 +10364,7 @@
       "dingtalkBotDisconnectFailed": "钉钉机器人解绑失败"
     },
     "errors": {
+      "toolUseLoopDetected": "检测到工具调用反复循环，任务已暂停。",
       "openFileFailed": "无法在系统中打开文件",
       "emptyResponse": "模型没有返回内容。请重试。上下文很长时，也可以换一个模型。",
       "turnFailed": "任务执行失败（模型未返回错误详情），请重试。",

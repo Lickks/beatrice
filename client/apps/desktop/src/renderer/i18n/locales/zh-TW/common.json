@@ -6465,6 +6465,8 @@
       "label_one": "{{count}} 條新訊息"
     },
     "errorBanner": {
+      "codexRateLimitWait": "模型服務限流，約 {{minutes}} 分 {{seconds}} 秒後自動重試",
+      "codexRateLimitRetry": "模型服務限流，正在等待自動重試",
       "accountUsageReached": "模型帳號的使用額度已用完。",
       "accountUsageReachedWithReset": "模型帳號的使用額度已用完，預計於 {{resetAt}} 重設。",
       "queuedSendRecovery": "這則訊息尚未傳送。按「重試」可重新傳送。",
@@ -8613,6 +8615,27 @@
       "title": "移動到應用程式資料夾"
     }
   },
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "剩餘 {{time}}",
+    "attempt": "第 {{attempt}} 次嘗試",
+    "phase": {
+      "preparing": "準備下載",
+      "queued": "等待下載",
+      "verifying": "驗證中",
+      "installing": "安裝中",
+      "paused": "已暫停",
+      "completed": "已完成",
+      "failed": "下載失敗",
+      "cancelled": "已取消"
+    },
+    "retry": {
+      "slow": "下載速度過慢，正在重試…",
+      "network": "連線中斷，正在重試…",
+      "timeout": "下載逾時，正在重試…",
+      "server": "下載服務暫時無法使用，正在重試…"
+    }
+  },
   "logic": {
     "confirm": {
       "codexVoiceAuthTitle": "需要連線 ChatGPT",
@@ -8650,6 +8673,7 @@
       "sessionExpiredDescription": "登入狀態已過期，請重新登入。"
     },
     "errors": {
+      "toolUseLoopDetected": "偵測到工具呼叫反覆循環，任務已暫停。",
       "steerNoActiveTurn": "當前沒有正在執行的任務，無法插話",
       "permissionTightenInterruptFailed": "收緊權限時未能停止正在執行的任務，它可能會繼續免確認執行直到結束；如有需要請手動停止。",
       "steerFailed": "插話失敗：{{message}}",
@@ -11051,8 +11075,6 @@
     "native": {
       "permissionPromptTitleWithTool": "允許 {{toolName}}？",
       "alwaysAllowForSession": "本任務總是允許",
-      "codexRateLimitWait": "模型服務限流，約 {{minutes}} 分 {{seconds}} 秒後自動重試",
-      "codexRateLimitRetry": "模型服務限流，正在等待自動重試",
       "networkReconnecting": "（{{attempt}}/{{maxAttempts}}）網路連線中斷，正在重新連線…",
       "callingTool": "正在呼叫工具…",
       "newMessage": "新建訊息",
