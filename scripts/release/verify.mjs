@@ -34,6 +34,7 @@ export async function verifyClient(directory, { version, commit }, platform) {
     assert(!roles.has(file.role), `重复的平台产物 ${file.role}`);
     roles.add(file.role);
     assert.equal(file.name, expected[file.role]);
+    assert(Number.isSafeInteger(file.size) && file.size > 0, `产物缺少有效大小 ${file.name}`);
     assert.match(file.sha256, /^[a-f0-9]{64}$/);
     assert.equal(await hashFile(path.join(directory, file.name), file.size), file.sha256, `校验和不符 ${file.name}`);
   }

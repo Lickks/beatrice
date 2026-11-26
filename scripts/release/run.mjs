@@ -103,12 +103,17 @@ async function run(config) {
   assert(path.isAbsolute(relative) || relative.startsWith(`..${path.sep}`), '产物目录须位于独立检出之外');
   await fs.mkdir(out, { recursive: true });
   const lock = path.join(out, '.lock');
-  const lockHandle = await fs.open(lock, 'wx').catch(error => {
-    if (error.code === 'EEXIST') throw new Error(`发版目录已锁定 ${lock}。先确认旧进程已退出。`);
-    throw error;
-  });
+  const checkoutLock = path.resolve(repo, git(['rev-parse', '--git-path', 'beatrice-release.lock']));
+  const locks = [];
   try {
-    await lockHandle.writeFile(String(process.pid));
+    for (const file of [checkoutLock, lock]) {
+      const handle = await fs.open(file, 'wx').catch(error => {
+        if (error.code === 'EEXIST') throw new Error(`发版已锁定 ${file}。先确认旧进程已退出。`);
+        throw error;
+      });
+      locks.push({ file, handle });
+      await handle.writeFile(String(process.pid));
+    }
     const stateFile = path.join(out, 'release-state.json');
     const { target, adminUrl, expectedCurrent, ...buildConfig } = config;
     const canonical = Object.fromEntries(Object.entries(buildConfig).sort(([a], [b]) => a.localeCompare(b)));
@@ -116,10 +121,16 @@ async function run(config) {
     assert(await exists(stateFile) || (await fs.readdir(out)).every(name => name === '.lock'), '新发版需要空的产物目录');
     const state = await exists(stateFile) ? await readJson(stateFile) : { id: randomUUID(), fingerprint, jobs: {} };
     assert.equal(state.fingerprint, fingerprint, '续跑须使用原发版输入');
-    const save = async () => {
-      const tmp = `${stateFile}.${randomUUID()}.tmp`;
-      await fs.writeFile(tmp, JSON.stringify(state, null, 2) + '\n');
-      await fs.rename(tmp, stateFile);
+    let pendingSave = Promise.resolve();
+    const save = () => {
+      const snapshot = JSON.stringify(state, null, 2) + '\n';
+      const saved = pendingSave.then(async () => {
+        const tmp = `${stateFile}.${randomUUID()}.tmp`;
+        await fs.writeFile(tmp, snapshot);
+        await fs.rename(tmp, stateFile);
+      });
+      pendingSave = saved.catch(() => {});
+      return saved;
     };
     await save();
     await fs.mkdir(path.join(out, 'logs'), { recursive: true });
@@ -251,7 +262,8 @@ async function run(config) {
       console.log(`macOS ${state.mac.url}`);
       const staging = await fs.mkdtemp(path.join(os.tmpdir(), 'beatrice-mac-'));
       try {
-        gh(['run', 'download', String(run.databaseId), '-n', `beatrice-${config.version}-macos-arm64`, '-D', staging]);
+        await logged('gh', ['run', 'download', String(run.databaseId), '-R', config.githubRepository,
+          '-n', `beatrice-${config.version}-macos-arm64`, '-D', staging], log('macos.log'));
         await verifyClient(staging, config, platform);
         await fs.cp(staging, clientDir(platform), { recursive: true });
       } finally {
@@ -278,8 +290,10 @@ async function run(config) {
     console.log(`交付校验通过 ${path.join(out, 'release-report.json')}`);
     if (config.target !== 'delivery') await updateRelease(config, out);
   } finally {
-    await lockHandle.close();
-    await fs.unlink(lock);
+    for (const { file, handle } of locks.reverse()) {
+      await handle.close();
+      await fs.unlink(file);
+    }
   }
 }
 
