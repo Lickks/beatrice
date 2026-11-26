@@ -23,15 +23,37 @@ case "${1:-}" in
     ;;
   server-tests)
     image=beatrice-execution-node:lab
+    mysql_name="beatrice-release-test-mysql-$CI_JOB_ID"
+    export MYSQL_ROOT_PASSWORD=$(openssl rand -hex 16)
+    export AWB_MYSQL_PASSWORD=$(openssl rand -hex 16)
+    export AWB_MYSQL_USER=awb AWB_MYSQL_HOST=127.0.0.1
+    cleanup_mysql() {
+      docker rm -fv "$mysql_name" >/dev/null 2>&1 || true
+    }
+    trap cleanup_mysql EXIT
+    docker run -d --name "$mysql_name" -p 127.0.0.1::3306 \
+      -e MYSQL_ROOT_PASSWORD -e MYSQL_ROOT_HOST=% mysql:8.0 >/dev/null
+    mysql_root() {
+      docker exec -i "$mysql_name" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot "$@"' _ "$@"
+    }
+    for _ in {1..90}; do
+      if mysql_root -e 'SELECT 1' >/dev/null 2>&1; then break; fi
+      sleep 2
+    done
+    mysql_root -e "CREATE USER 'awb'@'%' IDENTIFIED BY '$AWB_MYSQL_PASSWORD';
+                   GRANT ALL ON \`awb_test_%\`.* TO 'awb'@'%';"
+    export AWB_MYSQL_PORT
+    AWB_MYSQL_PORT=$(docker port "$mysql_name" 3306/tcp | cut -d: -f2)
     chmod -R a+rX server
     docker run --rm --network host --user 0:0 --cap-add SYS_ADMIN \
       --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
       -v "$PWD:/src" -w /src/server \
+      -e MYSQL_ROOT_PASSWORD -e AWB_MYSQL_USER -e AWB_MYSQL_PASSWORD -e AWB_MYSQL_HOST -e AWB_MYSQL_PORT \
       -e PYTHONDONTWRITEBYTECODE=1 -e "AWB_MYSQL_TEST_DATABASE=awb_test_release_$CI_JOB_ID" \
       --entrypoint sh "$image" \
       -c 'set -e
         pip install -q -r requirements-dev.txt
-        ALLOW_FULL=1 python -m pytest -q -p no:cacheprovider -rs --junitxml=/src/release-ci/server.xml
+        ALLOW_FULL=1 python -m pytest -q -p no:cacheprovider -rfEs --junitxml=/src/release-ci/server.xml
         runuser -u awb -- env ALLOW_FULL=1 python -m pytest -q -p no:cacheprovider \
           tests/test_operator_fs.py::test_read_permission_denied \
           tests/test_operator_fs.py::test_put_into_readonly_dir_fails \
