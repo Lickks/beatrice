@@ -30,6 +30,8 @@ if [[ -f "$HOME/.config/beatrice-acc.env" ]]; then
   set +a
 fi
 export ACC_CP_URL=http://10.0.9.227:8787
+export npm_config_registry=${npm_config_registry:-http://10.0.9.226:4873}
+export ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}
 unset PYTEST_ADDOPTS ACC_CASE ACC_SELFTEST_READY_HASH ACC_SELFTEST_READY_SELECTOR
 
 lab_rc=75 desktop_rc=75 restore_rc=0
