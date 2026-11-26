@@ -18,12 +18,7 @@ case "${1:-}" in
     [[ "$(openssl pkey -in "$key" -pubout)" == "$(cat deploy/release-signing.pub)" ]]
     ;;
   client-tests)
-    cd client
-    bun run install:deps
-    node scripts/ensure-deps.mjs
-    ALLOW_FULL=1 bun run --filter '*' --if-present typecheck 2>&1 | tee "$logdir/client-typecheck.log"
-    ALLOW_FULL=1 bun run test:all 2>&1 | tee "$logdir/client-tests.log"
-    sed -n '/^Test workspace summary/,$p' "$logdir/client-tests.log" > "$logdir/client-summary.txt"
+    ACC_LINUX_REPORT_DIR="$logdir" bash acceptance/ci/linux_desktop_smoke.sh --release-unit
     ;;
   server-tests)
     image=beatrice-execution-node:lab
