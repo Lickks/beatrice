@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../.."
 
 version=${BEATRICE_RELEASE_VERSION:?}
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-[[ "$(git rev-parse HEAD)" == "${BEATRICE_RELEASE_SHA:?}" && "$CI_COMMIT_SHA" == "$BEATRICE_RELEASE_SHA" ]]
+[[ "$(git rev-parse HEAD)" == "${BEATRICE_RELEASE_SHA:?}" && "$CI_COMMIT_SHA" == "$BEATRICE_RELEASE_SHA" &&
+   "$CI_COMMIT_TAG" == "beatrice-release-candidate-$BEATRICE_RELEASE_SHA" ]]
 export npm_config_registry=${npm_config_registry:-http://10.0.9.226:4873}
 export ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}
 export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"

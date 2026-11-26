@@ -28,6 +28,31 @@ function command(name, args, cwd = repo) {
 const git = args => command('git', args);
 const glab = args => command('glab', ['api', ...args]);
 
+function gitlabCandidate(commit) {
+  git(['fetch', 'origin', 'refs/heads/Beatrice']);
+  git(['merge-base', '--is-ancestor', commit, 'FETCH_HEAD']);
+  const ref = `beatrice-release-candidate-${commit}`;
+  const endpoint = `projects/:id/repository/tags/${ref}`;
+  const readTag = () => JSON.parse(glab([endpoint]));
+  let tag;
+  try {
+    tag = readTag();
+  } catch (error) {
+    if (!/HTTP 404|404 Tag Not Found/i.test(error.message)) throw error;
+    try {
+      tag = JSON.parse(glab(['projects/:id/repository/tags', '-X', 'POST', '-f', `tag_name=${ref}`, '-f', `ref=${commit}`]));
+    } catch (createError) {
+      try {
+        tag = readTag();
+      } catch {
+        throw createError;
+      }
+    }
+  }
+  assert.equal(tag.commit?.id, commit, `GitLab 候选标签指向了其他提交 ${ref}`);
+  return ref;
+}
+
 async function logged(name, args, file, options = {}) {
   const output = await fs.open(file, 'a');
   try {
@@ -139,8 +164,7 @@ async function run(config) {
     const verify = platform => verifyClient(clientDir(platform), config, platform);
 
     if (!state.pipeline) {
-      assert.equal(git(['ls-remote', 'origin', 'refs/heads/Beatrice']).split(/\s+/)[0], config.commit,
-        'GitLab Beatrice 分支需要指向候选提交');
+      const ref = gitlabCandidate(config.commit);
       const variables = {
         BEATRICE_RELEASE_SHA: config.commit,
         BEATRICE_RELEASE_VERSION: config.version,
@@ -154,7 +178,7 @@ async function run(config) {
       };
       const requestFile = path.join(out, 'pipeline-request.json');
       await fs.writeFile(requestFile, JSON.stringify({
-        ref: 'Beatrice', variables: Object.entries(variables).map(([key, value]) => ({ key, value })),
+        ref, variables: Object.entries(variables).map(([key, value]) => ({ key, value })),
       }));
       console.log('启动 GitLab 发版流水线');
       const pipeline = JSON.parse(glab(['projects/:id/pipeline', '-X', 'POST', '--header', 'Content-Type: application/json', '--input', requestFile]));

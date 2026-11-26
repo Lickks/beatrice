@@ -6,7 +6,7 @@
 workflow:
   rules:
     # 发版始终跟随创建时锁定的候选，即使 Beatrice 后续有新提交。
-    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/'
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_TAG =~ /^beatrice-release-candidate-[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/'
       auto_cancel:
         on_new_commit: none
     - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $TEAM_BATCH_SHA =~ /^[0-9a-f]{40}$/'
@@ -25,7 +25,7 @@ cases:
   stage: guard
   rules:
     # 发版端到端入口内置同一个清单检查。显式跳过端到端的离线交付也跳过它。
-    - if: '$CI_PIPELINE_SOURCE == "api" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SKIP_E2E == "1"'
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_TAG =~ /^beatrice-release-candidate-[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SKIP_E2E == "1"'
       when: never
     - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $TEAM_BATCH_SHA =~ /^[0-9a-f]{40}$/'
       when: never
@@ -118,7 +118,7 @@ team-test-batch:
 # 只通过明确的发版请求运行，按 job 保留测试结果和可单独重试的产物。
 .release-job:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/'
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_TAG =~ /^beatrice-release-candidate-[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/'
   variables:
     GIT_DEPTH: "0"
   artifacts:
@@ -157,7 +157,7 @@ release-e2e:
   extends: .release-job
   stage: test
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SKIP_E2E != "1"'
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_TAG =~ /^beatrice-release-candidate-[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SKIP_E2E != "1"'
   resource_group: acceptance
   timeout: 6h
   script:
