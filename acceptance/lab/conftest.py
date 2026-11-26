@@ -29,6 +29,10 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        marker = item.get_closest_marker("case")
+        if marker:
+            item.user_properties.append(("case_id", marker.args[0]))
     # 长等待的用例排到最后：卡住了也不耽误别的用例出结果。
     items.sort(key=lambda item: item.get_closest_marker("slow") is not None)
 
