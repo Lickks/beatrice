@@ -76,7 +76,7 @@ export async function delivery(directory, config, state, repo) {
     baselines: { client: config.clientBase, server: config.serverBase },
     e2e: config.skipE2e ? { status: 'not_run', reason: config.skipE2e } : state.jobs['release-e2e'],
     tests: Object.fromEntries(Object.entries(state.jobs).filter(([name]) => name.endsWith('-tests'))),
-    mac: state.mac, pipeline: state.pipelineUrl, files };
+    testSummary: state.testSummary, mac: state.mac, pipeline: state.pipelineUrl, files };
   await fs.writeFile(path.join(directory, 'release-report.json'), JSON.stringify(report, null, 2) + '\n');
   await fs.writeFile(path.join(directory, 'SHA256SUMS'), files.map(file => `${file.sha256}  ${file.path}`).join('\n') + '\n');
   const result = spawnSync('git', ['diff', '--name-status', `${config.serverBase}..${config.commit}`, '--',

@@ -20,6 +20,9 @@ default:
 cases:
   stage: guard
   rules:
+    # 发版端到端入口内置同一个清单检查。显式跳过端到端的离线交付也跳过它。
+    - if: '$CI_PIPELINE_SOURCE == "api" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SKIP_E2E == "1"'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $TEAM_BATCH_SHA =~ /^[0-9a-f]{40}$/'
       when: never
     - if: $CI_PIPELINE_SOURCE != "schedule"
@@ -136,6 +139,7 @@ release-client-tests:
 release-server-tests:
   extends: .release-job
   stage: test
+  resource_group: beatrice-release
   timeout: 2h
   script:
     - bash scripts/release/ci-build.sh server-tests

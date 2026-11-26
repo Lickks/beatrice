@@ -72,6 +72,7 @@ function checkConfig(config) {
   const cp = new URL(config.controlPlaneUrl);
   assert(['http:', 'https:'].includes(cp.protocol) && cp.origin === config.controlPlaneUrl, '填写控制面的 HTTP(S) origin');
   assert(config.target === 'delivery' || config.adminUrl, '草稿和发布需要 adminUrl');
+  assert(config.target === 'delivery' || Object.hasOwn(config, 'expectedCurrent'), '草稿和发布需要 expectedCurrent');
   if (config.adminUrl) {
     const admin = new URL(config.adminUrl);
     assert(['http:', 'https:'].includes(admin.protocol) && admin.origin === config.adminUrl, '填写管理端的 HTTP(S) origin');
@@ -95,6 +96,7 @@ function preflight(config) {
 
 async function run(config) {
   checkConfig(config);
+  console.log(`预检 Beatrice ${config.version} / ${config.commit.slice(0, 10)}`);
   preflight(config);
   const out = config.output;
   const relative = path.relative(repo, out);
@@ -139,9 +141,12 @@ async function run(config) {
         BEATRICE_RELEASE_REHEARSE_UPGRADE: config.rehearseUpgrade ? '1' : '0',
         BEATRICE_RELEASE_PREVIOUS_SERVER_VERSION: config.previousServerVersion ?? '',
       };
-      const encoded = Object.entries(variables).map(([key, value]) => ({ key, value }));
-      const pipeline = JSON.parse(glab(['projects/:id/pipeline', '-X', 'POST', '-f', 'ref=Beatrice',
-        '-F', `variables=${JSON.stringify(encoded)}`]));
+      const requestFile = path.join(out, 'pipeline-request.json');
+      await fs.writeFile(requestFile, JSON.stringify({
+        ref: 'Beatrice', variables: Object.entries(variables).map(([key, value]) => ({ key, value })),
+      }));
+      console.log('启动 GitLab 发版流水线');
+      const pipeline = JSON.parse(glab(['projects/:id/pipeline', '-X', 'POST', '--header', 'Content-Type: application/json', '--input', requestFile]));
       state.pipeline = pipeline.id;
       state.pipelineUrl = pipeline.web_url;
       await save();
@@ -166,6 +171,7 @@ async function run(config) {
         await wait(15_000);
         job = JSON.parse(glab([`projects/:id/jobs/${job.id}`]));
       }
+      console.log(`${name} ${job.status}`);
       state.jobs[name] = { id: job.id, status: job.status, url: job.web_url };
       await save();
       assert.equal(job.status, 'success', `${name} ${job.status}。日志 ${job.web_url}`);
@@ -183,6 +189,8 @@ async function run(config) {
     }
     const testFailures = testResults.filter(result => result.status === 'rejected');
     assert(!testFailures.length, testFailures.map(result => result.reason.message).join('\n'));
+    state.testSummary = JSON.parse(glab([`projects/:id/pipelines/${state.pipeline}/test_report_summary`]));
+    await save();
 
     async function buildWindows() {
       const platform = 'win32-x64';
