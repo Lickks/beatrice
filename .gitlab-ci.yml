@@ -12,7 +12,7 @@ workflow:
       when: never
     - if: $CI_PIPELINE_SOURCE =~ /^(push|schedule|web|api)$/
 
-stages: [guard, test]
+stages: [guard, test, package]
 
 default:
   tags: [beatrice-lab]
@@ -107,3 +107,66 @@ team-test-batch:
   artifacts:
     paths: [team-batch/]
     expire_in: 1 week
+
+# 只通过明确的发版请求运行，按 job 保留测试结果和可单独重试的产物。
+.release-job:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/'
+  variables:
+    GIT_DEPTH: "0"
+  artifacts:
+    when: always
+    paths: [release-ci/]
+    expire_in: 14 days
+
+release-preflight:
+  extends: .release-job
+  stage: guard
+  script:
+    - bash scripts/release/ci-build.sh preflight
+
+release-client-tests:
+  extends: .release-job
+  stage: test
+  resource_group: beatrice-release
+  timeout: 2h
+  script:
+    - bash scripts/release/ci-build.sh client-tests
+
+release-server-tests:
+  extends: .release-job
+  stage: test
+  timeout: 2h
+  script:
+    - bash scripts/release/ci-build.sh server-tests
+  artifacts:
+    when: always
+    reports: {junit: release-ci/server*.xml}
+    paths: [release-ci/]
+    expire_in: 14 days
+
+release-e2e:
+  extends: .release-job
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/ && $BEATRICE_RELEASE_SKIP_E2E != "1"'
+  resource_group: acceptance
+  timeout: 6h
+  script:
+    - bash scripts/release/ci-build.sh e2e
+
+release-linux:
+  extends: .release-job
+  stage: package
+  resource_group: beatrice-release
+  timeout: 2h
+  script:
+    - bash scripts/release/ci-build.sh linux
+
+release-server:
+  extends: .release-job
+  stage: package
+  resource_group: beatrice-release
+  timeout: 2h
+  script:
+    - bash scripts/release/ci-build.sh server

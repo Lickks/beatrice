@@ -77,3 +77,6 @@ core.*
 /r2.txt
 /resp.txt
 /report.xml
+
+# 发版流水线报告与测试附件
+/release-ci/

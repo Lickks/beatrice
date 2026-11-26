@@ -1,4 +1,5 @@
 name: Beatrice macOS candidate
+run-name: ${{ inputs.release_id || github.ref_name }}
 on:
   push:
     branches: [task/mac-native-parity, task/mac-widgets-activity]
@@ -8,6 +9,15 @@ on:
         description: Release version in x.y.z format
         type: string
         required: true
+      release_id:
+        description: Release pipeline run identifier
+        type: string
+      expected_sha:
+        description: Full commit of the release candidate
+        type: string
+      control_plane_url:
+        description: Control Plane URL embedded in the app
+        type: string
       live_activity:
         description: Include the system Live Activity (requires macOS SDK 27.3 or newer)
         type: boolean
@@ -25,7 +35,7 @@ jobs:
     env:
       BEATRICE_RELEASE_VERSION: ${{ inputs.version || '2.2.0' }}
       BEATRICE_BUILD_FLAVOR: awb
-      AWB_CONTROL_PLANE_URL: http://beatrice.bgintech.local
+      AWB_CONTROL_PLANE_URL: ${{ inputs.control_plane_url || 'http://beatrice.bgintech.local' }}
       XDT_MIGRATION_BASE_REF: HEAD
       BEATRICE_REQUIRE_LIVE_ACTIVITY: ${{ inputs.live_activity && '1' || '0' }}
     steps:
@@ -33,6 +43,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify candidate commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if [[ -n "$EXPECTED_SHA" && "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
+            echo "::error::The checkout does not match the release candidate."
+            exit 1
+          fi
       - name: Select an Xcode with the macOS Live Activity SDK
         if: env.BEATRICE_REQUIRE_LIVE_ACTIVITY == '1'
         run: |
