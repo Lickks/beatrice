@@ -125,3 +125,11 @@ for _ in {1..30}; do
 done
 [[ "$reported" == "$version" ]]
 echo "控制面和执行节点就绪，节点上报版本 $reported"
+
+tooling=$(cd "$(dirname "$0")" && pwd)
+mkdir "$work/publish"
+archive_commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$work/manifest.json")
+docker run --rm --network "$name" --user "$(id -u):$(id -g)" \
+  -v "$tooling:/tooling:ro" -v "$work/publish:/work" \
+  -e "BEATRICE_RELEASE_ADMIN_TOKEN=$seed" -e "BEATRICE_RELEASE_APPROVED=$version" \
+  node:24-bookworm-slim node /tooling/lab-publish.mjs /work "$version" "$archive_commit"
