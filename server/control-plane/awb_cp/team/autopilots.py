@@ -1263,7 +1263,7 @@ class AutopilotService:
             allow_duplicate=True,  # 照 Multica：自动化建的任务不走同名检查
         )
         task = session.get(tm.TeamRun, queued["run_id"])
-        task.issue_id = issue.id
+        task.issue_id, task.workflow_step = issue.id, issue.status
         publish(session, "run:queued", task_view(session, task), space_id=task.space_id)
         row.issue_id, row.run_id = issue.id, task.id
         inbox = self.ctx.services.get("inbox")

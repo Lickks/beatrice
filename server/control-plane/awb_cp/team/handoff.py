@@ -119,7 +119,7 @@ class HandoffService:
             session, employee_id=run.employee_id, trigger_source=TRIGGER, issue_id=issue.id,
             handoff_note=CORRECTION_NOTE.format(status=issue.status), handoff_source_run_id=run.id,
             originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id,
-            max_attempts=1, context={"trigger_summary": "next step check"},
+            max_attempts=1, context={"trigger_summary": "next step check"}, continuation_of=run,
         )
 
     def escalate(self, session: Session, run: tm.TeamRun, issue: tm.TeamIssue) -> None:

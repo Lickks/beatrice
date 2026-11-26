@@ -277,7 +277,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【网页操作与登录】直接使用 beatrice_browser 的 call_tool 调用 browser。用户已明确授权的步骤直接执行。登录时到确需用户输入密码、验证码、扫码或本人授权的步骤再交接，完成后在原标签页继续。配方按需用 siteguide 查询，编写配方时用 recipeHelp。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
-      '【数字员工】数字员工的 beatrice_host 调用只回到本次运行发起时使用的桌面。该电脑须在线，员工能力和该电脑均须开启「本机命令执行」。员工以完全访问权限直接调用，员工开关默认开启，可用 employee_update 的 host_enabled 修改。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。无桌面发起设备的运行没有此工具。',
+      '【数字员工】数字员工的 beatrice_host 调用回到运行绑定的桌面。同一发起人、同一员工、同一任务或会话的一次性自动续跑可沿用原设备。该电脑须在线，员工能力和该电脑均须开启「本机命令执行」。员工以完全访问权限直接调用，员工开关默认开启，可用 employee_update 的 host_enabled 修改。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。',
       '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。外置浏览器可在用户授权后复用日常浏览器登录态。',
     ].join(' '),
   },

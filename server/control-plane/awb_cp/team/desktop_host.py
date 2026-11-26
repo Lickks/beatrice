@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Body, Header, Request
+from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
@@ -20,6 +21,7 @@ from awb_cp.team.core import (
 _HEADER = "x-beatrice-host-device"
 _KEY = re.compile(r"[0-9a-f]{64}")
 _BINDING = "desktop_host"
+_WAKEUP_GRANTS = "desktop_wakeup_grants"
 _request_device: ContextVar[tuple[str, str] | None] = ContextVar("team_host_device", default=None)
 _LIST = "tools/list"
 _CALL = "tools/call"
@@ -48,15 +50,33 @@ def device_for(user_id: str | None) -> str | None:
     return None
 
 
-def attach_to_context(context: dict, user_id: str | None) -> str | None:
+def attach_to_context(context: dict, user_id: str | None, *, continuation: tm.TeamRun | None = None) -> str | None:
     context.pop(_BINDING, None)
-    if device := device_for(user_id):
+    device = device_for(user_id) or (bound_device(continuation) if continuation is not None else None)
+    if device:
         context[_BINDING] = device
     return device
 
 
 def bound_device(run: tm.TeamRun) -> str | None:
     return (run.context_json or {}).get(_BINDING)
+
+
+def same_continuation(run: tm.TeamRun | None, *, space_id: str, user_id: str | None,
+                      issue_id: str | None = None, chat_id: str | None = None) -> bool:
+    return bool(run is not None and user_id and (issue_id or chat_id)
+                and run.space_id == space_id and run.originator_user_id == user_id
+                and run.issue_id == issue_id and run.chat_id == chat_id)
+
+
+def remember_wakeup_grant(session: Session, source: tm.TeamRun, rule_id: str, digest: str) -> None:
+    session.refresh(source, with_for_update=True)
+    context = source.context_json or {}
+    source.context_json = {**context, _WAKEUP_GRANTS: {**context.get(_WAKEUP_GRANTS, {}), rule_id: digest}}
+
+
+def has_wakeup_grant(source: tm.TeamRun | None, rule_id: str, digest: str) -> bool:
+    return bool(source and (source.context_json or {}).get(_WAKEUP_GRANTS, {}).get(rule_id) == digest)
 
 
 @contextmanager

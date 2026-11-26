@@ -36,7 +36,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_common import json_codec
-from awb_cp.team import models as tm, project_access as access
+from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -62,6 +62,7 @@ from awb_cp.team.core import (
     publish,
     record_activity,
     require_member,
+    sha256_hex,
     user_dependency,
     wake_job,
 )
@@ -714,6 +715,11 @@ class WakeupService:
         w.enabled, w.disabled_at, w.timed_out_at, w.paused_reason = True, None, None, None
         w.fire_count, w.condition_state, w.last_run_id, w.last_error = 0, "", None, None
         w.updated_at = stamp
+        source = self._continuation_source(session, w)
+        if (source is not None and source.employee_id == w.employee_id and w.mode == "once"
+                and desktop_host.bound_device(source)):
+            # The original run authorizes only this rule revision and instruction.
+            desktop_host.remember_wakeup_grant(session, source, w.id, self._instruction_digest(w))
         session.flush()
         if w.condition_json and w.condition_json.get("type") == "pull_request" \
                 and w.condition_json.get("event") == "checks_finished":
@@ -1411,7 +1417,7 @@ class WakeupService:
                 _activity(session, w, "wakeup_triggered", {**self._trigger_details(receipts),
                                                            "outcome": "acknowledged"})
                 return
-            if self._waiting_run(session, issue.id, emp.user_id, w):
+            if self._waiting_run(session, issue.id, emp.user_id, w, receipts):
                 # 同一员工已有排队、以同一个人身份跑的运行：输入留给它领取时并入
                 w.next_fire_at = next_fire
                 if timed_out:
@@ -1445,11 +1451,14 @@ class WakeupService:
             if runs is None:
                 return
             squad = leader_squad_for_issue(session, issue, emp.user_id)
+            source = self._continuation_source(session, w)
             result = runs.enqueue(
                 session, employee_id=emp.user_id, kind="issue", trigger_source="wakeup", issue_id=issue.id,
                 trigger_comment_id=w.parent_comment_id, handoff_note=note, originator_user_id=w.created_by,
                 is_leader=squad is not None, squad_id=squad.id if squad else None,
                 delegated_from_run_id=w.source_run_id,  # 第 27 项：Multica CreateWakeupTask 的 DelegatedFromTaskID
+                continuation_of=source,
+                inherit_host=self._inherits_host(w, source, receipts),
                 context={"wakeup_id": w.id, "wakeup_revision": int(w.revision), "wakeup_evidence": evidence,
                          "wakeup_chain": chain, "trigger_summary": "Wakeup: " + w.instruction[:160],
                          **({"access_project_ids": [project_id]} if project_id else {})},
@@ -1505,10 +1514,37 @@ class WakeupService:
         return free
 
     @staticmethod
-    def _waiting_run(session: Session, issue_id: str, employee_id: str, w: tm.TeamWakeup) -> bool:
-        return session.scalar(select(tm.TeamRun.id).where(
+    def _instruction_digest(w: tm.TeamWakeup) -> str:
+        return sha256_hex(f"{w.revision}\n{w.instruction}")
+
+    @staticmethod
+    def _continuation_source(session: Session, w: tm.TeamWakeup) -> tm.TeamRun | None:
+        source = session.get(tm.TeamRun, w.source_run_id) if w.source_run_id else None
+        if desktop_host.same_continuation(source, space_id=w.space_id, user_id=w.created_by, issue_id=w.issue_id):
+            return source
+        return None
+
+    @classmethod
+    def _inherits_host(cls, w: tm.TeamWakeup, source: tm.TeamRun | None,
+                       receipts: list[tm.TeamWakeupReceipt]) -> bool:
+        return bool(w.mode == "once" and source is not None and source.employee_id == w.employee_id
+                    and all(r.event_type not in (MANUAL, TIMEOUT) for r in receipts)
+                    and desktop_host.has_wakeup_grant(source, w.id, cls._instruction_digest(w)))
+
+    def _can_join(self, session: Session, w: tm.TeamWakeup, run: tm.TeamRun,
+                  receipts: list[tm.TeamWakeupReceipt]) -> bool:
+        source = self._continuation_source(session, w)
+        if source is None:
+            return True
+        device = desktop_host.bound_device(source) if self._inherits_host(w, source, receipts) else None
+        return ((source.workflow_step is None or source.workflow_step == run.workflow_step)
+                and desktop_host.bound_device(run) == device)
+
+    def _waiting_run(self, session: Session, issue_id: str, employee_id: str, w: tm.TeamWakeup,
+                     receipts: list[tm.TeamWakeupReceipt]) -> bool:
+        return any(self._can_join(session, w, run, receipts) for run in session.scalars(select(tm.TeamRun).where(
             tm.TeamRun.issue_id == issue_id, tm.TeamRun.employee_id == employee_id, tm.TeamRun.status == "queued",
-            tm.TeamRun.originator_user_id == w.created_by, tm.TeamRun.comment_thread_id != w.id).limit(1)) is not None
+            tm.TeamRun.originator_user_id == w.created_by, tm.TeamRun.comment_thread_id != w.id)))
 
     @staticmethod
     def _acknowledged(session: Session, w: tm.TeamWakeup, employee_id: str, issue_id: str,
@@ -1657,6 +1693,7 @@ class WakeupService:
                            and (not w.condition_json or r.event_type in CONDITION_INPUTS)]
                 if not pending or self._rule_runs(session, w.id, ("queued", "dispatched")) \
                         or not self.authorized(session, w.space_id, w.created_by, emp, issue.project_id, w.condition_json) \
+                        or not self._can_join(session, w, run, pending) \
                         or self._acknowledged(session, w, run.employee_id, issue.id, pending):
                     continue
                 rule_chain, loop = self._chain(session, w, pending)
@@ -2055,7 +2092,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
           "names no existing issue, call `autopilot_create` instead, and never create an issue just to hang a "
           "wakeup on it. Events default to once; every/cron use continuous. Use one until_* argument instead of "
           "event for a platform-checked condition. To wait for a person to comment: event comment.created, "
-          "filter_actor_type member, filter_actor_id USER_ID." + reply_rule,
+          "filter_actor_type member, filter_actor_id USER_ID. A same-issue one-time wakeup you set for yourself "
+          "can resume the originating authorized desktop and keeps the source workflow step." + reply_rule,
           config, ("issue_id", "instruction"))
     def create_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)

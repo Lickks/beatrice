@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from awb_cp.team import models as tm
+from awb_cp.team import desktop_host, models as tm
 from awb_cp.team.core import iso
 from team_harness import TeamHarness
 from test_team_runs import enqueue, node, poll, setup
@@ -30,7 +30,9 @@ def runs_of(h: TeamHarness) -> list[tm.TeamRun]:
 def test_stuck_in_progress_gets_one_correction_run_then_escalates() -> None:
     h = TeamHarness()
     x = setup(h)
-    first = enqueue(h, x)["run_id"]
+    device = desktop_host.sha256_hex("a" * 64)
+    with desktop_host.restore_device(x.alice["id"], device):
+        first = enqueue(h, x, originator_user_id=x.alice["id"])["run_id"]
     run_to_completion(h, first)
     rows = runs_of(h)
     assert len(rows) == 2
@@ -38,6 +40,8 @@ def test_stuck_in_progress_gets_one_correction_run_then_escalates() -> None:
     assert correction.trigger_source == "handoff" and correction.handoff_source_run_id == first
     assert correction.status == "queued" and "Next step check" in correction.handoff_note
     assert correction.max_attempts == 1
+    assert correction.workflow_step == rows[0].workflow_step
+    assert desktop_host.bound_device(correction) == device
 
     # 纠偏运行结束仍没交代 → 系统评论 + 所有者（也是创建者，只收一条）收件箱；不再入队
     run_to_completion(h, correction.id)

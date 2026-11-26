@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from awb_cp.team import chat_wakeups, models as tm
+from awb_cp.team import chat_wakeups, desktop_host, models as tm
 from awb_cp.team.core import iso, now_dt
 from team_harness import TeamHarness
 from test_team_chat import api, new_chat, node, poll, setup
@@ -77,7 +77,10 @@ def test_reminder_fires_once_in_originating_chat_and_rechecks_access(monkeypatch
     try:
         x = setup(h)
         cid = new_chat(h, x, x.bob)["id"]
-        first = running(h, cid, x.bob, "Get back to me")
+        device = "a" * 64
+        desktop_user = {**x.bob, "headers": {**x.bob["headers"], "X-Beatrice-Host-Device": device}}
+        first = running(h, cid, desktop_user, "Get back to me")
+        assert first["builtin_tools"]["host"]
         base = now_dt()
         monkeypatch.setattr(chat_wakeups, "now_dt", lambda: base)
         row = tool(h, first, "chat_wakeup_create", {
@@ -95,6 +98,8 @@ def test_reminder_fires_once_in_originating_chat_and_rechecks_access(monkeypatch
         h.ctx.services["chat_wakeups"].tick()
         [fired] = api(h, "GET", f"/v1/chats/{cid}/wakeups", x.bob)
         assert fired["status"] == "fired"
+        with h.ctx.session() as session:
+            assert desktop_host.bound_device(session.get(tm.TeamRun, fired["last_run_id"])) == desktop_host.sha256_hex(device)
         assert api(h, "GET", summary, x.bob) == {}
         with h.ctx.session() as session:
             session.get(tm.TeamEmployee, x.emp).access = "private"
@@ -104,6 +109,35 @@ def test_reminder_fires_once_in_originating_chat_and_rechecks_access(monkeypatch
             assert session.get(tm.TeamRun, fired["last_run_id"]).status == "cancelled"
         assert [e["type"] for e in h.events_for(x.bob, type_="chat:wakeup")] == ["chat:wakeup", "chat:wakeup"]
         assert not h.events_for(x.carol, type_="chat:wakeup")
+    finally:
+        h.close()
+
+
+def test_reminder_updated_in_a_run_without_a_device_cannot_reuse_the_old_desktop(monkeypatch):
+    h = TeamHarness()
+    try:
+        x = setup(h)
+        desktop_user = {**x.bob, "headers": {**x.bob["headers"], "X-Beatrice-Host-Device": "a" * 64}}
+        cid = new_chat(h, x, desktop_user)["id"]
+        first = running(h, cid, desktop_user)
+        base = now_dt()
+        monkeypatch.setattr(chat_wakeups, "now_dt", lambda: base)
+        row = tool(h, first, "chat_wakeup_create", {
+            "title": "Original", "instruction": "Report the result", "after_seconds": 60,
+        })
+        node(h, f"runs/{first['run_id']}/complete", {"output": "Scheduled"})
+        second = running(h, cid, x.bob, "Change the reminder")
+        assert not second["builtin_tools"]["host"]
+        tool(h, second, "chat_wakeup_update", {
+            "wakeup_id": row["id"], "title": "Updated", "instruction": "Check something else", "after_seconds": 60,
+        })
+        node(h, f"runs/{second['run_id']}/complete", {"output": "Updated"})
+        monkeypatch.setattr(chat_wakeups, "now_dt", lambda: base + timedelta(seconds=61))
+        h.ctx.services["chat_wakeups"].tick()
+        (fired,) = api(h, "GET", f"/v1/chats/{cid}/wakeups", x.bob)
+        assert fired["status"] == "fired"
+        with h.ctx.session() as session:
+            assert desktop_host.bound_device(session.get(tm.TeamRun, fired["last_run_id"])) is None
     finally:
         h.close()
 

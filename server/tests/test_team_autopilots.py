@@ -202,6 +202,7 @@ def test_create_issue_mode_builds_issue_and_enqueues() -> None:
         tasks = list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id)))
         assert len(tasks) == 1 and tasks[0].id == run["run_id"]
         assert (tasks[0].kind, tasks[0].originator_user_id, tasks[0].max_attempts) == ("issue", e.alice["id"], 2)
+        assert tasks[0].workflow_step == issue.status
     # 60 秒内同标题：跳过
     again = e.call("POST", f"/autopilots/{ap['id']}/trigger")
     assert again["status"] == "skipped" and again["failure_reason"].startswith("recent duplicate autopilot issue")

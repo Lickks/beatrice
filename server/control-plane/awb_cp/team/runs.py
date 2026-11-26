@@ -481,6 +481,16 @@ def co_author_trailer(session: Session, run: tm.TeamRun) -> str:
     return f"Co-authored-by: {name} <{human.username}@beatrice.invalid>"
 
 
+def _same_comment_origin(session: Session, comment: tm.TeamComment, run: tm.TeamRun) -> bool:
+    if comment.author_type == ACTOR_MEMBER:
+        return comment.author_id == run.originator_user_id
+    source = session.get(tm.TeamRun, comment.source_run_id) if comment.source_run_id else None
+    return bool(comment.author_type == ACTOR_EMPLOYEE and source is not None
+                and source.employee_id == comment.author_id
+                and desktop_host.same_continuation(
+                    source, space_id=run.space_id, user_id=run.originator_user_id, issue_id=run.issue_id))
+
+
 class RunService:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
@@ -520,13 +530,23 @@ class RunService:
         delegated_from_run_id: str | None = None,
         handoff_source_run_id: str | None = None,
         usage_parent_run_id: str | None = None,
+        continuation_of: tm.TeamRun | None = None,
+        inherit_host: bool = True,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
             return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
         context = dict(context or {})
         context.pop("usage_squad_id", None)
-        device = desktop_host.attach_to_context(context, originator_user_id)
+        source = continuation_of
+        host_source = None
+        if desktop_host.same_continuation(
+                source, space_id=employee.space_id, user_id=originator_user_id, issue_id=issue_id, chat_id=chat_id):
+            assert source is not None
+            workflow_step = workflow_step or source.workflow_step
+            if inherit_host and source.employee_id == employee_id:
+                host_source = source
+        device = desktop_host.attach_to_context(context, originator_user_id, continuation=host_source)
         usage_squad = squad_id
         source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
         if not usage_squad and source_id:
@@ -591,7 +611,9 @@ class RunService:
                 query = query.where(tm.TeamRun.context_json["workflow_handoff_revision"].as_integer() == handoff_revision)
             pending = session.scalars(query.order_by(tm.TeamRun.created_at.desc()).limit(1).with_for_update()).first()
             if pending is not None and (str((pending.context_json or {}).get("head_sha") or "") != head_sha
-                                        or desktop_host.bound_device(pending) != device):
+                                        or desktop_host.bound_device(pending) != device
+                                        or (device is not None and pending.originator_user_id != originator_user_id)
+                                        or (workflow_step is not None and pending.workflow_step != workflow_step)):
                 pending = None
             if pending is not None:
                 if is_leader and squad_id:
@@ -712,9 +734,13 @@ class RunService:
                 if status != "cancelled" and run.issue_id and session.get(tm.TeamEmployee, sup.author_id) is not None:
                     replay.append(sup)
             for sup in replay:
+                comment = session.get(tm.TeamComment, sup.comment_id)
+                if comment is None or comment.deleted_at:
+                    continue
                 self.enqueue(session, employee_id=run.employee_id, trigger_source="mention", issue_id=run.issue_id,
                              trigger_comment_id=sup.comment_id, is_leader=run.is_leader, squad_id=run.squad_id,
-                             originator_user_id=run.originator_user_id, usage_parent_run_id=run.id)
+                             originator_user_id=run.originator_user_id, usage_parent_run_id=run.id,
+                             continuation_of=run, inherit_host=_same_comment_origin(session, comment, run))
         self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=prev)
 
     def _revoke_tokens(self, session: Session, run_id: str) -> None:
@@ -1851,14 +1877,16 @@ class RunService:
         if not planned:
             return
         for comment_id in planned:
-            if session.get(tm.TeamComment, comment_id) is None:
+            comment = session.get(tm.TeamComment, comment_id)
+            if comment is None or comment.deleted_at:
                 # 合并进来的评论在运行期间被删了：没有可触发的评论，起一轮只会
                 # 立刻再撞一次「父评论不存在」。
                 continue
             self.enqueue(session, employee_id=run.employee_id, trigger_source="conversation_continuation",
                          issue_id=run.issue_id, trigger_comment_id=comment_id,
                          originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id,
-                         usage_parent_run_id=run.id)
+                         usage_parent_run_id=run.id, continuation_of=run,
+                         inherit_host=_same_comment_origin(session, comment, run))
 
     def ack_supplement(self, node_id: str, supplement_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:

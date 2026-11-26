@@ -2,17 +2,78 @@
 
 import asyncio
 
+import pytest
+
 from httpx2 import ASGITransport, AsyncClient
 
 from awb_cp.team import desktop_host, models as tm
 from team_harness import TeamHarness
 from test_team_runs import poll, setup
 from test_team_solo_tools import SoloEnv
+from test_team_wakeups import Env as WakeupEnv
 
 PREFIX = "/team/v1/desktop-host"
 DEVICE = "a" * 64
 OTHER = "b" * 64
 HEADER = "X-Beatrice-Host-Device"
+
+
+@pytest.mark.parametrize("change", ("none", "edit", "manual", "other_task", "other_employee"))
+def test_task_wakeup_keeps_step_and_grants_only_the_registered_desktop_continuation(change):
+    e = WakeupEnv()
+    try:
+        issue = e.issue(status="in_progress")["id"]
+        device = desktop_host.sha256_hex(DEVICE)
+        original_issue = e.issue()["id"] if change == "other_task" else issue
+        token, source = e.run_token(original_issue, context={"desktop_host": device})
+        e.set_run(source, workflow_step="todo")
+        target = e.employee() if change == "other_employee" else e.emp
+        result = e.tool(token, "issue_wakeup_create", {
+            "issue_id": issue, "employee_id": target, "kind": "at", "after": "10m",
+            "instruction": "finish the original work",
+        })
+        assert result.status_code == 200, result.text
+        wake = result.json()["result"]
+        path = f"/issues/{issue}/wakeups/{wake['id']}"
+        e.set_run(source, status="completed")
+        if change == "edit":
+            e.req("PATCH", path + "/instruction", json={
+                "revision": wake["revision"], "expected_instruction": "finish the original work",
+                "instruction": "changed",
+            })
+        if change == "manual":
+            e.req("POST", path + "/trigger")
+        else:
+            e.past(wake["id"])
+            e.tick()
+        (resumed,) = e.runs(issue, trigger_source="wakeup")
+        assert resumed.workflow_step == ("in_progress" if change == "other_task" else "todo")
+        assert desktop_host.bound_device(resumed) == (device if change == "none" else None)
+    finally:
+        e.h.close()
+
+
+def test_desktop_task_wakeup_does_not_join_a_run_from_another_device():
+    e = WakeupEnv()
+    try:
+        issue = e.issue()["id"]
+        device = desktop_host.sha256_hex(DEVICE)
+        token, source = e.run_token(issue, context={"desktop_host": device})
+        response = e.tool(token, "issue_wakeup_create", {
+            "issue_id": issue, "kind": "at", "after": "10m", "instruction": "resume on the originating device",
+        })
+        assert response.status_code == 200, response.text
+        e.set_run(source, status="completed")
+        with e.h.ctx.session() as session:
+            with desktop_host.restore_device(e.alice["id"], desktop_host.sha256_hex(OTHER)):
+                e.h.ctx.services["runs"].enqueue(session, employee_id=e.emp, trigger_source="mention",
+                                                 issue_id=issue, originator_user_id=e.alice["id"])
+        e.past(response.json()["result"]["id"])
+        e.tick()
+        (resumed,) = e.runs(issue, trigger_source="wakeup")
+        assert desktop_host.bound_device(resumed) == device
+    finally:
+        e.h.close()
 
 
 def test_solo_tool_propagates_only_the_device_signed_at_issuance():

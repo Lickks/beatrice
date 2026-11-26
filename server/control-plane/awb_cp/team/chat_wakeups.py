@@ -10,11 +10,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from awb_cp.team import models as tm, project_access as access
+from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.chat import TERMINAL, _channel_binding, _publish_chat, _str, _user_messages_of, own_chat, require_chat_writable
 from awb_cp.team.core import (
     RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee,
-    deadline_delay, iso, new_id, now_dt, ok, parse_iso, require_member, user_dependency, wake_job,
+    deadline_delay, iso, new_id, now_dt, ok, parse_iso, require_member, sha256_hex, user_dependency, wake_job,
 )
 from awb_cp.team.runs import will_retry
 from awb_cp.team.statuses import effective_status, status_category
@@ -258,6 +258,10 @@ def _origin(session: Session, source: tm.TeamRun) -> tuple[str, str | None]:
     return source.id, messages[0].id if messages else None
 
 
+def _instruction_digest(row: tm.TeamChatWakeup) -> str:
+    return sha256_hex(json.dumps([row.title, row.instruction, row.condition_json, row.expires_at], sort_keys=True))
+
+
 def _copy_channel_delivery(session: Session, source_run_id: str, next_run_id: str) -> None:
     source = session.get(tm.TeamRun, source_run_id)
     while source is not None:
@@ -355,6 +359,12 @@ class ChatWakeups:
         row.title, row.instruction, row.condition_json = title, instruction, condition
         row.next_eval_at, row.expires_at, row.interval_seconds = next_at, expires_at, interval
         row.updated_at = iso(now)
+        if kind != "check":
+            source = session.get(tm.TeamRun, row.source_run_id)
+            current = session.get(tm.TeamRun, ident.run_id)
+            if source is not None and current is not None and desktop_host.bound_device(source) and (
+                    desktop_host.bound_device(current) == desktop_host.bound_device(source)):
+                desktop_host.remember_wakeup_grant(session, source, row.id, _instruction_digest(row))
         session.flush()
         _emit(session, chat, row)
         return view(session, row)
@@ -385,9 +395,13 @@ class ChatWakeups:
                      "When no more checks are needed, use chat_wakeup_finish.\n")
         if reason == "expired":
             note += "The wait ended. Report clearly what happened and what remains open.\n"
+        source = session.get(tm.TeamRun, row.source_run_id)
         result = self.ctx.services["runs"].enqueue(
             session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
             trigger_source="chat_wakeup", originator_user_id=row.requester_id,
+            continuation_of=source,
+            inherit_host=row.kind != "check" and reason != "expired"
+            and desktop_host.has_wakeup_grant(source, row.id, _instruction_digest(row)),
             context={"chat_wakeup_id": row.id, "chat_wakeup_reason": reason, "chat_system_input": note,
                      "trigger_summary": row.title, "access_project_ids": sorted(project_ids)},
         )
@@ -640,7 +654,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @tool("chat_wakeup_create", "Schedule a follow-up in this conversation. Choose one page- or task-related "
           "condition evaluated when its source changes, a time, or an interval with a deadline. "
           "The platform starts another run when the trigger fires. Work from the current run still has to finish "
-          "within this turn. Use this before promising to report back.",
+          "within this turn. A one-time follow-up can resume the authorized desktop for this conversation. "
+          "Use this before promising to report back.",
           INPUT, ("title", "instruction"))
     def create_tool(session, _ctx, ident, args):
         return svc.save(session, active_chat(session, ident), ident, args)
