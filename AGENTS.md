@@ -43,6 +43,7 @@
 | 接入上游 Cindy | [`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md)。分完档先交用户逐档拍板（含 A 档），拍板前不开接入分支、不 cherry-pick |
 | 桌面起停 | [`开发手册-本地启动`](docs/guides/开发手册-本地启动.md) |
 | lab / Server 起停 | [`开发手册-远程测试机`](docs/guides/开发手册-远程测试机.md) |
+| 网页测试、截图、预览静态 HTML | Team 和 Solo 都用 Obscura。见[无头浏览器](docs/guides/研发测试说明.md#无头浏览器)。 |
 | 功能做完、上线前的系统测试（建用例库、按轮执行、记缺陷、准出） | [`上线测试流程`](docs/guides/上线测试流程.md)：和验收用例清单分开；用例、缺陷在 ONES，功能点清单和执行记录在 `acceptance/上线测试/<测试名>/` |
 | 测试账号 | [`测试环境数据`](docs/guides/测试环境数据.md)，不要去管理端重置密码 |
 | 跟进 Multica 新功能 | [`Multica上游跟进手册`](docs/guides/Multica上游跟进手册.md)。只读 Multica 提交找功能点，不引入它的代码；出清单后先交用户逐档拍板 |

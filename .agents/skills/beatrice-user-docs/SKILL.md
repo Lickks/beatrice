@@ -59,7 +59,7 @@ description: 发版前把用户使用文档（控制面 /help/，`server/control
    不带图名就重截全部。产物在本机 `%TEMP%\beatrice-docs-shots\`，逐张 `host_download` 到 worktree 的 `public/img/<图名>.webp`，用 Read 看一遍再提交。连不上 9222 说明 dev 没起，按 `AGENTS.md`「手动重启」起好再来。exit 75 是有人在跑桌面用例，排队等。
 4. 截图依赖的东西要是在演示数据里没有（比如要先跑出一段对话），就用 `beatrice-desktop-drive` 在 dev 上造出来。造出来的东西留着，记进 `vars`，下次还能截出同一张图。
 
-**核对。** 在 `docs-site/` 下 `bun install --frozen-lockfile && bun run build` 构建通过。构建会先跑 `scripts/check-shots.mjs`：`public/img/` 里每张图都要有配方，每条配方也都要有对应的图，对不上就直接失败。镜像构建也会走这一步。再起个静态服务，挂在 `/help/` 下，用无头 Chromium 把全站页面和图片爬一遍，不能有 4xx 和页面报错。新改的页面浅色、深色各截一张看看。
+**核对。** 在 `docs-site/` 下 `bun install --frozen-lockfile && bun run build` 构建通过。构建会先跑 `scripts/check-shots.mjs`：`public/img/` 里每张图都要有配方，每条配方也都要有对应的图，对不上就直接失败。镜像构建也会走这一步。再起个静态服务，挂在 `/help/` 下，按[无头浏览器约定](../../../docs/guides/研发测试说明.md#无头浏览器)用 Obscura 检查全站页面和图片，确认没有 4xx 或页面报错。新改的页面浅色、深色各截一张看看。
 
 **提交。** 中文提交，写清楚「这一版的用户文档同步了什么」。然后 rebase、合回 `Beatrice`、push。再到 `CHANGELOG.md` 这一版服务端那一节写「用户文档」一行：同步截止提交，加上改了哪几页、重截了几张图；没改就写「无需改动」和原因。
 
