@@ -215,6 +215,31 @@ def test_ensure_daemon_reuses_live_socket_without_respawn() -> None:
             os.environ.pop("AWB_CODEX_BIN", None)
 
 
+@pytest.mark.parametrize("socket_present", [True, False])
+def test_fork_preserves_the_live_team_daemon_even_if_the_requested_scope_differs(tmp_path, monkeypatch, socket_present):
+    from types import SimpleNamespace
+
+    binary = tmp_path / "codex"
+    binary.write_text("#!/bin/sh\n")
+    monkeypatch.setenv("AWB_CODEX_BIN", str(binary))
+    host = make_host(tmp_path)
+    op = make_operator(personal_root=str(tmp_path / "operator"), home_dir=str(tmp_path / "operator/home"))
+    active = SimpleNamespace(key="test-scope")
+    requested = SimpleNamespace(key=active.key)
+    host._scopes[active.key] = (op, active)
+    monkeypatch.setattr(host, "_daemon_process_alive", lambda *args: True)
+    socket = tmp_path / "live.sock"
+    monkeypatch.setattr(host, "control_socket", lambda _: socket if socket_present else None)
+    monkeypatch.setattr(host, "stop_daemon", lambda *args: pytest.fail("fork stopped the live daemon"))
+
+    if socket_present:
+        assert host.ensure_daemon(op, scope=requested, preserve_running=True) == socket
+    else:
+        with pytest.raises(CodexError, match="no control socket"):
+            host.ensure_daemon(op, scope=requested, preserve_running=True)
+    assert host._scopes[active.key] == (op, active)
+
+
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_ensure_daemon_kills_stale_when_socket_dead() -> None:
     with tempfile.TemporaryDirectory() as td:

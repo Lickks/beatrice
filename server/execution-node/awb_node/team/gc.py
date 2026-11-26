@@ -349,7 +349,7 @@ class TeamGC:
                 work.append((op, root, rel, metas.pop(rel, None)))
             for rel, meta in metas.items():  # 目录已经没了（运行收尾删掉的空副本、人手删的）
                 if not self.is_active(str(root / rel)) and not os.path.lexists(root / rel):
-                    self._clear_checkout_view(op, root, meta)
+                    self._clear_workspace_git_state(op, root, rel, meta)
                     self._drop_meta(str(op.id), rel)
             if not self.dry_run:
                 try:
@@ -457,14 +457,23 @@ class TeamGC:
             return CLEAN if meta.get("completed_at") else self._orphan_by_mtime(path, now, "run never completed")
         return self._orphan_by_mtime(path, now, "unknown kind")
 
-    def _clear_checkout_view(self, op: Any, root: Path, meta: dict[str, Any] | None) -> None:
-        rel = (meta or {}).get("git_checkout")
-        if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
+    def _clear_workspace_git_state(self, op: Any, root: Path, rel: str, meta: dict[str, Any] | None) -> None:
+        from awb_node.git import savepoints
+
+        checkout = (meta or {}).get("git_checkout")
+        if checkout and not any(part in ("", ".", "..") for part in checkout.split("/")):
+            try:
+                repos.clear_published_view(self.settings, op, root / checkout)
+            except OSError:
+                log.exception("team gc: failed to clear published Git objects for %s", checkout)
+        else:
+            checkout = rel
+        if (meta or {}).get("kind") != "chat":
             return
         try:
-            repos.clear_published_view(self.settings, op, root / rel)
-        except OSError:
-            log.exception("team gc: failed to clear published Git objects for %s", rel)
+            savepoints.remove_team_snapshot_repository(self.settings, op, root / checkout)
+        except (OSError, ValueError):
+            log.exception("team gc: failed to clear conversation snapshots for %s", checkout)
 
     def _apply(self, op: Any, root: Path, rel: str, action: str, stats: Counter,
                meta: dict[str, Any] | None = None) -> None:
@@ -494,7 +503,7 @@ class TeamGC:
                 log.warning("team gc: remove %s failed: %s", path, error)
                 stats["skipped"] += 1
                 return
-            self._clear_checkout_view(op, root, meta)
+            self._clear_workspace_git_state(op, root, rel, meta)
             self._drop_meta(str(op.id), rel)
             log.info("team gc: removed %s (%d bytes)", path, size)
             stats["cleaned" if action == CLEAN else "orphaned"] += 1

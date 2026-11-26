@@ -750,7 +750,8 @@ class CodexHost:
 
     @root_only
 
-    def ensure_daemon(self, operator: Operator | str, *, scope: TeamRuntimeScope | None = None) -> Path:
+    def ensure_daemon(self, operator: Operator | str, *, scope: TeamRuntimeScope | None = None,
+                      preserve_running: bool = False) -> Path:
         """Idempotently start the operator's codex daemon; return socket path.
 
         Accepts either an ``Operator`` (product path) or a bare operator id
@@ -774,11 +775,17 @@ class CodexHost:
             op_id = scope.key
         # 串行化查活+起,避免两条并发 WS 都判定"未运行"而各自 spawn 一个。
         with self._spawn_locks.lock(op_id):
+            if self.update_gate is not None and self.update_gate():
+                raise CodexError("Codex is updating", "engine_updating")
+            if preserve_running and scope is not None and op_id in self._scopes:
+                if self._daemon_process_alive(op_id, self.socket_path(op_id, op)):
+                    control = self.control_socket(op_id)
+                    if control is None:
+                        raise CodexError("Running Codex daemon has no control socket", "runtime_offline")
+                    return control
             if scope is not None:
                 with self._lock:
                     self._scopes[op_id] = (op, scope)
-            if self.update_gate is not None and self.update_gate():
-                raise CodexError("Codex is updating", "engine_updating")
             sock = self.socket_path(op_id, op)
             compatible = True
             if scope is not None:

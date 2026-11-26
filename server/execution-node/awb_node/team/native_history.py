@@ -84,9 +84,9 @@ def _copy(operator, directory, filename, target, leaf, engine, session_id, cwd, 
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_uid != operator.unix_uid or before.st_nlink != 1:
             return False
-        output = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=target)
+        output = os.open(temp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=target)
         try:
-            with os.fdopen(output, "wb") as sink:
+            with os.fdopen(output, "w+b") as sink:
                 os.fchown(sink.fileno(), operator.unix_uid, operator.unix_gid)
                 identity_seen = boundary_seen = False
                 checkpoint_names: set[str] = set()
@@ -111,11 +111,15 @@ def _copy(operator, directory, filename, target, leaf, engine, session_id, cwd, 
                                              and row.get("uuid") == through_assistant)
                     sink.write(line)
                     if boundary_seen:
+                        if not line.endswith(b"\n") or sink.tell() > before.st_size:
+                            return False
                         break
-                after = os.fstat(stream.fileno())
-                if (not identity_seen or (through_assistant and not boundary_seen)
-                        or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)):
+                if not identity_seen or (through_assistant and not boundary_seen):
                     return False
+                after = os.fstat(stream.fileno())
+                if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                    if not boundary_seen or after.st_size < before.st_size or not _same_prefix(stream, sink):
+                        return False
                 sink.flush()
                 os.fsync(sink.fileno())
             if engine == "claude" and (legacy or through_assistant):
@@ -126,6 +130,17 @@ def _copy(operator, directory, filename, target, leaf, engine, session_id, cwd, 
         finally:
             os.unlink(temp, dir_fd=target)
 
+
+
+def _same_prefix(source, copy) -> bool:
+    """The live writer may append after the selected boundary during a fork."""
+    copy.seek(0)
+    offset = 0
+    while block := copy.read(64 * 1024):
+        if os.pread(source.fileno(), len(block), offset) != block:
+            return False
+        offset += len(block)
+    return True
 
 
 def _safe_name(name) -> bool:

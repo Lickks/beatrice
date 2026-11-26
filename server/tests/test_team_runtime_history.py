@@ -39,6 +39,45 @@ def test_only_authorized_native_history_enters_the_new_home(tmp_path, engine):
     assert (dst / rel).read_text() == "continued"
 
 
+@pytest.mark.parametrize("rewrite_prefix", [False, True])
+def test_claude_fork_accepts_concurrent_append_but_rejects_a_changed_prefix(tmp_path, monkeypatch, rewrite_prefix):
+    import re
+
+    source, target, cwd = (tmp_path / name for name in ("source", "target", "workspace"))
+    for root in (source, target, cwd):
+        root.mkdir()
+    sid = str(uuid4())
+    op = SimpleNamespace(unix_uid=os.getuid(), unix_gid=os.getgid())
+    rel = Path(".xdt-server/v1/claude-home/projects") / re.sub("[^a-zA-Z0-9]", "-", str(cwd)) / f"{sid}.jsonl"
+    transcript = source / rel
+    transcript.parent.mkdir(parents=True)
+    boundary = json.dumps({"type": "assistant", "uuid": "boundary", "sessionId": sid, "cwd": str(cwd)}).encode() + b"\n"
+    transcript.write_bytes(boundary)
+    inode = transcript.stat().st_ino
+    original_fstat = os.fstat
+    calls = 0
+
+    def fstat(fd):
+        nonlocal calls
+        value = original_fstat(fd)
+        if value.st_ino == inode:
+            calls += 1
+            if calls == 2:
+                if rewrite_prefix:
+                    transcript.write_bytes(boundary.replace(b"boundary", b"modified"))
+                with transcript.open("ab") as sink:
+                    sink.write(b'{"type":"user","uuid":"live"}\n')
+                return original_fstat(fd)
+        return value
+
+    monkeypatch.setattr(os, "fstat", fstat)
+    assert transfer(op, "claude", sid, source, cwd, target, cwd, through_assistant="boundary") == (not rewrite_prefix)
+    if rewrite_prefix:
+        assert not (target / rel).exists()
+    else:
+        assert (target / rel).read_bytes() == boundary
+
+
 def test_claude_migration_backfills_checkpoints_and_fork_only_uses_retained_snapshots(tmp_path):
     import re
 

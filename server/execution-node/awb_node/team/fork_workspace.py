@@ -3,7 +3,7 @@
 The command/anchor must come from the control plane. Every resource forks into
 an operator-owned workspace; SSH keeps its connection configuration while only
 the Server scratch files are exported. Git exports the selected savepoint and
-non-git sources report ``file_state='current'``.
+sources without a snapshot can fork with an empty, independent worktree.
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def _registered_snapshot(source: Path, op: Any, payload: dict[str, Any],
             not snapshot.get("run_id") or snapshot.get("run_id") != anchor.get("run_id") or
             not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(snapshot.get("commit") or ""))):
         raise ForkWorkspaceError("file snapshot does not belong to the chat anchor", "invalid_anchor")
-    registered = savepoints.list_savepoints(source, op, sid)
+    registered = savepoints.list_savepoints(source, op, sid, require_idle=False)
     if not any(row.get("commit") == snapshot["commit"] and
                row.get("anchor") == snapshot.get("anchor_id", snapshot["run_id"]) for row in registered):
         raise ForkWorkspaceError("file snapshot is not registered for this chat", "invalid_anchor")
@@ -253,9 +253,20 @@ def inherit_snapshots(source: Path, target: Path, op: Any, payload: dict, comman
     snapshots = command.get("history_snapshots") or []
     if not snapshots:
         return []
+    copied = []
+    for separate in (False, True):
+        group = [snapshot for snapshot in snapshots if bool(snapshot.get("fork_only")) == separate]
+        if not group:
+            continue
+        with (savepoints.team_snapshot_repository(source, op, separate=separate),
+              savepoints.team_snapshot_repository(target, op, create=separate, separate=separate)):
+            copied.extend(_inherit_snapshots(source, target, op, payload, command, group, separate))
+    return copied
+
+def _inherit_snapshots(source, target, op, payload, command, snapshots, separate_target):
     source_sid = "team-chat-" + payload["chat_id"]
     target_sid = "team-chat-" + command["target_chat_id"]
-    registered = savepoints.list_savepoints(source, op, source_sid)
+    registered = savepoints.list_savepoints(source, op, source_sid, require_idle=False)
     trusted = []
     for snapshot in snapshots:
         anchor_id = snapshot.get("anchor_id", snapshot.get("run_id"))
@@ -267,7 +278,8 @@ def inherit_snapshots(source: Path, target: Path, op: Any, payload: dict, comman
         trusted.append((snapshot, match, entries))
     same_repo = source.resolve() == target.resolve()
     if not same_repo:
-        savepoints._run_ok(target, ["init", "--quiet"], op=op)
+        if not separate_target:
+            savepoints._run_ok(target, ["init", "--quiet"], op=op)
         # Import only safe blobs, never a source commit/tree that could carry
         # credentials or operator configuration hidden by the export filter.
         objects = sorted({oid for _, _, entries in trusted for _, oid, _ in entries})
@@ -303,7 +315,8 @@ def inherit_snapshots(source: Path, target: Path, op: Any, payload: dict, comman
 
 def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[str, Any],
                            source_prepared: dict[str, Any],
-                           prepare_workspace: Callable[[Any, dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+                           prepare_workspace: Callable[[Any, dict[str, Any]], dict[str, Any]],
+                           copy_current: bool = True) -> dict[str, Any]:
     """Return target ``cwd/workspace/file_state`` for a trusted CP fork command.
 
     Existing nonempty targets are refused, including retries after partial export;
@@ -342,16 +355,18 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
             _owned(os.fstat(source_fd), uid, gid)
         anchor = command.get("anchor") or {}
         entries = None
-        if anchor.get("file_snapshot") is not None:
-            entries = _registered_snapshot(source, op, payload, command)
-        else:
+        snapshot = anchor.get("file_snapshot")
+        if snapshot is not None:
+            with savepoints.team_snapshot_repository(source, op, separate=bool(snapshot.get("fork_only"))):
+                entries = _registered_snapshot(source, op, payload, command)
+        elif copy_current:
             try:
                 savepoints._ensure_ready(source, op)
             except savepoints.SavepointError as error:
                 if error.code != "not_a_git_repo":
                     raise
             else:
-                raise ForkWorkspaceError("git fork has no selected file snapshot")
+                copy_current = False
         # Check before invoking the injected preparer as well as after it.
         try:
             existing = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
@@ -387,12 +402,16 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
         os.fchmod(target_fd, 0o700)
         if os.listdir(target_fd):
             raise ForkWorkspaceError("target workspace is not empty", "fork_workspace_not_empty")
-        if entries is None:
+        if entries is not None:
+            with savepoints.team_snapshot_repository(source, op, separate=bool(snapshot.get("fork_only"))):
+                _export_snapshot(source, op, target_fd, entries, uid, gid)
+            file_state = "snapshot"
+        elif copy_current:
             _copy_current(source_fd, target_fd, uid, gid)
+            file_state = "current"
         else:
-            _export_snapshot(source, op, target_fd, entries, uid, gid)
-        return {**prepared, "workspace_spec": workspace_spec,
-                "file_state": "current" if entries is None else "snapshot"}
+            file_state = "conversation_only"
+        return {**prepared, "workspace_spec": workspace_spec, "file_state": file_state}
     except (OSError, savepoints.SavepointError) as error:
         raise ForkWorkspaceError(str(error)) from error
     finally:

@@ -497,6 +497,55 @@ def test_native_control_waits_for_node_ack_and_can_continue(cp: Cp, me: Node, en
             assert fork_secret not in json.dumps(source, ensure_ascii=False), "分支原始事件写进源聊天"
 
 
+@pytest.mark.case("W-1195")
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("project_kind", ["awb", "ssh"])
+def test_fork_replies_while_source_is_waiting_for_an_answer(cp: Cp, me: Node, engine: str, project_kind: str) -> None:
+    with git_daemon() as (git_url, _bare), team_space(cp, me, engine) as (sid, emp):
+        project_id = chat_project(me, sid, emp, project_kind, git_url)
+        source = new_chat(me, sid, emp, project_id=project_id)["id"]
+        first = send(me, source, fake({"bash": "printf selected > fork-state.txt"},
+                                     {"text": "acc-fork-selected"}))["run_id"]
+        wait_finished(me, source, first)
+        history, _ = replay(me, source)
+        anchor = anchor_from(history, engine, "assistant")
+
+        tool = "AskUserQuestion" if engine == "claude" else "cindy__ask_user_question"
+        options = [{"label": label, "description": f"Choose {label}."} for label in ("Red", "Blue")]
+        question = {"question": "Choose a color.", "header": "Color", "options": options,
+                    **({"multiSelect": False} if engine == "claude" else {"id": "color"})}
+        second = send(me, source, fake({"bash": "printf later > fork-state.txt"},
+                                      {"tool": tool, "input": {"questions": [question]}},
+                                      {"text": "acc-fork-source-finished"}))["run_id"]
+        path = f"/chats/{source}"
+        pending = eventually(lambda: must(team("GET", f"{path}/interactions", me), "读取源会话交互"),
+                             lambda got: any(i["status"] == "pending" for i in got["interactions"]),
+                             "源会话没有进入等待回答状态")
+        interaction = next(i for i in pending["interactions"] if i["status"] == "pending")
+        assert interaction["run_id"] == second
+        target = acc_name("concurrent-fork")
+        command = must(team("POST", f"{path}/commands", me, {
+            "request_id": acc_name("fork"), "expected_revision": pending["revision"],
+            "type": "fork", "anchor": anchor, "target_chat_id": target,
+        }), "从旧回复分支")
+        ack = eventually(lambda: must(team("GET", f"{path}/commands/{command['command_id']}", me), "读取分支结果"),
+                         lambda got: got["status"] in {"completed", "failed"}, "源会话运行时分支未创建",
+                         timeout=55)
+        assert ack["status"] == "completed" and ack["result"]["file_state"] == "snapshot", ack
+        follow = send(me, target, fake({"bash": "cat fork-state.txt"}, {"text": "acc-fork-child-finished"}))["run_id"]
+        wait_finished(me, target, follow)
+        rows, _ = replay(me, target)
+        assert "selected" in tool_outputs([r for r in rows if r["run_id"] == follow], engine)
+        assert "acc-fork-child-finished" in assistant_text(rows, follow, engine)
+        assert "acc-fork-source-finished" not in json.dumps(rows, ensure_ascii=False)
+        assert must(team("GET", f"/runs/{second}", me), "确认源会话仍运行")["status"] not in TERMINAL
+        must(team("POST", f"{path}/commands", me, {
+            "request_id": acc_name("reply"), "expected_revision": pending["revision"], "type": "reply",
+            "interaction_id": interaction["id"], "response": native_answer(engine, interaction, "Blue"),
+        }), "回答源会话")
+        wait_finished(me, source, second)
+
+
 @pytest.mark.case("W-1004")
 @pytest.mark.parametrize("engine", ENGINES)
 def test_chat_file_ticket_is_local_to_its_temp_directory(cp: Cp, me: Node, engine: str) -> None:

@@ -26,6 +26,22 @@ describe('resolveForkTurnAnchor', () => {
     await expect(resolveForkTurnAnchor(request, 'source', 110_123)).resolves.toBe('requested-turn');
   });
 
+  it('forks a completed reply while a newer turn is running', async () => {
+    const request = vi.fn().mockResolvedValue({ data: [
+      { id: 'running', status: 'inProgress', startedAt: 120 },
+      { id: 'selected', status: 'completed', startedAt: 100 },
+    ] });
+    await expect(resolveForkTurnAnchor(request, 'source', 110_123)).resolves.toBe('selected');
+  });
+
+  it('rejects an active turn at the selected boundary', async () => {
+    const request = vi.fn().mockResolvedValue({ data: [
+      { id: 'running', status: 'inProgress', startedAt: 100 },
+      { id: 'older', status: 'completed', startedAt: 90 },
+    ] });
+    await expect(resolveForkTurnAnchor(request, 'source', 110_123)).rejects.toThrow('stable terminal');
+  });
+
   it.each([undefined, null, 110])('refuses missing or same-second ambiguous native timestamps (%s)', async (startedAt) => {
     const request = vi.fn().mockResolvedValue({
       data: [{ id: 'uncertain', status: 'failed', startedAt }], nextCursor: null,

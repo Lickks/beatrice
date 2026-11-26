@@ -691,6 +691,13 @@ class ClaudeTurn(NativeConversation):
         anchor = command.get("anchor") or {}
         if not anchor.get("session_id") or not anchor.get("user_uuid"):
             raise EngineError("Claude control requires session_id and user_uuid", "invalid_anchor")
+        resume_anchor = {**anchor, "fork_session": bool(anchor.get("fork_session", True)),
+                         "fresh": not bool(anchor.get("assistant_uuid"))}
+        if command["type"] == "fork":
+            # The runner copies the transcript through the chosen reply before
+            # the child opens it. Resuming the source here would attach to a live query.
+            return {"session_id": anchor["session_id"], "target_chat_id": command.get("target_chat_id"),
+                    "work_dir": self.req.cwd, "resume_anchor": resume_anchor}
         self.req.resume_id = str(anchor["session_id"])
         self.req.extra_options["enableFileCheckpointing"] = True
         self._result.session_id = None
@@ -703,14 +710,12 @@ class ClaudeTurn(NativeConversation):
             # 文件锚点属于用户消息；恢复上下文的锚点属于上一条助手消息。
             self.req.resume_anchor = {}
             self._start_query()
-            if command["type"] != "fork" and anchor.get("mode", "before") == "before":
+            if anchor.get("mode", "before") == "before":
                 rewound = self._call("query/rewindFiles", {"sessionId": self.req.session_key,
                                                 "userUuid": anchor["user_uuid"]}, 120)
                 if not isinstance(rewound, dict) or not rewound.get("canRewind"):
                     raise EngineError(str((rewound or {}).get("error") or "SDK cannot rewind this checkpoint"),
                                       "rewind_unavailable")
-            resume_anchor = {**anchor, "fork_session": bool(anchor.get("fork_session", True)),
-                             "fresh": not bool(anchor.get("assistant_uuid"))}
             return {"session_id": anchor["session_id"], "target_chat_id": command.get("target_chat_id"),
                     "work_dir": self.req.cwd, "resume_anchor": resume_anchor}
         finally:
@@ -1485,9 +1490,10 @@ class CodexTurn(NativeConversation):
                 self._fail(stalled, CODEX_SEMANTIC_INACTIVITY)
                 self._interrupt_turn()
 
-    def _ensure_daemon(self):
+    def _ensure_daemon(self, *, for_fork: bool = False):
         if self.req.runtime_scope is not None:
-            return self.codex.ensure_daemon(self.operator, scope=self.req.runtime_scope)
+            options = {"preserve_running": True} if for_fork else {}
+            return self.codex.ensure_daemon(self.operator, scope=self.req.runtime_scope, **options)
         self.codex.ensure_daemon(self.operator)
         return self.codex.control_socket(self.operator.id)
 
@@ -1541,7 +1547,7 @@ class CodexTurn(NativeConversation):
             raise EngineError("Codex control requires session_id", "invalid_anchor")
         if not anchor.get("turn_id") and not anchor.get("thread_start"):
             raise EngineError("Codex control requires a native turn boundary", "invalid_anchor")
-        path = self._ensure_daemon()
+        path = self._ensure_daemon(for_fork=command["type"] == "fork")
         if path is None:
             raise EngineError("codex control socket unavailable", "runtime_recovery")
         with unix_connect(str(path), uri="ws://localhost/", compression=None, ping_interval=None,

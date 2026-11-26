@@ -188,6 +188,25 @@ def ack_command(h, command, result):
     assert r.status_code == 200, r.text
 
 
+def test_pending_fork_does_not_block_source_interaction_reply():
+    h, x, chat, rid, dispatch = native_setup()
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk-real"})
+    seqs = report_control_history(h, chat, rid, dispatch, [envelope(chat, rid, dispatch)])
+    report(h, rid, "raw-events", {"generation": dispatch["generation"], "raw_events": [],
+        "interactions": [{"request_id": 17, "kind": "approval", "request": {"method": "approval", "id": 17}}]})
+    path = f"/v1/chats/{chat['id']}"
+    fork = api(h, "POST", f"{path}/commands", x.alice, {
+        "type": "fork", "request_id": "fork", "expected_revision": 1,
+        "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "sdk-real",
+                   "run_id": rid, "seq": seqs[0], "assistant_uuid": "a1"}})
+    interaction = api(h, "GET", f"{path}/interactions", x.alice)["interactions"][0]
+    reply = api(h, "POST", f"{path}/commands", x.alice, {
+        "type": "reply", "request_id": "reply", "expected_revision": 1,
+        "interaction_id": interaction["id"], "response": {"decision": "allow"}})
+    assert {c["command_id"] for c in poll(h, [rid]) if c["type"] == "chat_command"} == {
+        fork["command_id"], reply["command_id"]}
+
+
 def test_fork_copies_history_and_can_fork_again_without_changing_source_generation():
     h, x, chat, rid, dispatch = native_setup()
     report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk-real"})

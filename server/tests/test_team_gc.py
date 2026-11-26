@@ -72,9 +72,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return p.returncode, p.stdout, p.stderr
 
     monkeypatch.setattr(repos, "run_git", fake_run)
-    def fake_scope(settings, operator, cwd, *, transport=False):
-        state = Path(settings.data_dir) / "fake-transport"
-        state.mkdir(parents=True, exist_ok=True)
+    def fake_scope(settings, operator, cwd, *, transport=False, prepare=True):
+        state = Path(settings.data_dir) / "fake-transport" / cwd.name
+        if prepare:
+            state.mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(state=state)
     monkeypatch.setattr(repos, "platform_git_scope", fake_scope)
     op = Operator(id="op1", name="user_emp", display_name="Emp", personal_root=str(tmp_path / "op1"), created_at="t")
@@ -109,6 +110,16 @@ def run_task(g: gc.TeamGC, op: Operator, p: dict, *, files: dict[str, str] | Non
 # ---------------------------------------------------------------------------
 # 任务：done / cancelled 满 24 小时整个删；运行结束满 12 小时只删产物
 # ---------------------------------------------------------------------------
+
+
+def test_deleted_chat_cleans_non_git_snapshot_storage(env):
+    g = env.make()
+    path = run_task(g, env.op, payload("team-chat-to-delete", chat_id="deleted"))
+    snapshot = repos.platform_git_scope(env.settings, env.op, path).state / "workspace-savepoints.git"
+    snapshot.mkdir()
+    (snapshot / "HEAD").write_text("snapshot")
+    assert g.run_once()["cleaned"] == 1
+    assert not snapshot.exists()
 
 
 def test_done_issue_past_ttl_removes_scratch_workspace(env: SimpleNamespace) -> None:

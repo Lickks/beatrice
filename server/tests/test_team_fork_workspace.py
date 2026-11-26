@@ -430,11 +430,56 @@ class PosixForkTests(unittest.TestCase):
                         self.assertEqual((info.st_uid, info.st_gid), (self.op.unix_uid, self.op.unix_gid))
                         self.assertEqual(info.st_mode & 0o777, 0o644)
 
-    def test_git_source_without_selected_snapshot_fails_before_preparing(self):
+    def test_non_git_snapshot_exports_regular_files_without_enabling_workspace_rollback(self):
+        from awb_node.team.runner import TeamRunner
+
+        self.op.kind = "ai"
+        (self.source / "hello.txt").write_text("selected")
+        (self.source / ".env").write_text("do not inherit")
+        (self.source / "link").symlink_to(".env")
+
+        def scope(root, _op):
+            state = self.personal / "state" / root.name
+            state.mkdir(parents=True, exist_ok=True)
+            return SimpleNamespace(state=state, cwd=root, root=state.parent)
+
+        def spawn(_settings, _op, command, *, cwd, env, **kwargs):
+            return subprocess.Popen(command, cwd=cwd, env={**os.environ, **env}, stdin=kwargs["stdin"],
+                                    stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+
+        with patch.object(savepoints, "_team_scope", scope), patch.object(savepoints, "spawn_as_operator", spawn), \
+                patch("awb_node.team.repos.scoped_git_env", return_value={}), \
+                patch("awb_node.team.repos.published_view_path", return_value=self.personal / "absent"):
+            snapshot = TeamRunner.capture_chat_files(self.op, str(self.source), self.payload, "after-edit")
+            self.assertTrue(snapshot["fork_only"])
+            self.command["anchor"] = {"run_id": snapshot["run_id"], "file_snapshot": snapshot, "mode": "after"}
+            self.command["history_snapshots"] = [snapshot]
+            (self.source / "hello.txt").write_text("later")
+            (self.source / "later.txt").write_text("later")
+            result = self.perform()
+            target = Path(result["cwd"])
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["hello.txt"])
+            self.assertEqual((target / "hello.txt").read_text(), "selected")
+            mapping = fork.inherit_snapshots(self.source, target, self.op, self.payload, self.command)[0]["target"]
+            (target / "hello.txt").write_text("changed")
+            (target / ".env").write_text("keep target private file")
+            self.assertFalse(TeamRunner.restore_chat_files(self.op, str(target),
+                             {"chat_id": self.command["target_chat_id"]},
+                             {"run_id": mapping["run_id"], "file_snapshot": mapping, "mode": "after"}))
+            self.assertFalse(TeamRunner.restore_chat_files(self.op, str(target),
+                             {"chat_id": self.command["target_chat_id"]}, {"mode": "after"}))
+        self.assertEqual((target / "hello.txt").read_text(), "changed")
+        self.assertEqual((target / ".env").read_text(), "keep target private file")
+        self.assertEqual((self.source / "hello.txt").read_text(), "later")
+        self.assertFalse((self.source / ".git").exists())
+        self.assertFalse((target / ".git").exists())
+
+    def test_git_source_without_selected_snapshot_forks_conversation_only(self):
         git(self.source, "init", "-q")
-        with self.assertRaisesRegex(fork.ForkWorkspaceError, "no selected file snapshot"):
-            self.perform()
-        self.assertEqual(self.calls, [])
+        (self.source / "later.txt").write_text("current bytes")
+        result = self.perform()
+        self.assertEqual(result["file_state"], "conversation_only")
+        self.assertEqual(list(Path(result["cwd"]).iterdir()), [])
 
     def test_source_outside_workspace_or_through_symlink_is_refused(self):
         outside = self.personal / "outside"

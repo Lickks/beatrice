@@ -25,7 +25,7 @@ export async function resolveForkTurnAnchor(
     });
     if (!Array.isArray(response.data) || response.data.length === 0) break;
     for (const turn of response.data) {
-      if (!turn.id || seenTurns.has(turn.id) || !['completed', 'failed', 'interrupted'].includes(turn.status)) {
+      if (!turn.id || seenTurns.has(turn.id)) {
         throw new Error('Codex fork requires a stable terminal turn history');
       }
       seenTurns.add(turn.id);
@@ -38,7 +38,11 @@ export async function resolveForkTurnAnchor(
       if (turn.startedAt === eventSecond) {
         throw new Error('Codex fork event overlaps an ambiguous native turn boundary');
       }
-      if (turn.startedAt < eventSecond) return turn.id;
+      if (turn.startedAt > eventSecond) continue;
+      if (!['completed', 'failed', 'interrupted'].includes(turn.status)) {
+        throw new Error('Codex fork requires a stable terminal turn history');
+      }
+      return turn.id;
     }
     if (!response.nextCursor) break;
     if (seenCursors.has(response.nextCursor)) break;

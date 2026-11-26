@@ -540,7 +540,7 @@ class RunService:
             chat = locked_chat(session, chat_id)
             if session.scalar(select(tm.TeamChatCommand.id).where(
                     tm.TeamChatCommand.chat_id == chat_id, tm.TeamChatCommand.status == "pending",
-                    tm.TeamChatCommand.type != "reply")) and not context.get("chat_command_commit"):
+                    tm.TeamChatCommand.type.in_(("edit_resend", "rollback", "turn_change")))) and not context.get("chat_command_commit"):
                 raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
             context.update(generation=chat.generation, chat_revision=chat.revision)
             context.pop("chat_dispatch", None)
@@ -983,7 +983,7 @@ class RunService:
                     continue
                 if run.chat_id and session.scalar(select(tm.TeamChatCommand.id).where(
                         tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
-                        tm.TeamChatCommand.type != "reply")):
+                        tm.TeamChatCommand.type.in_(("edit_resend", "rollback", "turn_change")))):
                     continue
                 if run.chat_id:
                     wakeups = self.ctx.services.get("chat_wakeups")

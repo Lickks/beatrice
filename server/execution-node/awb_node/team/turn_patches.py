@@ -37,12 +37,16 @@ class TurnPatchError(RuntimeError):
 
 
 @contextmanager
-def workspace_lock(cwd: str):
+def workspace_lock(cwd: str, *, blocking: bool = True):
     key = os.path.normcase(os.path.realpath(cwd))
     with _LOCK_GUARD:
         lock = _LOCKS.setdefault(key, threading.RLock())
-    with lock:
-        yield
+    acquired = lock.acquire(blocking=blocking)
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            lock.release()
 
 
 def _canonical(value: Any) -> bytes:
@@ -437,12 +441,9 @@ class TurnPatchStore:
     def inherit(self, op: Any, source_cwd: str, target_cwd: str, source_payload: dict,
                 target_chat_id: str, identities: list[dict]) -> list[dict]:
         mapped = []
-        ordered = sorted({source_cwd, target_cwd}, key=lambda path: os.path.normcase(os.path.realpath(path)))
-        from contextlib import ExitStack
-        with ExitStack() as stack:
-            for cwd in ordered:
-                stack.enter_context(workspace_lock(cwd))
-            stack.enter_context(self._lock)
+        # Source records are validated by identity and saved atomically. Only
+        # the target worktree is read to determine the inherited patch state.
+        with workspace_lock(target_cwd), self._lock:
             for identity in identities:
                 source = self.load(identity["record_id"], identity["digest"])
                 original = source["immutable"]

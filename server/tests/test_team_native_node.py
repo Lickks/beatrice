@@ -722,6 +722,48 @@ def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path
         assert runner._command_results['command']['result']['file_state'] == 'snapshot'
 
 
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("with_snapshot", [True, False])
+def test_fork_completes_while_source_workspace_is_locked(monkeypatch, tmp_path, engine, with_snapshot):
+    from awb_node.team import fork_workspace, runner as mod
+    from awb_node.team.turn_patches import workspace_lock
+
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path),
+                        store=None, ccmgr=None, codex=None, credential="")
+    source = {**payload(), "engine": engine, "workspace": {"type": "scratch", "workspace": "team-chat-source"}}
+    operator = SimpleNamespace(personal_root=str(tmp_path))
+    source_cwd = str(mod.gc.task_dir(operator, source))
+    target = tmp_path / "target"
+    target.mkdir()
+    runner.cp = SimpleNamespace(post=lambda *args: {"allowed": True})
+    runner.operator_for = lambda _: operator
+    runner.build_scoped_request = lambda *args, **kwargs: SimpleNamespace(cwd=source_cwd, env={})
+    runner.prepare_chat_temp_dir = lambda *args: str(tmp_path / "chat-temp")
+    runner.transfer_fork_history = lambda *args: None
+    monkeypatch.setattr(mod, "make_turn", lambda *args, **kwargs: SimpleNamespace(
+        control=lambda _: {"session_id": "child-native-session"}))
+
+    def prepare_fork(*, copy_current, **kwargs):
+        assert not copy_current, "fork must not copy a live worktree"
+        assert kwargs["source_prepared"]["cwd"] == source_cwd
+        return {"cwd": str(target), "workspace_spec": {"type": "scratch", "workspace": "target"},
+                "file_state": "snapshot" if with_snapshot else "conversation_only"}
+
+    monkeypatch.setattr(fork_workspace, "prepare_fork_workspace", prepare_fork)
+    anchor = {"file_snapshot": {"commit": "selected"}} if with_snapshot else {}
+    envelope = {"command_id": "fork", "run_id": source["run_id"], "chat_id": "chat-1",
+                "generation": "gen-1", "revision": 3,
+                "command": {"type": "fork", "run": source, "anchor": anchor, "target_chat_id": "target"}}
+    thread = threading.Thread(target=runner._chat_command, args=(envelope,), daemon=True)
+    with workspace_lock(source_cwd):
+        thread.start()
+        thread.join(2)
+        finished_while_locked = not thread.is_alive()
+    thread.join(2)
+    assert finished_while_locked
+    assert runner._command_results["fork"]["status"] == "completed", runner._command_results["fork"]
+
+
 @pytest.mark.parametrize('engine', ['claude', 'codex'])
 @pytest.mark.parametrize('capture_fails', [False, True])
 def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture_fails):

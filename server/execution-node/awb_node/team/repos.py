@@ -70,7 +70,8 @@ def with_git_config(env: dict[str, str], pairs: Iterable[tuple[str, str]]) -> di
     return out
 
 
-def platform_git_scope(settings: Settings, operator: Operator, cwd: Path, *, transport: bool = False) -> Any:
+def platform_git_scope(settings: Settings, operator: Operator, cwd: Path, *, transport: bool = False,
+                       prepare: bool = True) -> Any:
     from awb_node.session.runtime_scope import TeamRuntimeScope
 
     if transport:
@@ -80,8 +81,10 @@ def platform_git_scope(settings: Settings, operator: Operator, cwd: Path, *, tra
             key="git-transport",
         )
     else:
-        scope = TeamRuntimeScope.for_run(settings, operator, {"run_id": "git-platform"}, cwd)
-    scope.prepare(operator)
+        scope = TeamRuntimeScope.for_run(settings, operator, {"run_id": "git-platform"}, cwd,
+                                         require_workspace=prepare)
+    if prepare:
+        scope.prepare(operator)
     return scope
 
 

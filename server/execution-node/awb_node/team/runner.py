@@ -698,7 +698,11 @@ class RawEventSink(MessageSink):
                         "file_snapshot": after})
         collector = self._native_collectors.pop(turn_id, None)
         if collector is not None:
-            changes = collector.complete(turn_id, before, after)
+            changes = collector.complete(
+                turn_id,
+                before if before and not before.get("fork_only") else None,
+                after if after and not after.get("fork_only") else None,
+            )
             if changes is not None:
                 self.raw_event(changes)
                 if self.register_patch:
@@ -1090,9 +1094,10 @@ class RunExecution(threading.Thread):
                 sink.capture_files = lambda kind, anchor: self.runner.capture_chat_files(
                     op, cwd, self.payload, kind, anchor_id=anchor)
                 def register_files(snapshot, anchor):
-                    registered = savepoints.register_snapshot(Path(cwd), op,
-                        session_id=snapshot["session_id"], source_commit=snapshot["commit"],
-                        kind="turn-start", anchor=anchor)
+                    with savepoints.team_snapshot_repository(Path(cwd), op, separate=bool(snapshot.get("fork_only"))):
+                        registered = savepoints.register_snapshot(Path(cwd), op,
+                            session_id=snapshot["session_id"], source_commit=snapshot["commit"],
+                            kind="turn-start", anchor=anchor)
                     return {**snapshot, "commit": registered["commit"], "anchor_id": anchor}
                 sink.register_files = register_files
                 sink.register_patch = lambda native_id, patch, reasons: self.runner.patch_store.register(
@@ -1496,6 +1501,7 @@ class TeamRunner:
         ack: dict[str, Any] = {"command_id": command_id, "status": "failed"}
         workspace_guard = None
         fork_gc = None
+        fork_source_lock_path = None
 
         def require_permission() -> None:
             decision = self.cp.post(f"/node/v1/chat-commands/{command_id}/permission", {})
@@ -1547,13 +1553,20 @@ class TeamRunner:
                                 raise EngineError("old raw events have not flushed", "raw_events_pending")
                 op = self.operator_for(payload)
                 from awb_node.team.turn_patches import workspace_lock
-                workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
-                workspace_guard.__enter__()
-                require_permission()
-                prepared = self.prepare_workspace(op, payload, sync=False)
-                source_cwd = prepared["cwd"]
+                source_spec = ((payload.get("resume") or {}).get("resume_anchor") or {}).get("workspace_spec")
+                source_payload = {**payload, "workspace": source_spec} if source_spec else payload
+                lock_path = str(gc.task_dir(op, source_payload))
                 if command["type"] == "fork":
                     from awb_node.team.fork_workspace import prepare_fork_workspace, inherit_snapshots
+                    from awb_node.team.repos import checkout_path, _workspaces_root
+
+                    spec = source_payload.get("workspace") or {}
+                    source = _workspaces_root(op) / gc.workspace_name(source_payload)
+                    if spec.get("type") == "git":
+                        source = checkout_path(source, spec["branch"])
+                    source_cwd = str(source)
+                    self.gc.mark_active(lock_path)
+                    fork_source_lock_path = lock_path
 
                     def prepare_target(operator, target_payload):
                         nonlocal fork_gc
@@ -1561,8 +1574,25 @@ class TeamRunner:
                         fork_gc = (operator, target_payload, directory)
                         return self.prepare_workspace(operator, target_payload, sync=False)
 
-                    prepared = prepare_fork_workspace(op=op, payload=payload, command=command,
-                        source_prepared=prepared, prepare_workspace=prepare_target)
+                    def prepare_fork(*, copy_current):
+                        require_permission()
+                        return prepare_fork_workspace(op=op, payload=source_payload, command=command,
+                            source_prepared={"cwd": source_cwd}, prepare_workspace=prepare_target,
+                            copy_current=copy_current)
+
+                    source_workspace_missing = False
+                    if source.is_dir() and (command.get("anchor") or {}).get("file_snapshot") is not None:
+                        prepared = prepare_fork(copy_current=False)
+                    else:
+                        # Only an idle legacy non-Git worktree can be copied as-is.
+                        # An archived chat can outlive its reclaimed workspace.
+                        with workspace_lock(lock_path, blocking=False) as acquired:
+                            if acquired and not source.exists():
+                                source_workspace_missing = True
+                                self.prepare_workspace(op, source_payload, sync=False)
+                                command = {**command, "anchor": {**(command.get("anchor") or {}), "file_snapshot": None},
+                                           "history_snapshots": []}
+                            prepared = prepare_fork(copy_current=acquired and not source_workspace_missing)
                     prepared["snapshot_map"] = inherit_snapshots(Path(source_cwd), Path(prepared["cwd"]),
                                                                   op, payload, command)
                     prepared["patch_map"] = self.patch_store.inherit(op, source_cwd, prepared["cwd"], payload,
@@ -1571,8 +1601,15 @@ class TeamRunner:
                     prepared["media_map"] = republish_chat_media(op=op, source_cwd=source_cwd,
                         target_cwd=prepared["cwd"], source_chat_id=payload["chat_id"],
                         target_chat_id=command["target_chat_id"], source_mappings=command["history_media"]) if command.get("history_media") else []
+                else:
+                    workspace_guard = workspace_lock(lock_path)
+                    workspace_guard.__enter__()
+                    require_permission()
+                    prepared = self.prepare_workspace(op, payload, sync=False)
+                    source_cwd = prepared["cwd"]
                 req = self.build_scoped_request(op, payload, cwd=source_cwd,
-                    node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"))
+                    node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"),
+                    prepare_skills=command["type"] != "fork")
                 self.migrate_control_history(op, payload, req, envelope)
                 req.chat_id = None
                 req.session_key = f"team-control-{command_id}"
@@ -1597,6 +1634,8 @@ class TeamRunner:
                                   chat_temp_dir=self.prepare_chat_temp_dir(op, command["target_chat_id"]))
                     if prepared.get("file_state"):
                         result["file_state"] = prepared["file_state"]
+                    if source_workspace_missing:
+                        result["source_workspace_missing"] = True
                 if command["type"] != "fork":
                     if payload["engine"] == "codex" or mode == "after":
                         require_permission()
@@ -1611,6 +1650,8 @@ class TeamRunner:
         finally:
             if workspace_guard is not None:
                 workspace_guard.__exit__(None, None, None)
+            if fork_source_lock_path is not None:
+                self.gc.unmark_active(fork_source_lock_path)
             if fork_gc is not None:
                 try:
                     self.gc.leave(*fork_gc)
@@ -1628,20 +1669,23 @@ class TeamRunner:
 
         sid = "team-chat-" + str(payload["chat_id"])
         try:
-            captured = savepoints.capture(Path(cwd), op, session_id=sid, kind=kind,
-                                          anchor=anchor_id or payload["run_id"])
+            with savepoints.team_snapshot_repository(Path(cwd), op, create=True) as separate:
+                captured = savepoints.capture(Path(cwd), op, session_id=sid, kind=kind,
+                                              anchor=anchor_id or payload["run_id"])
         except savepoints.SavepointError as error:
             if error.code == "not_a_git_repo":
                 return None
             raise
         return {"session_id": sid, "commit": captured["commit"], "run_id": payload["run_id"],
-                "anchor_id": anchor_id or payload["run_id"]}
+                "anchor_id": anchor_id or payload["run_id"], **({"fork_only": True} if separate else {})}
 
     @staticmethod
     def restore_chat_files(op: Any, cwd: str, payload: dict[str, Any], anchor: dict[str, Any]) -> bool:
         from awb_node.git import savepoints
 
         snapshot = anchor.get("file_snapshot")
+        if snapshot is not None and snapshot.get("fork_only"):
+            return False
         if snapshot is None:
             try:
                 savepoints.list_savepoints(Path(cwd), op, "team-chat-" + str(payload["chat_id"]))
@@ -1991,15 +2035,16 @@ class TeamRunner:
         pair = self._payer_totals.get(run_id)
         return pair is None or pair[0] == pair[1]
 
-    def build_scoped_request(self, op, payload, *, cwd, node_session_id, ssh):
+    def build_scoped_request(self, op, payload, *, cwd, node_session_id, ssh, prepare_skills=True):
         from awb_node.session.runtime_scope import TeamRuntimeScope
         from awb_node.team.native_history import transfer
 
         scope = TeamRuntimeScope.for_run(self.settings, op, payload, cwd)
         scope.prepare(op)
-        scoped_op = replace(op, home_dir=str(scope.home))
-        self.materialize_skills(scoped_op, payload.get("skills") or [])
-        self.apply_disabled_skills(scoped_op, payload.get("disabled_skills") or [], reload_running=False)
+        if prepare_skills:
+            scoped_op = replace(op, home_dir=str(scope.home))
+            self.materialize_skills(scoped_op, payload.get("skills") or [])
+            self.apply_disabled_skills(scoped_op, payload.get("disabled_skills") or [], reload_running=False)
         req = self.build_turn_request(op, payload, cwd=cwd, node_session_id=node_session_id, ssh=ssh, runtime_scope=scope)
         req.selected_skills = [replace(skill, path=str(scope.home / ".agents" / "skills" / skill.name / "SKILL.md"))
                                for skill in req.selected_skills]

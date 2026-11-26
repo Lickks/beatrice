@@ -32,9 +32,12 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +113,40 @@ def _team_scope(root: Path, op: Operator) -> Any:
         raise SavepointError(str(error), "team_git_scope_unavailable") from error
 
 
+# Separate savepoint objects for Team workspaces that have no repository.
+# The platform Git scope is outside the agent worktree and survives its turns.
+_TEAM_SNAPSHOT_DIR = "workspace-savepoints.git"
+_team_snapshot_dirs: ContextVar[dict[Path, Path]] = ContextVar("team_snapshot_dirs", default={})
+
+
+@contextmanager
+def team_snapshot_repository(root: Path, op: Operator, *, create: bool = False, separate: bool = False):
+    if getattr(op, "kind", None) != "ai" or (not separate and (
+            not create or os.path.lexists(root / ".git"))):
+        yield False
+        return
+    directory = _team_scope(root, op).state / _TEAM_SNAPSHOT_DIR
+    if not (directory / "HEAD").is_file():
+        if not create:
+            raise SavepointError("conversation snapshot repository is unavailable", "invalid_anchor")
+        with _chain_lock(root, "team-snapshot-repository"):
+            if not (directory / "HEAD").is_file():
+                _run_ok(root, ["init", "--bare", "--quiet", "--template=", str(directory)], op=op)
+    token = _team_snapshot_dirs.set({**_team_snapshot_dirs.get(), root: directory})
+    try:
+        yield True
+    finally:
+        _team_snapshot_dirs.reset(token)
+
+
+def remove_team_snapshot_repository(settings: Any, op: Operator, root: Path) -> None:
+    from awb_node.team.repos import platform_git_scope
+
+    directory = platform_git_scope(settings, op, root, prepare=False).state / _TEAM_SNAPSHOT_DIR
+    if directory == directory.resolve() and directory.is_dir():
+        shutil.rmtree(directory)
+
+
 def _run_team(
     root: Path, args: list[str], op: Operator, extra_env: dict[str, str], stdin: bytes | None,
 ) -> subprocess.CompletedProcess[bytes]:
@@ -117,6 +154,8 @@ def _run_team(
 
     scope = _team_scope(root, op)
     env = {**scoped_git_env(_team_git_settings, op, scope), **extra_env}
+    if directory := _team_snapshot_dirs.get().get(root):
+        env.update(GIT_DIR=str(directory), GIT_WORK_TREE=str(root))
     command = ["git", *args]
     published = published_view_path(_team_git_settings, op, scope.cwd)
     try:
@@ -523,12 +562,40 @@ def _staged_tree(root: Path, op: Operator, sid: str, head: str | None) -> str:
         # `add -A` honours .gitignore, so node_modules / build output stay out.
         # It also records nested repos as gitlinks (submodule semantics) — the
         # same thing the local snapshot does.
-        _run_ok(root, ["add", "-A"], op=op, extra_env=extra_env, what="add")
+        _stage_snapshot_files(root, op, extra_env)
         tree = _run_ok(root, ["write-tree"], op=op, extra_env=extra_env, what="write-tree").decode().strip()
     if not tree:
         raise SavepointError("write-tree produced no tree", "git_error")
     _prune_indexes(state, keep=name)
     return tree
+
+
+def _stage_snapshot_files(root: Path, op: Operator, extra_env: dict[str, str]) -> None:
+    if root not in _team_snapshot_dirs.get():
+        _run_ok(root, ["add", "-A"], op=op, extra_env=extra_env, what="add")
+        return
+
+    from awb_node.team.turn_changes import _sensitive
+
+    # The separate repository has no HEAD or tracked files. Only snapshot
+    # regular worktree files that can be exported safely to another chat.
+    paths = _run_ok(root, ["ls-files", "-z", "--others", "--exclude-standard"], op=op, extra_env=extra_env)
+    selected = []
+    for raw in paths.split(b"\0"):
+        if not raw:
+            continue
+        path = os.fsdecode(raw)
+        if _sensitive(path):
+            continue
+        try:
+            info = (root / path).lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            selected.append(raw)
+    if selected:
+        _run_ok(root, ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                op=op, extra_env=extra_env, stdin=b"\0".join(selected) + b"\0", what="add")
 
 
 def _prune_indexes(state: Path, *, keep: str) -> None:
@@ -543,7 +610,8 @@ def _prune_indexes(state: Path, *, keep: str) -> None:
             continue
 
 
-def list_savepoints(root: Path, op: Operator, session_id: str) -> list[dict[str, Any]]:
+def list_savepoints(root: Path, op: Operator, session_id: str, *,
+                    require_idle: bool = True) -> list[dict[str, Any]]:
     """Walk the session's savepoint chain, newest first.
 
     Reads ``refs/beatrice/savepoints/<sessionId>`` and its parents, returning only
@@ -551,7 +619,8 @@ def list_savepoints(root: Path, op: Operator, session_id: str) -> list[dict[str,
     rather than mis-reported as a savepoint).
     """
     sid = _require_session_id(session_id)
-    _ensure_ready(root, op)
+    if require_idle:
+        _ensure_ready(root, op)
     root = root.resolve()
 
     tip = savepoint_tip(root, op, sid)

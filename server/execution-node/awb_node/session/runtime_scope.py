@@ -118,9 +118,10 @@ class TeamRuntimeScope:
         return employee_runtime_root(settings.data_dir, operator.id)
 
     @classmethod
-    def for_run(cls, settings: Any, operator: Any, payload: dict[str, Any], cwd: Path | str) -> TeamRuntimeScope:
+    def for_run(cls, settings: Any, operator: Any, payload: dict[str, Any], cwd: Path | str,
+                *, require_workspace: bool = True) -> TeamRuntimeScope:
         cwd = Path(cwd)
-        if cwd != cwd.resolve(strict=True):
+        if cwd != cwd.resolve(strict=require_workspace):
             raise ValueError("Team runtime workspace must be a canonical path")
         for field in ("chat_id", "issue_id", "goal_id", "run_id"):
             if payload.get(field):

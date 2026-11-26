@@ -432,7 +432,8 @@ def resolve_anchor(session, history, command):
     mode = "before" if user else "after"
     normalized = {**{k: v for k, v in anchor.items() if k not in {"commit", "file_snapshot"}},
                   "run_id": run.id, "mode": mode, "file_snapshot": target[mode]}
-    normalized["file_restore_available"] = (normalized["file_snapshot"] is not None or
+    snapshot = normalized["file_snapshot"]
+    normalized["file_restore_available"] = (bool(snapshot and not snapshot.get("fork_only")) or
                                                (selected["engine"] == "claude" and mode == "before"))
     if selected["engine"] == "codex":
         completed = []
@@ -701,8 +702,10 @@ class NativeChatService:
                     body.get("action") not in {"undo", "reapply"} or
                     body.get("expected_state") != ("applied" if body.get("action") == "undo" else "undone")):
                 raise TeamError("invalid turn change command", "team_turn_change_invalid")
+        blocking_commands = ("edit_resend", "rollback", "turn_change") if kind == "reply" else (
+            "edit_resend", "rollback", "turn_change", "fork")
         if session.scalar(select(tm.TeamChatCommand.id).where(tm.TeamChatCommand.chat_id == chat.id,
-                tm.TeamChatCommand.status == "pending", tm.TeamChatCommand.type != "reply")):
+                tm.TeamChatCommand.status == "pending", tm.TeamChatCommand.type.in_(blocking_commands))):
             raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
         if kind == "reply":
             interaction = session.get(tm.TeamChatInteraction, body.get("interaction_id"))
@@ -983,8 +986,11 @@ class NativeChatService:
             if not isinstance(snapshot_map, list):
                 raise TeamError("fork ACK requires a snapshot mapping")
 
+            source_workspace_missing = (result.get("source_workspace_missing") is True and
+                                        result.get("file_state") == "conversation_only" and not snapshot_map)
+
             def copied_snapshot(snapshot):
-                if snapshot is None:
+                if snapshot is None or source_workspace_missing:
                     return None
                 pair = next((p for p in snapshot_map if p.get("source") == snapshot), None)
                 mapped = pair.get("target") if pair else None
