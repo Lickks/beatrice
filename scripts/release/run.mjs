@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { delivery, verifyClient, verifyServer } from './verify.mjs';
 import { updateRelease } from './publish.mjs';
+import { packageReady } from './package-notice.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const macWorkflow = 'beatrice-macos.yml';
@@ -140,7 +141,7 @@ async function run(config) {
       await handle.writeFile(String(process.pid));
     }
     const stateFile = path.join(out, 'release-state.json');
-    const { target, adminUrl, expectedCurrent, ...buildConfig } = config;
+    const { target, adminUrl, expectedCurrent, notifyPackages, ...buildConfig } = config;
     const canonical = Object.fromEntries(Object.entries(buildConfig).sort(([a], [b]) => a.localeCompare(b)));
     const fingerprint = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
     assert(await exists(stateFile) || (await fs.readdir(out)).every(name => name === '.lock'), '新发版需要空的产物目录');
@@ -223,9 +224,13 @@ async function run(config) {
       });
     }
     const testFailures = testResults.filter(result => result.status === 'rejected');
-    assert(!testFailures.length, testFailures.map(result => result.reason.message).join('\n'));
     state.testSummary = JSON.parse(glab([`projects/:id/pipelines/${state.pipeline}/test_report_summary`]));
     await save();
+    await fs.writeFile(path.join(out, 'release-tests.json'), JSON.stringify({
+      commit: config.commit, skipE2e: config.skipE2e, suites: Object.fromEntries(tests.map(name => [name, state.jobs[name]])),
+      junitSummary: state.testSummary,
+    }, null, 2) + '\n');
+    assert(!testFailures.length, testFailures.map(result => result.reason.message).join('\n'));
 
     async function buildWindows() {
       const platform = 'win32-x64';
@@ -310,8 +315,23 @@ async function run(config) {
     const results = await Promise.allSettled([buildWindows(), buildMac(), collect('linux-x64'), collect('server')]);
     const errors = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
     assert(!errors.length, errors.join('\n'));
-    await delivery(out, config, state, repo);
+    const report = await delivery(out, config, state, repo);
     console.log(`交付校验通过 ${path.join(out, 'release-report.json')}`);
+    if (notifyPackages) {
+      state.notified ??= [];
+      for (const platform of ['win32-x64', 'linux-x64', 'darwin-arm64', 'server']) {
+        if (state.notified.includes(platform)) continue;
+        const server = platform === 'server';
+        const files = report.files.filter(file => file.platform === platform)
+          .map(({ name, size, sha256 }) => ({ name, size, sha256 }));
+        await packageReady(server ? path.join(out, 'server') : clientDir(platform), {
+          component: server ? 'server' : 'client', platform: server ? undefined : platform,
+          version: config.version, commit: config.commit, packagingCommit: server ? config.commit : undefined, files,
+        });
+        state.notified.push(platform);
+        await save();
+      }
+    }
     if (config.target !== 'delivery') await updateRelease(config, out);
   } finally {
     for (const { file, handle } of locks.reverse()) {
