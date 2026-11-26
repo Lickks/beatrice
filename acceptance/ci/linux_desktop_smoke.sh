@@ -8,6 +8,7 @@ run_in_container() {
     cd client
     npm_config_nodedir=/usr/local bun run install:deps
     node scripts/ensure-deps.mjs
+    node scripts/ensure-agent-binaries.mjs --kinds=ripgrep --platform=linux-x64
     export ALLOW_FULL=1
     bun run --filter '*' --if-present typecheck 2>&1 | tee /output/client-typecheck.log
     dbus-run-session -- xvfb-run -a bun run test:all 2>&1 | tee /output/client-tests.log
@@ -176,8 +177,14 @@ warm_name=beatrice-selftest-$(id -u)
 if docker container inspect "$warm_name" >/dev/null 2>&1; then docker rm -f "$warm_name" >/dev/null; fi
 
 image=beatrice-desktop-linux:acceptance
+build_args=()
+if [[ "$mode" == --release-unit ]]; then
+  # 与开发工作区的单测运行时一致，避免 Node 24 与 happy-dom 的 AbortSignal 交叉校验。
+  image=beatrice-desktop-linux:release-unit
+  build_args+=(--build-arg NODE_BASE_IMAGE=node:22-bookworm-slim)
+fi
 if [[ "$mode" == --prepare || "$mode" == --package || "$mode" == --release || "$mode" == --release-unit ]]; then
-  docker build --build-arg "NPM_REGISTRY=${npm_config_registry:-https://registry.npmjs.org}" \
+  docker build "${build_args[@]}" --build-arg "NPM_REGISTRY=${npm_config_registry:-https://registry.npmjs.org}" \
     -t "$image" - < acceptance/ci/Dockerfile.linux-desktop
 fi
 
