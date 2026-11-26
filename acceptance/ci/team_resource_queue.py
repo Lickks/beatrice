@@ -81,21 +81,21 @@ def execute(args, *, now=None):
     db = sqlite3.connect(args.db, timeout=15)
     try:
         db.row_factory = sqlite3.Row
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS tickets (
-                position INTEGER PRIMARY KEY,
-                ticket TEXT UNIQUE NOT NULL,
-                resource TEXT NOT NULL,
-                issue TEXT NOT NULL,
-                mode TEXT NOT NULL,
-                version TEXT NOT NULL,
-                state TEXT NOT NULL,
-                deadline INTEGER NOT NULL,
-                UNIQUE(resource, issue, mode)
-            )
-        """)
         with db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS tickets (
+                    position INTEGER PRIMARY KEY,
+                    ticket TEXT UNIQUE NOT NULL,
+                    resource TEXT NOT NULL,
+                    issue TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    deadline INTEGER NOT NULL,
+                    UNIQUE(resource, issue, mode)
+                )
+            """)
             db.execute("DELETE FROM tickets WHERE resource = ? AND deadline <= ?", (args.resource, now))
             return transition(db, args, now)
     finally:
