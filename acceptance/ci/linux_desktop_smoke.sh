@@ -4,11 +4,23 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 run_in_container() {
+  if [[ "$1" == --release-unit ]]; then
+    cd client
+    npm_config_nodedir=/usr/local bun run install:deps
+    node scripts/ensure-deps.mjs
+    export ALLOW_FULL=1
+    bun run --filter '*' --if-present typecheck 2>&1 | tee /output/client-typecheck.log
+    dbus-run-session -- xvfb-run -a bun run test:all 2>&1 | tee /output/client-tests.log
+    sed -n '/^Test workspace summary/,$p' /output/client-tests.log > /output/client-summary.txt
+    return
+  fi
   if [[ "$1" == --package ]]; then
     cd client
     npm_config_nodedir=/usr/local bun run install:deps
-    BEATRICE_BUILD_FLAVOR=awb AWB_CONTROL_PLANE_URL="$ACC_CP_URL" XDT_MIGRATION_BASE_REF=HEAD \
-      dbus-run-session -- xvfb-run -a bun run release:package -- --region cn --no-sign
+    options=()
+    if [[ -n ${BEATRICE_RELEASE_VERSION:-} ]]; then options+=(--version "$BEATRICE_RELEASE_VERSION"); fi
+    BEATRICE_BUILD_FLAVOR=awb AWB_CONTROL_PLANE_URL="${BEATRICE_RELEASE_CP_URL:-$ACC_CP_URL}" XDT_MIGRATION_BASE_REF=HEAD \
+      dbus-run-session -- xvfb-run -a bun run release:package -- --region cn --no-sign "${options[@]}"
     return
   fi
   if [[ "$1" == --prepare ]]; then
@@ -133,7 +145,7 @@ case "$mode" in
       [[ "$file" =~ ^acceptance/desktop/[[:alnum:]_.-]+\.test\.mjs$ && -f "$file" ]] || exit 2
     done ;;
   --release) [[ ${ACC_RELEASE_LOCKS_HELD:-} == 1 && -d ${ACC_LINUX_RELEASE_OUTPUT:-} ]] || exit 2 ;;
-  --package|--prepare|--startup|run) ;;
+  --package|--prepare|--startup|--release-unit|run) ;;
   *) echo '用法：bash acceptance/ci/linux_desktop_smoke.sh [--prepare|--startup|--package|--cases <用例>]' >&2; exit 2 ;;
 esac
 
@@ -164,7 +176,7 @@ warm_name=beatrice-selftest-$(id -u)
 if docker container inspect "$warm_name" >/dev/null 2>&1; then docker rm -f "$warm_name" >/dev/null; fi
 
 image=beatrice-desktop-linux:acceptance
-if [[ "$mode" == --prepare || "$mode" == --package || "$mode" == --release ]]; then
+if [[ "$mode" == --prepare || "$mode" == --package || "$mode" == --release || "$mode" == --release-unit ]]; then
   docker build --build-arg "NPM_REGISTRY=${npm_config_registry:-https://registry.npmjs.org}" \
     -t "$image" - < acceptance/ci/Dockerfile.linux-desktop
 fi
@@ -204,9 +216,9 @@ args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
   -v "$state/cache/electron-gyp:/tmp/.electron-gyp"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
-  -e CI -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
+  -e CI -e BEATRICE_RELEASE_VERSION -e BEATRICE_RELEASE_CP_URL -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
-if [[ "$mode" != --release ]]; then
+if [[ "$mode" != --release && "$mode" != --release-unit && -z ${BEATRICE_RELEASE_VERSION:-} ]]; then
   args+=(--memory "${ACC_LINUX_MEMORY:-3g}" --memory-swap "${ACC_LINUX_MEMORY_SWAP:-5g}")
 fi
 if [[ "$mode" != --cases ]]; then set --; fi
