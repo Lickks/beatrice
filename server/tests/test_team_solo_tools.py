@@ -538,12 +538,25 @@ def test_guest_project_scope_applies_to_http_notices_and_solo() -> None:
     assert e.call(guest, "guest_issue_comment", {
         "issue_id": first["id"], "content": f"[@Eve](mention://employee/{e.emp})",
     }).status_code == 403
+    e.h.delivered.clear()
     e.ok(owner, "issue_comment_add", {"issue_id": first["id"], "content": "Follow-up"})
-    notices = e.h.client.get(f"{workspace}/guest/notices", headers=e.bob["headers"]).json()["result"]
+    notice_url = f"{workspace}/guest/notices"
+    notices = e.h.client.get(notice_url, headers=e.bob["headers"]).json()["result"]
     assert [notice["issue_id"] for notice in notices] == [first["id"]]
+    notice = notices[0]
+    assert notice["type"] == "new_comment"
+    assert [(event["user_id"], event["payload"]) for event in e.h.delivered if event["type"] == "guest:notice"] == [
+        (e.bob["id"], {"notice_id": notice["id"]}),
+    ]
+    lookup = f"{notice_url}?notice_id={notice['id']}"
+    assert e.h.client.get(lookup, headers=e.bob["headers"]).json()["result"] == [notice]
+    e.h.delivered.clear()
+    assert e.h.client.post(f"{notice_url}/{notice['id']}/read", headers=e.bob["headers"]).is_success
+    assert [event["payload"] for event in e.h.delivered if event["type"] == "guest:notice"] == [{}]
+    assert e.h.client.get(lookup, headers=e.bob["headers"]).json()["result"][0]["read"]
     assert e.h.client.put(grants, json={"project_ids": []}, headers=e.alice["headers"]).status_code == 200
     assert e.h.client.get(base, headers=e.bob["headers"]).status_code == 404
-    assert e.h.client.get(f"{workspace}/guest/notices", headers=e.bob["headers"]).json()["result"] == []
+    assert e.h.client.get(lookup, headers=e.bob["headers"]).json()["result"] == []
 
 
 def test_guest_collaboration_controls_are_scoped_to_the_project() -> None:

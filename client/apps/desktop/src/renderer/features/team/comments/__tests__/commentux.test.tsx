@@ -583,6 +583,47 @@ describe('inbox corner character', () => {
     expect(post).toHaveBeenCalledWith('/team/v1/inbox/n1/read');
   });
 
+  const guestNotice = { id: 'g1', issue_id: 'i9', type: 'new_comment', title: 'Shared issue', read: false };
+  const guestNoticesPath = '/team/v1/spaces/s2/guest/notices';
+  const guestEvent = { type: 'guest:notice', space_id: 's2', payload: { notice_id: 'g1' } };
+  const guestAnswer = (notices: typeof guestNotice[]) =>
+    get.mockImplementation(async (path: string) =>
+      path === '/team/v1/spaces'
+        ? [{ id: 's2', name: '共享空间', slug: 'shared', role: 'guest' }]
+        : notices,
+    );
+
+  it('alerts a guest from Solo and opens the shared issue as read', async () => {
+    guestAnswer([guestNotice]);
+    render(<MemoryRouter initialEntries={['/cc-agent']}><Host /></MemoryRouter>);
+    act(() => events.handler?.(guestEvent));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith({
+      itemId: 'g1',
+      spaceName: '共享空间',
+      spaceAvatar: '',
+      title: 'Shared issue',
+      body: 'types.new_comment',
+      kind: 'needs-reply',
+      route: '/team/s2/issues/i9',
+    }));
+    expect(get).toHaveBeenCalledWith(`${guestNoticesPath}?notice_id=g1`);
+    act(() => navigateCb?.('/team/s2/issues/i9'));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues/i9');
+    expect(post).toHaveBeenCalledWith(`${guestNoticesPath}/g1/read`);
+  });
+
+  it.each([
+    { path: '/cc-agent', notices: [], payload: guestEvent.payload },
+    { path: '/cc-agent', notices: [{ ...guestNotice, read: true }], payload: guestEvent.payload },
+    { path: '/team/s2/issues/i9', notices: [guestNotice], payload: guestEvent.payload },
+    { path: '/cc-agent', notices: [guestNotice], payload: {} },
+  ])('suppresses guest alerts when already seen, inaccessible or a refresh', async ({ path, notices, payload }) => {
+    guestAnswer(notices);
+    render(<MemoryRouter initialEntries={[path]}><Host /></MemoryRouter>);
+    await act(async () => events.handler?.({ ...guestEvent, payload }));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('uses the failure line and the failure pose for a failed run', async () => {
     answer({});
     render(

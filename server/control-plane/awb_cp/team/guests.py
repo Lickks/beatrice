@@ -379,17 +379,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok({"archive_on_comment": enabled})
 
     @router.get("/v1/spaces/{space_id}/guest/notices")
-    def guest_notices(space_id: str, user: dict = Depends(current)):
+    def guest_notices(space_id: str, notice_id: str | None = Query(default=None, max_length=64),
+                      user: dict = Depends(current)):
         with ctx.session() as session:
             member = _membership(session, space_id, user["id"])
             projects = [project.id for project in _projects(session, member)]
             N, I = tm.TeamInboxItem, tm.TeamIssue
-            rows = session.execute(select(N, I).join(I, N.issue_id == I.id).where(
+            stmt = select(N, I).join(I, N.issue_id == I.id).where(
                 N.recipient_id == member.user_id, N.space_id == space_id, I.project_id.in_(projects),
                 N.archived.is_(False), I.space_id == space_id
-            ).order_by(N.created_at.desc(), N.id.desc()).limit(50))
+            )
+            if notice_id is not None:
+                stmt = stmt.where(N.id == notice_id)
+            rows = session.execute(stmt.order_by(N.created_at.desc(), N.id.desc()).limit(50))
             return ok([{"id": notice.id, "issue_id": issue.id, "title": issue.title, "read": notice.read,
-                        "created_at": notice.created_at} for notice, issue in rows])
+                        "type": notice.type, "created_at": notice.created_at} for notice, issue in rows])
 
     @router.post("/v1/spaces/{space_id}/guest/notices/{notice_id}/read")
     def read_guest_notice(space_id: str, notice_id: str, user: dict = Depends(current)):
@@ -399,7 +403,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if not notice or notice.recipient_id != member.user_id or notice.space_id != space_id or not notice.issue_id:
                 raise TeamNotFound("notice not found", "team_inbox_not_found")
             _issue(session, member, notice.issue_id)
-            notice.read = True
+            if not notice.read:
+                notice.read = True
+                publish(session, "guest:notice", {}, space_id=space_id, user_id=member.user_id)
             return ok({"read": True})
 
     @router.get("/v1/spaces/{space_id}/guest/issues")

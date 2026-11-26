@@ -327,7 +327,10 @@ def notify(
     session.add(row)
     session.flush()
     if guest:
-        publish(session, "guest:notice", {}, space_id=space_id, user_id=recipient_id, actor_type=ACTOR_SYSTEM)
+        desktop_enabled = _prefs(session, space_id, recipient_id).get("system_notifications") != "muted"
+        starts_work = type == "status_changed" and (details or {}).get("to") == "in_progress"
+        payload = {"notice_id": row.id} if desktop_enabled and not starts_work else {}
+        publish(session, "guest:notice", payload, space_id=space_id, user_id=recipient_id, actor_type=ACTOR_SYSTEM)
         return row
     event = "inbox:new"
     if issue_id:

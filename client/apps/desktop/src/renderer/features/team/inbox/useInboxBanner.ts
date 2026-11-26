@@ -53,7 +53,7 @@ export function useInboxBanner(): void {
     active.current = true;
     return () => { active.current = false; };
   }, []);
-  /** route → 通知 id，点击后标已读 */
+  /** route → 点击后标记已读的接口 */
   const pending = useRef(new Map<string, string>());
 
   useTeamEvents((e) => {
@@ -84,6 +84,34 @@ export function useInboxBanner(): void {
       });
       return;
     }
+    if (e.type === 'guest:notice') {
+      const spaceId = e.space_id;
+      const noticeId = (e.payload as { notice_id?: string } | undefined)?.notice_id;
+      if (!spaceId || !noticeId || !window.electronAPI?.team?.notify) return;
+      const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/guest/notices`;
+      // 实时事件只传通知 ID。用访客接口复验授权，再把标题交给桌面提醒。
+      void Promise.all([
+        teamApi.get<{ id: string; issue_id: string; title: string; type: string; read: boolean }[]>(
+          `${base}?notice_id=${encodeURIComponent(noticeId)}`,
+        ).catch(() => []),
+        findSpace(spaceId),
+      ]).then(([[notice], space]) => {
+        if (!active.current || !space || notice?.id !== noticeId || notice.read ||
+          isViewingInboxTarget(here.current.pathname, here.current.search, spaceId, notice.issue_id)) return;
+        const route = teamPath(spaceId, `issues/${encodeURIComponent(notice.issue_id)}`);
+        pending.current.set(route, `${base}/${encodeURIComponent(noticeId)}/read`);
+        return window.electronAPI.team.notify({
+          itemId: noticeId,
+          spaceName: space.name,
+          spaceAvatar: space.icon ?? '',
+          title: notice.title,
+          body: t(`types.${notice.type}`),
+          kind: inboxToastKind(notice.type),
+          route,
+        });
+      });
+      return;
+    }
     if (e.type !== 'inbox:new') return;
     const item = (e.payload as { item?: InboxItem } | undefined)?.item;
     const spaceId = item?.space_id || e.space_id;
@@ -101,7 +129,7 @@ export function useInboxBanner(): void {
       const route = teamPath(spaceId, `inbox?issue=${encodeURIComponent(item.issue_id || item.id)}`);
       const statusName = (key: string) => tIssues(`statusName.${key}`, { defaultValue: key });
       const body = item.type === 'task_failed' ? failureLabel(t, item.body, i18n.language) : detailLabel(t, item, statusName, i18n.language);
-      pending.current.set(route, item.id);
+      pending.current.set(route, `/team/v1/inbox/${encodeURIComponent(item.id)}/read`);
       return window.electronAPI.team.notify({
         itemId: item.id,
         spaceName: space?.name || tTeam('switcher.team'),
@@ -118,10 +146,10 @@ export function useInboxBanner(): void {
     () =>
       window.electronAPI?.team?.onNavigate?.((route) => {
         navigate(route);
-        const id = pending.current.get(route);
-        if (!id) return;
+        const readPath = pending.current.get(route);
+        if (!readPath) return;
         pending.current.delete(route);
-        void teamApi.post(`/team/v1/inbox/${encodeURIComponent(id)}/read`).catch(() => {});
+        void teamApi.post(readPath).catch(() => {});
       }),
     [navigate],
   );
