@@ -81,7 +81,7 @@ mysql -e "CREATE USER 'rehearsal'@'%' IDENTIFIED BY '$seed';
 db_env=(-e AWB_MYSQL_HOST=mysql -e AWB_MYSQL_USER=rehearsal -e "AWB_MYSQL_PASSWORD=$seed")
 docker run -d --name "$objects" --network "$name" --network-alias objects \
   -e MINIO_ROOT_USER=rehearsal -e "MINIO_ROOT_PASSWORD=$seed" \
-  --entrypoint /opt/bitnami/minio/bin/minio bitnamilegacy/minio:2025.4.22-debian-12-r2 server /data >/dev/null
+  --entrypoint /opt/bitnami/minio/bin/minio bitnamilegacy/minio:2025.4.22-debian-12-r2 server /bitnami/minio/data >/dev/null
 for _ in {1..60}; do
   if docker exec "$objects" curl -fsS http://127.0.0.1:9000/minio/health/ready >/dev/null 2>&1; then break; fi
   sleep 2
