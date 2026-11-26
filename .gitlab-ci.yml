@@ -5,6 +5,10 @@
 # 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
 workflow:
   rules:
+    # 发版始终跟随创建时锁定的候选，即使 Beatrice 后续有新提交。
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $BEATRICE_RELEASE_SHA =~ /^[0-9a-f]{40}$/'
+      auto_cancel:
+        on_new_commit: none
     - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $TEAM_BATCH_SHA =~ /^[0-9a-f]{40}$/'
       auto_cancel:
         on_new_commit: none
