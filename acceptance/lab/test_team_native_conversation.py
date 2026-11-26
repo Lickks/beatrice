@@ -140,17 +140,16 @@ def tool_outputs(rows: list[dict[str, Any]], engine: str) -> list[str]:
     return out
 
 
-def chat_project(node: Node, sid: str, emp: dict[str, Any], kind: str, git_url: str) -> str:
+def chat_project(node: Node, sid: str, kind: str, git_url: str) -> str:
     project = must(team("POST", f"/spaces/{sid}/projects", node, {"title": acc_name("native-project")}), "建项目")
     if kind == "awb":
         resource = {"kind": "awb", "ref": {"source": "git", "git_url": git_url, "ref": "main"}}
     else:
-        host_id = acc_name("sshhost")
-        must(team("POST", f"/employees/{emp['id']}/ssh-hosts", node,
-                  {"id": host_id, "host": TARGET_HOST, "port": 22, "user": TARGET_USER,
-                   "auth": "password", "secret": TARGET_PASSWORD}), "登记 SSH 主机")
-        # 复用测试靶机现存家目录；此项只读执行，不向靶机写文件或遗留目录。
-        resource = {"kind": "ssh", "ref": {"host_id": host_id, "dir": f"/home/{TARGET_USER}"}}
+        # The resource owns its SSH connection. The test only writes local
+        # workspace files and leaves the remote directory untouched.
+        resource = {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER,
+                                            "auth": "password", "dir": f"/home/{TARGET_USER}"},
+                    "secret": TARGET_PASSWORD}
     must(team("POST", f"/projects/{project['id']}/resources", node, resource), "挂项目资源")
     return project["id"]
 
@@ -164,7 +163,7 @@ def test_raw_incremental_sse_full_tool_output_and_cold_seq_replay(cp: Cp, me: No
     start, end = acc_name("raw-start"), acc_name("raw-end")
     expected = start + "X" * 12000 + end
     with git_daemon() as (git_url, _bare), team_space(cp, me, engine) as (sid, emp):
-        project_id = chat_project(me, sid, emp, project_kind, git_url)
+        project_id = chat_project(me, sid, project_kind, git_url)
         cid = new_chat(me, sid, emp, project_id=project_id)["id"]
         assert page(me, cid)["events"] == []
         with listen(me) as tap:
@@ -502,7 +501,7 @@ def test_native_control_waits_for_node_ack_and_can_continue(cp: Cp, me: Node, en
 @pytest.mark.parametrize("project_kind", ["awb", "ssh"])
 def test_fork_replies_while_source_is_waiting_for_an_answer(cp: Cp, me: Node, engine: str, project_kind: str) -> None:
     with git_daemon() as (git_url, _bare), team_space(cp, me, engine) as (sid, emp):
-        project_id = chat_project(me, sid, emp, project_kind, git_url)
+        project_id = chat_project(me, sid, project_kind, git_url)
         source = new_chat(me, sid, emp, project_id=project_id)["id"]
         first = send(me, source, fake({"bash": "printf selected > fork-state.txt"},
                                      {"text": "acc-fork-selected"}))["run_id"]
