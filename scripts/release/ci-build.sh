@@ -58,7 +58,11 @@ case "${1:-}" in
           tests/test_operator_fs.py::test_read_permission_denied \
           tests/test_operator_fs.py::test_put_into_readonly_dir_fails \
           --junitxml=/tmp/beatrice-server-user.xml
-        cp /tmp/beatrice-server-user.xml /src/release-ci/server-user.xml'
+        cp /tmp/beatrice-server-user.xml /src/release-ci/server-user.xml
+        useradd -M -u 30002 -s /bin/false awb_release_smoke
+        AWB_ROLE=control-plane ALLOW_FULL=1 python -m pytest -q -p no:cacheprovider -rfEs \
+          tests/test_isolation.py::test_daemon_survives_the_thread_that_spawned_it \
+          --junitxml=/src/release-ci/server-bwrap.xml'
     ;;
   e2e)
     export ACC_RELEASE_REPORT_DIR="$logdir/e2e"
