@@ -25,13 +25,11 @@ import {
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
-function gitLsFiles() {
-	// cwd 是 client/，git 输出的路径相对当前目录（client/ 之外的会带 ../）；统一
-	// 归一化成相对 client/ 的路径，跨目录断言才写得稳。
-	return execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
-		.split(/\r?\n/)
-		.filter(Boolean)
-		.map((file) => file.replace(/^client\//, ""));
+function gitLsFiles(cwd = ROOT, ...paths) {
+	// NUL 分隔保留中文路径和文件名里的换行，结果不受 core.quotePath 影响。
+	return execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd, encoding: "utf8" })
+		.split("\0")
+		.filter(Boolean);
 }
 
 function read(relativePath) {
@@ -49,12 +47,7 @@ test("the Admin UI build output stays committable", () => {
 	// 提交时看不见，仓库里就只剩旧产物。这里拿一个不存在的新文件名探规则。
 	const repoRoot = path.resolve(ROOT, "..");
 	const assetsDir = "server/control-plane/awb_cp/static/admin/assets";
-	const trackedAssets = execFileSync("git", ["ls-files", "--", assetsDir], {
-		cwd: repoRoot,
-		encoding: "utf8",
-	})
-		.split(/\r?\n/)
-		.filter(Boolean);
+	const trackedAssets = gitLsFiles(repoRoot, assetsDir);
 	assert.ok(trackedAssets.length > 0, `${assetsDir} 的构建产物应当在版本控制里`);
 
 	const probe = `${assetsDir}/index-XXXXXXXXXXXXXXXX.js`;
@@ -152,9 +145,7 @@ test("every npm/pnpm/npx/corepack mention is an allowlisted, justified exception
 	// 早就跑不起来。例外集中在 scripts/shared/package-manager-allowlist.mjs，
 	// 每条必须带理由；命中而未登记 → 红，登记了却一条都不命中 → 也红（防清单腐烂）。
 	const repoRoot = path.resolve(ROOT, "..");
-	const files = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
-		.split(/\r?\n/)
-		.filter(Boolean)
+	const files = gitLsFiles(repoRoot)
 		// 无扩展名的构建文件（Dockerfile 等）也要扫——`npm install -g bun` 就在
 		// deploy/docker/Dockerfile 里，按扩展名过滤会把它整个放过去。
 		.filter(
@@ -203,9 +194,7 @@ test("nothing treats a foreign package manager's config file as this repo's mark
 	// 「推导出的仓库根是不是本仓」，迁移后必定抛错。这类引用必须指向别人的仓库，
 	// 不能指向本仓。
 	const repoRoot = path.resolve(ROOT, "..");
-	const files = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
-		.split(/\r?\n/)
-		.filter(Boolean);
+	const files = gitLsFiles(repoRoot);
 
 	const offenders = [];
 	for (const file of files) {
