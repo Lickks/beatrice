@@ -287,12 +287,43 @@ def _passwd_by_uid(uid: int):
 _USER_CMD_TIMEOUT_SEC = 30
 
 
+def _restore_private_unix_group(user: str, gid: int) -> None:
+    import grp
+    import pwd
+
+    for group in grp.getgrall():
+        if group.gr_name != user and group.gr_gid != gid:
+            continue
+        if group.gr_name != user or group.gr_gid != gid or group.gr_mem:
+            raise IsolationError(f"unix group {user!r} or gid {gid} is already in use", "isolation_gid_conflict")
+    if any(entry.pw_name != user and entry.pw_gid == gid for entry in pwd.getpwall()):
+        raise IsolationError(f"gid {gid} is already a primary group", "isolation_gid_conflict")
+    try:
+        group = grp.getgrnam(user)
+    except KeyError:
+        # If useradd fails after this, a retry can reuse the same empty group.
+        try:
+            subprocess.run(
+                ["groupadd", "-g", str(gid), "--", user],
+                capture_output=True, text=True, check=True, timeout=_USER_CMD_TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise IsolationError(f"groupadd {user!r} timed out", "isolation_groupadd_failed") from error
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or error.stdout or "").strip()
+            raise IsolationError(f"groupadd {user!r} failed: {detail}", "isolation_groupadd_failed") from error
+    else:
+        if group.gr_gid != gid or group.gr_mem:
+            raise IsolationError(f"unix group {user!r} or gid {gid} is already in use", "isolation_gid_conflict")
+
+
 def ensure_unix_user(
     operator_name: str,
     *,
     prefix: str = "awb_",
     unix_user: str | None = None,
     unix_uid: int | None = None,
+    unix_gid: int | None = None,
     reserved_uids: set[int] | None = None,
     uid_min: int | None = None,
     uid_max: int | None = None,
@@ -313,6 +344,8 @@ def ensure_unix_user(
     user = (unix_user or sanitize_unix_user(operator_name, prefix)).strip()
     if not user:
         raise IsolationError("empty unix user name", "isolation_unix_user_invalid")
+    if unix_gid is not None and (unix_uid is None or int(unix_uid) <= 0 or int(unix_gid) <= 0):
+        raise IsolationError("restoring an account requires positive UID and GID", "isolation_unix_user_invalid")
     reserved = {int(uid) for uid in (reserved_uids or ())}
 
     try:
@@ -332,6 +365,8 @@ def ensure_unix_user(
                 f"unix user {user!r} uid {existing_uid} is already bound to another operator",
                 "isolation_uid_conflict",
             )
+        if unix_gid is not None and int(entry.pw_gid) != int(unix_gid):
+            raise IsolationError(f"passwd group differs from operator binding for {user!r}", "isolation_gid_conflict")
         return user, existing_uid, int(entry.pw_gid)
 
     if unix_uid is None:
@@ -350,7 +385,11 @@ def ensure_unix_user(
                 "isolation_uid_conflict",
             )
 
-    cmd = ["useradd", "-M", "-s", "/usr/sbin/nologin", "-u", str(uid), user]
+    cmd = ["useradd", "-M", "-s", "/usr/sbin/nologin", "-u", str(uid)]
+    if unix_gid is not None:
+        _restore_private_unix_group(user, int(unix_gid))
+        cmd += ["-g", str(unix_gid)]
+    cmd += ["--", user]
     # -M: do not create /home/<user> under the distro default; we own
     # personal_root/home via ensure_os_tree instead.
     try:
@@ -370,6 +409,8 @@ def ensure_unix_user(
                     f"unix user {user!r} uid {entry.pw_uid} is already bound to another operator",
                     "isolation_uid_conflict",
                 )
+            if unix_gid is not None and int(entry.pw_gid) != int(unix_gid):
+                raise IsolationError(f"passwd group differs from operator binding for {user!r}", "isolation_gid_conflict")
             return user, int(entry.pw_uid), int(entry.pw_gid)
         except KeyError as e:
             err = (proc.stderr or proc.stdout or "").strip() or str(proc.returncode)
@@ -378,6 +419,8 @@ def ensure_unix_user(
                 "isolation_useradd_failed",
             ) from e
     entry = pwd.getpwnam(user)
+    if unix_gid is not None and (int(entry.pw_uid), int(entry.pw_gid)) != (uid, int(unix_gid)):
+        raise IsolationError(f"passwd identity differs from operator binding for {user!r}", "isolation_uid_mismatch")
     return user, int(entry.pw_uid), int(entry.pw_gid)
 
 

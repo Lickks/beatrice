@@ -13,10 +13,11 @@ from awb_common import json_codec
 from awb_common.config import Settings
 from awb_common.engine import VALID_ENGINES
 from awb_common.isolation import (
+    IsolationError,
     allocate_unix_uid,
     doctor_operator,
-    ensure_unix_user,
     ensure_os_tree,
+    ensure_unix_user,
     is_posix,
     registered_workspace_root_stat,
     repair_os_tree,
@@ -589,6 +590,19 @@ class AdminService:
             "errors": errors,
         }
 
+    def _reconcile_operator_unix_user(self, op: Operator) -> dict[str, Any]:
+        if not self.operator_tree_repair_current(op):
+            return self.provision_operator(op.id)
+        try:
+            ensure_os_tree(op, self.settings)
+            default_workspace = self.ensure_default_workspace(op)
+            doctor = doctor_operator(op, self.settings, store=self.store)
+            if not doctor.get("ok"):
+                self._invalidate_repair_marker(op, self.settings)
+            return {"ok": bool(doctor.get("ok")), "doctor": doctor, "default_workspace": default_workspace}
+        except Exception as error:  # noqa: BLE001
+            return {"ok": False, "code": getattr(error, "code", "isolation_error"), "error": str(error)}
+
     def reconcile_operator_unix_users(self) -> dict[str, Any]:
         """Provision every active operator after an execution-node restart."""
         provisioned: list[dict[str, Any]] = []
@@ -601,30 +615,34 @@ class AdminService:
                 "skipped": skipped,
                 "errors": [{"code": "isolation_not_posix", "error": "POSIX host required"}],
             }
-        for op in self.store.list_operators():
+        # Restore existing private groups before useradd allocates groups for new accounts.
+        operators = sorted(
+            self.store.list_operators(),
+            key=lambda op: not (op.unix_user and op.unix_uid is not None and op.unix_gid is not None),
+        )
+        for op in operators:
             if op.lifecycle == "archived":
                 skipped.append(op.name)
                 continue
-            if self.operator_tree_repair_current(op):
+            result = self._reconcile_operator_unix_user(op)
+            if result.get("code") == "isolation_unix_user_missing":
                 try:
-                    ensure_os_tree(op, self.settings)
-                    default_workspace = self.ensure_default_workspace(op)
-                    result = {"ok": True, "default_workspace": default_workspace}
-                    doctor = doctor_operator(op, self.settings, store=self.store)
-                    result.update(ok=bool(doctor.get("ok")), doctor=doctor)
-                    if not result["ok"]:
-                        self._invalidate_repair_marker(op, self.settings)
+                    # A new container loses its local accounts but retains the volume and DB binding.
+                    if any(
+                        other.id != op.id and (other.unix_user == op.unix_user or other.unix_gid == op.unix_gid)
+                        for other in operators
+                    ):
+                        raise IsolationError("operator unix user or group is already bound", "isolation_identity_conflict")
+                    ensure_unix_user(
+                        op.name,
+                        unix_user=op.unix_user,
+                        unix_uid=op.unix_uid,
+                        unix_gid=op.unix_gid,
+                        reserved_uids=self.store.used_unix_uids(exclude_operator_id=op.id),
+                    )
+                    result = self._reconcile_operator_unix_user(op)
                 except Exception as error:  # noqa: BLE001
                     result = {"ok": False, "code": getattr(error, "code", "isolation_error"), "error": str(error)}
-            else:
-                result = self.provision_operator(op.id)
-            if not result.get("ok") and result.get("code") == "isolation_unix_user_missing":
-                rebound = self.rebind_operator_unix(op.id)
-                if rebound.get("ok"):
-                    result = self.provision_operator(op.id)
-                    result["rebound"] = rebound
-                else:
-                    result = rebound
             if not result.get("ok"):
                 errors.append(
                     {

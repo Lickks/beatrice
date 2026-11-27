@@ -380,6 +380,67 @@ def test_startup_repairs_once_and_identity_or_version_change_repairs_again(tmp_p
         assert repair.call_count == 4
 
 
+@pytest.mark.parametrize(("completed", "conflict", "expected_scans"), [
+    (True, False, 0),
+    (False, False, 1),
+    (True, True, 0),
+])
+def test_startup_restores_missing_unix_user_with_original_identity(
+    tmp_path, workspace_repair_host, monkeypatch, completed, conflict, expected_scans,
+):
+    from awb_common import isolation, ownership
+
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice", unix_user="awb_alice", unix_uid=30001, unix_gid=31001)
+    workspace = Path(store.create_workspace(op, "acc-history").path)
+    if completed:
+        assert admin.reconcile_operator_unix_users()["ok"]
+    ensure = isolation.ensure_os_tree
+    account_missing = True
+
+    def check_identity(operator, settings):
+        if account_missing:
+            raise isolation.IsolationError("unix user missing", "isolation_unix_user_missing")
+        return ensure(operator, settings)
+
+    def restore(name, *, unix_user, unix_uid, unix_gid, reserved_uids):
+        nonlocal account_missing
+        assert (name, unix_user, unix_uid, unix_gid, reserved_uids) == ("alice", "awb_alice", 30001, 31001, set())
+        if conflict:
+            raise isolation.IsolationError("original GID already in use", "isolation_gid_conflict")
+        account_missing = False
+        return unix_user, unix_uid, unix_gid
+
+    monkeypatch.setattr(isolation, "ensure_os_tree", check_identity)
+    monkeypatch.setattr("awb_common.admin.admin_service.ensure_os_tree", check_identity)
+    monkeypatch.setattr("awb_common.admin.admin_service.ensure_unix_user", restore)
+    marker_path, _ = admin._repair_marker(op, admin.settings)
+    marker_inode = marker_path.stat().st_ino if completed else None
+    with (
+        mock.patch.object(ownership, "chown_tree_to_operator", wraps=ownership.chown_tree_to_operator) as scan,
+        mock.patch.object(store, "set_operator_os_binding") as set_binding,
+    ):
+        result = admin.reconcile_operator_unix_users()
+        set_binding.assert_not_called()
+    assert sum(call.args[0] == workspace for call in scan.call_args_list) == expected_scans
+    assert result["ok"] == (not conflict)
+    if conflict:
+        assert result["errors"][0]["code"] == "isolation_gid_conflict"
+    assert admin.operator_tree_repair_current(op)
+    if completed:
+        assert marker_path.stat().st_ino == marker_inode
+
+
+def test_startup_restores_bound_groups_before_provisioning_new_accounts(tmp_path, monkeypatch):
+    store, admin, _, _ = services(tmp_path)
+    pending = store.create_operator("pending")
+    existing = store.create_operator("existing", unix_user="awb_existing", unix_uid=30010, unix_gid=30001)
+    monkeypatch.setattr("awb_common.admin.admin_service.is_posix", lambda: True)
+    with mock.patch.object(admin, "_reconcile_operator_unix_user", return_value={"ok": True}) as reconcile:
+        assert admin.reconcile_operator_unix_users()["ok"]
+    assert reconcile.call_args_list == [mock.call(existing), mock.call(pending)]
+
+
 def test_failed_doctor_or_repair_does_not_leave_marker(tmp_path):
     store, admin, _, _ = services(tmp_path)
     op = store.create_operator("alice", unix_user="awb_alice", unix_uid=30001, unix_gid=30001)
