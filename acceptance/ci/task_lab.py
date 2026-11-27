@@ -31,8 +31,8 @@ class Busy(RuntimeError):
 
 def command(*args, check=True, capture=False, env=None, input=None, timeout=1800):
     try:
-        return subprocess.run(args, check=check, text=True, capture_output=capture,
-                              env=env, input=input, timeout=timeout)
+        return subprocess.run(args, check=check, text=True, capture_output=capture, env=env,
+                              input=input, stdin=subprocess.DEVNULL if input is None else None, timeout=timeout)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"{' '.join(args[:2])} exited with status {exc.returncode}") from None
     except subprocess.TimeoutExpired:
@@ -308,6 +308,9 @@ def main(argv=None):
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, stop)
     try:
+        stdin_script = sys.stdin.read() if args.web == "-" else None
+        if stdin_script is not None and not stdin_script.strip():
+            raise RuntimeError("未收到网页用例")
         with reserve(locks, args.task_id, desktop), tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
             recover_abandoned_labs(locks)
             root = Path(temp)
@@ -333,12 +336,14 @@ def main(argv=None):
                         command("bash", str(CI / "linux_selftest.sh"), args.sha, *checks, env=env)
                     elif args.web:
                         if args.web == "-":
-                            script = sys.stdin.read()
+                            script = stdin_script
                         else:
                             path = (repo / args.web).resolve()
                             if not path.is_relative_to(repo):
                                 raise RuntimeError("网页用例路径须在任务检出内")
                             script = path.read_text()
+                        if not script.strip():
+                            raise RuntimeError("未收到网页用例")
                         lab.web(script, env)
                 finally:
                     cleanup(lab.name)

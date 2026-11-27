@@ -1,4 +1,5 @@
 import contextlib
+from io import StringIO
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,6 +10,13 @@ import task_lab
 
 
 class TaskLabTest(unittest.TestCase):
+    def test_empty_web_stdin_fails_before_provisioning(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(Path, "home", return_value=Path(directory)), \
+                patch.object(task_lab.sys, "stdin", StringIO(" ")), patch.object(task_lab.signal, "signal"), \
+                patch.object(task_lab, "command") as run:
+            self.assertEqual(task_lab.main(["task-7", "a" * 40, "--web", "-"]), 1)
+        run.assert_not_called()
+
     def test_slots_are_task_scoped_and_desktop_waits(self):
         with tempfile.TemporaryDirectory() as directory:
             locks = Path(directory)
