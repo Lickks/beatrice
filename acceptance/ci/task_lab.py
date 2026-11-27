@@ -84,6 +84,9 @@ def task_image(repo, sha, role):
             value = os.environ.get(f"AWB_TASK_LAB_{name}")
             if value:
                 build_args.extend(("--build-arg", f"{name}={value}"))
+        obscura = Path(os.environ.get("AWB_TASK_LAB_OBSCURA_DIR") or Path.home() / "beatrice-obscura-release")
+        if role == "execution-node" and (obscura / "obscura.tar.gz").is_file():
+            build_args.extend(("--build-context", f"obscura_source={obscura}"))
         command("docker", "build", "--target", role, "--label", f"beatrice.task-lab.sha={sha}",
                 "--build-arg", "AWB_SERVER_VERSION=0.0.0-task", *build_args,
                 "-f", str(repo / "deploy/docker/Dockerfile"), "-t", tag, str(repo))
