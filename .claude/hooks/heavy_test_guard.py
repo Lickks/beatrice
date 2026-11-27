@@ -9,14 +9,18 @@ import sys
 
 ESCAPE = "ALLOW_FULL=1"
 HINT = (
-    "只在动 server/** 目录结构、改共用基建 / 测试基建、schema / 协议、发版前才跑；"
-    f"确属这些场景，在命令里加 {ESCAPE} 重跑，并在汇报里写明理由。规则见 AGENTS.md「在哪跑」。"
+    "按改动影响选择定向检查。确需这项重测时，"
+    f"在命令里加 {ESCAPE} 并记录理由。规则见 AGENTS.md「在哪跑」。"
 )
 
 _PYTEST = re.compile(r"python3?\s+-m\s+pytest\b|(?:^|[;&|(]|\s-c\s+['\"])\s*(?:\w+=\S*\s+)*pytest\b")
 _PYTEST_TARGET = re.compile(r"\.py\b|::|\btests/[^\s'\";&|]+")
 _TYPECHECK = re.compile(r"\brun\b[^;&|]*\btypecheck\b")
 _CD = re.compile(r"\bcd\s+([^\s;&|]+)")
+_WEEKLY = re.compile(r"(?:^|\s)ACC_WEEKLY=(?:1|'1'|\"1\")(?=\s|$)")
+_DESKTOP_CASE = re.compile(r"(?:^|\s)ACC_CASE=(?:D-\d+|'D-\d+'|\"D-\d+\")(?=\s|$)")
+_DESKTOP_RUNNER = re.compile(r"(?:^|\s)\S*acceptance/ci/(?:desktop_test|linux_selftest)\.sh(?=\s|$)")
+_DESKTOP_FILE = re.compile(r"\bacceptance/desktop/[\w.-]+\.test\.mjs\b")
 
 
 def reason(command: str, cwd: str) -> str | None:
@@ -36,8 +40,11 @@ def reason(command: str, cwd: str) -> str | None:
             re.search(r"--filter\s+['\"]?\*", command) or at_client_root
         ):
             return "不带 --filter 的类型检查会把所有包（含 desktop）一起检查。"
-    if "ACC_WEEKLY=1" in command:
-        return "周档用例要跑真模型、很慢。"
+    for segment in re.split(r"[;&|\n]", command):
+        if _WEEKLY.search(segment) and not (
+            _DESKTOP_CASE.search(segment) and _DESKTOP_RUNNER.search(segment) and _DESKTOP_FILE.search(segment)
+        ):
+            return "周档可能跑真模型。定向桌面用例需同时指定一个 ACC_CASE 编号和用例文件。"
     if "desktop_test.sh" in command and "ACC_CASE=" not in command:
         return "不带 ACC_CASE 的 desktop_test.sh 会跑整套桌面用例。"
     return None

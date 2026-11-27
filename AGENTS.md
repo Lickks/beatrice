@@ -63,7 +63,8 @@
 ## 研发工作流
 
 - **Team（默认）**。数字员工按[研发测试说明](docs/guides/研发测试说明.md)接任务，在任务卡回填方案和验证结果，由工作流交接提测、批测和验收。
-- **Solo**。在当前会话出方案，经用户批准后实施。日常跑相关静态检查、单测或组件测试，确实需要真实环境或用户明确要求时，才到 227 跑相关端到端用例。按本仓 worktree 规则提交、推送并汇报。
+- **Solo**。在当前会话出方案，经用户批准后实施。按本仓 worktree 规则提交、推送并汇报。
+- Team 和 Solo 都[按改动影响选择验证](docs/guides/研发测试说明.md#按改动影响选择验证)，包括 Claude Code / Codex、AWB / SSH 和不同产品入口。端到端在 227 按需执行。
 - 两种模式的新增或改动用例按[验收用例清单](acceptance/用例清单.md)入库。收尾写实际验证结果，有新增或变更的验收用例才列编号，未执行的写清阻塞原因和恢复条件。
 - 改到 `server/**`（含 admin-ui、`libexec` 脚本）后，收尾写明该功能当前能否在 lab 使用。用户要求马上验时，按[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)部署并核对版本和前置配置。
 - 定时和手动验收按[验收轮 Skill](.agents/skills/beatrice-acceptance-round/SKILL.md)及[远程测试机手册](docs/guides/开发手册-远程测试机.md)执行。
@@ -73,10 +74,6 @@
 所有开发和发版都在 `Beatrice` 上，不再按 Solo / Team 分。任务分支 `task/<name>` 从 `Beatrice` 开、合回 `Beatrice`，合完即删。
 
 上线测试期间另有测试分支 `test/<测试名>`，修缺陷的任务分支从它开、合回它，再把它合进 `Beatrice`；这次上线的包从测试分支打，见[上线测试流程](docs/guides/上线测试流程.md)。
-
-## 两种模式都要考虑
-
-动手时 Team 模式和 Solo 模式一起考虑：改到共用的组件、文案、设置、Server 接口时，查清两种模式各自从哪进、表现会怎么变，方案里写明对两边的影响，验证时两边都过一遍。只对一种模式成立的，在方案里写明另一种为什么不受影响。
 
 ## 任务走 worktree
 
@@ -88,7 +85,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 
 - 不要用 `.beatrice-worktrees/`、`.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀，混用就分不清哪些归产品回收
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
-- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck`（`desktop` 除外，只跑相关单测）→ rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
+- 收尾：按改动影响验证 → rebase 到最新的 `Beatrice` → 核对整合后的验证范围 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`。定向类型检查用 `bun run --filter <包名> --if-present typecheck`（`desktop` 包的 typecheck 是重任务）。
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 交互式桌面 UI 走查用仓库 skill [`beatrice-desktop-drive`](.agents/skills/beatrice-desktop-drive/SKILL.md)（`acceptance/desktop/drive.mjs`，Playwright `connectOverCDP` 附着 dev 实例），不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 
@@ -105,9 +102,9 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 服务端离线包统一在 227 的独立发版检出构建，步骤见[发版说明](docs/release/发版说明.md)。
 - 开发工作区负责构建客户端，产物经 GitLab 同步到测试服务器。客户端测试环境见[远程测试机手册](docs/guides/开发手册-远程测试机.md#21-端到端验证)。
 - 在 227 混跑 Linux Electron 与多套开发环境时，先编译并启动客户端，登录进工作台后再开并发。并发上限和重编译时的排队规则见[227 同机并发](docs/guides/开发手册-远程测试机.md#227-同机并发)。
-- desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
-- 开发工作区默认跑相关 Server 测试：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。连库用例借 227 的测试 MySQL，需要 root 的相关用例在 227 容器补跑。涉及服务端目录结构、共用基建、测试基建、schema 或协议时跑服务端全量。发版服务端全量统一在 227 跑，见[发版说明](docs/release/发版说明.md#在-227-跑服务端全量)。
-- 仓库 hook（`.claude/hooks/heavy_test_guard.py`）会拦下 Claude 会话里的全量 pytest、客户端全仓单测、desktop 全包 / 不带 `--filter` 的 typecheck、周档和整套桌面用例；属于上面列的场景时，在命令里加 `ALLOW_FULL=1` 放行，并在汇报里写明理由
+- desktop 全包 typecheck 峰值约 6 GB，同账号自动排队。日常全量测试和全包类型检查按[验证范围](docs/guides/研发测试说明.md#按改动影响选择验证)决定。
+- 开发工作区默认跑相关 Server 测试：`cd server && python -m pytest -q -p no:cacheprovider tests/<相关文件>`。连库用例借 227 的测试 MySQL，需要 root 的相关用例在 227 容器补跑。发版服务端全量统一在 227 跑，见[发版说明](docs/release/发版说明.md#在-227-跑服务端全量)。
+- 仓库 hook（`.claude/hooks/heavy_test_guard.py`）会拦下 Claude 会话里的全量 pytest、客户端全仓单测、desktop 全包 / 不带 `--filter` 的 typecheck、整档周档和整套桌面用例。单条桌面周档可用 `ACC_WEEKLY=1 ACC_CASE=D-编号` 加具体文件，通过 `desktop_test.sh` 或 `linux_selftest.sh` 定向执行。需要重测时，在命令里加 `ALLOW_FULL=1` 并记录理由。
 
 ### 同步到本机
 
@@ -147,20 +144,19 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 切权限：有 live Session 走 `maker.setPermissionMode`，否则只落库。两个引擎的权限档不同
 - lab 里决定引擎认证的是 `AWB_ENGINE_AUTH_MODE`
 
-### 两个引擎都要改
+### Claude Code 与 Codex
 
-Claude Code 和 Codex 一起做，不接受「Codex 以后补」；某侧确实不适用，在方案里写明原因。
+共用能力同时支持 Claude Code 和 Codex。涉及引擎专属行为时，方案写明适用范围。
 
 - 名字不带引擎的函数、RPC、表、目录、文案，必须对两个引擎都成立。常见错法：写死 `'claude-code'` / `engine='claude'` / `agentKind: 'cc'`、只扫 `.claude/`、只 unset `ANTHROPIC_*`
 - 引擎参数必填，不写 `?? 'claude-code'` 兜底
 - 反向也查：Codex 侧有些做得更细（per-operator 出口 proxy、桥上行目录越界校验），Claude 侧要补齐
 - 同一段算法不写两遍，抽引擎中立的一份
 
-### SSH 项目也要覆盖
+### SSH 项目
 
-`ssh://host/dir` 项目的 agent 同样跑在 Server 的 scratch 工作区，只是多用 `beatrice_ssh` 操作远程机。只在 AWB 会话上验过不算验完。
+`ssh://host/dir` 项目的 agent 同样跑在 Server 的 scratch 工作区，只是多用 `beatrice_ssh` 操作远程机。
 
 - 判定用 `isAwbBackedSession`（`shared/awbProfile.ts`），不写 `remoteHostId === 'awb'`
 - 路径前缀判断 `awb://` 和 `ssh://` 同时列上；`ssh://` 落工作区按 `awbAttachmentWorkdir` 的口径转成 scratch 工作区
 - 接不了 SSH 项目的能力（如脚本模式的自动化任务）在入口报错，说清原因和用户能怎么办
-- 新增前缀判断或 SSH 门禁，测试同时覆盖 `awb://` 和 `ssh://`

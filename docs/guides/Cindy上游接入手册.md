@@ -220,24 +220,22 @@ scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 或悬空 import
 的文件（`?raw` 之类按目标文件是否存在判断）。测试文件和 `scripts/fixtures/` 不扫——那里的
 内联 fixture 字符串会被误判。
 
-类型检查和单测按同一套命令比对接入前后的失败集合，清零新增错误。
-
-上游接入属于跨 package 改动，**必须跑 desktop 全量 typecheck**（AGENTS.md 允许跨 package 时跑，先 `ps aux | grep tsc` 确认没人在跑）。单包 typecheck 看不到 renderer 和 main：2026-11-06 那轮只跑了单包，desktop 留下 300 个类型错误，其中 `Cannot find name` / 方法不存在的都是运行时必抛的错（登录后主界面崩、思考块不落库、费用记不上），全部是合完才被用户撞到。
+按[改动影响](研发测试说明.md#按改动影响选择验证)选类型检查和单测。检查变更的包及受影响的调用方。批量接入触及 desktop 的跨包接口、renderer / main 装配，且定向检查覆盖不了时，跑 desktop 全包 typecheck 和受影响的回归。检查发现疑似既有失败时，用同一条命令对照接入前的基点，处理新增失败。
 
 ```bash
-# desktop 全量 typecheck：接入分支与接入前基点各跑一次，新增错误必须清零
-cd client/apps/desktop && bun run typecheck
+# 确需 desktop 全包类型检查时，先确认没有本账号的同类重任务在跑
+(cd client/apps/desktop && ALLOW_FULL=1 bun run typecheck)
 
 # 其它改到的包
-bun run --filter <包名> --if-present typecheck
+(cd client && bun run --filter <包名> --if-present typecheck)
 
-# 单测：接入改到的全部测试文件 + desktop 全量单测，与基点逐条比对失败用例
+# 从对应包目录运行受影响的单测
 ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist \
   bunx vitest run --maxWorkers=4 --reporter=dot <文件列表>
-cd client && node scripts/check-i18n.mjs
+(cd client && node scripts/check-i18n.mjs)
 ```
 
-基点用 `git worktree add --detach <草稿目录> <基点>` 开一份，在里面 `bun run install:deps`（不要软链主检出的 `node_modules`），跑完 `git worktree remove --force`。
+需要复跑基点时，用 `git worktree add --detach <草稿目录> <基点>` 开一份，在里面 `bun run install:deps`（不要软链主检出的 `node_modules`），跑完 `git worktree remove --force`。
 
 `check:i18n` 只比五种语言的 key 是否一致，**查不出「代码引用了、五种语言都没有」的 key**。接入后对改到的源码再扫一遍 `t('…')` 字面量和 `` t(`前缀.${x}`) `` 的前缀是否在 `zh-CN/common.json` 里（11-06 那轮漏了定时任务周期描述、本地库错误页等十几处，界面直接显示 key）。
 
@@ -247,7 +245,7 @@ cd client && node scripts/check-i18n.mjs
 
 - 上游本地会话行为在 AWB 会话及 SSH 项目的对应入口是否生效。共用逻辑核对 Solo / Team，按涉及的分支核对 Claude Code / Codex。确认隐藏入口和产品模式的门禁仍符合 Beatrice 的约定。
 - 冲突处理和路径映射是否漏掉了前置依赖、调用点、协议字段、旧数据迁移、译文或原本随 PR 落地的边界处理。对照上游实现和测试确认这些细节在产品里可达。
-- 涉及 UI 时按[界面复核要求](上游接入独立复核.md#涉及界面时复核-ui)对照布局、控件位置和交互细节。核对共用界面在 Solo / Team 中的实际呈现。
+- 涉及 UI 时按[界面复核要求](上游接入独立复核.md#涉及界面时复核-ui)对照布局、控件位置和交互细节。有模式专属入口或呈现差异时，在对应模式核对。
 
 复核通过后按[任务 worktree 流程](../../AGENTS.md#任务走-worktree)并回、推送。需要端到端验收时，按根 `AGENTS.md` 的约定在 227 部署 lab 和同提交的客户端，通过实际入口验证本批行为并记录结果。
 
@@ -264,7 +262,7 @@ cd client && node scripts/check-i18n.mjs
 3. **上游提交未必自包含**：避开 `WIP:` 等半成品；有疑问先看 `git show`。
 4. **GitHub 链路不稳**：拉取失败就重试（`git fetch upstream main --filter=blob:none` 可重复执行）；不要改成本地硬编码。
 5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun run install:deps`（需先杀掉 electron 进程再装，否则 EPERM）。
-6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
+6. **桌面生效**：按 [AGENTS.md 的本机同步规则](../../AGENTS.md#同步到本机)判断是否热替换或重启。需要验证 main、preload 或冷启动行为时，使用对应的启动入口。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <本仓版本> <上游 base 版本> <上游新版本>`，三份都先用 `git show` 写成临时文件，merge commit 用 `<sha>^1` 当 base。不要用 `<(git show …)` 进程替换：在开发工作区的 shell 里它会静默什么都不合、退出码仍是 0，合出来的文件和原来一样。
 8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。桌面发行覆盖 `win32-x64`、`linux-x64` 和 `darwin-arm64`。涉及平台分支的改动，按实际打包配置和产品入口确认对应平台可达。
 9. **drizzle 迁移编号**：本仓与上游的迁移号各自增长、同号不同内容（本仓 journal 当前到 `0109`）。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**

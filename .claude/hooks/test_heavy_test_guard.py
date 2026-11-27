@@ -13,7 +13,11 @@ BLOCKED = [
     "cd client && bun run --filter desktop typecheck",
     "cd client/apps/desktop && bun run typecheck",
     "bunx tsc --noEmit -p client/apps/desktop/tsconfig.json",
-    "ACC_WEEKLY=1 ACC_CASE=D-75 bash acceptance/desktop_test.sh acceptance/desktop/x.spec.ts",
+    "ACC_WEEKLY=1 bash acceptance/ci/desktop_test.sh acceptance/desktop/chat.test.mjs",
+    "ACC_WEEKLY=1 ACC_CASE=D-75 bash acceptance/ci/desktop_test.sh",
+    "ACC_WEEKLY=1 ACC_CASE='.*' bash acceptance/ci/desktop_test.sh acceptance/desktop/chat.test.mjs",
+    "ACC_WEEKLY=1 ACC_CASE=D-75 bash acceptance/ci/desktop_test.sh acceptance/desktop/chat.test.mjs"
+    " && ACC_WEEKLY=1 bash acceptance/ci/desktop_test.sh",
     "bash acceptance/ci/desktop_test.sh acceptance/desktop/x.spec.ts",
 ]
 
@@ -27,6 +31,8 @@ ALLOWED = [
     "cd client/packages/maker-shared && bun run test:unit",
     "cd client && bunx vitest run apps/desktop/src/main/awb/ipc.test.ts",
     "ACC_CASE=D-12 bash acceptance/ci/desktop_test.sh acceptance/desktop/x.spec.ts",
+    "ACC_WEEKLY=1 ACC_CASE=D-75 bash acceptance/ci/desktop_test.sh acceptance/desktop/chat.test.mjs",
+    "ACC_CASE='D-75' ACC_WEEKLY=1 bash acceptance/ci/linux_selftest.sh <sha> acceptance/desktop/chat.test.mjs",
     "grep -n pytest AGENTS.md",
     "ALLOW_FULL=1 sh -c 'cd server && python -m pytest -q -p no:cacheprovider'",
     "cd client && ALLOW_FULL=1 bun run --filter '*' --if-present typecheck",
