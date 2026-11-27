@@ -21,6 +21,28 @@ if [[ -n "${ACC_SELFTEST_READY_HASH:-}${ACC_SELFTEST_READY_SELECTOR:-}" ]] &&
   exit 2
 fi
 lab=$HOME/beatrice-lab/repo
+task_network=${ACC_TASK_LAB_NETWORK:-}
+task_id=${ACC_TASK_LAB_ID:-}
+cp_url=http://10.0.9.227:8787
+network_args=()
+if [[ -n "$task_network$task_id" ]]; then
+  if [[ -z "$task_network" || -z "$task_id" ]]; then
+    echo '请同时提供 ACC_TASK_LAB_NETWORK 和 ACC_TASK_LAB_ID。' >&2
+    exit 2
+  fi
+  if [[ $check_window == false && ( -z ${ACC_USER:-} || -z ${ACC_PASSWORD:-} || -z ${ACC_ADMIN_TOKEN:-} ) ]]; then
+    echo '运行任务 lab 用例需要该环境的 ACC_USER、ACC_PASSWORD 和 ACC_ADMIN_TOKEN。' >&2
+    exit 2
+  fi
+  docker_network=$(docker network inspect --format '{{.Internal}} {{index .Labels "beatrice.task-lab.id"}} {{index .Labels "beatrice.task-lab.sha"}} {{.Id}}' "$task_network") || exit 3
+  read -r isolated actual_task actual_sha network_id <<< "$docker_network"
+  if [[ "$isolated" != true || "$actual_task" != "$task_id" || "$actual_sha" != "$sha" || ! "$network_id" =~ ^[a-f0-9]{64}$ ]]; then
+    echo '任务 lab 网络的隔离标记、任务 ID 或版本不匹配。' >&2
+    exit 3
+  fi
+  cp_url=http://cp:8788
+  network_args=(--network bridge --network "$network_id")
+fi
 state=$HOME/beatrice-desktop-linux/selftest
 repo=$state/repo
 locks=$HOME/.beatrice-locks
@@ -35,6 +57,7 @@ stage=
 restore=0
 desktop_locked=0
 lab_locked=0
+task_client_started=0
 owner=${ACC_LOCK_OWNER:-桌面开发自测}
 
 start_stage() { stage=$1; stage_start=$SECONDS; }
@@ -58,9 +81,9 @@ finish() {
   local rc=$? restore_rc=0
   trap - EXIT
   if [[ -n "$stage" ]]; then end_stage "$rc"; fi
-  if (( rc && lab_locked )); then
-    docker logs "$name" > "$out/client.log" 2>&1 || true
-    stop
+  if (( task_client_started || (rc && lab_locked) )); then
+    if (( rc )); then docker logs "$name" > "$out/client.log" 2>&1 || true; fi
+    stop || rc=1
   fi
   if (( restore )); then
     start_stage restore_lab
@@ -73,18 +96,25 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
+if [[ -n "$task_network" ]]; then
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  printf 'task=%s\nsha=%s\nnetwork=%s\n' "$task_id" "$sha" "$network_id" > "$out/task-lab.txt"
+fi
 exec 8>>"$locks/linux-desktop.lock"
 start_stage desktop_lock
 wait_lock 8 linux-desktop "$locks/linux-desktop.owner"
 desktop_locked=1
 printf '%s\n' "$owner" > "$locks/linux-desktop.owner"
 end_stage
-exec 9>>"$locks/lab.lock"
-start_stage lab_lock
-wait_lock 9 lab "$locks/lab.owner"
-lab_locked=1
-echo "$owner $sha" > "$locks/lab.owner"
-end_stage
+if [[ -z "$task_network" ]]; then
+  exec 9>>"$locks/lab.lock"
+  start_stage lab_lock
+  wait_lock 9 lab "$locks/lab.owner"
+  lab_locked=1
+  echo "$owner $sha" > "$locks/lab.owner"
+  end_stage
+fi
 start_stage checkout
 if [[ ! -d "$repo/.git" ]]; then
   GIT_LFS_SKIP_SMUDGE=1 git clone --no-checkout --reference-if-able "$lab" "$(git -C "$lab" remote get-url origin)" "$repo"
@@ -97,7 +127,7 @@ done
 [[ "$(git -C "$repo" rev-parse FETCH_HEAD)" == "$sha" ]]
 old=$(cat "$state/sha" 2>/dev/null || true)
 warm=false
-if [[ "$old" =~ ^[0-9a-f]{40}$ ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" == true ]] &&
+if [[ -z "$task_network" && "$old" =~ ^[0-9a-f]{40}$ ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" == true ]] &&
    git -C "$repo" diff --quiet "$old" "$sha" -- . ':(exclude)client/apps/desktop/src/renderer/**'; then
   warm=true
 fi
@@ -113,28 +143,32 @@ fi
 printf '%s\n' "$sha" > "$state/sha.new"
 mv "$state/sha.new" "$state/sha"
 end_stage
-start_stage deploy_lab
-if [[ "$(git -C "$lab" rev-parse HEAD)" != "$sha" ]]; then
-  restore=1
-  ACC_SELFTEST_KEEP_WINDOW=1 ACC_LOCK_HELD=1 ACC_DEPLOY_REF="$sha" sh "$lab/acceptance/ci/lab_deploy.sh"
+if [[ -z "$task_network" ]]; then
+  start_stage deploy_lab
+  if [[ "$(git -C "$lab" rev-parse HEAD)" != "$sha" ]]; then
+    restore=1
+    ACC_SELFTEST_KEEP_WINDOW=1 ACC_LOCK_HELD=1 ACC_DEPLOY_REF="$sha" sh "$lab/acceptance/ci/lab_deploy.sh"
+  fi
+  [[ "$(git -C "$lab" rev-parse HEAD)" == "$sha" ]]
+  end_stage
 fi
-[[ "$(git -C "$lab" rev-parse HEAD)" == "$sha" ]]
-end_stage
 image=beatrice-desktop-linux:acceptance
 start() {
   local cache=$HOME/beatrice-desktop-linux/cache
   mkdir -p "$cache/electron-gyp"
   docker build -q -t "$image" --build-arg "NPM_REGISTRY=${npm_config_registry:-http://10.0.9.226:4873}" - < "$repo/acceptance/ci/Dockerfile.linux-desktop"
-  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" \
+  if [[ -n "$task_network" ]]; then task_client_started=1; fi
+  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" "${network_args[@]}" \
     -v "$PWD/acceptance/ci/linux_selftest_window.mjs:/opt/selftest-window.mjs:ro" \
     -v "$repo:/workspace" -v "$state:/selftest" -v "$cache:/cache" -v "$cache/electron-gyp:/tmp/.electron-gyp" -w /workspace \
     -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun \
     -e npm_config_registry="${npm_config_registry:-http://10.0.9.226:4873}" -e ELECTRON_MIRROR -e CI=1 \
     -e BEATRICE_SELFTEST_SHA_FILE=/selftest/sha -e ACC_APP_CHECKOUT=/workspace -e ACC_DEV_LOCK_DIR=/tmp/selftest.lock \
-    -e ACC_CDP_URL=http://127.0.0.1:9222 -e ACC_CP_URL=http://10.0.9.227:8787 -e AWB_PRODUCT_MODE=1 \
-    -e AWB_CONTROL_PLANE_URL=http://10.0.9.227:8787 -e LANGUAGE=zh_CN:zh -e XDT_DEV_SAFE_STORAGE_BASIC=1 \
+    -e ACC_CDP_URL=http://127.0.0.1:9222 -e "ACC_CP_URL=$cp_url" -e AWB_PRODUCT_MODE=1 \
+    -e "AWB_CONTROL_PLANE_URL=$cp_url" -e "ACC_TASK_LAB_NETWORK=$task_network" -e LANGUAGE=zh_CN:zh -e XDT_DEV_SAFE_STORAGE_BASIC=1 \
     -e AWB_ACC_NO_BACKGROUND_THROTTLE=1 "$image" bash -ec '
       cd client
+      if [[ -n "$ACC_TASK_LAB_NETWORK" ]]; then curl -fsS --max-time 10 "$ACC_CP_URL/ready" >/dev/null; fi
       npm_config_nodedir=/usr/local bun run install:deps
       node scripts/ensure-deps.mjs
       node scripts/ensure-dev-runtime-assets.mjs --sqlite-vec-only
@@ -169,6 +203,7 @@ if [[ $check_window == false ]]; then
 fi
 probe "$inside/ready.png"
 docker stats --no-stream --format '{{.MemUsage}}' "$name" | tee "$out/idle-memory.txt"
+if [[ -n "$task_network" ]]; then exit 0; fi
 # 计时器只回收本轮的实例；锁内检查防止误杀已接手的任务。
 ln -sfn "$out" "$state/latest"
 ( exec 8>&- 9>&-; sleep 300
