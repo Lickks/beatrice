@@ -145,7 +145,8 @@ async function startChat(space, emp) {
 
 async function sendText(text) {
   await input().fill(text);
-  await press(page.getByRole('button', { name: '发送', exact: true }));
+  // Let the composer's debounced draft enable the button before clicking.
+  await page.getByRole('button', { name: '发送', exact: true }).click();
 }
 
 test(acc.case('D-2298', '前台对话回复弹角落角色、播放完成音，点开原对话'), async () => {
