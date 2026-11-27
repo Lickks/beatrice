@@ -51,6 +51,7 @@ export interface TeamConversationReplaySnapshot {
   events: TeamConversationEvent[];
   anchors: TeamConversationAnchor[];
   visibleRunIds: string[];
+  completedRunIds: string[];
   media: TeamConversationMedia[];
   turnChangeSets: TurnChangeSetDetail[];
   next_cursor: number;

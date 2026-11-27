@@ -23,7 +23,7 @@ function history(engine: 'claude' | 'codex', count = 100): TeamConversationRepla
     runId: `run-${index}`, seq: index + 1, eventIndex: 0, generation: 'g1', engine,
   }));
   return { events, anchors: events.map((entry) => ({ kind: 'user', runId: entry.runId, seq: entry.seq, generation: 'g1', engine })),
-    visibleRunIds: events.map((entry) => entry.runId), media: [], turnChangeSets: [],
+    visibleRunIds: events.map((entry) => entry.runId), completedRunIds: [], media: [], turnChangeSets: [],
     next_cursor: count, high_watermark: count, generation: 'g1', revision: 1, reset: true };
 }
 const rowsFor = (start: number, end: number) => Array.from({ length: end - start }, (_, offset) => [metadata(start + offset, 'user'), metadata(start + offset, 'assistant')]).flat();

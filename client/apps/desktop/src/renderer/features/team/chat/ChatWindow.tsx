@@ -1127,7 +1127,15 @@ export function ChatWindow({
                   ))}
                 </div>
               )}
-              {pending?.run_id && <LiveStatus pending={pending} agentStatus={native.state?.agentStatus?.isRunning ? native.state.agentStatus.status : null} name={name} employeeId={empId} />}
+              {pending?.run_id && !native.completedRunIds.includes(pending.run_id) && (
+                <LiveStatus
+                  key={pending.run_id}
+                  pending={pending}
+                  agentStatus={native.statusRunId === pending.run_id && native.state?.agentStatus?.isRunning ? native.state.agentStatus.status : null}
+                  name={name}
+                  employeeId={empId}
+                />
+              )}
               {chatId && (
                 <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh}>
                   <div className="flex justify-center">

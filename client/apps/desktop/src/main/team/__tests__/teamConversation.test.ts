@@ -54,6 +54,25 @@ describe('Team replay boundary', () => {
     expect(result.events[0].createdAt).toBe(Date.parse(at));
   });
 
+  it('replays a node completion without a display event and removes it when history is rolled back', async () => {
+    const h = harness([
+      page([raw(1, { type: 'team_run_started' })]),
+      page([raw(2, { type: 'team_run_finished', status: 'completed' })]),
+      page([raw(3, { type: 'team_run_finished', status: 'failed' }, { run_id: 'failure', run_seq: 1 })]),
+      page([raw(4, { type: 'team_branch_reset', cutoff_seq: 1, anchor_run_id: 'run', mode: 'after' },
+        { run_id: 'tctrl_command', run_seq: 1 })]),
+    ]);
+    vi.mocked(h.adapter.finish).mockReturnValue([]);
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat' })).completedRunIds).toEqual([]);
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 1 }))).toMatchObject({
+      events: [], completedRunIds: ['run'], next_cursor: 2,
+    });
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 })).completedRunIds).toEqual(['run']);
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 3 }))).toMatchObject({
+      reset: true, completedRunIds: [],
+    });
+  });
+
   it('重新进页面不带reset时复用已有投影：只从游标往后补，返回完整快照，不重新转换旧事件', async () => {
     const h = harness([page([raw(1), raw(2)]), page([raw(3)], 3)], () => [{ type: 'text', data: { text: 'hello', isFinal: true } }]);
     await h.service.replay({ chatId: 'chat', reset: true });

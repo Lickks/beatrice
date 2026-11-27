@@ -21,10 +21,12 @@ export interface NativeConversation {
   anchors: TeamConversationAnchor[];
   messageRuns: Record<string, string>;
   visibleRunIds: string[];
+  completedRunIds: string[];
+  statusRunId: string | null;
   media: TeamConversationMedia[];
   turnChangeSets: TurnChangeSetDetail[];
 }
-const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], media: [], turnChangeSets: [] });
+const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], completedRunIds: [], statusRunId: null, media: [], turnChangeSets: [] });
 
 /** A per-view cursor: reconnect invalidations are serialized and a missed notification is repaired by replay. */
 export function useTeamConversation(chatId: string | null) {
@@ -81,12 +83,15 @@ export function useTeamConversation(chatId: string | null) {
           }
           const restart = replace || page.reset === true || current.generation !== page.generation;
           let state = restart ? null : current.state;
+          let statusRunId = restart ? null : current.statusRunId;
           // 历史数组和消息映射只在这一页真有新事件时才复制一份（只带锚点 / 媒体变化的对账页不复制整段历史）
           let events: NativeConversation['events'] = restart ? [] : current.events;
           let messageRuns: NativeConversation['messageRuns'] = restart ? {} : current.messageRuns;
           let copied = restart;
           if (restart) seen.clear();
-          let urgent = restart || !current.loaded;
+          let urgent = restart || !current.loaded ||
+            page.completedRunIds.length !== current.completedRunIds.length ||
+            page.completedRunIds.some((id, index) => id !== current.completedRunIds[index]);
           let fresh = 0;
           for (const entry of [...page.events].sort((a, b) => a.seq - b.seq || a.eventIndex - b.eventIndex)) {
             const key = `${entry.generation}:${entry.seq}:${entry.eventIndex}`;
@@ -95,14 +100,15 @@ export function useTeamConversation(chatId: string | null) {
             if (!copied) { events = [...events]; messageRuns = { ...messageRuns }; copied = true; }
             fresh++;
             urgent ||= !isDeferrableConversationEvent(entry.event);
+            if (entry.event.type === 'status') statusRunId = entry.runId;
             const previousLength = state?.messages.length ?? 0;
             state = reduceConversationEvent(state ?? createInitialState(entry.engine === 'codex' ? 'codex' : 'claude-code'), entry);
             for (let index = previousLength; index < state.messages.length; index++) messageRuns[state.messages[index].clientId] = entry.runId;
             events.push(entry);
           }
           cursor = page.next_cursor ?? page.high_watermark;
-          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
-          // 没有新事件的对账页只可能带来锚点、媒体这类元数据变化，不攒
+          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, completedRunIds: page.completedRunIds, statusRunId, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
+          // 没有新展示事件的对账页仍可能带来运行完成、锚点或媒体变化，不攒
           publish(urgent || fresh === 0);
           if (cursor < page.high_watermark) requested = true;
         }

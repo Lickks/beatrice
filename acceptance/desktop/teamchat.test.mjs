@@ -257,6 +257,7 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await sendText('只回复 acc-pong');
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-pong' });
   await reply.waitFor({ timeout: 300_000 });
+  await status.waitFor({ state: 'detached', timeout: 60_000 });
   await press(reply.getByRole('button', { name: /^已工作 / }));
   await press(reply.getByRole('button', { name: '查看详情', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
