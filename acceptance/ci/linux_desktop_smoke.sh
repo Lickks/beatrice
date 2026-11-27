@@ -48,12 +48,12 @@ run_in_container() {
   export ACC_APP_CHECKOUT="$PWD" ACC_CDP_URL=http://127.0.0.1:9222
   export ACC_DEV_LOCK_DIR="$HOME/beatrice-dev.lock"
   # 现有用例按简体中文文案定位。Electron 在 Linux 读 GLib 的首选语言。
-  export LANGUAGE=zh_CN:zh XDT_DESKTOP_LOW_MEMORY_BUILD=1
+  export LANGUAGE=zh_CN:zh
   export DEBUG=vite:deps,vite:deps-scan
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     cd client
-    bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
+    bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox --disable-dev-shm-usage
   ' > /output/desktop.log 2>&1 &
   desktop_pid=$!
   local deadline=$((SECONDS + 600))
