@@ -12,7 +12,7 @@ from uuid import UUID
 RESERVATION = 300
 WAIT_LIMIT = 12 * 3600
 RUN_LIMIT = 6 * 3600
-WEB_LIMIT = 3
+WEB_LIMIT = 6
 
 
 def advance(db, resource, now):

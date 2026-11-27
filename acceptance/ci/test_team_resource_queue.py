@@ -53,6 +53,16 @@ class ResourceQueueTest(unittest.TestCase):
         self.assertEqual(result["state"], "waiting")
         self.assertEqual([x["issue"] for x in self.change("finish", "A", resource="lab")["ready"]], ["B"])
 
+    def test_web_reserves_six_slots_and_seventh_waits(self):
+        def web(action, task):
+            return self.change(action, task, resource="lab", mode="shared", version="a")
+
+        for task in "ABCDEF":
+            self.assertEqual(web("enqueue", task)["state"], "reserved")
+            web("claim", task)
+        self.assertEqual(web("enqueue", "G")["state"], "waiting")
+        self.assertEqual([x["issue"] for x in web("finish", "A")["ready"]], ["G"])
+
     def test_lock_busy_keeps_head_reserved_for_retry(self):
         self.change("enqueue", "A")
         self.change("claim", "A")
