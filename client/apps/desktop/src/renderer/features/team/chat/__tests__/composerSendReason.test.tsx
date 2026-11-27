@@ -4,14 +4,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { upload } = vi.hoisted(() => ({ upload: vi.fn() }));
+const { upload, readBlob, readBlobThumbnail } = vi.hoisted(() => ({
+  upload: vi.fn(), readBlob: vi.fn(), readBlobThumbnail: vi.fn(),
+}));
 
 vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { upload, post: vi.fn(), get: vi.fn(), put: vi.fn(), del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { upload, readBlob, readBlobThumbnail, post: vi.fn(), get: vi.fn(), put: vi.fn(), del: vi.fn(), patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
@@ -21,6 +23,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
 }));
 
 import { ChatComposer } from '../ChatComposer';
+import { TeamApiError } from '../../api';
 
 // Radix 悬停提示在 jsdom 里要 elementFromPoint；jsdom 没有，给个空实现
 if (!document.elementFromPoint) document.elementFromPoint = () => null;
@@ -28,6 +31,63 @@ if (!document.elementFromPoint) document.elementFromPoint = () => null;
 afterEach(() => {
   cleanup();
   upload.mockReset();
+  readBlob.mockReset();
+  readBlobThumbnail.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe('ChatComposer large images', () => {
+  const photo = {
+    id: 'tblob_photo', filename: 'photo.PNG', size_bytes: 9 * 1024 * 1024,
+    content_type: 'application/octet-stream',
+  };
+
+  it('shows a thumbnail for a restored large PNG without fetching the original', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:photo-thumbnail');
+      static revokeObjectURL = vi.fn();
+    });
+    vi.stubGlobal('Image', class {
+      naturalWidth = 640;
+      naturalHeight = 480;
+      onload?: () => void;
+      set src(_url: string) { queueMicrotask(() => this.onload?.()); }
+    });
+    let resolveThumbnail!: (bytes: Uint8Array) => void;
+    readBlobThumbnail.mockReturnValue(new Promise((resolve) => { resolveThumbnail = resolve; }));
+    renderComposer({ value: '', attachments: [photo] });
+
+    const preview = screen.getByRole('button', { name: photo.filename }) as HTMLButtonElement;
+    expect(preview.disabled).toBe(true);
+    expect((sendButton() as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => resolveThumbnail(new Uint8Array([1])));
+    await waitFor(() => expect(preview.dataset.thumb).toBe('ready'));
+    expect(preview.disabled).toBe(false);
+    expect(readBlobThumbnail).toHaveBeenCalledWith(photo.id, expect.any(AbortSignal));
+    expect(readBlob).not.toHaveBeenCalled();
+  });
+
+  it.each(['team_thumbnail_unavailable', 'team_blob_not_found'])(
+    'offers a file chip without fetching the original when the thumbnail fails (%s)',
+    async (code) => {
+      readBlobThumbnail.mockRejectedValue(new TeamApiError('Cannot load thumbnail', code, 404));
+      renderComposer({ attachments: [photo] });
+      await waitFor(() => expect(screen.queryByRole('button', { name: photo.filename })?.getAttribute('data-thumb')).toBeNull());
+      expect(screen.getByRole('button', { name: photo.filename })).toBeTruthy();
+      expect(readBlobThumbnail).toHaveBeenCalledWith(photo.id, expect.any(AbortSignal));
+      expect(readBlob).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { filename: 'oversize.png', size_bytes: 30 * 1024 * 1024 + 1, content_type: 'image/png' },
+    { filename: 'animation.gif', size_bytes: 9 * 1024 * 1024, content_type: 'image/gif' },
+  ])('keeps $filename as a file without reading it in the background', (file) => {
+    renderComposer({ attachments: [{ ...photo, ...file }] });
+    expect(screen.getByText(file.filename).closest('[data-chat-attachment-thumb]')).toBeNull();
+    expect(readBlobThumbnail).not.toHaveBeenCalled();
+    expect(readBlob).not.toHaveBeenCalled();
+  });
 });
 
 function renderComposer(props: Partial<ComponentProps<typeof ChatComposer>> = {}) {

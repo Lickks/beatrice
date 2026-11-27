@@ -663,8 +663,8 @@ describe('ChatPage', () => {
       observe() {}
       disconnect() {}
     });
-    const att = (id: string, filename: string, content_type: string) => ({
-      id, blob_id: `b-${id}`, issue_id: null, comment_id: null, filename, content_type, size_bytes: 10,
+    const att = (id: string, filename: string, content_type: string, size_bytes = 10) => ({
+      id, blob_id: `b-${id}`, issue_id: null, comment_id: null, filename, content_type, size_bytes,
       uploader_type: 'member', uploader_id: 'u1', embedded: false, created_at: '',
     });
     serve({
@@ -672,7 +672,12 @@ describe('ChatPage', () => {
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [
           msg('m1', 'user', 'see these', 'r1', {
-            attachments: [att('a1', 'one.png', 'image/png'), att('a2', 'spec.pdf', 'application/pdf'), att('a3', 'two.png', 'image/png')],
+            attachments: [
+              att('a1', 'one.png', 'image/png'),
+              att('a2', 'spec.pdf', 'application/pdf'),
+              att('a3', 'two.png', 'application/octet-stream', 9 * 1024 * 1024),
+              att('a4', 'oversize.png', 'image/png', 31 * 1024 * 1024),
+            ],
           }),
         ],
         has_more: false,
@@ -685,7 +690,8 @@ describe('ChatPage', () => {
     const images = container.querySelector('[data-user-images]') as HTMLElement;
     const files = container.querySelector('[data-user-files]') as HTMLElement;
     expect([...images.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a1', 'a3']);
-    expect([...files.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a2']);
+    expect([...files.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a2', 'a4']);
+    expect((within(images).getByRole('button', { name: 'two.png' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'one.png' })).toBeTruthy();
     expect(screen.queryByText('one.png')).toBeNull();
     expect(screen.queryByText('two.png')).toBeNull();

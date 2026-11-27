@@ -4,6 +4,9 @@
 // 缩略图是 background-image 的按钮（data-thumb），看大图时页面里才有 img[src^="blob:"]。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
@@ -38,6 +41,31 @@ const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/is
 // 1×1 PNG
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const PNG = Buffer.from(PNG_B64, 'base64');
+const LARGE_PNG_WIDTH = 2048;
+const LARGE_PNG_HEIGHT = 1700;
+
+async function makeLargePng() {
+  const base64 = await page.evaluate(({ width, height }) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width, height });
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.createImageData(width, height);
+    let seed = 0x31c2fb;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      pixels.data[i] = seed & 255;
+      pixels.data[i + 1] = (seed >>> 8) & 255;
+      pixels.data[i + 2] = (seed >>> 16) & 255;
+      pixels.data[i + 3] = 255;
+    }
+    ctx.putImageData(pixels, 0, 0);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, { width: LARGE_PNG_WIDTH, height: LARGE_PNG_HEIGHT });
+  const image = Buffer.from(base64, 'base64');
+  assert.ok(image.length > 8 * 1024 * 1024 && image.length <= 30 * 1024 * 1024);
+  return image;
+}
 
 async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(name)) {
   const res = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
@@ -51,7 +79,7 @@ async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(n
 }
 
 /** 在 locator 上派发带一张真 PNG 的 paste / drop（缩略图要解得出来，纯文本冒充的图不行） */
-function dispatchPng(locator, kind, name) {
+function dispatchPng(locator, kind, name, b64 = PNG_B64) {
   return locator.evaluate(
     (el, { kind, name, b64 }) => {
       const dt = new DataTransfer();
@@ -59,7 +87,7 @@ function dispatchPng(locator, kind, name) {
       const init = { bubbles: true, cancelable: true };
       el.dispatchEvent(kind === 'paste' ? new ClipboardEvent('paste', { ...init, clipboardData: dt }) : new DragEvent(kind, { ...init, dataTransfer: dt }));
     },
-    { kind, name, b64: PNG_B64 },
+    { kind, name, b64 },
   );
 }
 
@@ -197,30 +225,42 @@ test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不�
   await bigImage().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-1446', '对话消息里的附件原位铺开：发出的消息带一张图和一个 txt → 图直接显示缩略图、txt 是文件卡片，点图看大图，预览里能翻到 txt'), async () => {
+test(acc.case('D-1446', '对话历史中的大 PNG 显示缩略图，点开看原图并翻到文本附件'), async () => {
   const { space, chat } = await spaceWithChat();
-  const ids = [await uploadBlob(space, 'acc-chat.png', 'image/png', PNG), await uploadBlob(space, 'acc-chat.txt', 'text/plain', Buffer.from('acc-对话文本'))];
+  const original = await makeLargePng();
+  const ids = [
+    await uploadBlob(space, 'acc-chat.png', 'application/octet-stream', original),
+    await uploadBlob(space, 'acc-chat.txt', 'text/plain', Buffer.from('acc-对话文本')),
+  ];
   const sent = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 看附件', attachment_ids: ids } });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${sent.run_id}/cancel`).catch(() => {}));
   await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
 
   const message = page.locator('[data-role="user"]').filter({ hasText: 'acc 看附件' });
   await message.waitFor();
-  await thumbReady(message.locator('[data-attachment-id]').filter({ hasText: 'acc-chat.png' })).waitFor();
+  const image = message.locator('[data-user-images]').getByRole('button', { name: 'acc-chat.png', exact: true });
+  await image.and(thumbReady(message)).waitFor();
   assert.equal(await bigImage().count(), 0, '没点开就出现了大图');
   const txt = message.locator('[data-attachment-id]').filter({ hasText: 'acc-chat.txt' });
   await txt.waitFor();
   assert.equal(await txt.locator('[data-thumb]').count(), 0, 'txt 附件不该有缩略图');
 
-  await press(message.getByRole('button', { name: 'acc-chat.png', exact: true }));
-  await bigImage().waitFor();
+  await press(image);
+  const dimensions = await bigImage().evaluate(async (img) => {
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  });
+  assert.deepEqual(dimensions, [LARGE_PNG_WIDTH, LARGE_PNG_HEIGHT]);
+  const saved = await fetch(`${CP_URL}/team/v1/blobs/${ids[0]}`, { headers: { Authorization: `Bearer ${me.token}` } });
+  assert.equal(saved.status, 200);
+  assert.ok(Buffer.from(await saved.arrayBuffer()).equals(original), '缩略图生成后应保留原附件字节');
   assert.equal((await position().innerText()).replace(/\s/g, ''), '1/2');
   await press(page.getByRole('button', { name: '下一个', exact: true }));
   await preview().locator('[data-preview-text]').getByText('acc-对话文本').waitFor();
   assert.equal((await position().innerText()).replace(/\s/g, ''), '2/2');
 });
 
-test(acc.case('D-1447', '对话输入框：粘贴一张图 → 待发条上是缩略图（不是文件名胶囊），点它看大图，点「移除」后消失；文本文件仍是文件名胶囊'), async () => {
+test(acc.case('D-1447', '对话输入框：选取、粘贴、拖放同一张大 PNG，均显示缩略图；普通图片和文本保留原行为'), async () => {
   const { space, chat } = await spaceWithChat();
   await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
   const input = page.getByRole('textbox', { name: '消息', exact: true });
@@ -246,4 +286,36 @@ test(acc.case('D-1447', '对话输入框：粘贴一张图 → 待发条上是�
 
   await press(composerBar.getByRole('button', { name: '移除 acc-in.png', exact: true }));
   await thumb.waitFor({ state: 'detached' });
+
+  const original = await makeLargePng();
+  const directory = await mkdtemp(join(tmpdir(), 'acc-chat-image-'));
+  const filename = 'acc-large-picker.png';
+  try {
+    const file = join(directory, filename);
+    await writeFile(file, original);
+    await composerBar.locator('input[type="file"]').setInputFiles(file);
+    const picked = composerBar.locator(`[data-chat-attachment-thumb="${filename}"]`);
+    await thumbReady(picked).waitFor();
+    await press(picked.getByRole('button', { name: filename, exact: true }));
+    const dimensions = await bigImage().evaluate(async (img) => {
+      await img.decode();
+      return [img.naturalWidth, img.naturalHeight];
+    });
+    assert.deepEqual(dimensions, [LARGE_PNG_WIDTH, LARGE_PNG_HEIGHT]);
+    await page.keyboard.press('Escape');
+    await bigImage().waitFor({ state: 'detached' });
+    await press(composerBar.getByRole('button', { name: `移除 ${filename}`, exact: true }));
+    await picked.waitFor({ state: 'detached' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  const b64 = original.toString('base64');
+  for (const entry of ['paste', 'drop']) {
+    const name = `acc-large-${entry}.png`;
+    await dispatchPng(input, entry, name, b64);
+    const preview = composerBar.locator(`[data-chat-attachment-thumb="${name}"]`);
+    await thumbReady(preview).waitFor();
+    await press(composerBar.getByRole('button', { name: `移除 ${name}`, exact: true }));
+    await preview.waitFor({ state: 'detached' });
+  }
 });
