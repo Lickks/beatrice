@@ -4,8 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { upload, readBlob, readBlobThumbnail } = vi.hoisted(() => ({
-  upload: vi.fn(), readBlob: vi.fn(), readBlobThumbnail: vi.fn(),
+const { upload, readBlob, readBlobThumbnail, saveBlob } = vi.hoisted(() => ({
+  upload: vi.fn(), readBlob: vi.fn(), readBlobThumbnail: vi.fn(), saveBlob: vi.fn(),
 }));
 
 vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
@@ -13,7 +13,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { upload, readBlob, readBlobThumbnail, post: vi.fn(), get: vi.fn(), put: vi.fn(), del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { upload, readBlob, readBlobThumbnail, saveBlob, post: vi.fn(), get: vi.fn(), put: vi.fn(), del: vi.fn(), patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
@@ -33,6 +33,7 @@ afterEach(() => {
   upload.mockReset();
   readBlob.mockReset();
   readBlobThumbnail.mockReset();
+  saveBlob.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -76,17 +77,48 @@ describe('ChatComposer large images', () => {
       expect(screen.getByRole('button', { name: photo.filename })).toBeTruthy();
       expect(readBlobThumbnail).toHaveBeenCalledWith(photo.id, expect.any(AbortSignal));
       expect(readBlob).not.toHaveBeenCalled();
+      saveBlob.mockResolvedValue(false);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'attachment.download' })));
+      expect(saveBlob).toHaveBeenCalledWith(photo.id, photo.filename);
     },
   );
 
   it.each([
     { filename: 'oversize.png', size_bytes: 30 * 1024 * 1024 + 1, content_type: 'image/png' },
     { filename: 'animation.gif', size_bytes: 9 * 1024 * 1024, content_type: 'image/gif' },
-  ])('keeps $filename as a file without reading it in the background', (file) => {
+  ])('keeps $filename downloadable without reading it in the background', async (file) => {
     renderComposer({ attachments: [{ ...photo, ...file }] });
     expect(screen.getByText(file.filename).closest('[data-chat-attachment-thumb]')).toBeNull();
     expect(readBlobThumbnail).not.toHaveBeenCalled();
     expect(readBlob).not.toHaveBeenCalled();
+    saveBlob.mockResolvedValue(false);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'attachment.download' })));
+    expect(saveBlob).toHaveBeenCalledWith(photo.id, file.filename);
+  });
+
+  it('keeps normal text files on their existing draft surface', () => {
+    renderComposer({ attachments: [{ ...photo, filename: 'notes.txt', content_type: 'text/plain', size_bytes: 10 }] });
+    expect(screen.getByText('notes.txt')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'attachment.download' })).toBeNull();
+  });
+
+  it('can download the original when a small image cannot be decoded', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:damaged-photo');
+      static revokeObjectURL = vi.fn();
+    });
+    vi.stubGlobal('Image', class {
+      onerror?: () => void;
+      set src(_url: string) { queueMicrotask(() => this.onerror?.()); }
+    });
+    readBlob.mockResolvedValue(new Uint8Array([1]));
+    saveBlob.mockResolvedValue(false);
+    const damaged = { ...photo, id: 'tblob_damaged', size_bytes: 1 };
+    renderComposer({ attachments: [damaged] });
+    const download = await screen.findByRole('button', { name: 'attachment.download' });
+    await act(async () => fireEvent.click(download));
+    expect(saveBlob).toHaveBeenCalledWith(damaged.id, damaged.filename);
+    expect(readBlobThumbnail).not.toHaveBeenCalled();
   });
 });
 
