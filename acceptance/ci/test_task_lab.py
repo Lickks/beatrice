@@ -1,4 +1,5 @@
 import contextlib
+import json
 from io import StringIO
 from pathlib import Path
 import subprocess
@@ -10,6 +11,28 @@ import task_lab
 
 
 class TaskLabTest(unittest.TestCase):
+    def test_desktop_requests_read_multiple_rounds_until_close(self):
+        sha = "a" * 40
+        changes = [
+            {"sha": sha, "cases": []},
+            {"sha": "b" * 40, "cases": ["acceptance/desktop/zz-login.test.mjs"]},
+            {"close": True},
+        ]
+        with tempfile.TemporaryFile() as requests:
+            requests.write(b"".join((json.dumps(item) + "\n").encode() for item in changes))
+            requests.seek(0)
+            self.assertEqual(list(task_lab.desktop_requests(requests.fileno())), [
+                (sha, ["--check-window"]),
+                ("b" * 40, ["acceptance/desktop/zz-login.test.mjs"]),
+            ])
+
+    def test_desktop_requests_reject_paths_outside_desktop_cases(self):
+        with tempfile.TemporaryFile() as requests:
+            requests.write((json.dumps({"sha": "a" * 40, "cases": ["../case.test.mjs"]}) + "\n").encode())
+            requests.seek(0)
+            with self.assertRaisesRegex(ValueError, "路径不符合"):
+                next(task_lab.desktop_requests(requests.fileno()))
+
     def test_empty_web_stdin_fails_before_provisioning(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(Path, "home", return_value=Path(directory)), \
                 patch.object(task_lab.sys, "stdin", StringIO(" ")), patch.object(task_lab.signal, "signal"), \

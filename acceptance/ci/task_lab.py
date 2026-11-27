@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import signal
 import subprocess
 import sys
@@ -23,6 +24,7 @@ MINIO = "bitnamilegacy/minio:2025.4.22-debian-12-r2"
 CP_URL = "http://cp:8788"
 RESOURCE_LABEL = "beatrice.task-lab.run"
 SLOT_COUNT = 6
+DESKTOP_IDLE_SECONDS = 300
 
 
 class Busy(RuntimeError):
@@ -58,7 +60,7 @@ def reserve(locks, task_id, desktop):
                 fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            yield
+            yield capacity
             return
         raise Busy("独立 lab 名额已满")
 
@@ -289,6 +291,57 @@ def stop(signum, frame):
     raise InterruptedError(f"收到信号 {signum}")
 
 
+def desktop_requests(fd):
+    pending = b""
+    while True:
+        deadline = time.monotonic() + DESKTOP_IDLE_SECONDS
+        while b"\n" not in pending:
+            remaining = max(0, deadline - time.monotonic())
+            if not select.select([fd], [], [], remaining)[0]:
+                print("桌面联调空闲超时", flush=True)
+                return
+            data = os.read(fd, 4096)
+            if not data:
+                if pending:
+                    raise ValueError("桌面联调请求必须以换行结束")
+                return
+            pending += data
+            if len(pending.partition(b"\n")[0]) > 16384:
+                raise ValueError("桌面联调请求过长")
+        line, pending = pending.split(b"\n", 1)
+        request = json.loads(line)
+        if request == {"close": True}:
+            return
+        if not isinstance(request, dict) or set(request) != {"sha", "cases"}:
+            raise ValueError("桌面联调请求需要 sha 和 cases")
+        sha, cases = request["sha"], request["cases"]
+        if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+            raise ValueError("桌面联调请求需要完整提交号")
+        if not isinstance(cases, list) or not all(
+            isinstance(case, str) and re.fullmatch(r"acceptance/desktop/[\w.-]+\.test\.mjs", case)
+            for case in cases
+        ):
+            raise ValueError("桌面用例路径不符合要求")
+        yield sha, cases or ["--check-window"]
+
+
+def desktop_session(capacity, base_sha, env):
+    env = dict(env, ACC_TASK_LAB_KEEP_WINDOW="1", ACC_TASK_LAB_BACKEND_SHA=base_sha)
+    fcntl.flock(capacity, fcntl.LOCK_UN)
+    print("桌面联调会话就绪，等待请求", flush=True)
+    for sha, cases in desktop_requests(sys.stdin.fileno()):
+        try:
+            fcntl.flock(capacity, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"sha": sha, "exit": 75}), flush=True)
+            continue
+        try:
+            result = command("bash", str(CI / "linux_selftest.sh"), sha, *cases, env=env, check=False)
+            print(json.dumps({"sha": sha, "exit": result.returncode}), flush=True)
+        finally:
+            fcntl.flock(capacity, fcntl.LOCK_UN)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task_id")
@@ -298,10 +351,11 @@ def main(argv=None):
     modes.add_argument("--web", metavar="JS")
     modes.add_argument("--desktop", nargs="+", metavar="CASE")
     modes.add_argument("--window", action="store_true")
+    modes.add_argument("--desktop-session", action="store_true")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", args.task_id) or not re.fullmatch(r"[a-f0-9]{40}", args.sha):
         parser.error("请提供任务 ID 和已推送的完整提交号")
-    desktop = args.window or bool(args.desktop)
+    desktop = args.window or args.desktop_session or bool(args.desktop)
     locks = Path.home() / ".beatrice-locks"
     locks.mkdir(exist_ok=True)
     source = Path.home() / "beatrice-lab" / "repo"
@@ -311,7 +365,7 @@ def main(argv=None):
         stdin_script = sys.stdin.read() if args.web == "-" else None
         if stdin_script is not None and not stdin_script.strip():
             raise RuntimeError("未收到网页用例")
-        with reserve(locks, args.task_id, desktop), tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
+        with reserve(locks, args.task_id, desktop) as capacity, tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
             recover_abandoned_labs(locks)
             root = Path(temp)
             repo = root / "checkout"
@@ -331,7 +385,9 @@ def main(argv=None):
                     lab.up(repo, cp_image, node_image)
                     env = lab.account()
                     print(f"任务 lab 已就绪，登录和节点验权通过，任务 {args.task_id}", flush=True)
-                    if desktop:
+                    if args.desktop_session:
+                        desktop_session(capacity, args.sha, env)
+                    elif desktop:
                         checks = ["--check-window"] if args.window else args.desktop
                         command("bash", str(CI / "linux_selftest.sh"), args.sha, *checks, env=env)
                     elif args.web:

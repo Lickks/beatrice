@@ -23,6 +23,8 @@ fi
 lab=$HOME/beatrice-lab/repo
 task_network=${ACC_TASK_LAB_NETWORK:-}
 task_id=${ACC_TASK_LAB_ID:-}
+keep_task_window=0
+backend_sha=${ACC_TASK_LAB_BACKEND_SHA:-$sha}
 cp_url=http://10.0.9.227:8787
 client_labels=()
 if [[ -n "$task_network$task_id" ]]; then
@@ -36,13 +38,15 @@ if [[ -n "$task_network$task_id" ]]; then
   fi
   docker_network=$(docker network inspect --format '{{.Internal}} {{index .Labels "beatrice.task-lab.id"}} {{index .Labels "beatrice.task-lab.sha"}} {{.Id}} {{index .Labels "beatrice.task-lab.run"}}' "$task_network") || exit 3
   read -r isolated actual_task actual_sha network_id task_run <<< "$docker_network"
-  if [[ "$isolated" != true || "$actual_task" != "$task_id" || "$actual_sha" != "$sha" || ! "$network_id" =~ ^[a-f0-9]{64}$ ]]; then
+  if [[ "$isolated" != true || "$actual_task" != "$task_id" || "$actual_sha" != "$backend_sha" || ! "$network_id" =~ ^[a-f0-9]{64}$ ]]; then
     echo '任务 lab 网络的隔离标记、任务 ID 或版本不匹配。' >&2
     exit 3
   fi
   cp_url=http://cp:8788
+  client_labels=(--label "beatrice.task-lab.network=$network_id")
   if [[ "$task_run" =~ ^beatrice-task-[a-f0-9]{16}$ ]]; then
-    client_labels=(--label "beatrice.task-lab.run=$task_run")
+    client_labels+=(--label "beatrice.task-lab.run=$task_run")
+    if [[ ${ACC_TASK_LAB_KEEP_WINDOW:-0} == 1 ]]; then keep_task_window=1; fi
   fi
 fi
 state=$HOME/beatrice-desktop-linux/selftest
@@ -60,6 +64,7 @@ restore=0
 desktop_locked=0
 lab_locked=0
 task_client_started=0
+window_reusable=0
 owner=${ACC_LOCK_OWNER:-桌面开发自测}
 
 start_stage() { stage=$1; stage_start=$SECONDS; }
@@ -83,7 +88,7 @@ finish() {
   local rc=$? restore_rc=0
   trap - EXIT
   if [[ -n "$stage" ]]; then end_stage "$rc"; fi
-  if (( task_client_started || (rc && lab_locked) )); then
+  if (( (task_client_started && !window_reusable) || (rc && lab_locked) )); then
     if (( rc )); then docker logs "$name" > "$out/client.log" 2>&1 || true; fi
     stop || rc=1
   fi
@@ -121,15 +126,29 @@ start_stage checkout
 if [[ ! -d "$repo/.git" ]]; then
   GIT_LFS_SKIP_SMUDGE=1 git clone --no-checkout --reference-if-able "$lab" "$(git -C "$lab" remote get-url origin)" "$repo"
 fi
-for attempt in 1 2 3; do
-  if git -C "$repo" fetch -q origin "$sha"; then break; fi
-  (( attempt < 3 )) || exit 3
-  sleep 5
-done
-[[ "$(git -C "$repo" rev-parse FETCH_HEAD)" == "$sha" ]]
+if ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
+  for attempt in 1 2 3; do
+    if git -C "$repo" fetch -q origin "$sha"; then break; fi
+    (( attempt < 3 )) || exit 3
+    sleep 5
+  done
+  [[ "$(git -C "$repo" rev-parse FETCH_HEAD)" == "$sha" ]]
+fi
+if [[ -n "$task_network" ]]; then
+  if [[ ! "$backend_sha" =~ ^[a-f0-9]{40}$ ]] ||
+     ! git -C "$repo" diff --quiet "$backend_sha" "$sha" -- . ':(exclude)client/apps/desktop/src/**'; then
+    echo '本次提交超出桌面源码范围，请创建与该提交匹配的新 lab。' >&2
+    exit 3
+  fi
+  rm -f "$state/latest"
+fi
 old=$(cat "$state/sha" 2>/dev/null || true)
 warm=false
-if [[ -z "$task_network" && "$old" =~ ^[0-9a-f]{40}$ ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" == true ]] &&
+window_network=$(docker inspect -f '{{index .Config.Labels "beatrice.task-lab.network"}}' "$name" 2>/dev/null || true)
+if [[ "$window_network" == "<no value>" ]]; then window_network=; fi
+if [[ "$window_network" == "${network_id:-}" &&
+      ( -z "$task_network" || "$keep_task_window" == 1 ) &&
+      "$old" =~ ^[a-f0-9]{40}$ ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" == true ]] &&
    git -C "$repo" diff --quiet "$old" "$sha" -- . ':(exclude)client/apps/desktop/src/renderer/**'; then
   warm=true
 fi
@@ -205,6 +224,7 @@ if [[ $warm == false ]] || ! probe --refresh > "$out/window-reuse.log" 2>&1; the
   done
   warm=false
 fi
+if [[ "$keep_task_window" == 1 ]]; then window_reusable=1; fi
 printf 'sha=%s warm=%s ready_seconds=%s\n' "$sha" "$warm" "$((SECONDS-began))" | tee "$out/version.txt"
 end_stage
 if [[ $check_window == false ]]; then
