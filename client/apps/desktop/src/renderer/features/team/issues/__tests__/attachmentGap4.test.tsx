@@ -225,6 +225,30 @@ describe('image attachments in place', () => {
     expect(screen.getByRole('button', { name: /bad\.png/ })).toBeTruthy();
   });
 
+  it('keeps mixed comment rows and card identities stable through fallback and deletion', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:broken');
+    const first = att('first', 'first.txt', 'text/plain');
+    const image = att('image', 'legacy.png', 'application/octet-stream');
+    const last = att('last', 'large.png', 'image/png', THUMB_MAX_BYTES + 1);
+    const { container, rerender } = render(
+      <AttachmentCards attachments={[first, image, last]} separateMediaRows />,
+    );
+    const order = () => Array.from(container.firstElementChild!.children).map((el) =>
+      el.getAttribute('data-attachment-id') ?? el.getAttribute('aria-hidden'),
+    );
+    expect(order()).toEqual(['first', 'true', 'image', 'true', 'last']);
+    await waitFor(() => expect(screen.getByText('legacy.png').closest('button')).not.toBeNull());
+    expect(order()).toEqual(['first', 'true', 'image', 'true', 'last']);
+    const lastCard = container.querySelector('[data-attachment-id="last"]');
+
+    rerender(<AttachmentCards attachments={[first, last]} separateMediaRows />);
+    expect(order()).toEqual(['first', 'last']);
+    expect(container.querySelector('[data-attachment-id="last"]')).toBe(lastCard);
+
+    rerender(<AttachmentCards attachments={[first, image, last]} />);
+    expect(order()).toEqual(['first', 'image', 'last']);
+  });
+
   it('every card has a download button, and delete stays where it was', async () => {
     api.saveBlob.mockResolvedValue(true);
     const onDelete = vi.fn();

@@ -10,6 +10,7 @@
 import { useAttachmentDownload } from './useAttachmentDownload';
 import { Download, Paperclip, X } from 'lucide-react';
 import {
+  Fragment,
   createContext,
   lazy,
   Suspense,
@@ -464,21 +465,31 @@ export function AttachmentCards({
   onDelete,
   imageLayout,
   showImageFilename = true,
+  separateMediaRows = false,
 }: {
   attachments: TeamAttachment[];
   canDelete?: (a: TeamAttachment) => boolean;
   onDelete?: (a: TeamAttachment) => void;
   imageLayout?: CommentImageLayout;
   showImageFilename?: boolean;
+  separateMediaRows?: boolean;
 }) {
   const openAt = useContext(OpenAtContext);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
   if (!attachments.length) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap items-start gap-1.5">
-      {attachments.map((a) => (
-        <AttachmentItem key={a.id} a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))}
-          onDelete={onDelete} imageLayout={imageLayout} showImageFilename={showImageFilename} />
+    <div className={cn('flex flex-wrap items-start gap-x-1.5', separateMediaRows
+      ? '[&>[data-attachment-id]]:mt-1.5 [&>[data-attachment-id]]:min-w-0'
+      : 'mt-1.5 gap-y-1.5')}>
+      {attachments.map((a, index) => (
+        <Fragment key={a.id}>
+          {/* Force a new flex line without reparenting cards when attachments are removed. */}
+          {separateMediaRows && index > 0 && isThumbnailable(a) !== isThumbnailable(attachments[index - 1]) && (
+            <span aria-hidden="true" className="h-0 shrink-0 basis-full" />
+          )}
+          <AttachmentItem a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))}
+            onDelete={onDelete} imageLayout={imageLayout} showImageFilename={showImageFilename} />
+        </Fragment>
       ))}
       {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
     </div>

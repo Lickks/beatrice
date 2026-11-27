@@ -2,6 +2,7 @@
 // D-634 描述冲突对比、保留我的版本；D-635 标题冲突对比、使用最新版本。
 // 团队空间、任务、评论、附件经控制面对外接口准备，收尾删掉团队空间。
 import assert from 'node:assert/strict';
+import { dirname, join } from 'node:path';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
@@ -34,11 +35,11 @@ async function createSpace() {
 const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
 const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
 
-async function uploadBlob(space, name) {
+async function uploadBlob(space, name, type = 'text/plain', bytes = Buffer.from(name)) {
   const res = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${me.token}`, 'X-Filename': name, 'Content-Type': 'text/plain' },
-    body: Buffer.from(name),
+    headers: { Authorization: `Bearer ${me.token}`, 'X-Filename': name, 'Content-Type': type },
+    body: bytes,
   });
   const json = await res.json();
   if (!res.ok || json.error) throw new Error(`上传 ${name} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
@@ -93,20 +94,103 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-631', '评论附件：带附件的评论卡片上能删附件'), async () => {
+test(acc.case('D-631', '评论附件：图片和文件分行且保持顺序，仍可删除附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
-  const c = await api('POST', `/team/v1/issues/${issue.id}/comments`, {
-    body: { content: 'acc 看附件', attachment_ids: [await uploadBlob(space, 'acc-c.txt')] },
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 200;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'navy';
+    context.fillRect(0, 0, 320, 200);
+    return canvas.toDataURL('image/png').split(',')[1];
   });
-  await openIssue(space, issue);
-  const inComment = page.locator(`[data-comment-id="${c.id}"]`);
-  await inComment.locator('[data-attachment-id]').filter({ hasText: 'acc-c.txt' }).waitFor();
-  await press(inComment.getByRole('button', { name: '删除附件 acc-c.txt', exact: true }));
-  await confirmDelete();
-  await inComment.locator('[data-attachment-id]').waitFor({ state: 'detached' });
-  const comments = await api('GET', `/team/v1/issues/${issue.id}/comments`);
-  assert.deepEqual(comments.find((x) => x.id === c.id).attachments, [], '服务端评论附件没删掉');
+  const image = await uploadBlob(space, 'acc-shot.png', 'image/png', Buffer.from(png, 'base64'));
+  const longName = 'acc-attachment-with-a-deliberately-long-filename.txt';
+  const file = await uploadBlob(space, longName);
+  const second = await uploadBlob(space, 'acc-readable-notes.txt');
+  const path = `/team/v1/issues/${issue.id}/comments`;
+  const comment = await api('POST', path, {
+    body: { content: '/note acc mixed attachments', attachment_ids: [image, file, second] },
+  });
+  const reply = await api('POST', path, {
+    body: { content: '/note acc mixed reply', parent_id: comment.id, attachment_ids: [file, image, second] },
+  });
+  const cards = (entry) => page.locator(`[data-comment-id="${entry.id}"] [data-attachment-id]`);
+  const prefsKey = 'beatrice.team.commentComposer.v1';
+  const originalPrefs = await page.evaluate((key) => localStorage.getItem(key), prefsKey);
+  async function checkRows(entry, order, variant, narrow = false) {
+    const nodes = cards(entry);
+    await nodes.nth(2).waitFor();
+    const thumbnail = page.locator(`[data-comment-id="${entry.id}"] [data-image-variant="${variant}"]`);
+    await thumbnail.scrollIntoViewIfNeeded();
+    await thumbnail.and(page.locator('[data-thumb="ready"]')).waitFor();
+    assert.deepEqual(await nodes.evaluateAll((els) => els.map((el) => el.querySelector('button').title)), order);
+    const bounds = await nodes.evaluateAll((els, narrow) => {
+      const list = els[0].parentElement;
+      const width = list.style.width;
+      if (narrow) list.style.width = 'min(240px, 100%)';
+      try {
+        const { left, right } = list.getBoundingClientRect();
+        return els.map((el) => {
+          const rect = el.getBoundingClientRect();
+          return { top: rect.top, bottom: rect.bottom, fits: rect.left >= left - 1 && rect.right <= right + 1 };
+        });
+      } finally {
+        list.style.width = width;
+      }
+    }, narrow);
+    assert.ok(bounds.every((rect) => rect.fits), '附件不能溢出评论栏');
+    for (let index = 1; index < order.length; index += 1) {
+      if (order[index].endsWith('.png') !== order[index - 1].endsWith('.png')) {
+        assert.ok(bounds[index].top > bounds[index - 1].bottom, '不同类型的附件必须换行');
+      }
+    }
+  }
+  try {
+    for (const layout of ['thumbnails', 'full']) {
+      await page.evaluate(([key, imageLayout]) => {
+        const current = JSON.parse(localStorage.getItem(key) || '{}');
+        localStorage.setItem(key, JSON.stringify({ ...current, imageLayout }));
+      }, [prefsKey, layout]);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await openIssue(space, issue);
+      const variant = layout === 'full' ? 'full' : 'thumbnail';
+      await checkRows(comment, ['acc-shot.png', longName, 'acc-readable-notes.txt'], variant);
+      await checkRows(reply, [longName, 'acc-shot.png', 'acc-readable-notes.txt'], variant);
+      if (variant === 'thumbnail') {
+        await checkRows(comment, ['acc-shot.png', longName, 'acc-readable-notes.txt'], variant, true);
+      }
+      if (process.env.ACC_REPORT_PATH) {
+        const thread = page.locator(`[data-thread="${comment.id}"]`);
+        await thread.screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), `D-631-${variant}.png`) });
+      }
+    }
+
+    const inComment = page.locator(`[data-comment-id="${comment.id}"]`);
+    await press(inComment.getByRole('button', { name: 'acc-shot.png', exact: true }));
+    const preview = page.locator('[data-preview-position]');
+    await preview.waitFor();
+    await press(page.getByRole('button', { name: '下一个', exact: true }));
+    await page.locator('[data-preview-text]').getByText(longName, { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'detached' });
+    await inComment.locator('[data-attachment-id]').filter({ hasText: longName })
+      .getByRole('button', { name: '下载', exact: true }).waitFor();
+    await press(inComment.getByRole('button', { name: `删除附件 ${longName}`, exact: true }));
+    await confirmDelete();
+    await inComment.getByRole('button', { name: `删除附件 ${longName}`, exact: true }).waitFor({ state: 'detached' });
+    const comments = await api('GET', path);
+    assert.deepEqual(comments.find((item) => item.id === comment.id).attachments.map((a) => a.blob_id), [image, second]);
+    assert.equal(await cards(reply).count(), 3, '删除根评论附件不应改动回复');
+  } finally {
+    await page.evaluate(([key, stored]) => {
+      if (stored === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, stored);
+    }, [prefsKey, originalPrefs]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  }
 });
 
 test(acc.case('D-632', '任务本身的表情：描述下方加 👍 显示「👍 1」并高亮，再点一次取消'), async () => {
