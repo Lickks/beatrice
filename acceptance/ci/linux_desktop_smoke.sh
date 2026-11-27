@@ -4,6 +4,7 @@ set -euo pipefail
 
 if [[ "${1:-}" != --container ]]; then
   launcher=$(realpath -- "$0")
+  batch_cases=0
   if [[ "${1:-}" == --checkout ]]; then
     cd -- "${2:?请指定批次的独立产品检出目录}"
     shift 2
@@ -12,10 +13,30 @@ if [[ "${1:-}" != --container ]]; then
       exit 2
     fi
     cd -P .
+    if [[ "${1:-}" == --cases ]]; then batch_cases=1; fi
   else
     cd "$(dirname "$launcher")/../.."
   fi
 fi
+
+check_batch_model() {
+  node --input-type=module -e '
+    const { node, TEAM_MODEL } = await import("./acceptance/desktop/desktop.mjs");
+    try {
+      const client = await node();
+      for (const agent of ["claude-code", "codex"]) {
+        const { availableModels = [] } = await client.must("agent_capabilities", { agent });
+        if (!availableModels.some(model => model.id === TEAM_MODEL)) {
+          throw new Error(`${agent} 的测试账号目录缺少 ${TEAM_MODEL}。`);
+        }
+      }
+      console.log(`227 测试账号可选模型：${TEAM_MODEL}（Claude Code、Codex）。`);
+    } catch (error) {
+      console.error(`227 批测模型预检失败：${error.message}`);
+      process.exitCode = 3;
+    }
+  '
+}
 
 run_in_container() {
   if [[ "$1" == --release-unit ]]; then
@@ -64,6 +85,10 @@ run_in_container() {
   # 现有用例按简体中文文案定位。Electron 在 Linux 读 GLib 的首选语言。
   export LANGUAGE=zh_CN:zh
   export DEBUG=vite:deps,vite:deps-scan
+
+  if [[ "$1" == --cases && ${ACC_LINUX_BATCH_CASES:-0} == 1 ]]; then
+    check_batch_model || return 3
+  fi
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     cd client
@@ -237,5 +262,9 @@ args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -e CI -e BEATRICE_RELEASE_VERSION -e BEATRICE_RELEASE_CP_URL -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 if [[ "$mode" != --cases ]]; then set --; fi
+if (( batch_cases )); then
+  export ACC_TEAM_MODEL=gpt-6-sol
+  args+=(-e ACC_LINUX_BATCH_CASES=1)
+fi
 # 内外层使用同一份启动脚本，产品代码和用例从批次检出读取。
 docker run "${args[@]}" -e ACC_CASE "$image" bash /run/beatrice-desktop-smoke.sh --container "$mode" "$@"
