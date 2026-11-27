@@ -956,6 +956,7 @@ export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
     server.tool(
       'host_download',
       '把**用户本机**的一个文件传到会话所在的 Server 上。' +
+        '数字员工的本机回传可以和本机命令同时进行，同一设备的回传按顺序排队。' +
         'Server 上已有同名文件时默认拒绝,确认要覆盖就传 overwrite:true。' +
         SERVER_PATH_NOTE +
         HOST_PATH_NOTE,

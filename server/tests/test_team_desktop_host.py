@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from fastapi import Request
 from httpx2 import ASGITransport, AsyncClient
 
 from awb_cp.team import desktop_host, models as tm
@@ -139,3 +140,112 @@ def test_same_account_cannot_prepare_on_another_device_and_file_ticket_is_scoped
                         await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(exercise())
+
+
+def test_downloads_share_the_device_with_commands_and_wait_in_order(monkeypatch) -> None:
+    e = WakeupEnv()
+    node = e.h.default_node
+    device = desktop_host.sha256_hex(DEVICE)
+    token, run_id = e.run_token(e.issue()["id"], context={"desktop_host": device})
+    stopped_token, stopped_id = e.run_token(e.issue()["id"], context={"desktop_host": device})
+    for rid in (run_id, stopped_id):
+        e.set_run(rid, node_id=node["id"])
+    initiator = {**e.alice["headers"], HEADER: DEVICE}
+    monkeypatch.setattr(desktop_host, "_DOWNLOAD_QUEUE_CHECK_INTERVAL", 0.01)
+    original_check = Request.is_disconnected
+
+    async def exercise():
+        queued = {tag: asyncio.Event() for tag in ("second", "stopped", "third")}
+
+        async def is_disconnected(request):
+            if tag := request.headers.get("X-Test-Download"):
+                queued[tag].set()
+            return await original_check(request)
+
+        monkeypatch.setattr(Request, "is_disconnected", is_disconnected)
+        async with AsyncClient(transport=ASGITransport(app=e.h.app), base_url="http://test") as client:
+            offers = []
+
+            def start(name, arguments, *, tag=None, run_token=token):
+                headers = node["headers"] if tag is None else {**node["headers"], "X-Test-Download": tag}
+                body = {"token": run_token, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+                task = asyncio.create_task(client.post("/team/node/v1/desktop-host", headers=headers, json=body))
+                offers.append(task)
+                return task
+
+            def download(name, **kwargs):
+                return start("host_download", {"hostPath": f"C:/fake/{name}", "serverPath": name}, **kwargs)
+
+            async def poll_request():
+                response = await asyncio.wait_for(client.post(f"{PREFIX}/poll", headers=initiator), 5)
+                assert response.status_code == 200, response.text
+                return response.json()["result"]
+
+            async def prepare(request):
+                root = f"{PREFIX}/{request['id']}"
+                prepared = await client.post(f"{root}/prepare", headers=initiator)
+                assert prepared.status_code == 200, prepared.text
+                if request["params"]["name"] == "host_download":
+                    claims = e.h.signer.verifier.verify_desktop_host_file_token(
+                        prepared.json()["result"]["token"], node_id=node["id"], mode="write")
+                    assert (claims["run_id"], claims["path"]) == (run_id, request["params"]["arguments"]["serverPath"])
+                else:
+                    assert prepared.json()["result"] is None
+
+            async def finish(request, pending):
+                root = f"{PREFIX}/{request['id']}"
+                response = await client.post(f"{root}/result", headers=initiator, json={"result": {"content": []}})
+                assert response.status_code == 200, response.text
+                assert (await asyncio.wait_for(pending, 5)).status_code == 200
+
+            try:
+                connection = asyncio.create_task(poll_request())
+                offers.append(connection)
+                await asyncio.sleep(0)
+                command = start("host_exec", {"command": "pending command"})
+                command_request = await connection
+                assert command_request["params"]["name"] == "host_exec"
+                await prepare(command_request)
+                busy = await start("host_exec", {"command": "another command"})
+                assert busy.status_code == 409 and busy.json()["code"] == "host_device_busy"
+
+                first = download("first")
+                first_request = await poll_request()
+                assert first_request["params"]["arguments"]["serverPath"] == "first"
+                await prepare(first_request)
+                second = download("second", tag="second")
+                await asyncio.wait_for(queued["second"].wait(), 5)
+                stopped = download("stopped", tag="stopped", run_token=stopped_token)
+                await asyncio.wait_for(queued["stopped"].wait(), 5)
+                third = download("third", tag="third")
+                await asyncio.wait_for(queued["third"].wait(), 5)
+                e.set_run(stopped_id, status="cancelled")
+                assert (await asyncio.wait_for(stopped, 5)).status_code == 403
+                assert not first.done() and not second.done() and not third.done()
+
+                monkeypatch.setattr(desktop_host, "_DOWNLOAD_QUEUE_LIMIT", 3)
+                full = await download("full")
+                assert full.status_code == 409 and full.json()["code"] == "host_device_busy"
+                monkeypatch.setattr(desktop_host, "_DOWNLOAD_QUEUE_LIMIT", 6)
+                monkeypatch.setattr(desktop_host, "_DOWNLOAD_QUEUE_TIMEOUT", 0.1)
+                expired = await asyncio.wait_for(download("timeout"), 5)
+                assert expired.status_code == 409 and expired.json()["code"] == "host_device_busy"
+
+                await finish(first_request, first)
+                for name, pending in (("second", second), ("third", third)):
+                    request = await poll_request()
+                    assert request["params"]["arguments"]["serverPath"] == name
+                    await prepare(request)
+                    await finish(request, pending)
+                assert not command.done()
+                await finish(command_request, command)
+            finally:
+                for pending in offers:
+                    if not pending.done():
+                        pending.cancel()
+                await asyncio.gather(*offers, return_exceptions=True)
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        e.h.close()
