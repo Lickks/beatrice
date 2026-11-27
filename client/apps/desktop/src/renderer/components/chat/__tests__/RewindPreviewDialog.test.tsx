@@ -153,6 +153,15 @@ describe('RewindPreviewDialog running-session flow', () => {
     expect(screen.getByRole('button', { name: 'chat.rewind.dialog.confirmRunning' })).toBeTruthy();
   });
 
+  it('shows omitted paths even when no file will be restored', async () => {
+    mocks.rewindPreview.mockResolvedValueOnce({
+      canRewind: true, filesChanged: [], omittedPaths: ['artifact.bin'],
+    });
+    render(<RewindPreviewDialog open sessionId="s" clientId="m" sessionRunning={false}
+      onCommitted={vi.fn()} onOpenChange={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText('artifact.bin')).toBeTruthy());
+  });
+
   it('binds conversation-only preview so commit cannot restore files', async () => {
     mocks.rewindPreview.mockResolvedValueOnce({
       canRewind: true,

@@ -883,6 +883,7 @@ interface RewindFilesResultPayload {
   conversationOnly?: boolean;
   error?: string;
   filesChanged?: string[];
+  omittedPaths?: string[];
   insertions?: number;
   deletions?: number;
 }

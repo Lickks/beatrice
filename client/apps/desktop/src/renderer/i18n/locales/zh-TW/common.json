@@ -6604,6 +6604,7 @@
         "summaryEmpty": "這則訊息之後沒有偵測到專案檔案改動，繼續後會移除後續對話記錄。",
         "title": "回退到這條訊息？",
         "confirm": "確認回退",
+        "omittedPaths": "受儲存點大小限制，以下 {{count}} 個檔案不參與還原",
         "summaryDefault": "後續訊息會被丟棄，工作目錄裡的 {{count}} 個檔案會回退到那一刻。",
         "calculating": "正在計算回退影響…",
         "linesSuffix": "行",
