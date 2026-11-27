@@ -80,12 +80,14 @@
 代码在 Linux 开发工作区写。主检出停在 `Beatrice` 只做集成，任何会产生 diff 的任务先开 worktree（从 `Beatrice` 开）：
 
 ```bash
-git worktree add -b task/<name> .task-worktrees/<name> Beatrice
+python3 scripts/dev/workspace.py git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 ```
 
+- 同一任务续跑用已有工位。文档和少量脚本改动可先用 `worktree add --no-checkout`，再用 sparse checkout 只检出需要的路径。只装验证实际需要的依赖。
+- Linux 开发工作区的显式 fetch、大批量上游对象下载和 worktree 创建走 `python3 scripts/dev/workspace.py git <Git 参数>`。共用一个 Git 对象库的操作串行，磁盘不足 5 GiB 时等空间恢复。查看临时包占用用 `python3 scripts/dev/workspace.py report`。
 - 不要用 `.beatrice-worktrees/`、`.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀，混用就分不清哪些归产品回收
-- 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
-- 收尾：按改动影响验证 → rebase 到最新的 `Beatrice` → 核对整合后的验证范围 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`。定向类型检查用 `bun run --filter <包名> --if-present typecheck`（`desktop` 包的 typecheck 是重任务）。
+- 需要客户端依赖时，在任务 worktree 内跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
+- 收尾：按改动影响验证 → rebase 到最新的 `Beatrice` → 核对整合后的验证范围 → `git merge --ff-only` 合回并 push → 从主检出用 `python3 scripts/dev/workspace.py finish <name>` 回收工位和本地分支。回收前结束工位里的验证进程，归档需要保留的产物。工位有未提交改动、未跟踪文件或仍锁定时，先核对并处理实际阻塞。定向类型检查用 `bun run --filter <包名> --if-present typecheck`（`desktop` 包的 typecheck 是重任务）。
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 交互式桌面 UI 走查用仓库 skill [`beatrice-desktop-drive`](.agents/skills/beatrice-desktop-drive/SKILL.md)（`acceptance/desktop/drive.mjs`，Playwright `connectOverCDP` 附着 dev 实例），不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 

@@ -90,7 +90,7 @@
 git remote add upstream https://github.com/makecindy/cindy.git
 git config remote.upstream.promisor true
 git config remote.upstream.partialclonefilter blob:none
-git fetch upstream main --tags --filter=blob:none
+python3 scripts/dev/workspace.py git fetch upstream main --tags --filter=blob:none
 ```
 
 - `--filter=blob:none` 必须加：全量 pack 太大，网络不稳会传一半断掉（报 `invalid index-pack output`）。过滤后只拉 commit/tree，blob 按需小包取，断断续续也能拉完。
@@ -98,13 +98,23 @@ git fetch upstream main --tags --filter=blob:none
 - 分档前把本轮范围的 blob 一次批量拉下来。不拉的话，闸门的 content-warn 和 `git log -S` 会按需逐个向 GitHub 取 blob，几百个 PR 跑到超时：
 
 ```bash
-git rev-list --objects --missing=print <上轮 tag>..<本轮 tag> -- apps/desktop packages | grep '^?' | cut -c2- > missing.txt
-split -l 800 missing.txt chunk_ && for f in chunk_*; do git -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head --filter=blob:none --stdin upstream < $f; done
+(
+  temp_dir=$(mktemp -d) || exit
+  trap 'rm -rf -- "$temp_dir"' EXIT
+  git rev-list --objects --missing=print <上轮 tag>..<本轮 tag> -- apps/desktop packages > "$temp_dir/objects" || exit
+  sed -n 's/^?//p' "$temp_dir/objects" > "$temp_dir/missing"
+  test -s "$temp_dir/missing" || exit 0
+  split -l 800 "$temp_dir/missing" "$temp_dir/chunk_" || exit
+  for part in "$temp_dir"/chunk_*; do
+    python3 scripts/dev/workspace.py git -- -c fetch.negotiationAlgorithm=noop fetch -q \
+      --no-tags --no-write-fetch-head --filter=blob:none --stdin upstream < "$part" || exit
+  done
+)
 ```
 - **必须先 unshallow**：本仓原本是 shallow clone，`.git/shallow` 的边界提交处 git 看不到父提交，`git show` 会把整棵上游树当新增，范围计算也会把 fork 点之前的老提交算进来（实测虚高到 2727 提交 / 905 PR，实际是 1570 / 381）。
 
 ```bash
-git fetch upstream --unshallow --filter=blob:none   # 已执行过一次，之后保持
+python3 scripts/dev/workspace.py git fetch upstream --unshallow --filter=blob:none   # 已执行过一次，之后保持
 git rev-parse --is-shallow-repository               # 必须是 false
 ```
 
@@ -188,7 +198,7 @@ D 档不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个
 相关入口在分档后发生变化时，用最新 Beatrice 复查缺口再挑选提交。已覆盖的行为写回清单。
 
 ```bash
-git worktree add -b task/cindy-<版本> .task-worktrees/cindy-<版本> Beatrice
+python3 scripts/dev/workspace.py git worktree add -b task/cindy-<版本> .task-worktrees/cindy-<版本> Beatrice
 cd .task-worktrees/cindy-<版本>
 git -c rerere.enabled=false cherry-pick -x -X subtree=client <commit-sha>
 ```
@@ -235,7 +245,7 @@ ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist \
 (cd client && node scripts/check-i18n.mjs)
 ```
 
-需要复跑基点时，用 `git worktree add --detach <草稿目录> <基点>` 开一份，在里面 `bun run install:deps`（不要软链主检出的 `node_modules`），跑完 `git worktree remove --force`。
+需要复跑基点时，用 `python3 scripts/dev/workspace.py git worktree add --detach <草稿目录> <基点>` 开一份，在里面 `bun run install:deps`（不要软链主检出的 `node_modules`）。跑完归档结果并用 `git worktree remove <草稿目录>` 回收。
 
 `check:i18n` 只比五种语言的 key 是否一致，**查不出「代码引用了、五种语言都没有」的 key**。接入后对改到的源码再扫一遍 `t('…')` 字面量和 `` t(`前缀.${x}`) `` 的前缀是否在 `zh-CN/common.json` 里（11-06 那轮漏了定时任务周期描述、本地库错误页等十几处，界面直接显示 key）。
 
@@ -253,14 +263,14 @@ ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist \
 
 通过本批复核和适用验收后，更新顶部「当前基线」表和 README「底座版本」节，在「接入历史」追加本批复核和验收记录。「已接入进度」填写验证过的范围。保留原 fork 点和清单里仍待处理的条目。
 
-只读参照 `.cindy-upstream/latest` 跟进到新 tag：在该 worktree 里 `git checkout <新 tag>`，再改 `AGENTS.md`「查 Cindy 原版」表里的版本号。要看中间版本就 `git worktree add --detach .cindy-upstream/<tag> <tag>`，看完 `git worktree remove`。
+只读参照 `.cindy-upstream/latest` 跟进到新 tag：从主检出运行 `python3 scripts/dev/workspace.py git -- -C .cindy-upstream/latest checkout <新 tag>`，再改 `AGENTS.md`「查 Cindy 原版」表里的版本号。要看中间版本就用同一入口运行 `worktree add --detach .cindy-upstream/<tag> <tag>`，看完 `git worktree remove`。
 
 ## 已知的坑
 
 1. **cherry-pick 会漏依赖**：上游一个「小修复」可能连带改了 `maker-core` 的事件形状或包协议，只合桌面层不合协议层会编译过、运行炸。挑之前用 `git show --stat` 看提交涉及哪些包，跨包的组一起合。
 2. **`client/` 无共同祖先**：永远不要用普通 cherry-pick 或整仓 merge；只用 `-X subtree=client` 的 cherry-pick。
 3. **上游提交未必自包含**：避开 `WIP:` 等半成品；有疑问先看 `git show`。
-4. **GitHub 链路不稳**：拉取失败就重试（`git fetch upstream main --filter=blob:none` 可重复执行）；不要改成本地硬编码。
+4. **GitHub 链路不稳**：按上面的过滤和分批命令拉取。失败时先看 Git 错误和临时包占用，排除磁盘不足再重试。
 5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun run install:deps`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面生效**：按 [AGENTS.md 的本机同步规则](../../AGENTS.md#同步到本机)判断是否热替换或重启。需要验证 main、preload 或冷启动行为时，使用对应的启动入口。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <本仓版本> <上游 base 版本> <上游新版本>`，三份都先用 `git show` 写成临时文件，merge commit 用 `<sha>^1` 当 base。不要用 `<(git show …)` 进程替换：在开发工作区的 shell 里它会静默什么都不合、退出码仍是 0，合出来的文件和原来一样。
