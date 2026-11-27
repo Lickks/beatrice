@@ -35,11 +35,12 @@ run_in_container() {
   fi
   if [[ "$1" == --release ]]; then
     (run_in_container --prepare)
-    if [[ ! -e client/apps/desktop/node_modules/electron ]]; then
-      mkdir -p client/apps/desktop/node_modules
-      ln -s ../../../node_modules/electron client/apps/desktop/node_modules/electron
-    fi
     export ACC_USER_DATA="$HOME/.config/Beatrice-dev"
+  fi
+  # Forge 从桌面包目录定位 Electron，Bun 将 Electron 安装在 monorepo 根目录。
+  if [[ ! -e client/apps/desktop/node_modules/electron ]]; then
+    mkdir -p client/apps/desktop/node_modules
+    ln -s ../../../node_modules/electron client/apps/desktop/node_modules/electron
   fi
 
   export AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="$ACC_CP_URL"
@@ -48,11 +49,6 @@ run_in_container() {
   export ACC_DEV_LOCK_DIR="$HOME/beatrice-dev.lock"
   # 现有用例按简体中文文案定位。Electron 在 Linux 读 GLib 的首选语言。
   export LANGUAGE=zh_CN:zh XDT_DESKTOP_LOW_MEMORY_BUILD=1
-  # Vite 的 esbuild 同时扫描依赖时限制 Go 堆和线程，给 Electron 留出空间。
-  if [[ "$1" != --release ]]; then
-    export GOMEMLIMIT=384MiB GOMAXPROCS=2
-    export NODE_OPTIONS="--max-old-space-size=3328"
-  fi
   export DEBUG=vite:deps,vite:deps-scan
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
@@ -225,8 +221,6 @@ args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
   -e CI -e BEATRICE_RELEASE_VERSION -e BEATRICE_RELEASE_CP_URL -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
-if [[ "$mode" != --release && "$mode" != --release-unit && -z ${BEATRICE_RELEASE_VERSION:-} ]]; then
-  args+=(--memory "${ACC_LINUX_MEMORY:-3g}" --memory-swap "${ACC_LINUX_MEMORY_SWAP:-5g}")
-fi
 if [[ "$mode" != --cases ]]; then set --; fi
-docker run "${args[@]}" -e ACC_CASE "$image" bash acceptance/ci/linux_desktop_smoke.sh --container "$mode" "$@"
+# 批测旧提交时，内外层使用同一份流水线启动脚本。
+docker run "${args[@]}" -e ACC_CASE "$image" bash "acceptance/ci/${0##*/}" --container "$mode" "$@"

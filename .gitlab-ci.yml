@@ -112,6 +112,7 @@ team-test-batch:
   script:
     - bash acceptance/ci/team_test_batch.sh
   artifacts:
+    when: always
     paths: [team-batch/]
     expire_in: 1 week
 

@@ -7,9 +7,14 @@ case "${TEAM_BATCH_CLIENT:?expected linux, linux-package or none}" in linux|linu
 git checkout -q --detach "$TEAM_BATCH_SHA"
 mkdir -p team-batch
 if [[ "$TEAM_BATCH_CLIENT" == linux ]]; then
+  launcher=$(mktemp "$PWD/acceptance/ci/.team-batch-desktop.XXXXXX")
+  trap 'rm -f -- "$launcher"' EXIT
+  git show "$CI_COMMIT_SHA:acceptance/ci/linux_desktop_smoke.sh" > "$launcher"
   export ACC_LINUX_REPORT_DIR="$PWD/team-batch/source"
-  bash acceptance/ci/linux_desktop_smoke.sh --prepare
-  bash acceptance/ci/linux_desktop_smoke.sh --startup
+  bash "$launcher" --prepare
+  bash "$launcher" --startup
+  rm -f -- "$launcher"
+  trap - EXIT
 elif [[ "$TEAM_BATCH_CLIENT" == linux-package ]]; then
   bash acceptance/ci/linux_desktop_smoke.sh --package
   pkgdir=client/release/unversioned/client/linux-x64
