@@ -38,6 +38,7 @@ import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { prefillNewChat } from '../chat/newChatDraft';
+import { useTeamChatDestination } from '../chat/chatNavigation';
 import { teamPath, teamSettingsPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -300,6 +301,7 @@ export function TeamSearch({
   const tp = useTranslation('teamProjects').t;
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const chatDestination = useTeamChatDestination(spaceId);
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -506,7 +508,10 @@ export function TeamSearch({
     }
     const pageRows = pages
       .filter((p) => !q || matchesRow(t(`nav.${p.label}`), PAGE_KEYWORDS[p.page] ?? [], q))
-      .map((p) => ({ key: `page:${p.page}`, group: 'pages', label: t(`nav.${p.label}`), icon: <p.icon className={ICON} />, run: go(p.page) }));
+      .map((p) => ({
+        key: `page:${p.page}`, group: 'pages', label: t(`nav.${p.label}`), icon: <p.icon className={ICON} />,
+        run: p.page === 'chat' ? () => navigate(chatDestination.to, { state: chatDestination.state }) : go(p.page),
+      }));
     const commandRows = commands.filter((c) => !q || matchesRow(c.label, c.keywords, q)).map((c) => ({ ...c, group: 'commands' }));
     if (scope === 'commands') return [...pageRows, ...commandRows];
     if (!q) return [];
@@ -580,7 +585,7 @@ export function TeamSearch({
       ...parts.cancelledProjects.map((p) => projectItem(p, 'cancelled', stale)),
       ...issueRows.filter((r) => r.group === 'cancelled'),
     ];
-  }, [open, scope, text, results, catalog, projectList, employeeList, squadList, autopilotList, savedViews, pages, members, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t, tp, newIssueKey, chatKey]);
+  }, [open, scope, text, results, catalog, projectList, employeeList, squadList, autopilotList, savedViews, pages, members, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t, tp, newIssueKey, chatKey, chatDestination]);
 
   useEffect(() => setActive(0), [open, query, results]);
 

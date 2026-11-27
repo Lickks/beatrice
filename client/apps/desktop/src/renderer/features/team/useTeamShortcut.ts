@@ -10,6 +10,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { getAppShortcutDefinition, type AppShortcutId } from '../../../shared/appShortcuts';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 
+import { useTeamChatDestination } from './chat/chatNavigation';
 import { canToggleFloatingChat, isAskDockOpen, startNewFloatingChat, toggleFloatingChat, useFloatingChatState } from './chat/floatingChatStore';
 import { pickerOwnsKey } from './components/pickerKeys';
 import { teamPath, teamSettingsPath } from './nav';
@@ -55,6 +56,7 @@ export function useTeamGlobalShortcuts(spaceId: string): void {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const chatPath = teamPath(spaceId, 'chat');
+  const chatDestination = useTeamChatDestination(spaceId);
   const { enabled: floatingChatEnabled } = useFloatingChatState();
 
   useTeamShortcut('team-go-back', () => navigate(-1));
@@ -72,7 +74,9 @@ export function useTeamGlobalShortcuts(spaceId: string): void {
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useTeamShortcut(`team-go-${page}`, () => {
       const to = page === 'settings' ? teamSettingsPath(spaceId) : teamPath(spaceId, page);
-      if (pathname !== to) navigate(to);
+      if (pathname === to) return;
+      if (page === 'chat') navigate(chatDestination.to, { state: chatDestination.state });
+      else navigate(to);
     });
   }
 }

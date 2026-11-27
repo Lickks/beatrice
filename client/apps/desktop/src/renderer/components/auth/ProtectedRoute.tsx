@@ -3,6 +3,7 @@ import { Navigate, Outlet } from 'react-router-dom';
 
 import { DesktopNotificationSync } from '@/components/notifications/DesktopNotificationSync';
 import { useAuth } from '@/contexts/AuthContext';
+import { TeamChatNavigationProvider } from '@/features/team/chat/chatNavigation';
 import { TeamRealtimeSync } from '@/features/team/query/TeamQueryProvider';
 
 export function ProtectedRoute() {
@@ -17,7 +18,9 @@ export function ProtectedRoute() {
     <Fragment key={dataOwnerId ?? 'signed-out'}>
       <TeamRealtimeSync />
       <DesktopNotificationSync />
-      <Outlet />
+      <TeamChatNavigationProvider>
+        <Outlet />
+      </TeamChatNavigationProvider>
     </Fragment>
   );
 }
