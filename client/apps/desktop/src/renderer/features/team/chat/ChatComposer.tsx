@@ -23,7 +23,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
@@ -34,10 +34,12 @@ import { classifyUnclassifiedDroppedItems, getDroppedFileItems } from '@/lib/fil
 import { getDeferredDropDirectory } from '@/lib/globalDropIntercept';
 import { isDataOwnerPushStampCurrent, rendererDataOwnerStamp } from '@/contexts/dataOwnerGeneration';
 import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
+import { toast } from '@/lib/toast';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
+import { commentDrafts, useDraftAttachmentUploading } from '../comments/drafts';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
@@ -141,6 +143,7 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
 export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' } | { files: File[] };
 export interface ChatComposerHandle {
   prepareSend: () => boolean;
+  flushDraft: () => void;
 }
 
 export function ChatComposer({
@@ -152,7 +155,7 @@ export function ChatComposer({
   onRegeneratePrediction,
   attachments,
   onAttachments,
-  captureAttachmentTarget,
+  attachmentDraftKey,
   name,
   employeeId,
   employees,
@@ -189,7 +192,7 @@ export function ChatComposer({
   onRegeneratePrediction?: () => void;
   attachments: UploadedBlob[];
   onAttachments: (v: UploadedBlob[]) => void;
-  captureAttachmentTarget?: () => { isCurrent: () => boolean; append: (blobs: UploadedBlob[]) => void };
+  attachmentDraftKey?: string;
   name: string;
   employeeId?: string;
   /** 员工按钮下拉里能换的数字员工 */
@@ -230,21 +233,26 @@ export function ChatComposer({
   const catalog = useIssueCatalog();
   const fileInput = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // 在传的批数，不是开关：先粘贴 A 再拖入 B，A 先传完时不能把「上传中」整个关掉、放 B 没传完就发送
+  // 对话绑定草稿后，切换页面也共享上传状态。独立输入框按批计数。
   const [uploadsInFlight, setUploadsInFlight] = useState(0);
-  const uploading = uploadsInFlight > 0;
+  const uploading = useDraftAttachmentUploading(attachmentDraftKey) || uploadsInFlight > 0;
   const activeUploads = useRef(0);
+  const hasActiveUploads = useCallback(() => attachmentDraftKey === undefined
+    ? activeUploads.current > 0
+    : commentDrafts.hasAttachmentUploads(attachmentDraftKey), [attachmentDraftKey]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const picker = useMentionPicker({ spaceId, placement: menuSide === 'bottom' ? 'below' : 'above' });
   const editor = picker.editor;
   useImperativeHandle(ref, () => ({
+    flushDraft() { editor.current?.flush(); },
     prepareSend() {
-      if (activeUploads.current) setUploadError(t('input.sendWaitUpload'));
-      if (disabled || activeUploads.current || sending) return false;
+      const busy = hasActiveUploads();
+      if (busy) setUploadError(t('input.sendWaitUpload'));
+      if (disabled || busy || sending) return false;
       editor.current?.flush();
       return true;
     },
-  }), [disabled, editor, sending, t, uploading]);
+  }), [disabled, editor, hasActiveUploads, sending, t]);
   const slash = useSkillSlash({
     editor,
     skills: employees.find((e) => e.id === employeeId)?.skills ?? [],
@@ -294,9 +302,10 @@ export function ChatComposer({
     dropped?: ReturnType<typeof getDroppedFileItems>,
     deferredDirectory?: Promise<File | null>,
   ): Promise<boolean> => {
-    if (disabled || sending || (!files.length && !dropped && !deferredDirectory)) return false;
+    if (disabled || (!files.length && !dropped && !deferredDirectory)) return false;
     const owner = rendererDataOwnerStamp();
-    const target = captureAttachmentTarget?.() ?? {
+    const draftUpload = attachmentDraftKey === undefined ? undefined : commentDrafts.beginAttachmentUpload(attachmentDraftKey);
+    const target = draftUpload ?? {
       isCurrent: () => true,
       append: (blobs: UploadedBlob[]) => {
         latest.current = [...latest.current, ...blobs];
@@ -304,8 +313,11 @@ export function ChatComposer({
       },
     };
     const isCurrent = () => target.isCurrent() && isDataOwnerPushStampCurrent(owner);
-    activeUploads.current += 1;
-    setUploadsInFlight(activeUploads.current);
+    const showUploadError = (message: string | null) => {
+      if (editor.current) setUploadError(message);
+      else if (message) toast.error(message);
+    };
+    if (!draftUpload) setUploadsInFlight(++activeUploads.current);
     try {
       let failed: string | null = null;
       const electron = window.electronAPI;
@@ -335,14 +347,14 @@ export function ChatComposer({
       }
       if (!isCurrent()) return false;
       if (blobs.length) target.append(blobs);
-      setUploadError(failed);
+      showUploadError(failed);
       return failed === null;
     } catch (error) {
-      if (isCurrent()) setUploadError(decodeTeamError(error).message);
+      if (isCurrent()) showUploadError(decodeTeamError(error).message);
       return false;
     } finally {
-      activeUploads.current -= 1;
-      setUploadsInFlight(activeUploads.current);
+      if (draftUpload) draftUpload.finish();
+      else setUploadsInFlight(--activeUploads.current);
     }
   };
   const onFileTransfer = (transfer: DataTransfer): boolean => {
@@ -358,7 +370,7 @@ export function ChatComposer({
   };
   /** 超长纯文本变成 pasted-text.txt 附件；返回 true 表示接管了这次粘贴 */
   const pasteText = (text: string): boolean => {
-    if (text.length <= PASTE_AS_FILE_THRESHOLD) return false;
+    if (text.length <= PASTE_AS_FILE_THRESHOLD || sending) return false;
     void pickFiles([pastedTextFile(text)]).then((ok) => {
       // 这段字别处没有副本，传不上去就放回输入框（照 Multica pastedTextSource）
       if (!ok) editor.current?.insertText(text);
@@ -381,7 +393,7 @@ export function ChatComposer({
       platform: window.electronAPI?.platform,
     });
     if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return false;
-    if (intent !== 'ignore' && !empty && !activeUploads.current && !sending) onSend();
+    if (intent !== 'ignore' && !empty && !hasActiveUploads() && !sending) onSend();
     return true;
   };
   const drop = useFileDropZone((_files, transfer) => { onFileTransfer(transfer); }, !disabled);
@@ -587,7 +599,7 @@ export function ChatComposer({
                     ? onStop
                     : () => {
                         // 停笔不到 100ms 就点发送：先把编辑器里还没回调的内容补发进草稿，发出去的是最新内容
-                        if (activeUploads.current) return;
+                        if (hasActiveUploads()) return;
                         editor.current?.flush();
                         onSend();
                       }

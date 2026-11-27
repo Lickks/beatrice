@@ -23,7 +23,7 @@ import { codexRateLimitNotice } from '@/lib/codexRateLimitNotice';
 import { parseTeamProcessMediaUrl, teamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
@@ -129,13 +129,7 @@ function DraftChatComposer({
 }) {
   const draft = useCommentDraft(draftKey);
   return <ChatComposer {...props} value={draft.content} attachments={draft.attachments}
-    captureAttachmentTarget={() => {
-      const generation = commentDrafts.generation(draftKey);
-      return {
-        isCurrent: () => commentDrafts.generation(draftKey) === generation,
-        append: (blobs) => commentDrafts.addAttachments(draftKey, blobs, generation),
-      };
-    }}
+    attachmentDraftKey={draftKey}
     hasAnnotations={draft.annotations.length > 0}
     annotationHeader={<ReplyAnnotations draftKey={draftKey} annotations={draft.annotations}
       disabled={props.sending || props.disabled} revealSource={revealAnnotationSource} />}
@@ -169,17 +163,6 @@ const appliedRestores = new Set<string>();
 
 /** 只有测试用：模块级记忆跨用例会串（同一个 restore id 第二次就放不进去）。 */
 export const __resetAppliedRestoresForTest = () => appliedRestores.clear();
-
-function moveDraft(from: string, to: string) {
-  const left = commentDrafts.get(from);
-  if (!left.content && !left.attachments.length) {
-    commentDrafts.invalidateUploads(from);
-    return;
-  }
-  commentDrafts.setContent(to, left.content);
-  commentDrafts.setAttachments(to, left.attachments);
-  commentDrafts.clear(from);
-}
 
 export function ChatWindow({
   spaceId,
@@ -250,6 +233,11 @@ export function ChatWindow({
   const chatComposer = useRef<ChatComposerHandle>(null);
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
+  const pendingFirstDraft = useRef<{ employeeId: string | undefined; switchedEmployee: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingFirstDraft.current;
+    if (!chatId && pending && employee && employee.id !== pending.employeeId) pending.switchedEmployee = true;
+  }, [chatId, employee]);
   const setInput = useCallback((v: string | ((prev: string) => string)) => {
     const key = draftKeyRef.current;
     commentDrafts.setContent(key, typeof v === 'function' ? v(commentDrafts.get(key).content) : v);
@@ -404,22 +392,24 @@ export function ChatWindow({
           : null;
 
   const send = async () => {
-    const draft = commentDrafts.get(draftKeyRef.current);
+    const sentFrom = draftKeyRef.current;
+    const draft = commentDrafts.get(sentFrom);
     const content = draft.content.trim();
     const annotated = composeAnnotatedReply(content, draft.annotations);
     const files = draft.attachments;
     // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）；长粘贴折成
     // pasted-text.txt 后正文是空的，这时发的是纯附件消息。
-    if ((!annotated && files.length === 0) || sendingRef.current || blocked) return;
+    if ((!annotated && files.length === 0) || sendingRef.current || blocked || commentDrafts.hasAttachmentUploads(sentFrom)) return;
     // 只发附件时也带上任务引用：员工看的是第一条消息开头的引用，丢了就不知道是哪个任务
     const body = firstRef ? withIssueRef(firstRef, annotated) : annotated;
-    const sentFrom = draftKeyRef.current;
     const draftGeneration = commentDrafts.generation(sentFrom);
     const attachmentIds = files.map((file) => file.id);
     const draftSignature = JSON.stringify([annotated, [...new Set(attachmentIds)].sort(), ref?.id]);
     const prior = draft.chatSubmission;
     const matchingSubmission = prior?.draftSignature === draftSignature ? prior : undefined;
     sendingRef.current = true;
+    const firstDraft = chat ? null : { employeeId: employee?.id, switchedEmployee: false };
+    pendingFirstDraft.current = firstDraft;
     setSending(true);
     setInput('');
     setAttachments([]);
@@ -454,8 +444,16 @@ export function ChatWindow({
       createdChat.current = null;
       // 发出去以后已经切到别的对话（这个窗口卸载了）：不再把面板拉回这段对话
       if (!mounted.current) return;
-      // 新对话的第一条：等它返回的这段时间里接着打的字还记在「新对话」草稿下，搬到这段对话名下，换 key 后不丢
-      if (!chat) moveDraft(sentFrom, draftKeys.chat(spaceId, target.id));
+      // 用户可能已打开刚创建的对话，或切到了另一位员工的新对话。
+      if (!chat) {
+        const destination = draftKeys.chat(spaceId, target.id);
+        const openedDestination = draftKeyRef.current === destination;
+        if (!openedDestination && (draftKeyRef.current !== sentFrom || firstDraft?.switchedEmployee)) return;
+        if (!firstDraft?.switchedEmployee) {
+          chatComposer.current?.flushDraft();
+          commentDrafts.moveChatDraft(sentFrom, destination);
+        }
+      }
       onSent(target);
     } catch (e) {
       if (commentDrafts.generation(sentFrom) === draftGeneration) {
@@ -463,6 +461,7 @@ export function ChatWindow({
         restore([{ content, attachments: files }], sentFrom);
       }
     } finally {
+      pendingFirstDraft.current = null;
       sendingRef.current = false;
       setOptimistic(null);
       setSending(false);
@@ -827,7 +826,11 @@ export function ChatWindow({
       name={name}
       employeeId={empId}
       employees={usableEmployees(employees)}
-      onPickEmployee={(id) => id !== empId && onPickEmployee(id)}
+      onPickEmployee={(id) => {
+        if (id === empId) return;
+        if (!chat && pendingFirstDraft.current) pendingFirstDraft.current.switchedEmployee = true;
+        onPickEmployee(id);
+      }}
       issueRef={firstRef}
       onRemoveIssueRef={() => setRef(null)}
       menuSide={empty ? 'bottom' : 'top'}

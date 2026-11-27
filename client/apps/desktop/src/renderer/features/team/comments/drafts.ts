@@ -109,6 +109,9 @@ const all = () => (drafts ??= load());
 const generations = new Map<string, number>();
 let lastGeneration = 0;
 let baseGeneration = 0;
+const attachmentUploads = new Set<{ key: string; generation: number }>();
+const currentGeneration = (key: string) => generations.get(key) ?? baseGeneration;
+const notify = () => listeners.forEach((listener) => listener());
 
 export function setCommentDraftOwner(nextOwnerId: string | null): void {
   if (nextOwnerId === ownerId) return;
@@ -118,7 +121,8 @@ export function setCommentDraftOwner(nextOwnerId: string | null): void {
   pendingSubmissions.clear();
   baseGeneration = ++lastGeneration;
   generations.clear();
-  listeners.forEach((listener) => listener());
+  attachmentUploads.clear();
+  notify();
 }
 
 function save(map: Record<string, CommentDraft>) {
@@ -128,7 +132,7 @@ function save(map: Record<string, CommentDraft>) {
   } catch {
     // 存不下就只留在内存
   }
-  listeners.forEach((l) => l());
+  notify();
 }
 
 function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
@@ -188,9 +192,57 @@ export const commentDrafts = {
   },
   /** 这份草稿当前的代次；上传开始时记下，传完交给 addAttachments */
   generation(key: string): number {
-    const value = generations.get(key) ?? baseGeneration;
+    const value = currentGeneration(key);
     generations.set(key, value);
     return value;
+  },
+  hasAttachmentUploads(key: string): boolean {
+    for (const upload of attachmentUploads) {
+      if (upload.key === key && upload.generation === currentGeneration(key)) return true;
+    }
+    return false;
+  },
+  beginAttachmentUpload(key: string) {
+    const upload = { key, generation: this.generation(key) };
+    const isCurrent = () => attachmentUploads.has(upload) && upload.generation === currentGeneration(upload.key);
+    attachmentUploads.add(upload);
+    notify();
+    return {
+      isCurrent,
+      append: (blobs: UploadedBlob[]) => {
+        if (isCurrent()) this.addAttachments(upload.key, blobs, upload.generation);
+      },
+      finish: () => {
+        if (attachmentUploads.delete(upload)) notify();
+      },
+    };
+  },
+  /** 首条消息确认后合并后续草稿，保留已在目的对话中编辑的内容。 */
+  moveChatDraft(from: string, to: string) {
+    const source = this.get(from);
+    const destination = this.get(to);
+    const sourceGeneration = currentGeneration(from);
+    const destinationGeneration = this.generation(to);
+    for (const upload of attachmentUploads) {
+      if (upload.key !== from || upload.generation !== sourceGeneration) continue;
+      upload.key = to;
+      upload.generation = destinationGeneration;
+    }
+    generations.set(from, ++lastGeneration);
+    if (!source.content && !source.attachments.length) {
+      notify();
+      return;
+    }
+    const map = { ...all() };
+    delete map[from];
+    const attachments = new Map([...source.attachments, ...destination.attachments].map((blob) => [blob.id, blob]));
+    map[to] = {
+      ...destination,
+      content: [source.content, destination.content].filter(Boolean).join('\n\n'),
+      attachments: [...attachments.values()],
+      updatedAt: Date.now(),
+    };
+    save(map);
   },
   /** 传好的附件进草稿；草稿在上传期间被清空过（代次变了）就丢掉 */
   addAttachments(key: string, blobs: UploadedBlob[], generation: number) {
@@ -209,6 +261,7 @@ export const commentDrafts = {
   },
   invalidateUploads(key: string) {
     generations.set(key, ++lastGeneration);
+    notify();
   },
   clear(key: string) {
     this.invalidateUploads(key);
@@ -218,6 +271,7 @@ export const commentDrafts = {
   clearAll() {
     baseGeneration = ++lastGeneration;
     generations.clear();
+    attachmentUploads.clear();
     save({});
   },
   /** 团队空间删了 / 我不在里面了（照 Multica clearWorkspaceStorage） */
@@ -228,6 +282,7 @@ export const commentDrafts = {
     }
     const kept = Object.fromEntries(Object.entries(map).filter(([k]) => !k.startsWith(`${spaceId}:`)));
     if (Object.keys(kept).length !== Object.keys(map).length) save(kept);
+    else notify();
   },
 };
 
@@ -238,6 +293,10 @@ function subscribe(listener: () => void) {
 
 export function useCommentDraft(key: string): CommentDraft {
   return useSyncExternalStore(subscribe, () => commentDrafts.get(key));
+}
+
+export function useDraftAttachmentUploading(key: string | undefined): boolean {
+  return useSyncExternalStore(subscribe, () => key !== undefined && commentDrafts.hasAttachmentUploads(key));
 }
 
 export function useDraftAnnotations(key: string): ReplyAnnotation[] {
@@ -293,5 +352,6 @@ export function cancelAnnotationSubmit(key: string): void {
 export function resetCommentDraftsForTest() {
   ownerId = 'test';
   drafts = null;
+  attachmentUploads.clear();
   pendingSubmissions.clear();
 }
