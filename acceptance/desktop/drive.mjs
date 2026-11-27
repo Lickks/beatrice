@@ -19,13 +19,67 @@ const OUT = path.join(tmpdir(), 'beatrice-drive');
 const SNAP_FILE = path.join(OUT, 'last-snap.json');
 mkdirSync(OUT, { recursive: true });
 
-const source = process.argv[2] ? readFileSync(process.argv[2], 'utf8') : readFileSync(0, 'utf8');
-if (!source.trim()) {
+const checkConnection = process.argv[2] === '--check-connection';
+if (checkConnection && !process.argv[3]) {
+  console.error('请提供走查目标的控制面地址，例如 --check-connection http://10.0.9.227:8787。');
+  process.exit(2);
+}
+const source = checkConnection ? '' : process.argv[2] ? readFileSync(process.argv[2], 'utf8') : readFileSync(0, 'utf8');
+if (!checkConnection && !source.trim()) {
   console.error('没有脚本：从 stdin 喂一段，或把脚本文件路径作为参数');
   process.exit(2);
 }
 
 const { browser, page } = await desktop.attach();
+
+function controlPlaneAddress(value) {
+  const url = new URL(value);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error('需要填写 Beatrice 控制面 HTTP(S) 地址。');
+  }
+  return url.origin + url.pathname.replace(/\/+$/, '');
+}
+
+async function checkWalkthroughConnection() {
+  const current = await page.evaluate(async () => {
+    const { configured, controlPlaneUrl, nodeId } = await window.electronAPI.awb.get();
+    return { configured, controlPlaneUrl, nodeId };
+  });
+  if (!current.controlPlaneUrl) throw new Error('开发版尚未选择控制面。');
+  const address = controlPlaneAddress(current.controlPlaneUrl);
+  console.log(`当前控制面 ${address}，节点 ${current.nodeId ?? '未分配'}`);
+  if (address !== controlPlaneAddress(process.argv[3])) {
+    throw new Error('当前登录地址与走查目标不同。请确认开发版选中的 lab。');
+  }
+  if (new URL(address).hostname === 'cp') {
+    throw new Error('任务 lab 的 cp 地址仅在 Docker 内可达。请从 227 的任务独立 lab 入口走查。');
+  }
+  const response = await fetch(`${address}/ready`, {
+    signal: AbortSignal.timeout(5000), redirect: 'error',
+  }).catch(() => null);
+  if (!response?.ok) throw new Error(`控制面就绪检查失败（${response?.status ?? '无法连接'}）。`);
+  console.log('控制面可达。');
+  if (!current.configured || !current.nodeId) throw new Error('请在开发版登录后检查执行节点。');
+  let timer;
+  const online = await Promise.race([
+    page.evaluate(async () => (await window.electronAPI.awb.testConnection()).ok),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`执行节点 ${current.nodeId} 检查超时。`)), 8000);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  if (!online) throw new Error(`执行节点 ${current.nodeId} 连接或认证检查失败。`);
+  console.log(`执行节点 ${current.nodeId} 可达，账号校验通过。`);
+}
+
+if (checkConnection) {
+  try {
+    await checkWalkthroughConnection();
+    process.exit(0);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(3);
+  }
+}
 
 /** 唯一的输出口：字符串原样打，其余转 JSON。 */
 const log = (...values) => console.log(values.map((v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2))).join(' '));
