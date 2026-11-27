@@ -334,14 +334,15 @@ def test_chat_attachment_above_json_limit_roundtrips_with_configured_upload_limi
     chat = e.h.client.post(f"/team/v1/spaces/{e.space}/chats", json={"employee_id": e.emp},
                            headers=e.alice["headers"]).json()["result"]["id"]
     sent = e.h.client.post(f"/team/v1/chats/{chat}/messages", headers=e.alice["headers"],
-                           json={"content": "check", "attachment_ids": [blob_id], "request_id": "large-zip"})
+                           json={"content": "check", "attachment_ids": [blob_id], "request_id": "large-zip",
+                                 "locale": "zh-CN"})
     assert sent.status_code == 200, sent.text
     token, _ = e.token(chat_id=chat)
     monkeypatch.setattr(platform_settings, "upload_max_bytes", lambda: 1024 * 1024)
     legacy = e.h.client.post(upload_url, headers=e.alice["headers"], content=payload)
     assert legacy.status_code == 200, legacy.text
     retry_with_oversize_blob = e.h.client.post(f"/team/v1/chats/{chat}/messages", headers=e.alice["headers"],
-        json={"content": "check too big", "attachment_ids": [legacy.json()["result"]["id"]]})
+        json={"content": "check too big", "attachment_ids": [legacy.json()["result"]["id"]], "locale": "zh-CN"})
     assert retry_with_oversize_blob.status_code == 413
     result = e.call(token, "attachment_download", {"attachment_id": blob_id})
     assert result.status_code == 200
