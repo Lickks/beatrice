@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Run one verification session against a task-owned Beatrice lab on 227."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+CI = Path(__file__).resolve().parent
+MYSQL = "mysql:8.0"
+MINIO = "bitnamilegacy/minio:2025.4.22-debian-12-r2"
+CP_URL = "http://cp:8788"
+RESOURCE_LABEL = "beatrice.task-lab.run"
+SLOT_COUNT = 6
+
+
+class Busy(RuntimeError):
+    pass
+
+
+def command(*args, check=True, capture=False, env=None, input=None, timeout=1800):
+    try:
+        return subprocess.run(args, check=check, text=True, capture_output=capture,
+                              env=env, input=input, timeout=timeout)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"{' '.join(args[:2])} exited with status {exc.returncode}") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{' '.join(args[:2])} timed out") from None
+
+
+@contextlib.contextmanager
+def reserve(locks, task_id, desktop):
+    with contextlib.ExitStack() as stack:
+        task = stack.enter_context((locks / f"task-lab-issue-{task_id}.lock").open("a"))
+        try:
+            fcntl.flock(task, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Busy("同一任务已有独立 lab 在运行") from None
+        capacity = stack.enter_context((locks / "task-lab-capacity.lock").open("a"))
+        try:
+            fcntl.flock(capacity, (fcntl.LOCK_EX if desktop else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Busy("等待独立 lab 桌面编译时段或已有联调结束") from None
+        for index in range(SLOT_COUNT):
+            slot = stack.enter_context((locks / f"task-lab-slot-{index}.lock").open("a"))
+            try:
+                fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            yield
+            return
+        raise Busy("独立 lab 名额已满")
+
+
+def checkout(source, dest, sha):
+    command("git", "clone", "--quiet", "--local", "--shared", "--no-checkout", str(source), str(dest))
+    if command("git", "-C", str(dest), "cat-file", "-e", sha + "^{commit}", check=False, capture=True).returncode:
+        origin = command("git", "-C", str(source), "remote", "get-url", "origin", capture=True).stdout.strip()
+        command("git", "-C", str(dest), "fetch", "--quiet", "--depth=1", origin, sha)
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+    command("git", "-C", str(dest), "checkout", "--quiet", "--detach", sha, env=env)
+    if command("git", "-C", str(dest), "rev-parse", "HEAD", capture=True).stdout.strip() != sha:
+        raise RuntimeError("任务检出版本不匹配")
+
+
+def task_image(repo, sha, role):
+    tag = f"beatrice-task-{role}:{sha}"
+    current = command("docker", "image", "inspect", "--format",
+                      '{{index .Config.Labels "beatrice.task-lab.sha"}}', tag, check=False, capture=True)
+    if current.returncode or current.stdout.strip() != sha:
+        build_args = []
+        for name in ("DEBIAN_MIRROR", "PYTHON_PACKAGE_INDEX", "NPM_REGISTRY", "OBSCURA_RELEASE_BASE"):
+            value = os.environ.get(f"AWB_TASK_LAB_{name}")
+            if value:
+                build_args.extend(("--build-arg", f"{name}={value}"))
+        command("docker", "build", "--target", role, "--label", f"beatrice.task-lab.sha={sha}",
+                "--build-arg", "AWB_SERVER_VERSION=0.0.0-task", *build_args,
+                "-f", str(repo / "deploy/docker/Dockerfile"), "-t", tag, str(repo))
+    return tag
+
+
+def wait_until(description, attempt, seconds=180):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if attempt():
+            return
+        time.sleep(2)
+    raise RuntimeError(f"{description}未就绪")
+
+
+def cleanup(name):
+    failed = []
+    for kind, list_args, remove_args in (
+        ("container", ("ps", "-aq"), ("rm", "-fv")),
+        ("network", ("network", "ls", "-q"), ("network", "rm")),
+        ("volume", ("volume", "ls", "-q"), ("volume", "rm")),
+    ):
+        try:
+            ids = command("docker", *list_args, "--filter", f"label={RESOURCE_LABEL}={name}",
+                          capture=True, timeout=30).stdout.splitlines()
+            if ids:
+                command("docker", *remove_args, *ids, capture=True, timeout=70)
+        except RuntimeError:
+            failed.append(kind)
+    if failed:
+        raise RuntimeError(f"lab {name} 未完全回收：{', '.join(failed)}")
+    print(f"已回收任务 lab {name}", flush=True)
+
+
+def recover_abandoned_labs(locks):
+    names = set()
+    for resource in ("network", "volume"):
+        result = command("docker", resource, "ls", "--filter", f"label={RESOURCE_LABEL}", "--format",
+                         '{{.Label "beatrice.task-lab.run"}}', capture=True, timeout=30)
+        names.update(result.stdout.splitlines())
+    for name in names:
+        if not re.fullmatch(r"beatrice-task-[a-f0-9]{16}", name):
+            continue
+        lease = locks / f"{name}.lock"
+        if not lease.exists():
+            continue
+        with lease.open("a") as owner:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            cleanup(name)
+
+
+class Lab:
+    def __init__(self, root, task_id, sha):
+        self.root = root
+        self.task_id = task_id
+        self.sha = sha
+        self.name = "beatrice-task-" + secrets.token_hex(8)
+        self.label = f"{RESOURCE_LABEL}={self.name}"
+        self.db_secret = secrets.token_hex(24)
+        self.object_secret = secrets.token_hex(24)
+        self.admin = secrets.token_hex(24)
+        self.node_secret = secrets.token_hex(24)
+
+    def container(self, role):
+        return f"{self.name}-{role}"
+
+    def start(self, role, image, variables, *options, entrypoint=()):
+        env_file = self.root / f"{role}.env"
+        with os.fdopen(os.open(env_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
+            for key, value in variables.items():
+                print(f"{key}={value}", file=out)
+        try:
+            command("docker", "run", "-d", "--init", "--pull=never", "--name", self.container(role),
+                    "--label", self.label, "--network", self.name, "--network-alias", role,
+                    "--env-file", str(env_file), *options, image, *entrypoint, capture=True)
+        finally:
+            env_file.unlink(missing_ok=True)
+
+    def exec(self, role, *args, options=(), **kwargs):
+        return command("docker", "exec", *options, self.container(role), *args, **kwargs)
+
+    def ready(self, role, url):
+        wait_until(f"{role} ", lambda: self.exec(role, "curl", "-fsS",
+                   "--max-time", "3", url, check=False, capture=True, timeout=12).returncode == 0)
+
+    def up(self, repo, cp_image, node_image):
+        command("docker", "network", "create", "--internal", "--label", self.label,
+                "--label", f"beatrice.task-lab.id={self.task_id}",
+                "--label", f"beatrice.task-lab.sha={self.sha}", self.name, capture=True)
+        signing = self.container("signing")
+        command("docker", "volume", "create", "--label", self.label, signing, capture=True)
+        self.start("mysql", MYSQL, {"MYSQL_ROOT_PASSWORD": self.db_secret})
+        self.start("objects", MINIO, {"MINIO_ROOT_USER": "tasklab", "MINIO_ROOT_PASSWORD": self.object_secret},
+                   "--entrypoint", "/opt/bitnami/minio/bin/minio", entrypoint=("server", "/bitnami/minio/data"))
+        mysql_env = dict(os.environ, MYSQL_PWD=self.db_secret)
+        mysql = ("mysql", "--protocol=TCP", "-h", "127.0.0.1", "-uroot")
+        mysql_options = ("-i", "-e", "MYSQL_PWD")
+        wait_until("MySQL ", lambda: self.exec("mysql", *mysql, "-e", "SELECT 1", options=mysql_options, env=mysql_env,
+                   check=False, capture=True, timeout=12).returncode == 0, seconds=360)
+        app_password = secrets.token_hex(24)
+        sql = f"CREATE USER 'tasklab'@'%' IDENTIFIED BY '{app_password}';\n"
+        for schema in ("control", "node"):
+            sql += (f"CREATE DATABASE {schema} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;\n"
+                    f"GRANT ALL ON {schema}.* TO 'tasklab'@'%';\n")
+        self.exec("mysql", *mysql, options=mysql_options, env=mysql_env, input=sql, capture=True, timeout=60)
+        for schema in ("control", "node"):
+            sql = (repo / f"deploy/production/sql/init-schema-{schema}.sql").read_text()
+            self.exec("mysql", *mysql, schema, options=mysql_options, env=mysql_env, input=sql, capture=True, timeout=360)
+        self.ready("objects", "http://127.0.0.1:9000/minio/health/ready")
+        db = dict(AWB_MYSQL_HOST="mysql", AWB_MYSQL_USER="tasklab", AWB_MYSQL_PASSWORD=app_password)
+        self.start("cp", cp_image, dict(
+            db, AWB_MYSQL_DATABASE="control", AWB_CONTROL_MYSQL_DATABASE="control",
+            AWB_PUBLIC_BASE_URL=CP_URL, AWB_OBJECT_STORE_ENDPOINT="objects:9000",
+            AWB_OBJECT_STORE_SECURE="false", AWB_OBJECT_STORE_ACCESS_KEY="tasklab",
+            AWB_OBJECT_STORE_SECRET_KEY=self.object_secret, AWB_OBJECT_STORE_BUCKET="task-lab",
+            AWB_ADMIN_TOKEN=self.admin, AWB_TOKEN_SIGNING_PRIVATE_KEY="/data/signing/node-token.key",
+            AWB_TOKEN_SIGNING_PUBLIC_KEY="/data/signing/node-token.pub",
+            AWB_BOOTSTRAP_NODES_JSON=json.dumps([{
+                "node_id": "node_a", "name": "Task node", "public_url": "http://node:8788",
+                "credential": self.node_secret,
+            }]),
+        ), "-v", f"{signing}:/data/signing")
+        self.ready("cp", "http://127.0.0.1:8788/ready")
+        self.start("node", node_image, dict(
+            db, AWB_MYSQL_DATABASE="node", AWB_CONTROL_PLANE_URL=CP_URL,
+            AWB_NODE_ID="node_a", AWB_NODE_NAME="Task node",
+            AWB_NODE_PUBLIC_URL="http://node:8788", AWB_NODE_MANAGEMENT_URL="http://node:8788",
+            AWB_NODE_CREDENTIAL=self.node_secret, AWB_TOKEN_SIGNING_PUBLIC_KEY="/keys/node-token.pub",
+            AWB_ISOLATION_SANDBOX="bwrap", AWB_CC_MGR_BUNDLE="/opt/awb/cc-mgr/cc-mgr.mjs",
+            AWB_CC_MGR_ENABLED="true",
+        ), "--cap-add", "SYS_ADMIN", "--security-opt", "seccomp=unconfined",
+           "--security-opt", "apparmor=unconfined", "-v", f"{signing}:/keys:ro")
+        self.ready("node", "http://127.0.0.1:8788/ready")
+
+    def account(self):
+        env = dict(os.environ, ACC_ADMIN_TOKEN=self.admin)
+        result = self.exec("node", "node", "-", options=("-i", "-e", "ACC_ADMIN_TOKEN"),
+                           input=CREATE_ACCOUNT, env=env, capture=True, timeout=100).stdout
+        account = json.loads(result)
+        return dict(os.environ, ACC_USER=account["username"], ACC_PASSWORD=account["password"],
+                    ACC_ADMIN_TOKEN=self.admin, ACC_CP_URL=CP_URL,
+                    ACC_TASK_LAB_NETWORK=self.name, ACC_TASK_LAB_ID=self.task_id)
+
+    def web(self, script, env):
+        evidence = "/tmp/beatrice-task-evidence"
+        self.exec("node", "mkdir", "-m", "700", evidence, options=("--user", "awb"))
+        env = dict(env, ACC_EVIDENCE_DIR=evidence)
+        try:
+            self.exec("node", "node", "-", options=("-i", "--user", "awb", "-e", "ACC_CP_URL",
+                      "-e", "ACC_USER", "-e", "ACC_PASSWORD", "-e", "ACC_EVIDENCE_DIR"),
+                      input=script, env=env)
+        finally:
+            report = Path.home() / "beatrice-task-lab" / "results" / self.name
+            report.mkdir(parents=True, mode=0o700)
+            command("docker", "cp", f"{self.container('node')}:{evidence}/.", str(report), timeout=45)
+            print(f"网页证据目录 {report}", flush=True)
+
+
+CREATE_ACCOUNT = r"""
+const { setTimeout: pause } = require('node:timers/promises');
+(async () => {
+  async function req(url, body, bearer) {
+    const res = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json',
+        ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}) },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.error) throw new Error('RPC rejected');
+    return data.result ?? data;
+  }
+  const username = 'lab_tester';
+  const created = await req('http://cp:8788/rpc', {
+    jsonrpc:'2.0', id:1, method:'admin_operator_create',
+    params:{username, display_name:'Lab tester', node_id:'node_a'},
+  }, process.env.ACC_ADMIN_TOKEN);
+  const password = created.initial_password;
+  if (!password) throw new Error('Missing temporary password');
+  const session = await req('http://cp:8788/auth/login', {username,password});
+  if (!session.node_token) throw new Error('Missing node token');
+  for (let attempt=0; attempt<24; attempt++) {
+    try {
+      await req('http://node:8788/rpc', {jsonrpc:'2.0',id:1,method:'whoami',params:{}}, session.node_token);
+      console.log(JSON.stringify({username,password}));
+      return;
+    } catch (error) {
+      if (attempt === 23) throw error;
+      await pause(2000);
+    }
+  }
+})().catch(() => { console.error('task lab account or node authentication failed'); process.exitCode=1; });
+"""
+
+
+def stop(signum, frame):
+    raise InterruptedError(f"收到信号 {signum}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("task_id")
+    parser.add_argument("sha")
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--check", action="store_true")
+    modes.add_argument("--web", metavar="JS")
+    modes.add_argument("--desktop", nargs="+", metavar="CASE")
+    modes.add_argument("--window", action="store_true")
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", args.task_id) or not re.fullmatch(r"[a-f0-9]{40}", args.sha):
+        parser.error("请提供任务 ID 和已推送的完整提交号")
+    desktop = args.window or bool(args.desktop)
+    locks = Path.home() / ".beatrice-locks"
+    locks.mkdir(exist_ok=True)
+    source = Path.home() / "beatrice-lab" / "repo"
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, stop)
+    try:
+        with reserve(locks, args.task_id, desktop), tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
+            recover_abandoned_labs(locks)
+            root = Path(temp)
+            repo = root / "checkout"
+            checkout(source, repo, args.sha)
+            with (locks / "task-lab-image-build.lock").open("a") as build_lock:
+                try:
+                    fcntl.flock(build_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Busy("已有任务正在构建 lab 镜像") from None
+                cp_image = task_image(repo, args.sha, "control-plane")
+                node_image = task_image(repo, args.sha, "execution-node")
+            lab = Lab(root, args.task_id, args.sha)
+            with (locks / f"{lab.name}.lock").open("x") as owner:
+                fcntl.flock(owner, fcntl.LOCK_EX)
+                try:
+                    print(f"准备任务 lab {lab.name}，提交 {args.sha}", flush=True)
+                    lab.up(repo, cp_image, node_image)
+                    env = lab.account()
+                    print(f"任务 lab 已就绪，登录和节点验权通过，任务 {args.task_id}", flush=True)
+                    if desktop:
+                        checks = ["--check-window"] if args.window else args.desktop
+                        command("bash", str(CI / "linux_selftest.sh"), args.sha, *checks, env=env)
+                    elif args.web:
+                        if args.web == "-":
+                            script = sys.stdin.read()
+                        else:
+                            path = (repo / args.web).resolve()
+                            if not path.is_relative_to(repo):
+                                raise RuntimeError("网页用例路径须在任务检出内")
+                            script = path.read_text()
+                        lab.web(script, env)
+                finally:
+                    cleanup(lab.name)
+    except Busy as error:
+        print(error, file=sys.stderr)
+        return 75
+    except (RuntimeError, OSError, ValueError) as error:
+        print(f"独立 lab 未完成：{error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

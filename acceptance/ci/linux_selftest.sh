@@ -24,6 +24,7 @@ lab=$HOME/beatrice-lab/repo
 task_network=${ACC_TASK_LAB_NETWORK:-}
 task_id=${ACC_TASK_LAB_ID:-}
 cp_url=http://10.0.9.227:8787
+client_labels=()
 if [[ -n "$task_network$task_id" ]]; then
   if [[ -z "$task_network" || -z "$task_id" ]]; then
     echo '请同时提供 ACC_TASK_LAB_NETWORK 和 ACC_TASK_LAB_ID。' >&2
@@ -33,13 +34,16 @@ if [[ -n "$task_network$task_id" ]]; then
     echo '运行任务 lab 用例需要该环境的 ACC_USER、ACC_PASSWORD 和 ACC_ADMIN_TOKEN。' >&2
     exit 2
   fi
-  docker_network=$(docker network inspect --format '{{.Internal}} {{index .Labels "beatrice.task-lab.id"}} {{index .Labels "beatrice.task-lab.sha"}} {{.Id}}' "$task_network") || exit 3
-  read -r isolated actual_task actual_sha network_id <<< "$docker_network"
+  docker_network=$(docker network inspect --format '{{.Internal}} {{index .Labels "beatrice.task-lab.id"}} {{index .Labels "beatrice.task-lab.sha"}} {{.Id}} {{index .Labels "beatrice.task-lab.run"}}' "$task_network") || exit 3
+  read -r isolated actual_task actual_sha network_id task_run <<< "$docker_network"
   if [[ "$isolated" != true || "$actual_task" != "$task_id" || "$actual_sha" != "$sha" || ! "$network_id" =~ ^[a-f0-9]{64}$ ]]; then
     echo '任务 lab 网络的隔离标记、任务 ID 或版本不匹配。' >&2
     exit 3
   fi
   cp_url=http://cp:8788
+  if [[ "$task_run" =~ ^beatrice-task-[a-f0-9]{16}$ ]]; then
+    client_labels=(--label "beatrice.task-lab.run=$task_run")
+  fi
 fi
 state=$HOME/beatrice-desktop-linux/selftest
 repo=$state/repo
@@ -156,7 +160,7 @@ start() {
   mkdir -p "$cache/electron-gyp"
   docker build -q -t "$image" --build-arg "NPM_REGISTRY=${npm_config_registry:-http://10.0.9.226:4873}" - < "$repo/acceptance/ci/Dockerfile.linux-desktop"
   if [[ -n "$task_network" ]]; then task_client_started=1; fi
-  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" \
+  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" "${client_labels[@]}" \
     -v "$PWD/acceptance/ci/linux_selftest_window.mjs:/opt/selftest-window.mjs:ro" \
     -v "$repo:/workspace" -v "$state:/selftest" -v "$cache:/cache" -v "$cache/electron-gyp:/tmp/.electron-gyp" -w /workspace \
     -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun \
