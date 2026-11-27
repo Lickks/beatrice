@@ -24,7 +24,6 @@ lab=$HOME/beatrice-lab/repo
 task_network=${ACC_TASK_LAB_NETWORK:-}
 task_id=${ACC_TASK_LAB_ID:-}
 cp_url=http://10.0.9.227:8787
-network_args=()
 if [[ -n "$task_network$task_id" ]]; then
   if [[ -z "$task_network" || -z "$task_id" ]]; then
     echo '请同时提供 ACC_TASK_LAB_NETWORK 和 ACC_TASK_LAB_ID。' >&2
@@ -41,7 +40,6 @@ if [[ -n "$task_network$task_id" ]]; then
     exit 3
   fi
   cp_url=http://cp:8788
-  network_args=(--network bridge --network "$network_id")
 fi
 state=$HOME/beatrice-desktop-linux/selftest
 repo=$state/repo
@@ -158,17 +156,24 @@ start() {
   mkdir -p "$cache/electron-gyp"
   docker build -q -t "$image" --build-arg "NPM_REGISTRY=${npm_config_registry:-http://10.0.9.226:4873}" - < "$repo/acceptance/ci/Dockerfile.linux-desktop"
   if [[ -n "$task_network" ]]; then task_client_started=1; fi
-  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" "${network_args[@]}" \
+  docker run -d --init --name "$name" --user "$(id -u):$(id -g)" \
     -v "$PWD/acceptance/ci/linux_selftest_window.mjs:/opt/selftest-window.mjs:ro" \
     -v "$repo:/workspace" -v "$state:/selftest" -v "$cache:/cache" -v "$cache/electron-gyp:/tmp/.electron-gyp" -w /workspace \
     -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun \
     -e npm_config_registry="${npm_config_registry:-http://10.0.9.226:4873}" -e ELECTRON_MIRROR -e CI=1 \
     -e BEATRICE_SELFTEST_SHA_FILE=/selftest/sha -e ACC_APP_CHECKOUT=/workspace -e ACC_DEV_LOCK_DIR=/tmp/selftest.lock \
     -e ACC_CDP_URL=http://127.0.0.1:9222 -e "ACC_CP_URL=$cp_url" -e AWB_PRODUCT_MODE=1 \
-    -e "AWB_CONTROL_PLANE_URL=$cp_url" -e "ACC_TASK_LAB_NETWORK=$task_network" -e LANGUAGE=zh_CN:zh -e XDT_DEV_SAFE_STORAGE_BASIC=1 \
+    -e "AWB_CONTROL_PLANE_URL=$cp_url" -e "ACC_TASK_LAB_GATE=${task_network:+$inside/task-network-ready}" -e LANGUAGE=zh_CN:zh -e XDT_DEV_SAFE_STORAGE_BASIC=1 \
     -e AWB_ACC_NO_BACKGROUND_THROTTLE=1 "$image" bash -ec '
       cd client
-      if [[ -n "$ACC_TASK_LAB_NETWORK" ]]; then curl -fsS --max-time 10 "$ACC_CP_URL/ready" >/dev/null; fi
+      if [[ -n "$ACC_TASK_LAB_GATE" ]]; then
+        deadline=$((SECONDS+30))
+        until [[ -f "$ACC_TASK_LAB_GATE" ]]; do
+          (( SECONDS < deadline )) || { echo "任务 lab 网络未接入。" >&2; exit 3; }
+          sleep 1
+        done
+        curl -fsS --max-time 10 "$ACC_CP_URL/ready" >/dev/null
+      fi
       npm_config_nodedir=/usr/local bun run install:deps
       node scripts/ensure-deps.mjs
       node scripts/ensure-dev-runtime-assets.mjs --sqlite-vec-only
@@ -179,6 +184,10 @@ start() {
       fi
       exec dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1000x24" bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox --disable-dev-shm-usage
     '
+  if [[ -n "$task_network" ]]; then
+    docker network connect "$network_id" "$name"
+    touch "$out/task-network-ready"
+  fi
 }
 probe() { docker exec "$name" node /opt/selftest-window.mjs "$sha" "$@"; }
 start_stage window_ready
