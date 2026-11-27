@@ -231,7 +231,7 @@ Beatrice 主仓放在项目 Git 资源的第一位。Team 工位按任务检出�
 | Cindy 上游参考 | `latest` 为 `ceb6e01d0776495e788cb4d5b6e0ae5177647281`。比对 fork 点时取 `base` 为 `764d0b94279dc81acf3ad5fdfc2ca57ea86b22cd`。 |
 | Multica 上游参考 | `8fc2c62cc3507afcaf542936769d64cd61077a25`。先读中文文档，再查对应源码，在 Beatrice 自行实现。 |
 
-用 Git 按上述提交读源码，结论附实际读取的提交号和文件路径。参考仓只用于读取，配置和提交都留在 Beatrice 任务分支。更新参考版本时，同步项目资源、本文和对应上游手册的参照版本。
+GitHub 参考仓按需取文件。在主仓外用 `git init` 建独立参照目录，添加 `origin` 后设置 `remote.origin.promisor=true`、`remote.origin.partialCloneFilter=blob:none`，运行 `git fetch --no-tags --depth=1 --filter=blob:none origin <完整提交>`。核对 `FETCH_HEAD`，用 `git show <提交>:<路径>` 读取所需文件。结论附实际读取的提交号和文件路径。参考仓只用于读取，配置和提交都留在 Beatrice 任务分支。更新参考版本时，同步项目资源、本文和对应上游手册的参照版本。
 
 **评论、@、回复路由**
 
