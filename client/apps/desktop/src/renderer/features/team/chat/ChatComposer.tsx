@@ -15,6 +15,7 @@
 import {
   ChevronDown,
   ChevronRight,
+  Download,
   FolderKanban,
   ListTodo,
   Paperclip,
@@ -35,7 +36,7 @@ import { isDataOwnerPushStampCurrent, rendererDataOwnerStamp } from '@/contexts/
 import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import { TeamTip } from '../components/TeamTip';
-import { decodeTeamError } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
@@ -52,7 +53,8 @@ import {
 import { useImageThumb } from '../issues/attachmentMedia';
 import { ImageThumb } from '../issues/attachmentThumb';
 import { useIssueCatalog } from '../issues/catalog';
-import { isThumbnailable, type PreviewFile } from '../issues/previewKind';
+import { chatImagePreviewSource, previewKind, type PreviewFile } from '../issues/previewKind';
+import { useAttachmentDownload } from '../issues/useAttachmentDownload';
 import { StatusIcon } from '../issues/icons';
 import { isImeComposing } from '../issues/detail/mentionOptions';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
@@ -73,13 +75,33 @@ const EMPLOYEE_PILL =
 /** 占位符里的名字太长就截断（不加省略号，句尾已经有一个），占位符保持一行 */
 const NAME_MAX = 16;
 
+function DraftImageDownload({ file }: { file: PreviewFile }) {
+  const { t } = useTranslation('teamIssues');
+  const { downloading, download } = useAttachmentDownload(`blob:${file.blob_id}`);
+  const label = t(downloading ? 'attachment.downloading' : 'attachment.download');
+  return (
+    <TeamTip text={label}>
+      <button type="button" disabled={downloading} aria-busy={downloading} aria-label={label}
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+        onClick={() => void download(() => teamApi.saveBlob(file.blob_id, file.filename))}>
+        <Download size={11} />
+      </button>
+    </TeamTip>
+  );
+}
+
 /** 待发条上的一个附件：图片显示缩略图（点开看大图），其余是文件名胶囊；都能移除 */
 function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: () => void }) {
   const { t } = useTranslation('teamChat');
   const file: PreviewFile = { blob_id: blob.id, filename: blob.filename, content_type: blob.content_type, size_bytes: blob.size_bytes };
-  const image = isThumbnailable(file);
-  const { ref, thumb } = useImageThumb(blob.id, blob.content_type, image);
+  const source = chatImagePreviewSource(file);
+  const thumbnail = source === 'thumbnail';
+  const { ref, thumb } = useImageThumb(blob.id, blob.content_type, source !== null, {
+    thumbnail,
+    fallbackToOriginal: false,
+  });
   const [open, setOpen] = useState(false);
+  const preview = open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} portalContainer={document.body} />;
   const remove = (
     <button
       type="button"
@@ -90,21 +112,28 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
       <X size={11} />
     </button>
   );
-  if (image && thumb.state !== 'failed')
+  if (source && thumb.state !== 'failed')
     return (
       <span className="relative inline-flex" data-chat-attachment-thumb={blob.filename}>
-        <ImageThumb file={file} thumb={thumb} innerRef={ref} variant="chip" onOpen={() => setOpen(true)} />
+        <ImageThumb file={file} thumb={thumb} innerRef={ref} variant="chip"
+          disabled={thumbnail && thumb.state !== 'ready'} onOpen={() => setOpen(true)} />
         <span className="absolute -right-1 -top-1 flex rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] text-[var(--chat-input-chip-text)]">{remove}</span>
-        {open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />}
+        {preview}
       </span>
     );
   return (
     <span className="inline-flex max-w-[240px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] py-0.5 pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]">
       <Paperclip size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
-      <span className="min-w-0 truncate" title={blob.filename}>
-        {blob.filename}
-      </span>
+      {thumbnail ? (
+        <button type="button" className="min-w-0 truncate hover:underline" title={blob.filename} onClick={() => setOpen(true)}>
+          {blob.filename}
+        </button>
+      ) : (
+        <span className="min-w-0 truncate" title={blob.filename}>{blob.filename}</span>
+      )}
+      {previewKind(file.filename, file.content_type) === 'image' && <DraftImageDownload file={file} />}
       {remove}
+      {thumbnail && preview}
     </span>
   );
 }

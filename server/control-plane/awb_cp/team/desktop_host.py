@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import re
-from contextlib import contextmanager
+from collections import deque
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, AsyncIterator, Iterator
 
 from fastapi import APIRouter, Body, Header, Request
 from sqlalchemy.orm import Session
@@ -26,6 +27,10 @@ _request_device: ContextVar[tuple[str, str] | None] = ContextVar("team_host_devi
 _LIST = "tools/list"
 _CALL = "tools/call"
 _FILE_TOOLS = {"host_upload": "read", "host_download": "write"}
+_CALL_TIMEOUT = 575
+_DOWNLOAD_QUEUE_LIMIT = 6
+_DOWNLOAD_QUEUE_TIMEOUT = 20
+_DOWNLOAD_QUEUE_CHECK_INTERVAL = 2
 
 
 async def bind_request(request: Request):
@@ -101,11 +106,16 @@ class Call:
     delivered: bool = False
     prepared: bool = False
 
+    @property
+    def is_download(self) -> bool:
+        return self.method == _CALL and self.params.get("name") == "host_download"
+
 
 @dataclass
 class Device:
     waiting: asyncio.Event = field(default_factory=asyncio.Event)
     pending: set[str] = field(default_factory=set)
+    downloads: deque[asyncio.Event] = field(default_factory=deque)
     poll: bool = False
     seen: float = 0
 
@@ -142,12 +152,52 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamNotFound("本机工具请求已结束。请从当前运行重新发起调用。", "host_call_unavailable")
         return call
 
+    def online_device(target: tuple[str, str]) -> Device:
+        device = devices.get(target)
+        if device is None or (not device.poll and asyncio.get_running_loop().time() - device.seen > 30):
+            raise TeamError("发起设备当前离线。请在那台电脑上打开 Beatrice 后重试。", "host_device_offline", status=503)
+        return device
+
+    @asynccontextmanager
+    async def download_turn(request: Request, device: Device, call: Call) -> AsyncIterator[None]:
+        if len(device.downloads) >= _DOWNLOAD_QUEUE_LIMIT:
+            raise TeamError("本机文件回传排队已满，请稍后重试。", "host_device_busy", status=409)
+        ready = asyncio.Event()
+        device.downloads.append(ready)
+        if len(device.downloads) == 1:
+            ready.set()
+        try:
+            if not ready.is_set():
+                try:
+                    async with asyncio.timeout(_DOWNLOAD_QUEUE_TIMEOUT):
+                        while True:
+                            try:
+                                await asyncio.wait_for(ready.wait(), _DOWNLOAD_QUEUE_CHECK_INTERVAL)
+                            except TimeoutError:
+                                pass
+                            if await request.is_disconnected():
+                                raise TeamError("本机文件回传请求已取消。", "host_call_unavailable", status=409)
+                            _, target = await asyncio.to_thread(validate, call.run_token, call.node_id)
+                            if target != call.target:
+                                raise TeamForbidden("本机工具请求已失效。", "host_call_unavailable")
+                            online_device(target)
+                            if ready.is_set():
+                                break
+                except TimeoutError:
+                    raise TeamError("本机文件回传等待超时，请稍后重试。", "host_device_busy", status=409) from None
+            yield
+        finally:
+            was_first = device.downloads[0] is ready
+            device.downloads.remove(ready)
+            if was_first and device.downloads:
+                device.downloads[0].set()
+
     @router.post("/v1/desktop-host/poll")
     async def poll() -> Any:
         target = current_target()
         now = asyncio.get_running_loop().time()
         for key, device in list(devices.items()):
-            if not device.poll and not device.pending and now - device.seen > 60:
+            if not device.poll and not device.pending and not device.downloads and now - device.seen > 60:
                 del devices[key]
         device = devices.setdefault(target, Device())
         if device.poll:
@@ -206,6 +256,24 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         call.result.set_result(value)
         return ok(None)
 
+    async def dispatch(device: Device, call: Call, timeout: float) -> Any:
+        call_id = new_token("hcr")
+        calls[call_id] = call
+        device.pending.add(call_id)
+        device.waiting.set()
+        try:
+            value = await asyncio.wait_for(call.result, timeout)
+            if call.method == _LIST and value.get("isError") is True:
+                content = value.get("content")
+                message = content[0].get("text") if isinstance(content, list) and content and isinstance(content[0], dict) else None
+                raise TeamError(message or "本机工具当前无法提供工具列表。", "host_tools_unavailable", status=503)
+            return ok(value)
+        except TimeoutError:
+            raise TeamError("发起设备未在时限内返回本机工具结果。请检查电脑上的确认提示。", "host_timeout", status=504)
+        finally:
+            device.pending.discard(call_id)
+            calls.pop(call_id, None)
+
     @router.post("/node/v1/desktop-host")
     async def request_host(request: Request, body: dict = Body(),
                            authorization: str | None = Header(default=None)) -> Any:
@@ -220,25 +288,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamError("本机工具请求参数有误。", "host_request_invalid")
         run, target = await asyncio.to_thread(validate, token, node_id)
         loop = asyncio.get_running_loop()
-        device = devices.get(target)
-        if device is None or (not device.poll and loop.time() - device.seen > 30):
-            raise TeamError("发起设备当前离线。请在那台电脑上打开 Beatrice 后重试。", "host_device_offline", status=503)
-        if any(call.target == target and call.method == method for call in calls.values()):
-            raise TeamError("发起设备正在处理另一个本机工具请求。请稍后重试。", "host_device_busy", status=409)
-        call_id = new_token("hcr")
+        device = online_device(target)
         call = Call(run.id, token, node_id, target, method, params, loop.create_future())
-        calls[call_id] = call
-        device.pending.add(call_id)
-        device.waiting.set()
-        try:
-            value = await asyncio.wait_for(call.result, 30 if method == _LIST else 575)
-            if method == _LIST and value.get("isError") is True:
-                content = value.get("content")
-                message = content[0].get("text") if isinstance(content, list) and content and isinstance(content[0], dict) else None
-                raise TeamError(message or "本机工具当前无法提供工具列表。", "host_tools_unavailable", status=503)
-            return ok(value)
-        except TimeoutError:
-            raise TeamError("发起设备未在时限内返回本机工具结果。请检查电脑上的确认提示。", "host_timeout", status=504)
-        finally:
-            device.pending.discard(call_id)
-            calls.pop(call_id, None)
+        if call.is_download:
+            deadline = loop.time() + _CALL_TIMEOUT
+            async with download_turn(request, device, call):
+                return await dispatch(device, call, deadline - loop.time())
+        if any(active.target == target and active.method == method and not active.is_download for active in calls.values()):
+            raise TeamError("发起设备正在处理另一个本机工具请求。请稍后重试。", "host_device_busy", status=409)
+        return await dispatch(device, call, 30 if method == _LIST else _CALL_TIMEOUT)

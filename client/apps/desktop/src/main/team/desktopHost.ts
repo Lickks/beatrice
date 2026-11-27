@@ -77,6 +77,29 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
   };
   let bridge: AbortController | undefined;
 
+  async function openSession(downloadPermission?: FilePermission): Promise<HostSession> {
+    const client = new Client({ name: 'beatrice-team-desktop-host', version: '1.0.0' });
+    const server = createHostExecMcpServer({
+      rgPath: getRipgrepBinaryPath,
+      serverFiles: createEmployeeHostFiles(() => {
+        const permission = downloadPermission ?? session.file;
+        if (!permission) throw new Error('本机文件传输尚未授权。');
+        permission.signal.throwIfAborted();
+        return permission;
+      }),
+    });
+    const session: HostSession = { client, server, used: Date.now() };
+    const [peer, local] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(local);
+      await client.connect(peer);
+      return session;
+    } catch (error) {
+      close(session);
+      throw error;
+    }
+  }
+
   async function sessionFor(runId: string): Promise<HostSession> {
     const now = Date.now();
     for (const [id, session] of sessions) {
@@ -90,27 +113,9 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
       current.used = now;
       return current;
     }
-    const client = new Client({ name: 'beatrice-team-desktop-host', version: '1.0.0' });
-    const server = createHostExecMcpServer({
-      rgPath: getRipgrepBinaryPath,
-      serverFiles: createEmployeeHostFiles(() => {
-        const permission = session.file;
-        if (!permission) throw new Error('本机文件传输尚未授权。');
-        permission.signal.throwIfAborted();
-        return permission;
-      }),
-    });
-    const session: HostSession = { client, server, used: now };
-    const [peer, local] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(local);
-      await client.connect(peer);
-      sessions.set(runId, session);
-      return session;
-    } catch (error) {
-      close(session);
-      throw error;
-    }
+    const session = await openSession();
+    sessions.set(runId, session);
+    return session;
   }
 
   async function handle(request: HostRequest, signal: AbortSignal): Promise<void> {
@@ -122,8 +127,8 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
       if (!enabled()) {
         throw new Error('发起设备关闭了「本机命令执行」。请在设置 → 工具中开启后重试。');
       }
-      const session = await sessionFor(request.runId);
       if (request.method === 'tools/list') {
+        const session = await sessionFor(request.runId);
         result = await session.client.listTools(undefined, { signal });
       } else {
         readAccount();
@@ -133,15 +138,23 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
           `${request.id}/prepare`, undefined, signal,
         );
         const callSignal = AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
-        readAccount();
-        if (isAppSessionBoundaryPending()) throw new Error('Beatrice 账号正在切换，请重试。');
-        callSignal.throwIfAborted();
-        session.file = permission ? { ...permission, signal: callSignal } : undefined;
+        const file = permission ? { ...permission, signal: callSignal } : undefined;
+        const isDownload = request.params.name === 'host_download';
+        // A download can run alongside this run's persistent MCP session, including host_upload.
+        const session = isDownload ? await openSession(file) : await sessionFor(request.runId);
         try {
+          readAccount();
+          if (isAppSessionBoundaryPending()) throw new Error('Beatrice 账号正在切换，请重试。');
+          callSignal.throwIfAborted();
+          if (!isDownload) session.file = file;
           result = await session.client.callTool(request.params, undefined, { signal: callSignal, timeout: CALL_TIMEOUT_MS });
         } finally {
-          session.file = undefined;
-          session.used = Date.now();
+          if (isDownload) {
+            close(session);
+          } else {
+            session.file = undefined;
+            session.used = Date.now();
+          }
         }
       }
     } catch (error) {

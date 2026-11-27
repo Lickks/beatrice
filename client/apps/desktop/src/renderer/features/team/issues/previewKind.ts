@@ -65,9 +65,19 @@ export function structuredKind(filename: string, contentType: string): Structure
   return null;
 }
 
-/** 缩略图 / 原位铺开只对不超过这么大的图片做（再大的读进来太慢，退回文件卡片，点开照旧预览） */
+/** 自动读取原图的字节上限。服务端生成的小图走独立入口。 */
 export const THUMB_MAX_BYTES = 8 * 1024 * 1024;
 
 export function isThumbnailable(file: PreviewFile): boolean {
   return previewKind(file.filename, file.content_type) === 'image' && file.size_bytes <= THUMB_MAX_BYTES;
+}
+
+/** 大图走已有的栅格小图服务，且点击后原图仍须在查看器读取范围内。实际解码由服务端校验。 */
+export function chatImagePreviewSource(file: PreviewFile): 'original' | 'thumbnail' | null {
+  if (file.size_bytes <= THUMB_MAX_BYTES) return isThumbnailable(file) ? 'original' : null;
+  if (file.size_bytes > PREVIEW_MAX_BYTES) return null;
+  const type = (file.content_type || '').split(';', 1)[0].trim().toLowerCase();
+  if (type === 'image/png' || type === 'image/jpeg' || type === 'image/webp') return 'thumbnail';
+  if ((!type || type === 'application/octet-stream') && /\.(png|jpe?g|webp)$/i.test(file.filename)) return 'thumbnail';
+  return null;
 }

@@ -20,6 +20,7 @@ export function ImageThumb({
   innerRef,
   variant,
   onOpen,
+  disabled,
   className,
 }: {
   file: Pick<PreviewFile, 'filename' | 'image_width' | 'image_height'>;
@@ -29,6 +30,7 @@ export function ImageThumb({
   /** inline：按图的比例铺开；chip：固定方块（待发条） */
   variant: 'inline' | 'chip' | 'thumbnail' | 'full';
   onOpen: () => void;
+  disabled?: boolean;
   className?: string;
 }) {
   const ready = thumb.state === 'ready';
@@ -53,6 +55,7 @@ export function ImageThumb({
       data-thumb={thumb.state}
       data-image-variant={variant}
       onClick={onOpen}
+      disabled={disabled}
       className={cn(
         'block max-w-full shrink-0 overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-center bg-no-repeat hover:opacity-90',
         variant === 'chip' ? 'bg-cover' : 'bg-contain',
