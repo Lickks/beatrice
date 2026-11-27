@@ -6,6 +6,7 @@
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行第二行扫光「正在回复…」、保留时间，运行行转圈计秒；D-393 「私聊」任务 chip 只写编号、停靠和抽屉同一种底色。
 // D-1323 滚到顶自动补更早的消息。
 // D-1364 侧栏「对话」行的未读数。
+// D-2313 从其他 Team 页面返回全页对话时恢复上次选中的会话。
 // D-1921 Team / Solo 共用的快捷对话底栏，Team 对话页或打开「私聊」时让位。
 // D-1980 浮动面板 / 「私聊」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标。
@@ -603,6 +604,48 @@ test(acc.case('D-1364', '经接口让 acc- 数字员工在一个对话里回复�
   await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
   await until(async () => (await chatLink.innerText()).replace(/\s+/g, '') === '对话', '进了对话，侧栏「对话」行的未读数没有消失');
   await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/chats/unread-count`)).count === 0, '服务端未读数没有归零');
+});
+
+test(acc.case('D-2313', '切到任务页再点侧栏对话，恢复离开前选中的会话'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const create = (title) => api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { title, employee_id: emp.id } });
+  const a = await create(accName('会话-A'));
+  const b = await create(accName('会话-B'));
+  const nav = page.getByRole('complementary', { name: '团队导航', exact: true });
+  const row = (chat) => page.locator(`[data-chat-id="${chat.id}"]`);
+  const selected = (chat) => page.locator(`[data-chat-id="${chat.id}"][aria-current="true"]`);
+  const title = page.locator('[data-chat-title]');
+  async function returnToChat() {
+    await press(nav.locator(`a[href="#/team/${space.id}/issues"]`));
+    await page.waitForURL((url) => url.hash === `#/team/${space.id}/issues`);
+    await press(nav.getByRole('link', { name: /^对话/ }));
+  }
+  async function expectSelected(chat) {
+    await selected(chat).waitFor({ state: 'attached' });
+    await until(async () => (await title.innerText()) === chat.title, '没有恢复选中会话的标题');
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('session'), chat.id);
+  }
+  await withViewport(1440, 900, async () => {
+    await go(page, `#/team/${space.id}/chat`);
+    for (const chat of [a, b]) {
+      await press(row(chat));
+      await selected(chat).waitFor();
+      await returnToChat();
+      await expectSelected(chat);
+    }
+    if (process.env.ACC_REPORT_PATH) {
+      await page.locator('main').screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2313.png') });
+    }
+  });
+  await withViewport(900, 800, async () => {
+    await returnToChat();
+    await expectSelected(b);
+    await press(page.getByRole('button', { name: '返回对话列表', exact: true }));
+    await row(b).waitFor();
+    await returnToChat();
+    await row(b).waitFor();
+    assert.equal(await selected(b).count(), 0, '明确返回列表后不应再恢复会话');
+  });
 });
 
 test(acc.case('D-1520', '搜索面板：连按 ↓ / ↑，高亮的那一行始终在结果列表的可视范围内'), async () => {

@@ -8,6 +8,11 @@ export const chatDetailKeys = {
   wakeups: (chatId: string) => ['chat', 'wakeups', chatId] as const,
 };
 
+export const restoredChatKeys = {
+  space: (spaceId: string) => ['team-chat-restore', spaceId] as const,
+  session: (spaceId: string, chatId: string) => [...restoredChatKeys.space(spaceId), chatId] as const,
+};
+
 export interface ChatMessagesData {
   messages: ChatMessage[];
   /** 更早一页的游标；翻完了是 null */

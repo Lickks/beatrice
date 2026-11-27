@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog-provider';
+import { TeamChatNavigationProvider } from '../chat/chatNavigation';
 import { teamQueryClient } from '../query/client';
 const { get, post, put, del, sortable, auth, notice } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -47,7 +49,7 @@ vi.mock('@/hooks/useUpdateNotice', () => ({ useUpdateNotice: () => notice }));
 vi.mock('@/components/sidebar/SidebarQuotaEntry', () => ({ SidebarQuotaEntry: () => <div data-testid="sidebar-quota-entry" /> }));
 vi.mock('../issues/catalog', () => ({
   SpaceCatalogProvider: ({ children }: { children: React.ReactNode }) => children,
-  useIssueCatalog: () => ({ me: null }),
+  useIssueCatalog: () => ({ me: null, actorAvatar: () => null, actorName: () => null }),
 }));
 vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),
@@ -66,6 +68,9 @@ vi.mock('@/components/sidebar/SortableList', () => ({
   },
 }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../chat/ChatWindow', () => ({
+  ChatWindow: ({ chat }: { chat: { title: string } | null }) => <div>{chat?.title ?? 'New conversation'}</div>,
+}));
 
 import { ModeSwitcher } from '../ModeSwitcher';
 import { TeamApiError } from '../api';
@@ -73,7 +78,9 @@ import { loadMode, loadRoute, saveRoute, teamMode } from '../modeStore';
 import { issueDrafts } from '../issues/draftStore';
 import { UnreadBadge } from '../NavBits';
 import { TeamLayout } from '../TeamLayout';
+import { ChatPage } from '../pages/ChatPage';
 import { scrollFadeStyle } from '../useScrollFade';
+import { resetTeamMe } from '../useTeamMe';
 import type { TeamSpacesState } from '../useTeamSpaces';
 
 class ResizeObserverStub {
@@ -114,6 +121,7 @@ const SPACES = [
 
 beforeEach(() => {
   teamQueryClient.clear();
+  resetTeamMe();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   window.matchMedia ??= ((query: string) => ({
@@ -464,6 +472,43 @@ describe('TeamLayout', () => {
     respond({ ...routes, '/team/v1/spaces/s1/chats/unread-count': new Error('down') });
     renderAt('/team/s1/issues');
     await screen.findByRole('link', { name: 'nav.chat' });
+  });
+
+  it('returns to the selected conversation from the sidebar after visiting another page and settings', async () => {
+    respond({
+      '/team/v1/spaces': SPACES,
+      '/team/v1/me': { id: 'team-user' },
+      '/team/v1/spaces/s1/chats?status=active': [
+        { id: 'c1', space_id: 's1', user_id: 'team-user', employee_id: 'e1', title: 'Conversation A', status: 'active', updated_at: '2026-11-01' },
+        { id: 'c2', space_id: 's1', user_id: 'team-user', employee_id: 'e1', title: 'Conversation B', status: 'active', updated_at: '2026-11-02' },
+      ],
+    });
+    render(
+      <TeamChatNavigationProvider>
+        <MemoryRouter initialEntries={['/team/s1/chat']}>
+          <Routes>
+            <Route path="/team/:spaceId" element={<TeamLayout />}>
+              <Route path="chat" element={<ConfirmDialogProvider><ChatPage /></ConfirmDialogProvider>} />
+              <Route path="issues" element={<Link to="/settings">Open settings</Link>} />
+              <Route path="inbox" element={<Where />} />
+            </Route>
+            <Route path="/settings" element={<Link to="/team/s1/issues">Back to issues</Link>} />
+          </Routes>
+        </MemoryRouter>
+      </TeamChatNavigationProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Conversation A/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Conversation A/ }).getAttribute('aria-current')).toBe('true'));
+    fireEvent.click(screen.getByRole('link', { name: 'nav.issues' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Open settings' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Back to issues' }));
+    fireEvent.click(screen.getByRole('link', { name: 'nav.chat' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Conversation A/ }).getAttribute('aria-current')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: /Conversation B/ }));
+    fireEvent.click(screen.getByRole('link', { name: 'nav.inbox' }));
+    expect(screen.getByRole('link', { name: 'nav.chat' }).getAttribute('href')).toBe('/team/s1/chat?session=c2');
+    fireEvent.click(screen.getByRole('link', { name: 'nav.chat' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Conversation B/ }).getAttribute('aria-current')).toBe('true'));
   });
 
   it('marks all conversations read from the navigation context menu', async () => {
