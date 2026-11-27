@@ -141,18 +141,35 @@ for (const kind of ['AWB', 'SSH']) {
     await waitSessionIdle(page, id);
 
     await chooseModel(page, selected.displayName || selected.id);
-    if (kind === 'AWB') {
-      await page.getByRole('button', { name: /点击压缩上下文/ }).click();
-      await page.getByRole('alertdialog', { name: '压缩上下文？' })
-        .getByRole('button', { name: '压缩', exact: true }).click();
-    } else {
-      await sendChatMessage(page, '/compact');
+    // Start observing before dispatch so a later translated frame cannot hide a flash of English.
+    const status = await page.evaluateHandle(() => {
+      const labels = [];
+      const observer = new MutationObserver(() => {
+        const label = document.querySelector('.status-bar-shimmer > svg.lucide-layers + span')?.textContent;
+        if (label && label !== labels.at(-1)) labels.push(label);
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return { labels, observer };
+    });
+    try {
+      if (kind === 'AWB') {
+        await page.getByRole('button', { name: /点击压缩上下文/ }).click();
+        await page.getByRole('alertdialog', { name: '压缩上下文？' })
+          .getByRole('button', { name: '压缩', exact: true }).click();
+      } else {
+        await sendChatMessage(page, '/compact');
+      }
+      const success = page.getByText('上下文已压缩', { exact: true });
+      const failure = page.getByText('压缩失败', { exact: true });
+      await success.or(failure).first().waitFor({ timeout: 120_000 });
+      assert.equal(await failure.count(), 0);
+      assert.equal(await success.count(), 1);
+      const labels = await status.evaluate(({ labels }) => labels);
+      assert.deepEqual(labels, ['正在压缩上下文…']);
+    } finally {
+      await status.evaluate(({ observer }) => observer.disconnect());
+      await status.dispose();
     }
-    const success = page.getByText('上下文已压缩', { exact: true });
-    const failure = page.getByText('压缩失败', { exact: true });
-    await success.or(failure).first().waitFor({ timeout: 120_000 });
-    assert.equal(await failure.count(), 0);
-    assert.equal(await success.count(), 1);
 
     await sendChatMessage(page, '请只回复 COMPACT_MODEL_OK，不要调用工具。');
     await stream.getByText('COMPACT_MODEL_OK', { exact: true }).waitFor({ timeout: 90_000 });
