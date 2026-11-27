@@ -369,7 +369,11 @@ export const useOpenPreviewItem = () => useContext(OpenAtContext);
  * 一页里的附件排成一串（任务页：描述 + 每条评论；对话：每条消息）。串里能预览的附件点开后用同一个预览弹窗，可翻上一个 / 下一个，
  * 到头 / 到尾禁用不绕回。打开时冻结这一串——新评论、流式回复不断进来，翻页中的「3 / 7」不能跟着变。
  */
-export function PreviewSequenceProvider({ items, children }: { items: SequenceFile[]; children: ReactNode }) {
+export function PreviewSequenceProvider({ items, children, portalContainer }: {
+  items: SequenceFile[];
+  children: ReactNode;
+  portalContainer?: HTMLElement;
+}) {
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const [open, setOpen] = useState<{ list: SequenceFile[]; index: number } | null>(null);
@@ -392,7 +396,7 @@ export function PreviewSequenceProvider({ items, children }: { items: SequenceFi
   return (
     <OpenAtContext.Provider value={openAt}>
       {children}
-      {current && <AttachmentPreviewLayer key={current.id} file={current} sequence={sequence} onClose={() => setOpen(null)} />}
+      {current && <AttachmentPreviewLayer key={current.id} file={current} sequence={sequence} onClose={() => setOpen(null)} portalContainer={portalContainer} />}
     </OpenAtContext.Provider>
   );
 }

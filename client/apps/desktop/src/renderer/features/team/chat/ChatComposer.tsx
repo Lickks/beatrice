@@ -96,7 +96,7 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
     fallbackToOriginal: false,
   });
   const [open, setOpen] = useState(false);
-  const preview = open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />;
+  const preview = open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} portalContainer={document.body} />;
   const remove = (
     <button
       type="button"

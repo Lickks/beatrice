@@ -254,6 +254,10 @@ test(acc.case('D-1446', '对话历史中的大 PNG 显示缩略图，点开看�
   const saved = await fetch(`${CP_URL}/team/v1/blobs/${ids[0]}`, { headers: { Authorization: `Bearer ${me.token}` } });
   assert.equal(saved.status, 200);
   assert.ok(Buffer.from(await saved.arrayBuffer()).equals(original), '缩略图生成后应保留原附件字节');
+  await page.keyboard.press('Escape');
+  await bigImage().waitFor({ state: 'detached' });
+  await press(image);
+  await bigImage().waitFor();
   assert.equal((await position().innerText()).replace(/\s/g, ''), '1/2');
   await press(page.getByRole('button', { name: '下一个', exact: true }));
   await preview().locator('[data-preview-text]').getByText('acc-对话文本').waitFor();
