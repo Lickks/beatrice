@@ -31,9 +31,26 @@ def candidate(row):
 
 
 def report(args, lock_free, *, now):
-    rows = execute(argparse.Namespace(action="scan", resource=args.resource, db=args.db), now=now)
+    scan = argparse.Namespace(action="scan", resource=args.resource, db=args.db)
+    rows = execute(scan, now=now)
+    renewed = set()
+    changed = False
+    for row in rows:
+        if (row["state"] != "reserved" or row["run_id"] is not None
+                or row["deadline"] > now or not lock_free(row["mode"])):
+            continue
+        action = "renew" if (row["wait_deadline"] or 0) > now else "discard"
+        if execute(argparse.Namespace(action=action, resource=args.resource, db=args.db,
+                                      issue=row["issue"], ticket=row["ticket"], run_id=None,
+                                      expected_state="reserved", expected_deadline=row["deadline"]), now=now):
+            changed = True
+            if action == "renew":
+                renewed.add(row["ticket"])
+    if changed:
+        rows = execute(scan, now=now)
     reservations = [candidate(row) for row in rows
-                    if row["state"] == "reserved" and row["deadline"] <= now + RESERVATION - HANDOFF_GRACE
+                    if row["state"] == "reserved" and row["deadline"] > now
+                    and (row["ticket"] in renewed or row["deadline"] <= now + RESERVATION - HANDOFF_GRACE)
                     and lock_free(row["mode"])]
     active = [row for row in rows if row["state"] != "waiting"]
     waiting = next((row for row in rows if row["state"] == "waiting" and row["deadline"] > now), None)

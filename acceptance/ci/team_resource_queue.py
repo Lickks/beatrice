@@ -91,7 +91,7 @@ def transition(db, args, now):
     elif args.action in ("renew", "discard"):
         # Compare with the watcher's snapshot. A different claim, reservation or
         # deadline means the employee or another checker already moved this ticket.
-        query, values = ("UPDATE tickets SET deadline = MAX(deadline, ?)", (now + RESERVATION,)) if (
+        query, values = ("UPDATE tickets SET deadline = MAX(deadline, MIN(wait_deadline, ?))", (now + RESERVATION,)) if (
             args.action == "renew"
         ) else ("DELETE FROM tickets", ())
         changed = db.execute(
@@ -154,7 +154,7 @@ def execute(args, *, now=None):
             watcher = db.execute("SELECT heartbeat FROM watchers WHERE resource = ?", (args.resource,)).fetchone()
             db.execute(
                 "DELETE FROM tickets WHERE resource = ? AND deadline <= ? AND "
-                "(run_id IS NULL AND ? = 0)",
+                "run_id IS NULL AND (state = 'waiting' OR ? = 0)",
                 (args.resource, now, int(bool(watcher and watcher["heartbeat"] > now - RESERVATION))),
             )
             return transition(db, args, now)

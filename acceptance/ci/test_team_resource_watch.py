@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 
-from team_resource_queue import execute
+from team_resource_queue import RESERVATION, WAIT_LIMIT, execute
 from team_resource_watch import deliver, report
 
 
@@ -69,6 +69,37 @@ class ResourceRecoveryTest(unittest.TestCase):
         self.assertIsNone(self.poll())
         self.now += 61
         self.assertEqual([row["issue"] for row in self.poll()["reserved"]], ["B"])
+
+    def test_expired_grant_resends_same_ticket_in_place(self):
+        self.enroll()
+        self.now += RESERVATION
+        self.assertIsNone(self.poll(lambda mode: False))
+        grant, = self.poll()["reserved"]
+        self.assertEqual((grant["ticket"], grant["deadline"]), ("A", self.now + RESERVATION))
+        self.change("claim", "A", run_id="run-a")
+        self.assertEqual([row["issue"] for row in self.change("finish", "A", run_id="run-a")["ready"]], ["B"])
+
+    def test_expired_wait_releases_grant_to_next_valid_ticket(self):
+        self.enroll()
+        self.now += RESERVATION
+        self.change("enqueue", "G")
+        self.now += WAIT_LIMIT - RESERVATION
+        self.assertIsNone(self.poll())
+        self.assertEqual(self.change("status", "A")["state"], "absent")
+        self.assertEqual(self.change("status", "B")["state"], "absent")
+        self.now += 61
+        self.assertEqual([row["issue"] for row in self.poll()["reserved"]], ["G"])
+
+    def test_concurrent_claim_preserves_running_ticket(self):
+        self.enroll()
+        self.now += RESERVATION
+
+        def probe(mode):
+            self.change("claim", "A", run_id="concurrent-run")
+            return True
+
+        self.assertIsNone(self.poll(probe))
+        self.assertEqual(self.change("status", "A")["state"], "running")
 
     def test_same_version_web_reports_six_reservations(self):
         self.args.resource = "lab"
