@@ -1,4 +1,6 @@
 from argparse import Namespace
+import hashlib
+import hmac
 from pathlib import Path
 import shutil
 import subprocess
@@ -73,6 +75,21 @@ class ResourceRecoveryTest(unittest.TestCase):
         self.enroll()
         self.now += 61
         self.assertEqual([row["issue"] for row in self.poll()["reserved"]], list("ABCDEF"))
+
+    def test_http_requires_a_signature_over_the_exact_body(self):
+        self.enroll()
+        self.now += 61
+        envelope = report(self.args, lambda mode: True, now=self.now)
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = '{"status":"accepted"}'
+        url = "http://team.example/team/hooks/autopilots/test"
+        with self.assertRaisesRegex(ValueError, "签名密钥"):
+            deliver(url, envelope, opener=opener)
+        opener.open.assert_not_called()
+        deliver(url, envelope, signing_secret="test-secret", opener=opener)
+        request = opener.open.call_args.args[0]
+        expected = hmac.new(b"test-secret", request.data, hashlib.sha256).hexdigest()
+        self.assertEqual(request.get_header("X-hub-signature-256"), "sha256=" + expected)
 
     def test_webhook_dedupes_repeated_observations(self):
         self.enroll()

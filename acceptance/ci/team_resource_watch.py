@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import hmac
 import json
 from pathlib import Path
 import subprocess
@@ -47,18 +48,23 @@ def report(args, lock_free, *, now):
             "observed_at": now, "reserved": reservations, "recovery": recovery}}
 
 
-def deliver(webhook, envelope, *, opener=None):
+def deliver(webhook, envelope, *, signing_secret=None, opener=None):
     url = urllib.parse.urlsplit(webhook)
-    if (url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment
+    if (url.scheme not in {"http", "https"} or not url.hostname or url.username or url.query or url.fragment
             or not url.path.startswith("/team/hooks/autopilots/")):
-        raise ValueError("配置文件必须包含 Team 自动化的 HTTPS Webhook")
+        raise ValueError("配置文件必须包含 Team 自动化的 HTTP(S) Webhook")
+    if url.scheme == "http" and not signing_secret:
+        raise ValueError("HTTP Webhook 必须配置签名密钥")
     payload = envelope["eventPayload"]
     identity = {**payload, "observed_at": payload["observed_at"] // RETRY_INTERVAL}
     # Keep the same key within a retry window even if a grant's hold was extended.
     dedupe = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    request = urllib.request.Request(webhook, method="POST", data=json.dumps(envelope).encode(),
-                                     headers={"Content-Type": "application/json",
-                                              "Idempotency-Key": "resource-queue-" + dedupe})
+    body = json.dumps(envelope).encode("utf-8")
+    headers = {"Content-Type": "application/json", "Idempotency-Key": "resource-queue-" + dedupe}
+    if signing_secret:
+        digest = hmac.new(signing_secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+        headers["X-Hub-Signature-256"] = "sha256=" + digest
+    request = urllib.request.Request(webhook, method="POST", data=body, headers=headers)
     opener = opener or urllib.request.build_opener(NoRedirect())
     with opener.open(request, timeout=10) as response:
         status = json.load(response)["status"]
@@ -72,6 +78,7 @@ def main():
     parser.add_argument("--resource", choices=("desktop", "lab"), required=True)
     parser.add_argument("--project", required=True)
     parser.add_argument("--webhook-file", type=Path, required=True)
+    parser.add_argument("--signing-secret-file", type=Path, help="HTTP Webhook 必填的签名密钥文件")
     parser.add_argument("--shared-lock-probe", type=json.loads)
     parser.add_argument("--lock-probe", nargs=argparse.REMAINDER, required=True)
     args = parser.parse_args()
@@ -85,8 +92,10 @@ def main():
 
     try:
         webhook = args.webhook_file.read_text(encoding="utf-8").strip()
+        signing_secret = (args.signing_secret_file.read_text(encoding="utf-8").strip()
+                          if args.signing_secret_file else None)
         if envelope := report(args, lock_free, now=int(time.time())):
-            deliver(webhook, envelope)
+            deliver(webhook, envelope, signing_secret=signing_secret)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         # HTTP exceptions can contain the URL, which is the webhook credential.
         print(f"资源巡检未完成（{type(error).__name__}），请检查锁探测、Webhook 配置及投递记录。", file=sys.stderr)
