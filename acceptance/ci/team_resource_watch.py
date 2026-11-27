@@ -5,6 +5,8 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -79,16 +81,20 @@ def main():
     parser.add_argument("--project", required=True)
     parser.add_argument("--webhook-file", type=Path, required=True)
     parser.add_argument("--signing-secret-file", type=Path, help="HTTP Webhook 必填的签名密钥文件")
+    parser.add_argument("--log-file", type=Path, help="无窗口运行时使用的错误日志")
     parser.add_argument("--shared-lock-probe", type=json.loads)
     parser.add_argument("--lock-probe", nargs=argparse.REMAINDER, required=True)
     args = parser.parse_args()
     if not args.lock_probe or (args.resource == "lab" and not args.shared_lock_probe):
         parser.error("必须配置实际锁探测命令，lab 还需配置共享锁探测命令")
 
+    creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
     def lock_free(mode):
         command = args.shared_lock_probe if mode == "shared" else args.lock_probe
         return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=15, check=False).returncode == 0
+                              stderr=subprocess.DEVNULL, timeout=15, check=False,
+                              creationflags=creation_flags).returncode == 0
 
     try:
         webhook = args.webhook_file.read_text(encoding="utf-8").strip()
@@ -96,9 +102,14 @@ def main():
                           if args.signing_secret_file else None)
         if envelope := report(args, lock_free, now=int(time.time())):
             deliver(webhook, envelope, signing_secret=signing_secret)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
         # HTTP exceptions can contain the URL, which is the webhook credential.
-        print(f"资源巡检未完成（{type(error).__name__}），请检查锁探测、Webhook 配置及投递记录。", file=sys.stderr)
+        message = f"资源巡检未完成（{type(error).__name__}），请检查锁探测、Webhook 配置及投递记录。"
+        if args.log_file:
+            with args.log_file.open("a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+        else:
+            print(message, file=sys.stderr)
         return 1
     return 0
 
