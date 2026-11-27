@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, with
 import type { ReactNode } from 'react';
 import { Tooltip } from '@/components/ui/tooltip';
 const render = (ui: ReactNode) => testingRender(<Tooltip.Provider>{ui}</Tooltip.Provider>);
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, parsePath, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
@@ -49,6 +49,8 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 
 import { __test_internals as expandedBlocks } from '@/hooks/useExpandedBlockMemory';
 import { _resetMessageNavRailPreferenceForTests } from '@/hooks/useMessageNavRailPreference';
+import { TeamApiError } from '../../api';
+import { resetTeamMe } from '../../useTeamMe';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../../comments/drafts';
 import { SpaceCatalogProvider } from '../../issues/catalog';
 import { ChatPage } from '../../pages/ChatPage';
@@ -58,6 +60,7 @@ import { parseRawError } from '../../issues/detail/RunFailureNotice';
 import { formatChatTime, formatTeamReplyTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 import { __resetAppliedRestoresForTest } from '../ChatWindow';
 import { RenameInput } from '../ChatMenu';
+import { TeamChatNavigationProvider } from '../chatNavigation';
 
 /** 对话输入框是富文本编辑器（contenteditable），Tiptap 把 editor 挂在 DOM 节点上：测试经它读写 */
 type Box = HTMLElement & { editor: { getText: () => string; commands: { clearContent: (emit?: boolean) => void; insertContent: (t: string) => void } } };
@@ -99,6 +102,7 @@ const nonReadPosts = () => api.post.mock.calls.filter(([p]) => !String(p).endsWi
 let routes: Record<string, unknown>;
 function serve(extra: Record<string, unknown>) {
   routes = {
+    '/team/v1/me': { id: 'u1' },
     '/team/v1/spaces/s1/employees?include_archived=true': [emp],
     '/team/v1/spaces/s1/projects': [{ id: 'p1', title: 'Chip' }],
     '/team/v1/spaces/s1/chats?status=active': [],
@@ -114,7 +118,11 @@ function serve(extra: Record<string, unknown>) {
     ...extra,
   };
   api.get.mockImplementation(async (path: string) => {
-    if (path in routes) return routes[path];
+    if (path in routes) {
+      const value = routes[path];
+      if (value instanceof Error) throw value;
+      return value;
+    }
     if (path.endsWith('/interactions')) return { interactions: [], generation: 'g1', revision: 0 };
     if (/^\/team\/v1\/runs\/[^/]+$/.test(path)) return { id: path.split('/').at(-1), model: 'test-model', status: 'completed', started_at: '2026-10-01T00:00:00Z', completed_at: '2026-10-01T00:00:01Z', usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 } };
     if (path.startsWith('/team/v1/runs/')) return [];
@@ -129,15 +137,18 @@ function Where() {
   return null;
 }
 
-function renderAt(url: string) {
+function renderAt(url: string, restoredChatId?: string) {
+  const entry = restoredChatId ? { ...parsePath(url), state: { restoredChatId } } : url;
   return render(
-    <MemoryRouter initialEntries={[url]}>
-      <Routes>
-        <Route path="/team/:spaceId/chat" element={<SpaceCatalogProvider><ChatPage /><Where /></SpaceCatalogProvider>} />
-        <Route path="/team/:spaceId/employees" element={<Where />} />
-        <Route path="/team/:spaceId/employees/:employeeId" element={<Where />} />
-      </Routes>
-    </MemoryRouter>,
+    <TeamChatNavigationProvider>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/team/:spaceId/chat" element={<SpaceCatalogProvider><ChatPage /><Where /></SpaceCatalogProvider>} />
+          <Route path="/team/:spaceId/employees" element={<Where />} />
+          <Route path="/team/:spaceId/employees/:employeeId" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    </TeamChatNavigationProvider>,
   );
 }
 
@@ -157,6 +168,7 @@ beforeEach(() => {
   window.electronAPI = { ...window.electronAPI, onSelectionContextMenuAddToChat: vi.fn(() => () => {}), team: { ...window.electronAPI?.team, readConversationFile: vi.fn().mockResolvedValue({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', byteLength: 8 }) } } as never;
   Element.prototype.scrollTo ??= function (x?: ScrollToOptions | number) { this.scrollTop = typeof x === 'number' ? x : x?.top ?? this.scrollTop; };
   teamQueryClient.clear();
+  resetTeamMe();
   sync = createRealtimeSync(teamQueryClient);
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
@@ -231,6 +243,50 @@ describe('chat list helpers', () => {
 });
 
 describe('ChatPage', () => {
+  it.each([403, 404])('falls back from a restored conversation after an authoritative %s, even with a cached archived row', async (status) => {
+    const archived = chat('c1', { status: 'archived' });
+    teamQueryClient.setQueryData(['team', 'chat', 'single', 'c1'], archived);
+    serve({ '/team/v1/chats/c1': new TeamApiError('Unavailable', 'unavailable', status) });
+    renderAt('/team/s1/chat?session=c1', 'c1');
+
+    await waitFor(() => expect(location).toBe('/team/s1/chat'));
+    expect(api.get).toHaveBeenCalledWith('/team/v1/chats/c1');
+    expect(screen.queryByText(archived.title)).toBeNull();
+  });
+
+  it('keeps a restored address on a temporary detail failure', async () => {
+    serve({ '/team/v1/chats/c1': new Error('Offline') });
+    renderAt('/team/s1/chat?session=c1', 'c1');
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/chats/c1'));
+    expect(location).toBe('/team/s1/chat?session=c1');
+  });
+
+  it.each([
+    ['chat:session_deleted', 404],
+    ['employee:access_changed', 403],
+  ] as const)('revalidates restored archived history on %s', async (event, status) => {
+    serve({
+      '/team/v1/chats/c1': chat('c1', { status: 'archived' }),
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'Saved conversation history', null)], has_more: false },
+    });
+    renderAt('/team/s1/chat?session=c1', 'c1');
+    await screen.findByText('Saved conversation history');
+    expect(location).toBe('/team/s1/chat?session=c1');
+
+    routes['/team/v1/chats/c1'] = new TeamApiError('Unavailable', 'unavailable', status);
+    emit(event, event === 'chat:session_deleted' ? { chat_id: 'c1' } : {});
+    await waitFor(() => expect(location).toBe('/team/s1/chat'));
+    expect(screen.queryByText('Saved conversation history')).toBeNull();
+  });
+
+  it('rejects the restored detail if it belongs to another space', async () => {
+    serve({ '/team/v1/chats/c2': chat('c2', { space_id: 's2' }) });
+    renderAt('/team/s1/chat?session=c2', 'c2');
+    await waitFor(() => expect(location).toBe('/team/s1/chat'));
+    expect(screen.queryByText('Chat c2')).toBeNull();
+  });
+
   it('拖会话列表右缘的分隔条改宽度、记在本机、重新挂载仍是拖过的宽度，双击还原', async () => {
     serve({});
     const pane = () => screen.getByTestId('chat-list-pane');

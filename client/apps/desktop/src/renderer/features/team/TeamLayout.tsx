@@ -58,6 +58,7 @@ import { teamApi } from './api';
 import { QuickChatBar, useQuickChatRecents } from '@/components/layout/QuickChatBar';
 import { CHAT_LAUNCHER_CLEARANCE, FloatingChat, TeamQuickChatActions } from './chat/FloatingChat';
 import { useFloatingChatVisible } from './chat/floatingChatStore';
+import { useTeamChatDestination } from './chat/chatNavigation';
 import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
 import { useTeamWindowForeground } from './useTeamWindowForeground';
@@ -123,10 +124,10 @@ export const TEAM_NAV_FOOTER: NavItem[] = [{ page: 'usage', label: 'usage', icon
 /** 设置不在侧栏里（入口是左下角账号卡），搜索里仍能跳过去：打开设置页、选中这个团队空间 */
 const SETTINGS_PAGE: NavItem = { page: 'settings', label: 'settings', icon: Settings };
 
-function NavRow({ to, icon: Icon, label, count = 0, draggable, onContextMenu }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean; onContextMenu?: MouseEventHandler<HTMLAnchorElement> }) {
+function NavRow({ to, state, icon: Icon, label, count = 0, draggable, onContextMenu }: { to: string; state?: { restoredChatId: string }; icon: LucideIcon; label: string; count?: number; draggable?: boolean; onContextMenu?: MouseEventHandler<HTMLAnchorElement> }) {
   return (
     <TruncatedTooltip content={label} side="right">
-      <TeamNavLink to={to} draggable={draggable} onContextMenu={onContextMenu}>
+      <TeamNavLink to={to} state={state} draggable={draggable} onContextMenu={onContextMenu}>
         {({ isActive }) => (
           <>
             <Icon size={15} strokeWidth={1.8} className="shrink-0" />
@@ -327,6 +328,7 @@ function TeamShell() {
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
   const { pins, reorder: reorderPins, unpin: unpinPin } = useTeamPins(spaceId);
+  const chatDestination = useTeamChatDestination(spaceId);
   const [collapsed, toggleCollapsed] = useNavCollapsed();
   // 宽度和 Solo 侧栏共用（同一个存档、同一套上下限），拖哪边两边一起变
   const { width: savedWidth, isDragging, handleDragStart, resetWidth } = useSidebarResize();
@@ -398,7 +400,8 @@ function TeamShell() {
     items.map((item) => (
       <NavRow
         key={item.page}
-        to={teamPath(spaceId, item.page)}
+        to={item.page === 'chat' ? chatDestination.to : teamPath(spaceId, item.page)}
+        state={item.page === 'chat' ? chatDestination.state : undefined}
         icon={item.icon}
         label={t(`nav.${item.label}`)}
         count={item.page === 'inbox' ? spaces.unread[spaceId] : item.page === 'chat' ? chatUnread : undefined}

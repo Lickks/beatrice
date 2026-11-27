@@ -7,31 +7,45 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { Bot, MessageSquarePlus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-import { commentDrafts, draftKeys } from '../comments/drafts';
+import { decodeTeamError } from '../api';
+import { useTeamChatNavigation } from '../chat/chatNavigation';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
 import { chatApi, groupChats, type TeamChat } from '../chat/model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
+import { commentDrafts, draftKeys } from '../comments/drafts';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
+import { restoredChatKeys } from '../query/chatKeys';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useNarrowWindow } from '../useNarrowWindow';
+import { useTeamMe } from '../useTeamMe';
 
 export function ChatPage() {
   const { t } = useTranslation('teamChat');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const { key: entryKey, state } = useLocation();
   const [params, setParams] = useSearchParams();
   const sessionId = params.get('session');
   const employeeParam = params.get('employee');
+  const memory = useTeamChatNavigation();
+  const ownerId = useTeamMe()?.id;
+  const rememberChat = memory?.remember;
+  const restoring = !!sessionId && state?.restoredChatId === sessionId;
+  const currentEntry = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    currentEntry.current = entryKey;
+    return () => { currentEntry.current = null; };
+  }, [entryKey]);
   const { chats, setChats, employees, employeesLoaded, running, awaiting, projects, loaded, loadChats } = useChatData(spaceId);
   const narrow = useNarrowWindow();
   const listResize = useListColumnWidth();
@@ -42,15 +56,40 @@ export function ChatPage() {
 
   // 归档对话不在主列表里：从归档视图点进来的那条先用行本身（或按 id 补一次 GET，处理直达链接）
   const [openedArchived, setOpenedArchived] = useState<TeamChat | null>(null);
-  const fromList = useMemo(() => chats.find((c) => c.id === sessionId) ?? null, [chats, sessionId]);
-  const missing = Boolean(sessionId) && loaded && !fromList && openedArchived?.id !== sessionId;
+  const fromList = useMemo(() => chats.find((c) =>
+    c.id === sessionId && (!restoring || (c.space_id === spaceId && c.user_id === ownerId)),
+  ) ?? null, [chats, sessionId, restoring, spaceId, ownerId]);
+  const archived = !restoring && openedArchived?.id === sessionId ? openedArchived : null;
+  const missing = Boolean(sessionId) && loaded && !fromList && !archived && (!restoring || !!ownerId);
   const singleQuery = useQuery({
-    queryKey: ['team', 'chat', 'single', sessionId],
+    // A restored list miss must verify the current entry, even if an explicit archived view cached the old row.
+    queryKey: restoring
+      ? [...restoredChatKeys.session(spaceId, sessionId), entryKey]
+      : ['team', 'chat', 'single', sessionId],
     queryFn: () => chatApi.get(sessionId ?? ''),
     enabled: missing,
     retry: false,
+    ...(restoring ? { staleTime: 0, gcTime: 0 } : {}),
   }, teamQueryClient);
-  const active = fromList ?? (openedArchived?.id === sessionId ? openedArchived : null) ?? (singleQuery.data?.id === sessionId ? singleQuery.data : null);
+  const detail = singleQuery.data?.id === sessionId ? singleQuery.data : null;
+  const detailVerified = singleQuery.isSuccess && singleQuery.fetchStatus === 'idle';
+  const verifiedDetail = restoring
+    ? (detailVerified && detail?.space_id === spaceId && detail.user_id === ownerId ? detail : null)
+    : detail;
+  const active = fromList ?? archived ?? verifiedDetail;
+  const selectedId = active?.space_id === spaceId && active.user_id === ownerId ? active.id : null;
+  useLayoutEffect(() => {
+    if (!sessionId || selectedId) rememberChat?.(spaceId, selectedId);
+  }, [rememberChat, selectedId, sessionId, spaceId]);
+
+  const status = singleQuery.isError ? decodeTeamError(singleQuery.error).status : 0;
+  const unavailable = restoring && missing && singleQuery.fetchStatus === 'idle' &&
+    (status === 403 || status === 404 || (detailVerified && !verifiedDetail));
+  useEffect(() => {
+    if (!unavailable || !sessionId || currentEntry.current !== entryKey) return;
+    rememberChat?.(spaceId, null, sessionId);
+    setParams({}, { replace: true });
+  }, [entryKey, rememberChat, sessionId, setParams, spaceId, unavailable]);
   const usable = usableEmployees(employees);
   /** 什么都没选（宽窗口）：新对话页默认的员工 */
   const landing = !sessionId && !employeeParam && !narrow ? defaultChatEmployee(spaceId, employees) : null;
@@ -66,12 +105,18 @@ export function ChatPage() {
 
   // 归档的是正在看的对话：右边切到列表里相邻的未归档对话（先往下、没有再往上），都没有回新对话页；窄窗口回列表（照 Multica handleArchive）
   const onArchived = (c: TeamChat) => {
-    if (c.id !== sessionId) return;
+    if (c.id !== sessionId || currentEntry.current !== entryKey) return;
     const g = groupChats(chats.map((x) => (x.id === c.id ? c : x)));
     const list = [...g.pinned, ...g.recent];
     const i = list.findIndex((x) => x.id === c.id);
     const next = narrow ? undefined : (list[i + 1] ?? list[i - 1]);
     open(next ? { session: next.id, employee: next.employee_id } : {});
+  };
+
+  const onDeleted = (id: string) => {
+    setChats((list) => list.filter((c) => c.id !== id));
+    commentDrafts.clear(draftKeys.chat(spaceId, id));
+    if (id === sessionId && currentEntry.current === entryKey) open({});
   };
 
   const showWindow = Boolean(active || (draftEmployee && !sessionId));
@@ -126,11 +171,7 @@ export function ChatPage() {
           onArchived={onArchived}
           onCreateEmployee={createEmployee}
           windowInset={narrow && window.electronAPI?.platform !== 'darwin'}
-          onDeleted={(id) => {
-            setChats((list) => list.filter((c) => c.id !== id));
-            commentDrafts.clear(draftKeys.chat(spaceId, id));
-            if (id === sessionId) open({});
-          }}
+          onDeleted={onDeleted}
         />
       </aside>
       {showWindow ? (
@@ -156,11 +197,7 @@ export function ChatPage() {
             if (c.id !== sessionId) open({ session: c.id, employee: c.employee_id });
             loadChats();
           }}
-          onDeleted={(id) => {
-            setChats((list) => list.filter((c) => c.id !== id));
-            commentDrafts.clear(draftKeys.chat(spaceId, id));
-            open({});
-          }}
+          onDeleted={onDeleted}
           onArchived={onArchived}
           onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
           onBack={narrow ? () => open({}) : undefined}

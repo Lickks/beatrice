@@ -18,6 +18,7 @@ import { useTeamEvents, type TeamEvent } from '../events';
 import { groupKey, type InboxItem } from '../inbox/inboxModel';
 import { getInboxPage, type ArchivedPage } from '../inbox/useInboxList';
 import { refreshTeamEventQueries, teamQueryClient } from './client';
+import { restoredChatKeys } from './chatKeys';
 import { createChatSync } from './chatSync';
 import { runDetailKey } from './issueDetail';
 import { createIssueDetailSync } from './issueDetailSync';
@@ -241,7 +242,11 @@ export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: T
     update(activeKey, (list) => list.filter((chat) => chat.id !== chatId));
     update(archivedKey, (list) => list.filter((chat) => chat.id !== chatId));
   };
-  if (event.type === 'chat:session_deleted') { removeEverywhere(); return; }
+  if (event.type === 'chat:session_deleted') {
+    removeEverywhere();
+    void refreshTeamEventQueries(qc, { queryKey: restoredChatKeys.session(spaceId, chatId) });
+    return;
+  }
   if (full && typeof full.id === 'string') {
     // 归档 / 取消归档要在两份列表之间搬：进行中的列表只放 status=active
     if (full.status === 'archived') {
@@ -528,6 +533,9 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
       // 对话事件只改那一行，不重拉整张对话列表
       applyChatEvent(qc, spaceId, event);
+      if (spaceId && event.type === 'employee:access_changed') {
+        void refreshTeamEventQueries(qc, { queryKey: restoredChatKeys.space(spaceId) });
+      }
       ALL_RULES.forEach((rule, index) => {
         if (!event.type.startsWith(rule.prefix)) return;
         const keys = rule.keys(spaceId, event, qc);
