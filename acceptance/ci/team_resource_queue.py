@@ -62,6 +62,23 @@ def transition(db, args, now):
             )
         else:
             raise ValueError("重试排队必须沿用原模式")
+    elif args.action == "recover-claim":
+        owner = db.execute(
+            "SELECT * FROM tickets WHERE resource = ? AND ticket = ? AND state = 'running' AND run_id = ?",
+            (args.resource, args.previous_ticket, args.previous_run),
+        ).fetchone()
+        first = db.execute(
+            "SELECT ticket FROM tickets WHERE resource = ? AND state = 'waiting' AND deadline > ? ORDER BY position LIMIT 1",
+            (args.resource, now),
+        ).fetchone()
+        occupied = db.execute(
+            "SELECT COUNT(*) FROM tickets WHERE resource = ? AND state != 'waiting'", (args.resource,),
+        ).fetchone()[0]
+        if not owner or not first or first["ticket"] != ticket or occupied != 1 or not run_id:
+            raise ValueError("原领取信息或队首已变化，请重新检查队列")
+        db.execute("DELETE FROM tickets WHERE ticket = ?", (owner["ticket"],))
+        db.execute("UPDATE tickets SET state = 'running', deadline = ?, run_id = ? WHERE ticket = ?",
+                   (now + RUN_LIMIT, run_id, ticket))
     elif args.action in ("claim", "defer"):
         old, new, limit = (("reserved", "running", RUN_LIMIT) if args.action == "claim"
                            else ("running", "reserved", RESERVATION))
@@ -147,15 +164,19 @@ def execute(args, *, now=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("enqueue", "claim", "defer", "finish", "status"))
+    parser.add_argument("action", choices=("enqueue", "claim", "defer", "finish", "status", "recover-claim"))
     parser.add_argument("--db", type=Path)
     parser.add_argument("--resource", choices=("desktop", "lab"), required=True)
     parser.add_argument("--ticket", type=lambda value: UUID(value).hex, required=True)
     parser.add_argument("--issue", required=True)
     parser.add_argument("--run-id", help="领取或释放票据的 Team 运行 ID")
+    parser.add_argument("--previous-ticket", type=lambda value: UUID(value).hex)
+    parser.add_argument("--previous-run")
     parser.add_argument("--mode", choices=("exclusive", "shared"), default="exclusive")
     parser.add_argument("--version", default="")
     args = parser.parse_args()
+    if args.action == "recover-claim" and not (args.previous_ticket and args.previous_run and args.run_id):
+        parser.error("恢复领取必须提供当前运行、上一张票据及上一轮运行 ID")
     if args.mode == "shared" and (args.resource != "lab" or not args.version):
         parser.error("共享排队仅用于明确了测试版本的 lab")
     if args.db is None:
