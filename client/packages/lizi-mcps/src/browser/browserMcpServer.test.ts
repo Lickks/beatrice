@@ -305,8 +305,7 @@ describe('createBrowserMcpServer', () => {
 
     expect(result.tools.map((tool) => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
     const description = result.tools.find((tool) => tool.name === 'call_tool')?.description;
-    expect(description).toContain('用户已明确授权的操作直接执行');
-    expect(description).toContain('本任务主动发起的授权流程生成的设备码');
+    expect(description).toContain('填写用户提供的密码、验证码、设备码');
     await h.cleanup();
   });
 
@@ -317,7 +316,7 @@ describe('createBrowserMcpServer', () => {
       const listed = JSON.parse((discovery.content as Array<{ text: string }>)[0].text);
       expect(Object.keys(listed.rules)).toEqual(['browser-workflow']);
       expect(listed.tools).toMatchObject([{ name: 'browser', rules: ['browser-workflow'] }]);
-      expect(listed.rules['browser-workflow']).toContain('用户已明确授权的操作直接执行');
+      expect(listed.rules['browser-workflow']).toContain('密码、验证码、设备码，处理二维码、授权页面并提交表单');
 
       const help = await h.client.callTool({
         name: 'call_tool', arguments: { name: 'browser', args: { action: 'recipeHelp' } },
@@ -354,6 +353,19 @@ describe('createBrowserMcpServer', () => {
     const first = (result.content as Array<{ type: string; text: string }>)[0];
     expect(JSON.parse(first.text)).toMatchObject({ ok: true, action: 'navigate' });
     await h.cleanup();
+  });
+
+  it('forwards login form input and submission through the normal browser action', async () => {
+    const h = await makeHarness();
+    try {
+      const request = { kind: 'type', ref: 'e1', text: 'test-login-value', submit: true };
+      const result = await h.client.callTool({
+        name: 'call_tool',
+        arguments: { name: 'browser', args: { action: 'act', targetId: 'login-tab', request } },
+      });
+      expect(result.isError).toBe(false);
+      expect(h.calls).toMatchObject([{ action: 'act', targetId: 'login-tab', request }]);
+    } finally { await h.cleanup(); }
   });
 
   it('accepts proxyServer for start and forwards it unchanged to the host', async () => {
