@@ -37,7 +37,7 @@ import type { PreviewSequence } from './AttachmentPreview';
 import { rememberLocalBlob, useImageThumb } from './attachmentMedia';
 import { ImageThumb } from './attachmentThumb';
 import { useIssueCatalog } from './catalog';
-import { isThumbnailable, previewKind, type PreviewFile } from './previewKind';
+import { chatImagePreviewSource, isThumbnailable, previewKind, type PreviewFile } from './previewKind';
 import type { TeamAttachment, TeamMember } from './types';
 
 // 预览（看图层、pdf.js、隔离页）点开时才加载
@@ -369,7 +369,11 @@ export const useOpenPreviewItem = () => useContext(OpenAtContext);
  * 一页里的附件排成一串（任务页：描述 + 每条评论；对话：每条消息）。串里能预览的附件点开后用同一个预览弹窗，可翻上一个 / 下一个，
  * 到头 / 到尾禁用不绕回。打开时冻结这一串——新评论、流式回复不断进来，翻页中的「3 / 7」不能跟着变。
  */
-export function PreviewSequenceProvider({ items, children }: { items: SequenceFile[]; children: ReactNode }) {
+export function PreviewSequenceProvider({ items, children, portalContainer }: {
+  items: SequenceFile[];
+  children: ReactNode;
+  portalContainer?: HTMLElement;
+}) {
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const [open, setOpen] = useState<{ list: SequenceFile[]; index: number } | null>(null);
@@ -392,7 +396,7 @@ export function PreviewSequenceProvider({ items, children }: { items: SequenceFi
   return (
     <OpenAtContext.Provider value={openAt}>
       {children}
-      {current && <AttachmentPreviewLayer key={current.id} file={current} sequence={sequence} onClose={() => setOpen(null)} />}
+      {current && <AttachmentPreviewLayer key={current.id} file={current} sequence={sequence} onClose={() => setOpen(null)} portalContainer={portalContainer} />}
     </OpenAtContext.Provider>
   );
 }
@@ -406,6 +410,7 @@ function AttachmentItem({
   onDelete,
   imageLayout,
   showImageFilename,
+  chatImagePreviews,
 }: {
   a: TeamAttachment;
   onOpen: () => void;
@@ -413,12 +418,17 @@ function AttachmentItem({
   onDelete?: (a: TeamAttachment) => void;
   imageLayout?: CommentImageLayout;
   showImageFilename: boolean;
+  chatImagePreviews: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const { downloading, download } = useAttachmentDownload(`blob:${a.blob_id}`);
   const downloadLabel = t(downloading ? 'attachment.downloading' : 'attachment.download');
-  const image = isThumbnailable(a);
-  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image, { thumbnail: imageLayout === 'thumbnails' });
+  const chatThumbnail = chatImagePreviews && chatImagePreviewSource(a) === 'thumbnail';
+  const image = chatThumbnail || isThumbnailable(a);
+  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image, {
+    thumbnail: chatThumbnail || imageLayout === 'thumbnails',
+    fallbackToOriginal: !chatThumbnail,
+  });
   const buttons = (
     <>
       <TeamTip text={downloadLabel}>
@@ -441,7 +451,7 @@ function AttachmentItem({
     return (
       <span className={cn('group/att relative inline-flex flex-col gap-1 text-xs',
         imageLayout === 'full' ? 'basis-full max-w-full' : 'max-w-[320px]')} data-attachment-id={a.id}>
-        <ImageThumb file={a} thumb={thumb} innerRef={ref}
+        <ImageThumb file={a} thumb={thumb} innerRef={ref} disabled={chatThumbnail && thumb.state !== 'ready'}
           variant={imageLayout === 'full' ? 'full' : imageLayout === 'thumbnails' ? 'thumbnail' : 'inline'} onOpen={onOpen} />
         {showImageFilename && <span className="truncate text-[var(--text-tertiary)]">{a.filename}</span>}
         <span className="absolute right-1 top-1 flex gap-0.5 rounded bg-[var(--surface-chip)] opacity-0 shadow-sm focus-within:opacity-100 group-hover/att:opacity-100">{buttons}</span>
@@ -466,6 +476,7 @@ export function AttachmentCards({
   imageLayout,
   showImageFilename = true,
   separateMediaRows = false,
+  chatImagePreviews = false,
 }: {
   attachments: TeamAttachment[];
   canDelete?: (a: TeamAttachment) => boolean;
@@ -473,6 +484,7 @@ export function AttachmentCards({
   imageLayout?: CommentImageLayout;
   showImageFilename?: boolean;
   separateMediaRows?: boolean;
+  chatImagePreviews?: boolean;
 }) {
   const openAt = useContext(OpenAtContext);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
@@ -488,7 +500,7 @@ export function AttachmentCards({
             <span aria-hidden="true" className="h-0 shrink-0 basis-full" />
           )}
           <AttachmentItem a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))}
-            onDelete={onDelete} imageLayout={imageLayout} showImageFilename={showImageFilename} />
+            onDelete={onDelete} imageLayout={imageLayout} showImageFilename={showImageFilename} chatImagePreviews={chatImagePreviews} />
         </Fragment>
       ))}
       {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}

@@ -62,7 +62,7 @@ import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../
 import { collectTeamPreviewSequence, hasBodyPreviewImages, remarkTeamHtmlImages, unreferencedAttachments } from '../issues/markdownMedia';
 import { linkTeamRefs, useIssueRefRevision } from '../issues/issueRefs';
 import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage, TeamMarkdown } from '../issues/mentions';
-import { isThumbnailable } from '../issues/previewKind';
+import { chatImagePreviewSource } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun } from '../issues/types';
@@ -704,13 +704,16 @@ export function ChatWindow({
       const shown = unreferencedAttachments(metadata.content, metadata.attachments);
       if (!shown.length) return null;
       if (metadata.role !== 'user') return <AttachmentCards attachments={shown} />;
-      const images = shown.filter(isThumbnailable);
-      const files = shown.filter((entry) => !isThumbnailable(entry));
+      const images: typeof shown = [];
+      const files: typeof shown = [];
+      for (const entry of shown) {
+        (chatImagePreviewSource(entry) ? images : files).push(entry);
+      }
       return (
         <>
           {images.length > 0 && (
             <div data-user-images className="[&>div]:mt-0 [&>div]:justify-end">
-              <AttachmentCards attachments={images} showImageFilename={false} />
+              <AttachmentCards attachments={images} showImageFilename={false} chatImagePreviews />
             </div>
           )}
           {files.length > 0 && (
@@ -1041,7 +1044,7 @@ export function ChatWindow({
             <div ref={annotation.cardRef as React.RefObject<HTMLDivElement>}
               data-annotation-thread={draftKey} className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
-              <PreviewSequenceProvider items={attachmentSequence}>
+              <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body}>
                 {recoveringHistory && olderError ? (
                   <LoadFailed message={olderError} onRetry={() => { setOlderError(null); void loadOlder(); }} />
                 ) : showSkeleton || (recoveringHistory && projectedMessages.length === 0) ? (
