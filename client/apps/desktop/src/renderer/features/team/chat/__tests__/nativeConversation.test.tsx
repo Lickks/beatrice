@@ -12,7 +12,7 @@ const runApi = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../../api', () => ({ teamApi: runApi }));
 
 const entry = (seq: number, event: TeamConversationEvent['event'], overrides: Partial<TeamConversationEvent> = {}): TeamConversationEvent => ({ event, persistId: `m${seq}`, createdAt: 1700000000000 + seq, runId: 'r1', seq, eventIndex: 0, generation: 'g1', engine: 'codex', ...overrides });
-const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], turnChangeSets: [], visibleRunIds: ['r1'], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
+const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], turnChangeSets: [], visibleRunIds: ['r1'], completedRunIds: [], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
 const replay = vi.fn();
 beforeEach(() => { replay.mockReset(); window.electronAPI = { team: { replayConversation: replay } } as never; });
 
