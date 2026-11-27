@@ -19,7 +19,7 @@ def advance(db, resource, now):
     rows = db.execute("SELECT * FROM tickets WHERE resource = ? ORDER BY position", (resource,)).fetchall()
     occupied = [row for row in rows if row["state"] != "waiting"]
     for row in rows:
-        if row["state"] != "waiting":
+        if row["state"] != "waiting" or row["deadline"] <= now:
             continue
         if occupied and (
             len(occupied) >= WEB_LIMIT or row["mode"] != "shared"
@@ -34,7 +34,13 @@ def advance(db, resource, now):
 
 
 def transition(db, args, now):
+    if args.action == "scan":
+        advance(db, args.resource, now)
+        return [dict(row) for row in db.execute(
+            "SELECT * FROM tickets WHERE resource = ? ORDER BY position", (args.resource,)
+        )]
     ticket = args.ticket
+    run_id = getattr(args, "run_id", None)
     row = db.execute("SELECT * FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
     if row and (row["resource"], row["issue"]) != (args.resource, args.issue):
         raise ValueError("排队票据属于另一组资源或任务")
@@ -50,19 +56,37 @@ def transition(db, args, now):
             ticket = waiting["ticket"]
         elif row is None:
             db.execute(
-                "INSERT INTO tickets(ticket, resource, issue, mode, version, state, deadline)"
-                " VALUES (?, ?, ?, ?, ?, 'waiting', ?)",
-                (ticket, args.resource, args.issue, args.mode, args.version, now + WAIT_LIMIT),
+                "INSERT INTO tickets(ticket, resource, issue, mode, version, state, deadline, wait_deadline)"
+                " VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                (ticket, args.resource, args.issue, args.mode, args.version, now + WAIT_LIMIT, now + WAIT_LIMIT),
             )
         else:
             raise ValueError("重试排队必须沿用原模式")
     elif args.action in ("claim", "defer"):
         old, new, limit = (("reserved", "running", RUN_LIMIT) if args.action == "claim"
                            else ("running", "reserved", RESERVATION))
-        if db.execute("UPDATE tickets SET state = ?, deadline = ? WHERE ticket = ? AND state = ?",
-                      (new, now + limit, ticket, old)).rowcount != 1:
+        if db.execute(
+            "UPDATE tickets SET state = ?, deadline = ?, run_id = ? "
+            "WHERE ticket = ? AND state = ? AND (run_id IS NULL OR run_id = ?)",
+            (new, now + limit, run_id if new == "running" else None, ticket, old, run_id),
+        ).rowcount != 1:
             raise ValueError("票据尚未轮到、已经使用或已过期")
+    elif args.action in ("renew", "discard"):
+        # Compare with the watcher's snapshot. A different claim, reservation or
+        # deadline means the employee or another checker already moved this ticket.
+        query, values = ("UPDATE tickets SET deadline = MAX(deadline, ?)", (now + RESERVATION,)) if (
+            args.action == "renew"
+        ) else ("DELETE FROM tickets", ())
+        changed = db.execute(
+            query + " WHERE ticket = ? AND state = ? AND deadline = ? AND run_id IS ?",
+            (*values, ticket, args.expected_state, args.expected_deadline, run_id),
+        ).rowcount
+        if changed:
+            advance(db, args.resource, now)
+        return bool(changed)
     elif args.action == "finish":
+        if row and row["run_id"] and row["run_id"] != run_id:
+            raise ValueError("当前运行未领取此票据")
         db.execute("DELETE FROM tickets WHERE ticket = ?", (ticket,))
     advance(db, args.resource, now)
     row = db.execute("SELECT state FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
@@ -93,10 +117,29 @@ def execute(args, *, now=None):
                     version TEXT NOT NULL,
                     state TEXT NOT NULL,
                     deadline INTEGER NOT NULL,
+                    run_id TEXT,
+                    wait_deadline INTEGER,
                     UNIQUE(resource, issue, mode)
                 )
             """)
-            db.execute("DELETE FROM tickets WHERE resource = ? AND deadline <= ?", (args.resource, now))
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
+            if "run_id" not in columns:
+                db.execute("ALTER TABLE tickets ADD COLUMN run_id TEXT")
+            if "wait_deadline" not in columns:
+                db.execute("ALTER TABLE tickets ADD COLUMN wait_deadline INTEGER")
+                db.execute("UPDATE tickets SET wait_deadline = deadline")
+            db.execute("CREATE TABLE IF NOT EXISTS watchers (resource TEXT PRIMARY KEY, heartbeat INTEGER)")
+            if args.action == "scan":
+                db.execute(
+                    "INSERT INTO watchers VALUES (?, ?) ON CONFLICT(resource) DO UPDATE SET heartbeat = excluded.heartbeat",
+                    (args.resource, now),
+                )
+            watcher = db.execute("SELECT heartbeat FROM watchers WHERE resource = ?", (args.resource,)).fetchone()
+            db.execute(
+                "DELETE FROM tickets WHERE resource = ? AND deadline <= ? AND "
+                "(run_id IS NULL AND ? = 0)",
+                (args.resource, now, int(bool(watcher and watcher["heartbeat"] > now - RESERVATION))),
+            )
             return transition(db, args, now)
     finally:
         db.close()
@@ -109,6 +152,7 @@ def main():
     parser.add_argument("--resource", choices=("desktop", "lab"), required=True)
     parser.add_argument("--ticket", type=lambda value: UUID(value).hex, required=True)
     parser.add_argument("--issue", required=True)
+    parser.add_argument("--run-id", help="领取或释放票据的 Team 运行 ID")
     parser.add_argument("--mode", choices=("exclusive", "shared"), default="exclusive")
     parser.add_argument("--version", default="")
     args = parser.parse_args()
