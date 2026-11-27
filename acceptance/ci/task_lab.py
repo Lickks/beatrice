@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,12 +17,18 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 
 CI = Path(__file__).resolve().parent
 MYSQL = "mysql:8.0"
 MINIO = "bitnamilegacy/minio:2025.4.22-debian-12-r2"
 CP_URL = "http://cp:8788"
+SHARED_CP = "beatrice-control-plane"
+SHARED_MODEL = "beatrice-fake-model"
+SHARED_MODEL_URL = "http://fake-model:3000"
+TASK_MODEL_URL = "http://model-gateway:3000"
+MODEL_RELAY_IMAGE = "python:3.11-slim-bookworm"
 RESOURCE_LABEL = "beatrice.task-lab.run"
 SLOT_COUNT = 6
 DESKTOP_IDLE_SECONDS = 300
@@ -143,6 +150,51 @@ def recover_abandoned_labs(locks):
             cleanup(name)
 
 
+def shared_model_config(source):
+    """Read only model settings from the documented shared test deployment."""
+    result = command("docker", "exec", "-i", SHARED_CP, "python3", "-",
+                     input=READ_SHARED_MODELS, capture=True, check=False, timeout=20)
+    if result.returncode:
+        raise RuntimeError("无法读取 227 共享 lab 的模型配置")
+    try:
+        settings = json.loads(result.stdout)
+        env_file = source / "deploy/docker/.env.lab"
+        config = {}
+        for line in env_file.read_text().splitlines():
+            name, _, value = line.partition("=")
+            if name in {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"}:
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                    value = value[1:-1]
+                config[name] = value
+        key = config.get("ANTHROPIC_API_KEY", "")
+        upstream = config.get("ANTHROPIC_BASE_URL", "")
+        fingerprint = hashlib.sha256(key.encode()).hexdigest()[:12]
+        if not key or fingerprint != settings["fingerprint"]:
+            raise RuntimeError("227 共享 lab 的部署密钥与生效模型配置不一致")
+        if (settings["base_url"] != SHARED_MODEL_URL
+                or settings["engines"] != {"claude": "gateway", "codex": "gateway"}):
+            raise RuntimeError("227 共享 lab 需配置双引擎测试网关")
+        parsed = urlsplit(upstream)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.query or parsed.fragment):
+            raise RuntimeError("227 共享 lab 的测试网关上游地址无效")
+        active_upstream = command(
+            "docker", "exec", SHARED_MODEL, "python3", "-c",
+            'import hashlib, os; print(hashlib.sha256(os.environ["FAKE_MODEL_UPSTREAM"].encode()).hexdigest())',
+            capture=True, check=False, timeout=15,
+        )
+        if active_upstream.returncode or active_upstream.stdout.strip() != hashlib.sha256(upstream.encode()).hexdigest():
+            raise RuntimeError("227 共享 lab 的部署上游与生效模型配置不一致")
+        return upstream, {
+            "gateway_base_url": TASK_MODEL_URL, "gateway_api_key": key,
+            "auth_mode": "gateway", "codex_auth_mode": "gateway",
+            "model_overrides": settings["model_overrides"],
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RuntimeError("227 共享 lab 的模型配置缺失或格式无效") from None
+
+
 class Lab:
     def __init__(self, root, task_id, sha):
         self.root = root
@@ -177,7 +229,33 @@ class Lab:
         wait_until(f"{role} ", lambda: self.exec(role, "curl", "-fsS",
                    "--max-time", "3", url, check=False, capture=True, timeout=12).returncode == 0)
 
-    def up(self, repo, cp_image, node_image):
+    def setup_models(self, upstream, model_config):
+        # The gateway has egress but cannot load code from the candidate checkout.
+        proxy = self.root / "fake_model.py"
+        command("docker", "cp", f"{SHARED_MODEL}:/app/fake_model.py", str(proxy), capture=True, timeout=20)
+        proxy.chmod(0o644)
+        egress = self.container("model-egress")
+        command("docker", "network", "create", "--label", self.label, egress, capture=True, timeout=20)
+        task_key = secrets.token_hex(24)
+        relay_env = {
+            "FAKE_MODEL_UPSTREAM": upstream,
+            "TASK_MODEL_KEY": task_key,
+            "UPSTREAM_MODEL_KEY": model_config["gateway_api_key"],
+        }
+        self.start("model-gateway", MODEL_RELAY_IMAGE, relay_env,
+                   "--user", "65534:65534", "--cap-drop", "ALL", "--read-only",
+                   "--security-opt", "no-new-privileges", "--sysctl", "net.ipv4.ip_forward=0",
+                   "--mount", f"type=bind,source={proxy},target=/fake_model.py,readonly",
+                   "--entrypoint", "/usr/local/bin/python3", entrypoint=("-B", "-c", MODEL_RELAY))
+        command("docker", "network", "connect", egress, self.container("model-gateway"),
+                capture=True, timeout=20)
+        result = self.exec("cp", "python3", "-c", SEED_TASK_MODELS, options=("-i",),
+                           input=json.dumps(dict(model_config, gateway_api_key=task_key)),
+                           capture=True, check=False, timeout=65)
+        if result.returncode:
+            raise RuntimeError("独立 lab 模型配置初始化失败")
+
+    def up(self, repo, cp_image, node_image, model_config):
         command("docker", "network", "create", "--internal", "--label", self.label,
                 "--label", f"beatrice.task-lab.id={self.task_id}",
                 "--label", f"beatrice.task-lab.sha={self.sha}", self.name, capture=True)
@@ -215,6 +293,7 @@ class Lab:
             }]),
         ), "-v", f"{signing}:/data/signing")
         self.ready("cp", "http://127.0.0.1:8788/ready")
+        self.setup_models(*model_config)
         self.start("node", node_image, dict(
             db, AWB_MYSQL_DATABASE="node", AWB_CONTROL_PLANE_URL=CP_URL,
             AWB_NODE_ID="node_a", AWB_NODE_NAME="Task node",
@@ -226,12 +305,19 @@ class Lab:
            "--security-opt", "apparmor=unconfined", "-v", f"{signing}:/keys:ro")
         self.ready("node", "http://127.0.0.1:8788/ready")
 
-    def account(self):
+    def account(self, desktop):
         env = dict(os.environ, ACC_ADMIN_TOKEN=self.admin)
         result = self.exec("node", "node", "-", options=("-i", "-e", "ACC_ADMIN_TOKEN"),
-                           input=CREATE_ACCOUNT, env=env, capture=True, timeout=100).stdout
-        account = json.loads(result)
+                           input=CREATE_ACCOUNT, env=env, capture=True, check=False, timeout=270)
+        if result.returncode:
+            message = "临时账号的双引擎模型目录未就绪" if result.returncode == 2 else "临时账号或节点验权失败"
+            raise RuntimeError(message)
+        account = json.loads(result.stdout)
+        desktop_model = (os.environ.get("ACC_TEAM_MODEL") if desktop else None) or account["claude_models"][0]
+        if desktop_model not in account["claude_models"]:
+            raise RuntimeError("ACC_TEAM_MODEL 不在临时账号的 Claude 模型目录中")
         return dict(os.environ, ACC_USER=account["username"], ACC_PASSWORD=account["password"],
+                    ACC_TEAM_MODEL=desktop_model,
                     ACC_ADMIN_TOKEN=self.admin, ACC_CP_URL=CP_URL,
                     ACC_TASK_LAB_NETWORK=self.name, ACC_TASK_LAB_ID=self.task_id)
 
@@ -248,6 +334,109 @@ class Lab:
             report.mkdir(parents=True, mode=0o700)
             command("docker", "cp", f"{self.container('node')}:{evidence}/.", str(report), timeout=45)
             print(f"网页证据目录 {report}", flush=True)
+
+
+READ_SHARED_MODELS = r"""
+import json, os, urllib.request
+
+request = urllib.request.Request(
+    "http://127.0.0.1:8788/rpc",
+    data=b'{"method":"admin_platform_settings_get","params":{"refresh_catalogs":false}}',
+    headers={"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["AWB_ADMIN_TOKEN"]},
+)
+with urllib.request.urlopen(request, timeout=12) as response:
+    result = json.load(response)["result"]
+print(json.dumps({
+    "base_url": result["gateway"]["base_url"],
+    "fingerprint": result["gateway"]["api_key_fingerprint"],
+    "engines": result["auth"]["engines"],
+    "model_overrides": result["model_overrides"],
+}))
+"""
+
+
+SEED_TASK_MODELS = r"""
+import json, os, sys, urllib.request
+
+def rpc(method, params):
+    request = urllib.request.Request(
+        "http://127.0.0.1:8788/rpc",
+        data=json.dumps({"method": method, "params": params}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["AWB_ADMIN_TOKEN"]},
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        if "error" in json.load(response):
+            sys.exit(1)
+
+settings = json.load(sys.stdin)
+overrides = settings.pop("model_overrides")
+rpc("admin_platform_settings_set", settings)
+for engine in ("claude", "codex"):
+    for model_id, override in overrides[engine].items():
+        fields = {name: override[name] for name in ("display_name", "context_window", "efforts", "oneshot", "manual")
+                  if name in override}
+        if fields:
+            rpc("admin_global_model_override_set", {**fields, "engine": engine, "model_id": model_id})
+"""
+
+
+MODEL_RELAY = r"""
+import hmac, os, socket, urllib.parse
+from http.server import ThreadingHTTPServer
+from fake_model import Handler
+
+class ModelRelay(Handler):
+    upstream = urllib.parse.urlsplit(os.environ["FAKE_MODEL_UPSTREAM"])
+    task_key = os.environ["TASK_MODEL_KEY"].encode()
+    upstream_key = os.environ["UPSTREAM_MODEL_KEY"]
+
+    def request_path(self):
+        url = urllib.parse.urlsplit(self.path)
+        return url.path if not (url.scheme or url.netloc or url.fragment) else None
+
+    def authenticate(self):
+        auth = self.headers.get_all("Authorization", [])
+        api_keys = self.headers.get_all("X-API-Key", [])
+        if (len(auth) > 1 or len(api_keys) > 1 or not (auth or api_keys)
+                or any(not hmac.compare_digest(value.encode(), b"Bearer " + self.task_key) for value in auth)
+                or any(not hmac.compare_digest(value.encode(), self.task_key) for value in api_keys)):
+            self.send_error(401)
+            return False
+        if auth:
+            self.headers.replace_header("Authorization", "Bearer " + self.upstream_key)
+        if api_keys:
+            self.headers.replace_header("X-API-Key", self.upstream_key)
+        return True
+
+    def do_GET(self):
+        if self.request_path() != "/v1/models":
+            self.send_error(404)
+            return
+        if "Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length", []) not in ([], ["0"]):
+            self.send_error(400)
+            return
+        if self.authenticate():
+            super().do_GET()
+
+    def do_POST(self):
+        if self.request_path() not in {"/v1/messages", "/v1/messages/count_tokens", "/v1/responses"}:
+            self.send_error(404)
+            return
+        lengths = self.headers.get_all("Content-Length", [])
+        if ("Transfer-Encoding" in self.headers or len(lengths) != 1
+                or not lengths[0].isascii() or not lengths[0].isdecimal()):
+            self.send_error(400)
+            return
+        if self.authenticate():
+            super().do_POST()
+
+    def log_message(self, *args):
+        pass
+
+# The alias exists only on the task network. The shared lab cannot connect back.
+socket.setdefaulttimeout(60)
+ThreadingHTTPServer((socket.gethostbyname("model-gateway"), 3000), ModelRelay).serve_forever()
+"""
 
 
 CREATE_ACCOUNT = r"""
@@ -276,13 +465,31 @@ const { setTimeout: pause } = require('node:timers/promises');
   for (let attempt=0; attempt<24; attempt++) {
     try {
       await req('http://node:8788/rpc', {jsonrpc:'2.0',id:1,method:'whoami',params:{}}, session.node_token);
-      console.log(JSON.stringify({username,password}));
-      return;
+      break;
     } catch (error) {
       if (attempt === 23) throw error;
       await pause(2000);
     }
   }
+  const catalog = async (agent) => {
+    for (let attempt = 0; attempt < 14; attempt++) {
+      try {
+        const result = await req('http://node:8788/rpc', {
+          jsonrpc:'2.0', id:1, method:'agent_capabilities', params:{agent},
+        }, session.node_token);
+        const ids = result.availableModels.map(model => model.id);
+        if (result.source === 'gateway' && !result.error && ids.length) {
+          const preferred = result.defaultModel ?? 'gpt-6-sol';
+          return ids.includes(preferred) ? [preferred, ...ids.filter(id => id !== preferred)] : ids;
+        }
+      } catch {}
+      await pause(2000);
+    }
+    return [];
+  };
+  const [claude, codex] = await Promise.all(['claude-code','codex'].map(catalog));
+  if (!claude.length || !codex.length) process.exitCode = 2;
+  else console.log(JSON.stringify({username,password,claude_models:claude}));
 })().catch(() => { console.error('task lab account or node authentication failed'); process.exitCode=1; });
 """
 
@@ -367,6 +574,7 @@ def main(argv=None):
             raise RuntimeError("未收到网页用例")
         with reserve(locks, args.task_id, desktop) as capacity, tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
             recover_abandoned_labs(locks)
+            model_config = shared_model_config(source)
             root = Path(temp)
             repo = root / "checkout"
             checkout(source, repo, args.sha)
@@ -382,9 +590,9 @@ def main(argv=None):
                 fcntl.flock(owner, fcntl.LOCK_EX)
                 try:
                     print(f"准备任务 lab {lab.name}，提交 {args.sha}", flush=True)
-                    lab.up(repo, cp_image, node_image)
-                    env = lab.account()
-                    print(f"任务 lab 已就绪，登录和节点验权通过，任务 {args.task_id}", flush=True)
+                    lab.up(repo, cp_image, node_image, model_config)
+                    env = lab.account(desktop)
+                    print(f"任务 lab 已就绪，登录、节点验权和双引擎模型目录通过，任务 {args.task_id}", flush=True)
                     if args.desktop_session:
                         desktop_session(capacity, args.sha, env)
                     elif desktop:
