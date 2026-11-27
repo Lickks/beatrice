@@ -52,6 +52,7 @@ from awb_common import json_codec
 from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
+from awb_cp.team.blobs import MAX_BLOB_BYTES
 from awb_cp.team.issue_attachment_refs import validate_description_attachments
 from awb_cp.team.core import (
     unblock_issue_ids,
@@ -921,6 +922,8 @@ def link_attachments(
             tm.TeamAttachment.comment_id.is_(None) if comment_id is None else tm.TeamAttachment.comment_id == comment_id))
         if exists:
             continue
+        if blob.size_bytes > MAX_BLOB_BYTES:
+            raise TeamError("file too large", "team_blob_too_large", status=413)
         if blob.project_id is None and issue is not None:
             blob.project_id = issue.project_id
         row = tm.TeamAttachment(

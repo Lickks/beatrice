@@ -88,6 +88,7 @@ export function DockChatPanel({
   const windowKey = chat ? (adopted?.id === chat.id ? adopted.key : chat.id) : draftKey;
 
   const startNew = () => {
+    commentDrafts.invalidateUploads(draftKeys.chat(spaceId, newDraftId ?? 'new:dock'));
     setChatId(null);
     setPicked(null);
     setDraftGen((g) => g + 1);

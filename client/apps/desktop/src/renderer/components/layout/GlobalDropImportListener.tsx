@@ -38,6 +38,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import {
   classifyGlobalDropPath,
   markGlobalDropIntercepted,
+  setDeferredDropDirectory,
 } from '@/lib/globalDropIntercept';
 import { createLogger } from '@/lib/logger';
 import { patchDraft } from '@/state/newMakerDraft';
@@ -130,37 +131,44 @@ export function GlobalDropImportListener({
     };
     const onDropCapture = (e: DragEvent) => {
       resetDragState();
-      const files = e.dataTransfer?.files;
-      if (!files || files.length !== 1) return;
+      const transfer = e.dataTransfer;
+      if (!transfer || transfer.files.length !== 1) return;
+      const file = transfer.files[0];
+      const entry = Array.from(transfer.items ?? []).find(item => item.kind === 'file')?.webkitGetAsEntry?.();
+      if (entry?.isDirectory) return;
       let path = '';
       try {
-        path = window.electronAPI.getFilePath(files[0]);
+        path = window.electronAPI.getFilePath(file);
       } catch {
         return;
       }
       if (!path) return;
       const kind = classifyGlobalDropPath(path);
       if (!kind) return;
-      // 全局接管:preventDefault + 标记,但不 stopPropagation ——
-      // 内层 drop 区自查标记后清理自己的拖拽 UI 状态(见文件头注释)。
+      const importCindy = () => confirmAndInstallGhost(path, { t, confirm, confirmWithCheckbox, openPluginPanel });
+      const classifyPath = () => window.electronAPI.localDb.sessionShare.classifyPath({ path });
+      if (!entry && e.target instanceof Element && e.target.closest('[data-chat-composer]')) {
+        setDeferredDropDirectory(transfer, classifyPath().then((result) => {
+          if (result.kind === 'directory') return file;
+          if (kind === 'cindy') void importCindy();
+          else if (result.kind === 'share') onOpenShareImport(path);
+          return null;
+        }).catch((error) => {
+          log.warn('classify dropped package or directory failed', error);
+          return null;
+        }));
+        return;
+      }
+      // Let inner handlers clear drag state without processing an intercepted file.
       e.preventDefault();
       markGlobalDropIntercepted(e);
       if (kind === 'cindy') {
-        // 验明正身 → 确认弹窗 → 装入的编排在 installFlow(与设置页装入按钮同契约)。
-        void confirmAndInstallGhost(path, {
-          t,
-          confirm,
-          confirmWithCheckbox,
-          openPluginPanel,
-        });
+        void importCindy();
         return;
       }
-      void window.electronAPI.localDb.sessionShare
-        .classifyPath({ path })
-        .then((res) => {
-          if (res.kind === 'share') onOpenShareImport(path);
-        })
-        .catch((err) => log.warn('classify dropped share file failed', err));
+      void classifyPath().then((result) => {
+        if (result.kind === 'share') onOpenShareImport(path);
+      }).catch((error) => log.warn('classify dropped share file failed', error));
     };
     // ---- 冒泡层:落空白处的兜底(内层 stopPropagation / capture 接管过的都到不了)----
     const onDragOver = (e: DragEvent) => {

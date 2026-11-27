@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-import base64
+import io
+import json
+import os
+import zipfile
 import uuid
 from typing import Any
 
@@ -301,11 +304,51 @@ def test_attachment_upload_and_download() -> None:
     assert up["attached_to_issue"] == issue["id"] and up["size_bytes"] == 5
     assert up["markdown"] == f"[notes.txt](attachment://{up['blob_id']})"
     att = e.ok(token, "issue_get", {"issue_id": issue["id"]})["attachments"][0]
-    down = e.ok(token, "attachment_download", {"attachment_id": att["id"]})
-    assert base64.b64decode(down["content_base64"]) == b"hello" and down["filename"] == "notes.txt"
+    down = e.call(token, "attachment_download", {"attachment_id": att["id"]})
+    assert down.content == b"hello" and json.loads(down.headers["X-Team-Attachment"])["filename"] == "notes.txt"
     other = e.new_space("Other", "other", "OTH")
     token2, _ = e.token(employee=e.employee(other, "Mallory"), space=other)
     assert e.call(token2, "attachment_download", {"attachment_id": att["id"]}).status_code == 404
+
+
+def test_chat_attachment_above_json_limit_roundtrips_with_configured_upload_limit(monkeypatch) -> None:
+    from awb_common.admin import platform_settings
+
+    e = Env()
+    inner_file = os.urandom(21 * 1024 * 1024)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("nested/check.bin", inner_file)
+    payload = buffer.getvalue()
+    limit = len(payload)
+    monkeypatch.setattr(platform_settings, "upload_max_bytes", lambda: limit)
+    upload_url = f"/team/v1/spaces/{e.space}/blobs"
+    headers = {**e.alice["headers"], "X-Filename": "folder.zip", "X-Team-Chat-Attachment": "true",
+               "Content-Type": "application/zip"}
+    assert e.h.client.post(upload_url, headers=headers, content=payload + b"x").status_code == 413
+    assert e.h.client.post(upload_url, headers=headers, content=iter([payload, b"x"])).status_code == 413
+    upload = e.h.client.post(upload_url, headers=headers, content=payload)
+    assert upload.status_code == 200, upload.text
+    blob_id = upload.json()["result"]["id"]
+
+    chat = e.h.client.post(f"/team/v1/spaces/{e.space}/chats", json={"employee_id": e.emp},
+                           headers=e.alice["headers"]).json()["result"]["id"]
+    sent = e.h.client.post(f"/team/v1/chats/{chat}/messages", headers=e.alice["headers"],
+                           json={"content": "check", "attachment_ids": [blob_id], "request_id": "large-zip"})
+    assert sent.status_code == 200, sent.text
+    token, _ = e.token(chat_id=chat)
+    monkeypatch.setattr(platform_settings, "upload_max_bytes", lambda: 1024 * 1024)
+    legacy = e.h.client.post(upload_url, headers=e.alice["headers"], content=payload)
+    assert legacy.status_code == 200, legacy.text
+    retry_with_oversize_blob = e.h.client.post(f"/team/v1/chats/{chat}/messages", headers=e.alice["headers"],
+        json={"content": "check too big", "attachment_ids": [legacy.json()["result"]["id"]]})
+    assert retry_with_oversize_blob.status_code == 413
+    result = e.call(token, "attachment_download", {"attachment_id": blob_id})
+    assert result.status_code == 200
+    assert result.content == payload
+    with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+        assert archive.read("nested/check.bin") == inner_file
+    assert json.loads(result.headers["X-Team-Attachment"])["size_bytes"] == limit
 
 
 def test_attachment_download_takes_the_id_of_an_embedded_attachment_link() -> None:
@@ -319,8 +362,8 @@ def test_attachment_download_takes_the_id_of_an_embedded_attachment_link() -> No
     e.h.client.patch(f"/team/v1/issues/{issue['id']}", json={"description": description}, headers=e.alice["headers"])
     got = e.ok(token, "issue_get", {"issue_id": issue["id"]})
     assert got["description"] == description
-    down = e.ok(token, "attachment_download", {"attachment_id": up["blob_id"]})
-    assert base64.b64decode(down["content_base64"]) == b"png-bytes" and down["filename"] == "shot.png"
+    down = e.call(token, "attachment_download", {"attachment_id": up["blob_id"]})
+    assert down.content == b"png-bytes" and json.loads(down.headers["X-Team-Attachment"])["filename"] == "shot.png"
     other = e.new_space("Other", "other", "OTH")
     token2, _ = e.token(employee=e.employee(other, "Mallory"), space=other)
     assert e.call(token2, "attachment_download", {"attachment_id": up["blob_id"]}).status_code == 404
@@ -339,8 +382,8 @@ def test_project_description_embedded_attachment_is_readable_by_employee() -> No
     assert saved.status_code == 200 and saved.json()["result"]["description"] == description
     got = e.ok(token, "project_get", {"project_id": pid})
     assert f"attachment://{up['blob_id']}" in got["description"]
-    down = e.ok(token, "attachment_download", {"attachment_id": up["blob_id"]})
-    assert base64.b64decode(down["content_base64"]) == b"spec-bytes"
+    down = e.call(token, "attachment_download", {"attachment_id": up["blob_id"]})
+    assert down.content == b"spec-bytes"
 
 
 def test_token_dies_with_the_run() -> None:
@@ -460,7 +503,12 @@ def test_private_attachment_is_scoped_to_the_exact_chat() -> None:
     blob_id = attachment["blob_id"]
     route = f"/team/node/v1/blobs/{blob_id}"
 
-    assert e.ok(source_token, "attachment_download", {"attachment_id": blob_id})["blob_id"] == blob_id
+    assert e.call(source_token, "attachment_download", {"attachment_id": blob_id}).content == b"private"
+    other_node = h.add_node("node-other-attachment")
+    wrong_node = h.client.post("/team/node/v1/tool", headers=other_node["headers"],
+                               json={"token": source_token, "name": "attachment_download",
+                                     "args": {"attachment_id": blob_id}})
+    assert wrong_node.status_code == 403
     assert e.call(sibling_token, "attachment_download", {"attachment_id": blob_id}).status_code == 404
     assert h.client.get(route, params={"run_id": source_run}, headers=h.default_node["headers"]).content == b"private"
     assert h.client.get(route, params={"run_id": sibling_run}, headers=h.default_node["headers"]).status_code == 404
@@ -476,7 +524,7 @@ def test_private_attachment_is_scoped_to_the_exact_chat() -> None:
                                     chat_message_id=message_id, run_id=run_id, uploader_type="member",
                                     uploader_id=e.alice["id"], filename="private.txt", content_type="text/plain",
                                     size_bytes=7, created_at=iso()))
-    assert e.ok(sibling_token, "attachment_download", {"attachment_id": "tatt_fork"})["blob_id"] == blob_id
+    assert e.call(sibling_token, "attachment_download", {"attachment_id": "tatt_fork"}).content == b"private"
     assert e.call(sibling_token, "attachment_download", {"attachment_id": "tatt_source"}).status_code == 404
     assert h.client.get(route, params={"run_id": sibling_run}, headers=h.default_node["headers"]).content == b"private"
 

@@ -22,12 +22,16 @@ Solo 会话（用户本人的 AI）用 ``--session <会话 id>`` 起：地址和
 
 from __future__ import annotations
 
+import atexit
 import base64
+import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -132,7 +136,7 @@ def session_credentials() -> tuple[str, str]:
     return str(data.get("url") or ""), str(data.get("token") or "")
 
 
-def post(path: str, body: dict):
+def post(path: str, body: dict, *, receive=None):
     base, token = session_credentials()
     base = base.rstrip("/")
     if not base or not token:
@@ -143,6 +147,8 @@ def post(path: str, body: dict):
     )
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
+            if receive is not None:
+                return receive(response)
             payload = json.loads(response.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as error:
         try:
@@ -221,6 +227,90 @@ def inline_local_images(text: str, space: str | None = None) -> str:
         return f"![{alt}](attachment://{blob['blob_id']})"
 
     return LOCAL_IMAGE.sub(swap, text)
+
+
+_attachment_parts: set[str] = set()
+_attachment_parts_lock = threading.Lock()
+_attachment_shutdown = False
+
+
+def cleanup_attachment_parts() -> None:
+    global _attachment_shutdown
+    with _attachment_parts_lock:
+        _attachment_shutdown = True
+        for part in tuple(_attachment_parts):
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+
+
+def attachment_local_name(directory: str, filename: str) -> str:
+    limit = os.pathconf(directory, "PC_NAME_MAX") if hasattr(os, "pathconf") else 255
+    raw = os.fsencode(filename)
+    if limit < 1 or len(raw) <= limit:
+        return filename
+    stem, extension = os.path.splitext(filename)
+    digest = hashlib.sha256(raw).hexdigest()[:12]
+    suffix = f"-{digest}"
+    if len(os.fsencode(extension)) <= 16:
+        suffix += extension
+    room = limit - len(os.fsencode(suffix))
+    if room < 1:
+        return digest[:limit]
+    while len(os.fsencode(stem)) > room:
+        stem = stem[:-1]
+    return stem + suffix
+
+
+def save_attachment_stream(args: dict, response):
+    try:
+        meta = json.loads(response.headers["X-Team-Attachment"])
+        size = int(response.headers["Content-Length"])
+        filename = os.path.basename(meta["filename"]) or meta["blob_id"]
+        if filename in (".", "..") or size < 0 or meta["size_bytes"] != size:
+            raise ValueError("invalid attachment file metadata")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ToolError("invalid attachment response", "DOWNLOAD_FAILED") from error
+    directory = os.path.abspath(args.get("output_dir") or ".")
+    target = os.path.join(directory, filename)
+    temporary = None
+    try:
+        os.makedirs(directory, exist_ok=True)
+        target = os.path.join(directory, attachment_local_name(directory, filename))
+        with _attachment_parts_lock:
+            if _attachment_shutdown:
+                raise ToolError("attachment download cancelled", "DOWNLOAD_FAILED")
+            output = tempfile.NamedTemporaryFile(dir=directory, prefix=".attachment-", delete=False)
+            temporary = output.name
+            _attachment_parts.add(temporary)
+        with output:
+            received = 0
+            while chunk := response.read(256 * 1024):
+                received += len(chunk)
+                if received > size:
+                    raise ToolError("attachment exceeded its declared size", "DOWNLOAD_FAILED")
+                output.write(chunk)
+        if received != size:
+            raise ToolError("attachment download was incomplete", "DOWNLOAD_FAILED")
+        with _attachment_parts_lock:
+            if _attachment_shutdown:
+                raise ToolError("attachment download cancelled", "DOWNLOAD_FAILED")
+            os.replace(temporary, target)
+            _attachment_parts.discard(temporary)
+            temporary = None
+    except OSError as error:
+        raise ToolError(f"cannot save to {target}: {error.strerror or error}", "DOWNLOAD_FAILED") from None
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+            finally:
+                with _attachment_parts_lock:
+                    _attachment_parts.discard(temporary)
+    return {**meta, "path": target}
 
 
 def save_download(args: dict, result):
@@ -334,8 +424,10 @@ def call_tool(arguments: dict):
     body_field = BODY_FIELDS.get(name)
     if body_field and isinstance(args.get(body_field), str):
         args = {**args, body_field: inline_local_images(args[body_field], args.get("space"))}
+    if name == "attachment_download":
+        return post("tool", {"name": name, "args": args}, receive=lambda response: save_attachment_stream(args, response))
     result = post("tool", {"name": name, "args": args})
-    if name in ("attachment_download", "project_file_download"):
+    if name == "project_file_download":
         result = save_download(args, result)
     elif name == "repo_checkout":
         result = run_checkout(args, result)
@@ -419,5 +511,11 @@ def main() -> None:
         worker.join(TIMEOUT_SEC + 5)
 
 
+def terminate(signum, _frame) -> None:
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    atexit.register(cleanup_attachment_parts)
+    signal.signal(signal.SIGTERM, terminate)
     main()

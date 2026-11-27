@@ -23,6 +23,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
+from starlette.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.exc import StaleDataError
@@ -2131,7 +2132,7 @@ class RunService:
     # 令牌 → 身份（第 7 项工具调用）
     # ------------------------------------------------------------------
 
-    def resolve_token(self, session: Session, token: str) -> RunIdentity:
+    def resolve_token(self, session: Session, token: str, *, node_id: str | None = None) -> RunIdentity:
         row = session.get(tm.TeamRunToken, sha256_hex(token or ""))
         if row is None or row.revoked_at:
             raise TeamForbidden("run token is not valid", "team_run_token_invalid")
@@ -2141,6 +2142,8 @@ class RunService:
         run = session.get(tm.TeamRun, row.run_id)
         if run is None or run.status in TERMINAL:
             raise TeamForbidden("run has ended", "team_run_token_invalid")
+        if node_id is not None and run.node_id != node_id:
+            raise TeamForbidden("run belongs to another node", "team_run_token_invalid")
         if failure := self.access_failure(session, run):
             reason, message = failure
             raise TeamForbidden(message, "team_project_access_blocked" if reason == "project_access_blocked" else reason)
@@ -2501,7 +2504,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/tool")
     def node_tool(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         """MCP 工具调用。身份只认运行令牌，不认调用方声明的任何 id。"""
-        _node(request, authorization)
+        node_id = _node(request, authorization)
         name = str((body or {}).get("name") or "")
         args = (body or {}).get("args") or {}
         if not isinstance(args, dict):
@@ -2509,13 +2512,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         token = str((body or {}).get("token") or "")
         with ctx.session() as session:
             if token.startswith(SOLO_TOKEN_PREFIX):
-                return ok(solo_tokens.call(ctx, session, token, name, args))
-            ident = service.resolve_token(session, token)
+                result = solo_tokens.call(ctx, session, token, name, args)
+                return result if isinstance(result, Response) else ok(result)
+            ident = service.resolve_token(session, token, node_id=node_id if name == "attachment_download" else None)
             spec = ctx.tools.get(name)
             if spec is None or not ctx.tools.is_visible(spec, session, ident):
                 raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
                                    data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
-            return ok(spec.handler(session, ctx, ident, args))
+            result = spec.handler(session, ctx, ident, args)
+        return result if isinstance(result, Response) else ok(result)
 
     @router.post("/node/v1/tools/list")
     def node_tools_list(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from typing import Any
 
 from awb_cp.team import models as tm
@@ -247,8 +248,8 @@ def test_solo_attachments_roundtrip_as_the_user() -> None:
     with e.h.ctx.session() as s:
         blob = s.get(tm.TeamBlob, up["blob_id"])
         assert (blob.created_by_type, blob.created_by_id) == ("member", e.alice["id"])
-    got = e.ok(bob, "attachment_download", {"attachment_id": up["blob_id"]})
-    assert base64.b64decode(got["content_base64"]) == b"hello" and got["filename"] == "a.txt"
+    got = e.call(bob, "attachment_download", {"attachment_id": up["blob_id"]})
+    assert got.content == b"hello" and json.loads(got.headers["X-Team-Attachment"])["filename"] == "a.txt"
     mine = e.ok(bob, "attachment_upload", {
         "content_base64": base64.b64encode(b"x").decode(), "filename": "b[1]", "content_type": "image/png",
     })

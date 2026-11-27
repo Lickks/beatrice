@@ -5,7 +5,7 @@
 - 桌面下载：``GET /team/v1/blobs/{blob_id}``（团队空间成员）
 - 产物小图：``GET /team/v1/blobs/{blob_id}/thumbnail``（同源附件权限）
 - 节点下载：``GET /team/node/v1/blobs/{blob_id}``（只验节点凭证，不看这个节点有没有运行要用它）
-- 数字员工上传 / 下载附件走 MCP 工具（第 7 项），内部调 :func:`save_blob` / :func:`read_blob`
+- 数字员工上传 / 下载附件走 MCP 工具（第 7 项），内部调 :func:`save_blob` / :func:`blob_file_response`
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.types import Message, Receive, Scope, Send
 
+from awb_common.admin import platform_settings
 from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import ClientReleaseError, _UploadReader
 from awb_cp.team import image_thumbnails, models as tm, project_access as access
@@ -49,8 +50,8 @@ MAX_BLOB_BYTES = 512 * 1024 * 1024
 
 
 class _BlobUploadReader(_UploadReader):
-    def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, *, capture_image: bool):
-        super().__init__(stream, loop, MAX_BLOB_BYTES, allow_empty=True)
+    def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, limit: int, *, capture_image: bool):
+        super().__init__(stream, loop, limit, allow_empty=True)
         self.header = bytearray()
         self.capture_image = capture_image
 
@@ -93,8 +94,12 @@ def blob_key(blob_id: str) -> str:
 
 
 def read_blob(ctx: TeamContext, blob_id: str) -> bytes:
+    key = blob_key(blob_id)
     try:
-        return ctx.objects.get_bytes(blob_key(blob_id))
+        # Whole-file consumers keep the non-chat size budget.
+        if ctx.objects.stat(key).size > MAX_BLOB_BYTES:
+            raise TeamError("file too large", "team_blob_too_large", status=413)
+        return ctx.objects.get_bytes(key)
     except ObjectNotFound:
         raise TeamNotFound("blob not found", "team_blob_not_found") from None
 
@@ -165,7 +170,7 @@ class FileDownload(StreamingResponse):
                 self.close_source()
 
 
-def _blob_response(ctx: TeamContext, blob_id: str, filename: str, content_type: str, size: int) -> StreamingResponse:
+def blob_file_response(ctx: TeamContext, blob_id: str, filename: str, content_type: str, size: int) -> StreamingResponse:
     key = blob_key(blob_id)
     try:
         ctx.objects.stat(key)
@@ -232,12 +237,19 @@ def save_blob(
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
+    @router.get("/v1/spaces/{space_id}/blobs/upload-limit")
+    def chat_upload_limit(space_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+        return ok({"max_bytes": platform_settings.upload_max_bytes()})
+
     @router.post("/v1/spaces/{space_id}/blobs")
     async def upload_blob(
         space_id: str,
         request: Request,
         x_filename: str | None = Header(default=None),
         x_guest_comment: str | None = Header(default=None, max_length=64),
+        x_team_chat_attachment: bool = Header(default=False),
         content_type: str | None = Header(default=None),
         user: dict[str, Any] = Depends(current_user),
     ) -> Any:
@@ -249,14 +261,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 attachment_target(session, space_id, user["id"], x_guest_comment)
             else:
                 require_member(session, space_id, user["id"])
+        limit = MAX_BLOB_BYTES
+        if x_team_chat_attachment and not x_guest_comment:
+            limit = await run_in_threadpool(platform_settings.upload_max_bytes)
         declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > MAX_BLOB_BYTES:
+        if declared.isdigit() and int(declared) > limit:
             raise TeamError("file too large", "team_blob_too_large", status=413)
         blob_id = new_id("tblob")
         key = blob_key(blob_id)
         content = (content_type or "application/octet-stream")[:256]
         filename = (unquote(x_filename or "file"))[:512]
-        reader = _BlobUploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(),
+        reader = _BlobUploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(), limit,
                                    capture_image=may_have_image_header(filename, content))
 
         def store() -> dict[str, Any]:
@@ -328,7 +343,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = _member_blob(session, blob_id, user["id"])
             meta = (row.filename, row.content_type, row.size_bytes)
-        return _blob_response(ctx, blob_id, *meta)
+        return blob_file_response(ctx, blob_id, *meta)
 
     @router.get("/v1/blobs/{blob_id}/metadata")
     def blob_metadata(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
@@ -378,4 +393,4 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             ):
                 raise TeamNotFound("blob not found", "team_blob_not_found")
             meta = (row.filename, row.content_type, row.size_bytes)
-        return _blob_response(ctx, blob_id, *meta)
+        return blob_file_response(ctx, blob_id, *meta)

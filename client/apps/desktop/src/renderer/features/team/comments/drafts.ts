@@ -187,7 +187,11 @@ export const commentDrafts = {
     write(key, { ...cur, annotations: cur.annotations.filter((a) => a.id !== id) });
   },
   /** 这份草稿当前的代次；上传开始时记下，传完交给 addAttachments */
-  generation: (key: string): number => generations.get(key) ?? baseGeneration,
+  generation(key: string): number {
+    const value = generations.get(key) ?? baseGeneration;
+    generations.set(key, value);
+    return value;
+  },
   /** 传好的附件进草稿；草稿在上传期间被清空过（代次变了）就丢掉 */
   addAttachments(key: string, blobs: UploadedBlob[], generation: number) {
     if (!blobs.length || generation !== this.generation(key)) return;
@@ -203,8 +207,11 @@ export const commentDrafts = {
     const cur = this.get(key);
     write(key, { ...cur, attachments: cur.attachments.filter((a) => a.id !== id) });
   },
-  clear(key: string) {
+  invalidateUploads(key: string) {
     generations.set(key, ++lastGeneration);
+  },
+  clear(key: string) {
+    this.invalidateUploads(key);
     if (all()[key]) write(key, { content: '', annotations: [], attachments: [] });
   },
   /** 退出登录（照 Multica clearClientSessionData） */
@@ -216,6 +223,9 @@ export const commentDrafts = {
   /** 团队空间删了 / 我不在里面了（照 Multica clearWorkspaceStorage） */
   clearSpace(spaceId: string) {
     const map = all();
+    for (const key of generations.keys()) {
+      if (key.startsWith(`${spaceId}:`)) generations.set(key, ++lastGeneration);
+    }
     const kept = Object.fromEntries(Object.entries(map).filter(([k]) => !k.startsWith(`${spaceId}:`)));
     if (Object.keys(kept).length !== Object.keys(map).length) save(kept);
   },

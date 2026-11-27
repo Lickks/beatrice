@@ -53,6 +53,7 @@ from datetime import timedelta
 from typing import Any
 
 from awb_common import json_codec
+from awb_common.admin import platform_settings
 from awb_cp import models as cm
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -610,7 +611,8 @@ def _project_id(session: Session, space_id: str, value: Any, user_id: str, emplo
 
 
 def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatMessage, blob_ids: Any, *,
-                      uploader_type: str, uploader_id: str, run_id: str | None = None) -> None:
+                      uploader_type: str, uploader_id: str, run_id: str | None = None,
+                      max_bytes: int | None = None) -> None:
     if not blob_ids:
         return
     if not isinstance(blob_ids, list):
@@ -621,6 +623,8 @@ def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatM
                 session, blob, access.for_actor(session, uploader_type, uploader_id, run_id),
                 chat_user_id=chat.user_id):
             raise TeamError(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
+        if max_bytes is not None and blob.size_bytes > max_bytes:
+            raise TeamError("file too large", "team_blob_too_large", status=413)
         session.add(tm.TeamAttachment(
             id=new_id("tatt"), space_id=chat.space_id, blob_id=blob.id, chat_message_id=message.id, run_id=run_id,
             uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
@@ -657,7 +661,7 @@ class ChatService:
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
              attachment_ids: Any = None, *, force_fresh: bool = False, member_input: bool = False,
-             steer: bool = False) -> dict[str, Any]:
+             steer: bool = False, max_attachment_bytes: int | None = None) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         check_len(content, "content", MAX_CONTENT)  # 重新编辑后发送、IM 转进来的消息也走这里
         employee = require_chat_writable(session, chat, user_id)
@@ -675,7 +679,8 @@ class ChatService:
         had_user_message = prior_user > 0
         message = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="user", content=content, created_at=iso())
         session.add(message)
-        _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
+        _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id,
+                          max_bytes=max_attachment_bytes)
         session.flush()
         if guidance_run is not None:
             message.run_id = guidance_run.id
@@ -735,7 +740,8 @@ class ChatService:
                         "steered": bool(snapshot.get("steered")), "title_seed": None}
         if not content.strip() and not attachment_ids:
             raise TeamError("content or attachment_ids is required", "team_invalid")
-        result = self.send(session, chat, user_id, content, attachment_ids, member_input=True, steer=steer)
+        result = self.send(session, chat, user_id, content, attachment_ids, member_input=True, steer=steer,
+                           max_attachment_bytes=platform_settings.upload_max_bytes() if attachment_ids else None)
         if request_id is not None:
             session.add(tm.TeamChatSubmission(chat_id=chat.id, request_id=request_id, request_hash=request_hash,
                                               message_id=result["message"]["id"], run_id=result["run_id"],

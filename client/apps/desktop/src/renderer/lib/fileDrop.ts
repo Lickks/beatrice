@@ -18,7 +18,10 @@ interface DroppedPathClassifier {
   classifyPath: (path: string) => Promise<{ kind: 'share' | 'directory' | 'other' }>;
 }
 
-export function getDroppedFileItems(dataTransfer: DataTransfer): DroppedFileItems {
+export function getDroppedFileItems(
+  dataTransfer: DataTransfer,
+  { classifyMissingEntries = false } = {},
+): DroppedFileItems {
   const files: File[] = [];
   const directories: File[] = [];
   const unclassified: File[] = [];
@@ -33,6 +36,7 @@ export function getDroppedFileItems(dataTransfer: DataTransfer): DroppedFileItem
     if (!file) continue;
     const entry = item.webkitGetAsEntry?.();
     if (entry?.isDirectory) directories.push(file);
+    else if (!entry && classifyMissingEntries) unclassified.push(file);
     else files.push(file);
   }
 
@@ -40,7 +44,7 @@ export function getDroppedFileItems(dataTransfer: DataTransfer): DroppedFileItem
   // Keep those original File objects unresolved rather than manufacturing a
   // new FileList or assuming that every entry is a regular file. Callers can
   // classify their native paths without losing Electron's path metadata.
-  if (files.length === 0 && directories.length === 0) {
+  if (files.length === 0 && directories.length === 0 && unclassified.length === 0) {
     unclassified.push(...Array.from(dataTransfer.files ?? []));
   }
 

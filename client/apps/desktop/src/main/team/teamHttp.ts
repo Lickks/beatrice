@@ -200,7 +200,7 @@ function requestTeamJson<T>(method: TeamMethod, path: string, body: unknown, sig
 /** 上传原始字节到 `/team/v1/spaces/{id}/blobs`，返回 blob 视图。 */
 export function teamUploadBlob<T = unknown>(
   spaceId: string,
-  file: { filename: string; contentType?: string; data: Buffer; guestCommentId?: string },
+  file: { filename: string; contentType?: string; data: Buffer; guestCommentId?: string; chatAttachment?: boolean },
 ): Promise<T> {
   const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/blobs`;
   return withRefresh(async ({ baseUrl, token }) =>
@@ -212,6 +212,7 @@ export function teamUploadBlob<T = unknown>(
           'Content-Type': file.contentType || 'application/octet-stream',
           'Content-Length': String(file.data.length),
           'X-Filename': encodeURIComponent(file.filename),
+          ...(file.chatAttachment ? { 'X-Team-Chat-Attachment': 'true' } : {}),
           ...(file.guestCommentId ? { 'X-Guest-Comment': file.guestCommentId } : {}),
         },
         body: file.data,
@@ -322,13 +323,13 @@ function parseErrorBody(body: Buffer, status = 0): never {
 export function teamUploadBlobFromFile<T = unknown>(
   spaceId: string,
   filePath: string,
-  file: { filename?: string; contentType?: string; guestCommentId?: string },
+  file: { filename?: string; contentType?: string; guestCommentId?: string; chatAttachment?: boolean },
 ): Promise<T> {
   const urlPath = `/team/v1/spaces/${encodeURIComponent(spaceId)}/blobs`;
   return withRefresh(async ({ baseUrl, token }) => {
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) throw new TeamHttpError('file not found', 'invalid_params', 400);
-    if (stat.size > TEAM_BLOB_MAX_BYTES) {
+    if (!file.chatAttachment && stat.size > TEAM_BLOB_MAX_BYTES) {
       throw new TeamHttpError('file too large', 'team_blob_too_large', 413);
     }
     const headers: Record<string, string> = {
@@ -336,6 +337,7 @@ export function teamUploadBlobFromFile<T = unknown>(
       'Content-Type': file.contentType || 'application/octet-stream',
       'Content-Length': String(stat.size),
       'X-Filename': encodeURIComponent(file.filename || 'file'),
+      ...(file.chatAttachment ? { 'X-Team-Chat-Attachment': 'true' } : {}),
       ...(file.guestCommentId ? { 'X-Guest-Comment': file.guestCommentId } : {}),
     };
     if (stat.size === 0) {
@@ -355,7 +357,10 @@ export function teamDownloadBlobToFile(
   destPath: string,
   options: { maxBytes?: number } = {},
 ): Promise<number> {
-  return teamDownloadToFile(`/team/v1/blobs/${encodeURIComponent(blobId)}`, destPath, options);
+  return teamDownloadToFile(`/team/v1/blobs/${encodeURIComponent(blobId)}`, destPath, {
+    ...options,
+    maxBytes: options.maxBytes ?? Infinity,
+  });
 }
 
 /** 把团队接口 `urlPath`（附件、项目文件）的响应体流式写进 `destPath`。返回字节数。 */
@@ -375,7 +380,12 @@ export function teamDownloadToFile(
     if (res.status < 200 || res.status >= 300) {
       parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
     }
-    const declared = Number(res.headers['content-length'] || 0);
+    const declared = Number(res.headers['content-length'] ?? NaN);
+    const hasLength = Number.isSafeInteger(declared) && declared >= 0;
+    if (!hasLength && maxBytes === Infinity) {
+      res.stream.destroy();
+      throw new TeamHttpError('missing attachment size', 'team_blob_invalid', 502);
+    }
     if (declared > maxBytes) {
       res.stream.destroy();
       throw new TeamHttpError('file too large', 'team_blob_too_large', 413);
@@ -384,9 +394,9 @@ export function teamDownloadToFile(
     const counter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         size += chunk.length;
-        if (size > maxBytes) callback(new TeamHttpError('file too large', 'team_blob_too_large', 413));
+        if (size > maxBytes || (hasLength && size > declared)) callback(new TeamHttpError('file too large', 'team_blob_too_large', 413));
         else {
-          options.onProgress?.(size, declared);
+          options.onProgress?.(size, hasLength ? declared : 0);
           callback(null, chunk);
         }
       },
@@ -396,6 +406,9 @@ export function teamDownloadToFile(
     try {
       await pipeline(res.stream, counter, createWriteStream(tmp, { flags: 'wx' }), { signal: options.signal });
       options.signal?.throwIfAborted();
+      if (hasLength && size !== declared) {
+        throw new TeamHttpError('incomplete download', 'team_blob_invalid', 502);
+      }
       await fs.rename(tmp, destPath);
       return size;
     } catch (error) {
@@ -417,7 +430,12 @@ export function teamDownloadLimited(urlPath: string, maxBytes: number, signal?: 
     if (res.status < 200 || res.status >= 300) {
       parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
     }
-    const declared = Number(res.headers['content-length'] || 0);
+    const declared = Number(res.headers['content-length'] ?? NaN);
+    const hasLength = Number.isSafeInteger(declared) && declared >= 0;
+    if (!hasLength && maxBytes === Infinity) {
+      res.stream.destroy();
+      throw new TeamHttpError('missing attachment size', 'team_blob_invalid', 502);
+    }
     if (declared > maxBytes) {
       res.stream.destroy();
       throw new TeamHttpError('file too large to preview', 'team_preview_too_large', 413);

@@ -28,6 +28,7 @@ if (!document.elementFromPoint) document.elementFromPoint = () => null;
 afterEach(() => {
   cleanup();
   upload.mockReset();
+  vi.unstubAllGlobals();
 });
 
 function renderComposer(props: Partial<ComponentProps<typeof ChatComposer>> = {}) {
@@ -112,5 +113,50 @@ describe('ChatComposer 两批附件', () => {
     expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
     await act(async () => pending[1]({ id: 'tblob_b', filename: 'b.txt', size_bytes: 1, content_type: 'text/plain' }));
     await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false));
+  });
+});
+
+
+describe('ChatComposer folder attachments', () => {
+  it.each(['drop', 'paste', 'drop without items', 'paste without an entry'])('uploads the native folder path for %s', async (inputKind) => {
+    const folder = new File([], '资料');
+    const blob = { id: 'tblob_folder', filename: '资料.zip', size_bytes: 32, content_type: 'application/zip' };
+    const uploadFolder = vi.fn().mockResolvedValue({ blob, skippedDirs: [] });
+    vi.stubGlobal('electronAPI', {
+      team: { uploadFolder },
+      getFilePath: () => 'C:\\资料',
+      localDb: { sessionShare: { classifyPath: vi.fn().mockResolvedValue({ kind: 'directory' }) } },
+    });
+    const onAttachments = vi.fn();
+    renderComposer({ onAttachments });
+    const input = screen.getByRole('textbox', { name: 'input.label' });
+    const transfer = {
+      files: [folder],
+      items: inputKind === 'drop without items' ? [] : [{
+        kind: 'file', getAsFile: () => folder,
+        webkitGetAsEntry: () => inputKind === 'paste without an entry' ? null : { isDirectory: true },
+      }],
+      types: ['Files'],
+      getData: () => '',
+    };
+    if (inputKind.startsWith('paste')) fireEvent.paste(input, { clipboardData: transfer });
+    else fireEvent.drop(input, { dataTransfer: transfer });
+    await waitFor(() => expect(onAttachments).toHaveBeenCalledWith([blob]));
+    expect(uploadFolder).toHaveBeenCalledExactlyOnceWith('s1', 'C:\\资料', { dataOwnerId: null, ownerGeneration: 0 });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('streams an ordinary disk attachment via its native path', async () => {
+    const localPath = 'C:\\work\\file.txt';
+    vi.stubGlobal('electronAPI', { getFilePath: () => localPath });
+    const file = new File(['text'], 'file.txt', { type: 'text/plain' });
+    upload.mockResolvedValue({ id: 'tblob_file', filename: file.name, size_bytes: 4, content_type: file.type });
+    renderComposer();
+    fireEvent.drop(screen.getByRole('textbox', { name: 'input.label' }), {
+      dataTransfer: { files: [file], items: [], types: ['Files'] },
+    });
+    await waitFor(() => expect(upload).toHaveBeenCalledWith('s1', {
+      filePath: localPath, filename: file.name, contentType: file.type, chatAttachmentOwner: { dataOwnerId: null, ownerGeneration: 0 },
+    }));
   });
 });

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import binascii
 import mimetypes
 import re
@@ -29,7 +30,7 @@ from awb_common.objectstore import ObjectNotFound
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import is_beatrice
-from awb_cp.team.blobs import blob_view, read_blob, save_blob
+from awb_cp.team.blobs import blob_file_response, blob_view, save_blob
 from awb_cp.team.core import (
     ordered_runs,
     ACTOR_EMPLOYEE,
@@ -2672,14 +2673,17 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
 
 @_tool("attachment_download", "attachment", "Download an attachment from a task, comment, or Team chat message. "
        "A digital employee can download private attachments from its current chat. "
-       "The file is saved into output_dir (default: your working directory) and its path is returned. "
+       "The file is streamed into output_dir (default: your working directory) and its path is returned. "
+       "Folders sent in Team chat arrive as ZIP attachments. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
            "attachment_id": _p("string", "Attachment id (or blob id) from a task, comment, or chat message; the <id> of an `attachment://<id>` link"),
            "output_dir": _p("string", "Directory to save into, relative to your working directory"),
        }, required=("attachment_id",))
 def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    ref = args["attachment_id"]
+    ref = args.get("attachment_id")
+    if not isinstance(ref, str) or not ref or len(ref) > 128:
+        raise _bad("attachment_id must be a valid attachment or blob id")
     att = session.get(tm.TeamAttachment, ref)
     blob = session.get(tm.TeamBlob, att.blob_id if att else ref)
     if blob is None or blob.space_id != ident.space_id or (att is not None and att.space_id != ident.space_id):
@@ -2692,12 +2696,16 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
     if not access.allows_blob(session, blob, access.for_identity(session, ident), chat_user_id=actor,
                               upload_user_id=ident.originator_user_id, chat_run=run):
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
-    if int(blob.size_bytes) > MAX_TOOL_BYTES:
-        raise TeamError(f"attachment is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")
-    data = read_blob(ctx, blob.id)
-    return {"attachment_id": att.id if att else None, "blob_id": blob.id,
-            "filename": att.filename if att else blob.filename, "content_type": blob.content_type,
-            "size_bytes": len(data), "content_base64": base64.b64encode(data).decode("ascii")}
+    filename = att.filename if att else blob.filename
+    response = blob_file_response(ctx, blob.id, filename, blob.content_type, blob.size_bytes)
+    response.headers["X-Team-Attachment"] = json.dumps({
+        "attachment_id": att.id if att else None,
+        "blob_id": blob.id,
+        "filename": filename,
+        "content_type": blob.content_type,
+        "size_bytes": int(blob.size_bytes),
+    }, ensure_ascii=True, separators=(",", ":"))
+    return response
 
 
 @_tool("attachment_upload", "attachment", "Upload a file (multica attachment upload). Give path (a file in your "

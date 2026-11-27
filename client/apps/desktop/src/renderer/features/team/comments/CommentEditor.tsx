@@ -306,6 +306,7 @@ export const CommentEditor = forwardRef<
     className?: string;
     /** 粘贴 / 拖进来的文件（有 `onUploadFile` 时是图片以外的；见文件头）；不给时文件粘贴、拖放走浏览器默认 */
     onFiles?: (files: File[]) => void;
+    onFileTransfer?: (transfer: DataTransfer) => boolean;
     /**
      * `lists` 时粘贴 / 拖进来的图片在原位放占位并交给它上传（见文件头）：返回传好的文件，原位换成图片；
      * 返回 null 表示这个文件不放进正文（占位去掉）；抛错是上传失败（占位变红，错误信息进提示）
@@ -320,12 +321,12 @@ export const CommentEditor = forwardRef<
     /** 在某个任务的描述 / 评论里才给：选中文字的浮条上出「用选中内容创建子任务」（见 RichBubbleMenu）；`lists` 时才有浮条 */
     onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
   }
->(function CommentEditor({ initial, label, placeholder, disabled, autoFocus, debounceMs = 0, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, onPasteText, resolveIssueRef, onCreateSubIssue }, ref) {
+>(function CommentEditor({ initial, label, placeholder, disabled, autoFocus, debounceMs = 0, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onFileTransfer, onUploadFile, onUploadingChange, onPasteText, resolveIssueRef, onCreateSubIssue }, ref) {
   const { t } = useTranslation('teamIssues');
   const openPreviewItem = useOpenPreviewItem();
   const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
-  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, openPreviewItem, t });
-  handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, openPreviewItem, t };
+  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onFileTransfer, onUploadFile, onUploadingChange, onPasteText, openPreviewItem, t });
+  handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onFileTransfer, onUploadFile, onUploadingChange, onPasteText, openPreviewItem, t };
   const shownPlaceholder = useRef(placeholder ?? label);
   shownPlaceholder.current = placeholder ?? label;
   const uploading = useRef(false);
@@ -449,6 +450,7 @@ export const CommentEditor = forwardRef<
       },
       clipboardTextSerializer: (slice) => (lists ? richToMarkdown(slice.content) : fragmentToMarkdown(slice.content)),
       handlePaste: (view, event, slice) => {
+        if (event.clipboardData && handlers.current.onFileTransfer?.(event.clipboardData)) return true;
         if (routeFiles(view, event.clipboardData?.files)) return true;
         const text = event.clipboardData?.getData('text/plain') ?? '';
         if (text && handlers.current.onPasteText?.(text)) return true;
@@ -492,7 +494,9 @@ export const CommentEditor = forwardRef<
       },
       handleDrop: (view, event) => {
         const drag = event as DragEvent;
-        if (!routeFiles(view, drag.dataTransfer?.files, { left: drag.clientX, top: drag.clientY })) return false;
+        if (drag.defaultPrevented) return true;
+        const consumed = drag.dataTransfer && handlers.current.onFileTransfer?.(drag.dataTransfer);
+        if (!consumed && !routeFiles(view, drag.dataTransfer?.files, { left: drag.clientX, top: drag.clientY })) return false;
         // 标记已处理，外层输入框的投放区（useFileDropZone）不再传一遍
         event.preventDefault();
         return true;

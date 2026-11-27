@@ -129,6 +129,13 @@ function DraftChatComposer({
 }) {
   const draft = useCommentDraft(draftKey);
   return <ChatComposer {...props} value={draft.content} attachments={draft.attachments}
+    captureAttachmentTarget={() => {
+      const generation = commentDrafts.generation(draftKey);
+      return {
+        isCurrent: () => commentDrafts.generation(draftKey) === generation,
+        append: (blobs) => commentDrafts.addAttachments(draftKey, blobs, generation),
+      };
+    }}
     hasAnnotations={draft.annotations.length > 0}
     annotationHeader={<ReplyAnnotations draftKey={draftKey} annotations={draft.annotations}
       disabled={props.sending || props.disabled} revealSource={revealAnnotationSource} />}
@@ -165,7 +172,10 @@ export const __resetAppliedRestoresForTest = () => appliedRestores.clear();
 
 function moveDraft(from: string, to: string) {
   const left = commentDrafts.get(from);
-  if (!left.content && !left.attachments.length) return;
+  if (!left.content && !left.attachments.length) {
+    commentDrafts.invalidateUploads(from);
+    return;
+  }
   commentDrafts.setContent(to, left.content);
   commentDrafts.setAttachments(to, left.attachments);
   commentDrafts.clear(from);

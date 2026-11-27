@@ -29,6 +29,10 @@ import { SendButton } from '@/components/new-chat/SendButton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
 import { cn } from '@/lib/utils';
+import { classifyUnclassifiedDroppedItems, getDroppedFileItems } from '@/lib/fileDrop';
+import { getDeferredDropDirectory } from '@/lib/globalDropIntercept';
+import { isDataOwnerPushStampCurrent, rendererDataOwnerStamp } from '@/contexts/dataOwnerGeneration';
+import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
@@ -38,6 +42,7 @@ import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
   AttachmentPreviewLayer,
   FileDropOverlay,
+  dedupFiles,
   PASTE_AS_FILE_THRESHOLD,
   pastedTextFile,
   uploadFiles,
@@ -118,6 +123,7 @@ export function ChatComposer({
   onRegeneratePrediction,
   attachments,
   onAttachments,
+  captureAttachmentTarget,
   name,
   employeeId,
   employees,
@@ -154,6 +160,7 @@ export function ChatComposer({
   onRegeneratePrediction?: () => void;
   attachments: UploadedBlob[];
   onAttachments: (v: UploadedBlob[]) => void;
+  captureAttachmentTarget?: () => { isCurrent: () => boolean; append: (blobs: UploadedBlob[]) => void };
   name: string;
   employeeId?: string;
   /** 员工按钮下拉里能换的数字员工 */
@@ -197,13 +204,14 @@ export function ChatComposer({
   // 在传的批数，不是开关：先粘贴 A 再拖入 B，A 先传完时不能把「上传中」整个关掉、放 B 没传完就发送
   const [uploadsInFlight, setUploadsInFlight] = useState(0);
   const uploading = uploadsInFlight > 0;
+  const activeUploads = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const picker = useMentionPicker({ spaceId, placement: menuSide === 'bottom' ? 'below' : 'above' });
   const editor = picker.editor;
   useImperativeHandle(ref, () => ({
     prepareSend() {
-      if (uploading) setUploadError(t('input.sendWaitUpload'));
-      if (disabled || uploading || sending) return false;
+      if (activeUploads.current) setUploadError(t('input.sendWaitUpload'));
+      if (disabled || activeUploads.current || sending) return false;
       editor.current?.flush();
       return true;
     },
@@ -250,27 +258,74 @@ export function ChatComposer({
   const tabLabel = t('newChat.chatInput.recommendationShortcut', { ns: 'common' });
   const shownError = error ?? uploadError;
 
-  // 上传期间输入框、附件可能又变了，传完以最新的为准
-  const latest = useRef({ value, attachments });
-  latest.current = { value, attachments };
-  const pickFiles = async (files: File[]): Promise<boolean> => {
-    if (!files.length) return false;
-    setUploadsInFlight((n) => n + 1);
+  const latest = useRef(attachments);
+  latest.current = attachments;
+  const pickFiles = async (
+    files: File[],
+    dropped?: ReturnType<typeof getDroppedFileItems>,
+    deferredDirectory?: Promise<File | null>,
+  ): Promise<boolean> => {
+    if (disabled || sending || (!files.length && !dropped && !deferredDirectory)) return false;
+    const owner = rendererDataOwnerStamp();
+    const target = captureAttachmentTarget?.() ?? {
+      isCurrent: () => true,
+      append: (blobs: UploadedBlob[]) => {
+        latest.current = [...latest.current, ...blobs];
+        onAttachments(latest.current);
+      },
+    };
+    const isCurrent = () => target.isCurrent() && isDataOwnerPushStampCurrent(owner);
+    activeUploads.current += 1;
+    setUploadsInFlight(activeUploads.current);
     try {
       let failed: string | null = null;
-      const blobs = await uploadFiles(spaceId, files, (_file, e) => {
-        failed = decodeTeamError(e).message;
-      });
-      // 成功的先挂上，失败的单独提示，不连带丢掉已传好的
-      if (blobs.length) onAttachments([...latest.current.attachments, ...blobs]);
+      const electron = window.electronAPI;
+      const deferred = deferredDirectory ? await deferredDirectory : null;
+      const classified = dropped?.unclassified.length && electron?.localDb?.sessionShare
+        ? await classifyUnclassifiedDroppedItems(dropped.unclassified, {
+          getFilePath: (file) => electron.getFilePath(file),
+          classifyPath: (path) => electron.localDb.sessionShare.classifyPath({ path }),
+        })
+        : { files: dropped?.unclassified ?? [], directories: [] };
+      if (!isCurrent()) return false;
+      const blobs = await uploadFiles(spaceId, dedupFiles([...files, ...classified.files]), (_file, error) => {
+        failed = decodeTeamError(error).message;
+      }, { isCurrent, owner });
+      const directories = deferred ? [deferred] : [...(dropped?.directories ?? []), ...classified.directories];
+      for (const directory of directories) {
+        if (!isCurrent()) return false;
+        try {
+          const path = electron.getFilePath(directory);
+          const { blob, skippedDirs } = await electron.team.uploadFolder(spaceId, path, owner);
+          if (!isCurrent()) return false;
+          blobs.push(blob as UploadedBlob);
+          notifySkippedDirs(skippedDirs, t);
+        } catch (error) {
+          failed = decodeTeamError(error).message;
+        }
+      }
+      if (!isCurrent()) return false;
+      if (blobs.length) target.append(blobs);
       setUploadError(failed);
       return failed === null;
-    } catch (e) {
-      setUploadError(decodeTeamError(e).message);
+    } catch (error) {
+      if (isCurrent()) setUploadError(decodeTeamError(error).message);
       return false;
     } finally {
-      setUploadsInFlight((n) => n - 1);
+      activeUploads.current -= 1;
+      setUploadsInFlight(activeUploads.current);
     }
+  };
+  const onFileTransfer = (transfer: DataTransfer): boolean => {
+    const deferred = getDeferredDropDirectory(transfer);
+    if (deferred) {
+      void pickFiles([], undefined, deferred);
+      return true;
+    }
+    const dropped = getDroppedFileItems(transfer, { classifyMissingEntries: true });
+    if (!dropped.files.length && !dropped.directories.length && !dropped.unclassified.length) return false;
+    void pickFiles(dropped.files, dropped);
+    return true;
   };
   /** 超长纯文本变成 pasted-text.txt 附件；返回 true 表示接管了这次粘贴 */
   const pasteText = (text: string): boolean => {
@@ -297,10 +352,10 @@ export function ChatComposer({
       platform: window.electronAPI?.platform,
     });
     if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return false;
-    if (intent !== 'ignore' && !empty && !uploading && !sending) onSend();
+    if (intent !== 'ignore' && !empty && !activeUploads.current && !sending) onSend();
     return true;
   };
-  const drop = useFileDropZone((files) => void pickFiles(files), !disabled);
+  const drop = useFileDropZone((_files, transfer) => { onFileTransfer(transfer); }, !disabled);
 
   return (
     <div
@@ -345,7 +400,7 @@ export function ChatComposer({
             slash.onTrigger(next);
           }}
           onKeyDown={onKeyDown}
-          onFiles={(files) => void pickFiles(files)}
+          onFileTransfer={onFileTransfer}
           onPasteText={pasteText}
         />
         {picker.popup}
@@ -503,6 +558,7 @@ export function ChatComposer({
                     ? onStop
                     : () => {
                         // 停笔不到 100ms 就点发送：先把编辑器里还没回调的内容补发进草稿，发出去的是最新内容
+                        if (activeUploads.current) return;
                         editor.current?.flush();
                         onSend();
                       }

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,29 @@ class FakeNode:
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict]] = []
+        self.resume_download = threading.Event()
         node = self
 
         class H(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 node.requests.append((self.path, body))
+                args = body.get("args") or {}
+                if body.get("token") == TOKEN and body.get("name") == "attachment_download":
+                    data = b"file body"
+                    size = len(data) + (1 if args.get("attachment_id") == "truncated" else 0)
+                    filename = "a" * 252 + ".zip" if args.get("attachment_id") == "long-name" else "../evil/report.txt"
+                    meta = {"filename": filename, "blob_id": "b1", "size_bytes": size}
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("X-Team-Attachment", json.dumps(meta))
+                    self.end_headers()
+                    if args.get("attachment_id") == "slow":
+                        node.resume_download.wait(10)
+                        return
+                    self.wfile.write(data)
+                    return
                 status, payload = node.answer(self.path, body)
                 data = json.dumps(payload).encode()
                 self.send_response(status)
@@ -60,9 +78,6 @@ class FakeNode:
             return 404, {"error": "unknown tool: nope", "code": "UNKNOWN_TOOL", "data": {"available": ["issue_get"]}}
         if name == "issue_create" and "title" not in args:
             return 400, {"error": "invalid arguments", "code": "INVALID_ARGS", "data": {"schema": {"type": "object"}}}
-        if name == "attachment_download":
-            return 200, {"result": {"filename": "../evil/report.txt", "blob_id": "b1",
-                                    "content_base64": base64.b64encode(b"file body").decode()}}
         if name == "repo_checkout":
             return 200, {"result": {"url": args["url"], "checkout": {"url": args["url"], "ref": args.get("ref", "")}}}
         return 200, {"result": {"echo": name, "args": args}}
@@ -136,6 +151,67 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
     assert TOKEN not in stdout and TOKEN not in stderr
     sent = [b for _, b in node.requests]
     assert all(b["token"] == TOKEN for b in sent)
+
+
+def test_truncated_attachment_keeps_previous_download(tmp_path: Path) -> None:
+    node = FakeNode()
+    try:
+        target = tmp_path / "report.txt"
+        target.write_bytes(b"existing")
+        out, _, _ = run_session(
+            [call(1, "attachment_download", {"attachment_id": "truncated"})],
+            {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN},
+            tmp_path,
+        )
+        assert out[1]["result"]["isError"]
+        assert payload(out[1])["code"] == "DOWNLOAD_FAILED"
+        assert target.read_bytes() == b"existing"
+        assert list(tmp_path.iterdir()) == [target]
+    finally:
+        node.server.shutdown()
+        node.server.server_close()
+
+
+def test_long_attachment_name_is_saved_under_a_valid_local_name(tmp_path: Path) -> None:
+    node = FakeNode()
+    try:
+        out, _, _ = run_session([call(1, "attachment_download", {"attachment_id": "long-name"})],
+                                {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+        result = payload(out[1])
+        assert result["filename"] == "a" * 252 + ".zip"
+        path = Path(result["path"])
+        assert path.suffix == ".zip" and path.read_bytes() == b"file body"
+    finally:
+        node.server.shutdown()
+        node.server.server_close()
+
+
+def test_sigterm_removes_inflight_attachment_parts(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        return
+    node = FakeNode()
+    proc = subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, cwd=tmp_path,
+                            env={**os.environ, "BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN})
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write((json.dumps(call(1, "attachment_download", {"attachment_id": "slow"})) + "\n").encode())
+        proc.stdin.flush()
+        until = time.monotonic() + 5
+        while not list(tmp_path.glob(".attachment-*")) and time.monotonic() < until:
+            time.sleep(0.02)
+        assert list(tmp_path.glob(".attachment-*"))
+        proc.terminate()
+        assert proc.wait(timeout=5) == 143
+        assert not list(tmp_path.iterdir())
+    finally:
+        node.resume_download.set()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        if proc.stdin is not None:
+            proc.stdin.close()
+        node.server.shutdown()
+        node.server.server_close()
 
 
 def test_workflow_tool_list_includes_status_catalog_rules(tmp_path: Path) -> None:

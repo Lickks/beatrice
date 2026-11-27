@@ -113,6 +113,14 @@ class CPClient:
         data = json_codec.dump_bytes(body)
         return self._json(self._call("POST", path, data, self._headers(), timeout))
 
+    def open_attachment(self, body: dict[str, Any]) -> Any:
+        request = urllib.request.Request(
+            f"{self.base}/team/node/v1/tool", data=json_codec.dump_bytes(body),
+            headers=self._headers(), method="POST",
+        )
+        with self._map_errors():
+            return urllib.request.urlopen(request, timeout=300)
+
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
         return self._json(self._call("GET", path, None, self._headers(), timeout))
 
