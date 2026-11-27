@@ -441,6 +441,7 @@ async function previewAwbCodexFileRestorePlan(
   return {
     canRewind: true,
     filesChanged: diff.paths,
+    omittedPaths: diff.omittedPaths,
     insertions: diff.insertions,
     deletions: diff.deletions,
   };

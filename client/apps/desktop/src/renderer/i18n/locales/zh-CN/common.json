@@ -7582,6 +7582,7 @@
         "noChanges": "没有需要回滚的文件改动",
         "continueWillTruncate": "继续后会移除这条消息之后的对话记录",
         "noPerFileDiff": "该 SDK 版本不支持单文件 diff 预览",
+        "omittedPaths": "受保存点大小限制，以下 {{count}} 个文件不参与回退",
         "summaryDefault": "后续消息会被丢弃，工作目录里的 {{count}} 个文件会回退到那一刻。",
         "summaryRunning": "当前任务会被停止；这条消息之后的对话会被回退。停止前无法确认项目文件是否会恢复。",
         "summaryEmpty": "这条消息之后没有检测到项目文件改动，继续后会移除后续对话记录。",

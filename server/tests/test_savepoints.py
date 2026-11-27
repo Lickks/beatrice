@@ -98,17 +98,52 @@ class SavepointTests(unittest.TestCase):
         self.assertTrue(all(Path(env["GIT_INDEX_FILE"]).is_relative_to(state)
                             for _, _, env in calls if "GIT_INDEX_FILE" in env))
 
+    def test_budget_omissions_survive_rewind_and_do_not_write_objects(self):
+        from unittest.mock import patch
+        binary = self.root / "artifact.bin"
+        binary.write_bytes(b"x" * 30)
+        (self.root / "a.txt").write_bytes(b"a" * 8)
+        (self.root / "b.txt").write_bytes(b"b" * 8)
+        oid = _git(self.root, "hash-object", "artifact.bin").stdout.strip()
+        with patch.object(savepoints, "_MAX_FILE_BYTES", 12), patch.object(savepoints, "_MAX_CAPTURE_BYTES", 14):
+            start = savepoints.capture(self.root, self.op, session_id="s", kind="turn-start")
+            (self.root / "a.txt").write_text("changed")
+            savepoints.capture(self.root, self.op, session_id="s", kind="after-edit")
+            binary.write_text("small")
+            diff = savepoints.diff_worktree_vs_commit(self.root, self.op, start["commit"])
+            self.assertIn("artifact.bin", diff["omittedPaths"])
+            self.assertIn("b.txt", diff["omittedPaths"])
+            savepoints.restore_paths(self.root, self.op, session_id="s", target_commit=start["commit"])
+            self.assertEqual(binary.read_text(), "small")
+            self.assertEqual((self.root / "a.txt").read_bytes(), b"a" * 8)
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", oid], cwd=self.root).returncode, 0)
+
+    def test_rewind_preserves_directory_containing_excluded_file(self):
+        from unittest.mock import patch
+        item = self.root / "item"
+        item.write_text("original")
+        start = savepoints.capture(self.root, self.op, session_id="s", kind="turn-start")
+        item.unlink()
+        item.mkdir()
+        (item / "large").write_bytes(b"x" * 20)
+        with patch.object(savepoints, "_MAX_FILE_BYTES", 10):
+            result = savepoints.restore_paths(self.root, self.op, session_id="s",
+                                              target_commit=start["commit"], paths=["item"])
+        self.assertEqual(result["restored"], [])
+        self.assertEqual((item / "large").read_bytes(), b"x" * 20)
+
     def test_capture_reports_git_timeout(self) -> None:
         from unittest.mock import patch
 
         run_git = savepoints.run_git
 
         def timeout_on_add(root, args, **kwargs):
-            if args == ["add", "-A"]:
+            if args[:2] == ["update-index", "--add"]:
                 Path(kwargs["extra_env"]["GIT_INDEX_FILE"] + ".lock").touch()
                 raise subprocess.TimeoutExpired(args, kwargs["timeout"])
             return run_git(root, args, **kwargs)
 
+        (self.root / "new.txt").write_text("new")
         with patch.object(savepoints, "run_git", side_effect=timeout_on_add):
             with self.assertRaises(savepoints.SavepointError) as caught:
                 savepoints.capture(self.root, self.op, session_id="sess_1", kind="turn-start")

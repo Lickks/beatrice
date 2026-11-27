@@ -29,6 +29,7 @@ parse node-produced chains with the existing parser.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -91,6 +92,8 @@ _BLOCKED_STATE_MARKERS = (
     "REVERT_HEAD",
 )
 
+_MAX_FILE_BYTES = 10 * 1024 * 1024
+_MAX_CAPTURE_BYTES = 200 * 1024 * 1024
 _GIT_TIMEOUT_SEC = 120.0
 _team_git_settings: Any = None
 
@@ -399,6 +402,7 @@ def build_trailer_block(meta: dict[str, Any]) -> str:
         ("BaseHead", "baseHead"),
         ("Baseline", "baselineCommit"),
         ("PreRollback", "preRollbackCommit"),
+        ("Omitted", "omitted"),
     ]
     lines: list[str] = []
     for key, field in keys:
@@ -444,6 +448,20 @@ def _commit_parent_count(root: Path, op: Operator, commit: str) -> int:
     return max(0, len(out.split()) - 1)
 
 
+def _snapshot_omissions(root: Path, op: Operator, commit: str) -> list[str]:
+    message = _run_ok(root, ["show", "-s", "--format=%B", commit], op=op)
+    _, fields = parse_trailer_block(message.decode("utf-8", "replace"))
+    if not fields.get("Session") or not fields.get("Omitted"):
+        return []
+    try:
+        paths = json.loads(fields["Omitted"])
+    except ValueError as exc:
+        raise SavepointError("invalid snapshot omissions", "git_error") from exc
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise SavepointError("invalid snapshot omissions", "git_error")
+    return paths
+
+
 def register_snapshot(root: Path, op: Operator, *, session_id: str, source_commit: str,
                       kind: str, anchor: str) -> dict[str, Any]:
     """Register an already trusted tree in a different conversation namespace."""
@@ -452,8 +470,9 @@ def register_snapshot(root: Path, op: Operator, *, session_id: str, source_commi
         raise SavepointError("invalid snapshot registration", "bad_params")
     _ensure_ready(root, op)
     tree = _run_ok(root, ["rev-parse", f"{source_commit}^{{tree}}"], op=op).decode().strip()
+    omitted = _snapshot_omissions(root, op, source_commit)
     message = "Conversation snapshot\n\n" + build_trailer_block({
-        "sessionId": sid, "kind": kind, "anchor": anchor})
+        "sessionId": sid, "kind": kind, "anchor": anchor, "omitted": json.dumps(omitted) if omitted else None})
     with _chain_lock(root.resolve(), sid):
         for _ in range(_CAS_RETRIES):
             parent = savepoint_tip(root, op, sid)
@@ -498,8 +517,8 @@ def capture(
     head = _head_commit_or_none(root, op)
     branch = _current_branch(root, op) if head else None
 
-    tree = _staged_tree(root, op, sid, head)
-    if skip_if_tree_equals:
+    tree, omitted = _staged_tree(root, op, sid, head)
+    if skip_if_tree_equals and not omitted:
         base_proc = _run(root, ["rev-parse", f"{skip_if_tree_equals.strip()}^{{tree}}"], op=op)
         if base_proc.returncode == 0:
             base_tree = (base_proc.stdout or b"").decode().strip()
@@ -512,6 +531,7 @@ def capture(
         **({"anchor": anchor} if anchor else {}),
         **(extra_meta or {}),
     }
+    meta["omitted"] = json.dumps(omitted) if omitted else None
     if branch:
         meta["branch"] = branch
     if head:
@@ -540,12 +560,8 @@ def capture(
         raise SavepointError("savepoint chain tip changed concurrently", "savepoint_conflict")
 
 
-def _staged_tree(root: Path, op: Operator, sid: str, head: str | None) -> str:
-    """把工作树整棵 stage 进这个会话自己的索引，返回树对象。HEAD、当前分支、用户的索引和工作树都不动。
-
-    索引在两次快照之间留着：``read-tree -m HEAD`` 换成 HEAD 的内容，内容没变的路径保留上次的文件状态（大小、修改
-    时间），``add -A`` 就只重读改过的文件。每次都从空索引起步的话，整个仓库的文件每次都要重新读一遍、算哈希。
-    """
+def _staged_tree(root: Path, op: Operator, sid: str, head: str | None) -> tuple[str, list[str]]:
+    """Stage eligible changes in a session-private index seeded from HEAD."""
     import hashlib
 
     state = _state_dir(op, root)
@@ -559,43 +575,65 @@ def _staged_tree(root: Path, op: Operator, sid: str, head: str | None) -> str:
         elif not index_path.exists() or _run(root, ["read-tree", "-m", head], op=op, extra_env=extra_env).returncode:
             index_path.unlink(missing_ok=True)  # 没有或读不了（损坏、半截）：从 HEAD 重新起一份
             _run_ok(root, ["read-tree", head], op=op, extra_env=extra_env, what="read-tree")
-        # `add -A` honours .gitignore, so node_modules / build output stay out.
-        # It also records nested repos as gitlinks (submodule semantics) — the
-        # same thing the local snapshot does.
-        _stage_snapshot_files(root, op, extra_env)
+        omitted = _stage_snapshot_files(root, op, extra_env)
         tree = _run_ok(root, ["write-tree"], op=op, extra_env=extra_env, what="write-tree").decode().strip()
     if not tree:
         raise SavepointError("write-tree produced no tree", "git_error")
     _prune_indexes(state, keep=name)
-    return tree
+    return tree, omitted
 
 
-def _stage_snapshot_files(root: Path, op: Operator, extra_env: dict[str, str]) -> None:
-    if root not in _team_snapshot_dirs.get():
-        _run_ok(root, ["add", "-A"], op=op, extra_env=extra_env, what="add")
-        return
-
+def _stage_snapshot_files(root: Path, op: Operator, extra_env: dict[str, str]) -> list[str]:
     from awb_node.team.turn_changes import _sensitive
 
-    # The separate repository has no HEAD or tracked files. Only snapshot
-    # regular worktree files that can be exported safely to another chat.
-    paths = _run_ok(root, ["ls-files", "-z", "--others", "--exclude-standard"], op=op, extra_env=extra_env)
+    separate = root in _team_snapshot_dirs.get()
+    paths = _run_ok(root, ["ls-files", "-z", "--modified", "--others", "--exclude-standard"],
+                    op=op, extra_env=extra_env)
     selected = []
-    for raw in paths.split(b"\0"):
-        if not raw:
-            continue
+    removed = []
+    omitted = []
+    remaining = _MAX_CAPTURE_BYTES
+    for raw in sorted(set(paths.split(b"\0")) - {b""}):
+        raw = raw.rstrip(b"/")
         path = os.fsdecode(raw)
-        if _sensitive(path):
+        if separate and _sensitive(path):
             continue
         try:
             info = (root / path).lstat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
+            removed.append(raw)
             continue
-        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-            selected.append(raw)
+        if separate and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+            continue
+        if stat.S_ISDIR(info.st_mode) and not (root / path / ".git").exists():
+            # A formerly tracked file became a directory. Its children have
+            # their own entries; never hand a recursive pathspec to git add.
+            removed.append(raw)
+            continue
+        if stat.S_ISREG(info.st_mode):
+            if info.st_size > min(_MAX_FILE_BYTES, remaining):
+                omitted.append(path)
+                continue
+            remaining -= info.st_size
+        selected.append(raw)
+    if removed:
+        _run_ok(root, ["update-index", "--force-remove", "-z", "--stdin"], op=op,
+                extra_env=extra_env, stdin=b"\0".join(removed) + b"\0")
     if selected:
-        _run_ok(root, ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"],
-                op=op, extra_env=extra_env, stdin=b"\0".join(selected) + b"\0", what="add")
+        _run_ok(root, ["update-index", "--add", "--replace", "-z", "--stdin"], op=op,
+                extra_env=extra_env, stdin=b"\0".join(selected) + b"\0")
+    return omitted
+
+
+def _omission_conflicts(paths: list[str]) -> tuple[set[str], set[str]]:
+    # Restoring a directory/file replacement can also remove a skipped child.
+    exact = set(paths)
+    ancestors = {str(parent) for path in paths for parent in Path(path).parents}
+    return exact, ancestors
+
+
+def _overlaps_omission(path: str, exact: set[str], ancestors: set[str]) -> bool:
+    return path in exact or path in ancestors or any(str(p) in exact for p in Path(path).parents)
 
 
 def _prune_indexes(state: Path, *, keep: str) -> None:
@@ -725,8 +763,7 @@ def diff_worktree_vs_commit(root: Path, op: Operator, target_commit: str) -> dic
     set for a rewind (every path whose content or existence differs) plus the
     line totals the rewind preview shows the user.
 
-    Computed by writing the worktree into a temporary index (``add -A``, so
-    .gitignore is honoured exactly as it was when the snapshot was taken) and
+    Computed by staging eligible changes in a temporary index and
     diffing that tree against the target. Direction is worktree → target, i.e.
     the direction the rewind will actually apply, so the counts need no
     swapping. Binary files come back as ``-``/``-`` and contribute 0.
@@ -744,8 +781,11 @@ def diff_worktree_vs_commit(root: Path, op: Operator, target_commit: str) -> dic
     os.unlink(index_path)
     extra_env = {"GIT_INDEX_FILE": index_path}
     try:
-        _run_ok(root, ["read-tree", "--empty"], op=op, extra_env=extra_env, what="read-tree")
-        _run_ok(root, ["add", "-A"], op=op, extra_env=extra_env, what="add")
+        head = _head_commit_or_none(root, op)
+        _run_ok(root, ["read-tree", head or "--empty"], op=op, extra_env=extra_env)
+        omitted = _stage_snapshot_files(root, op, extra_env)
+        omitted = sorted(set(omitted).union(_snapshot_omissions(root, op, target)))
+        exclusions = _omission_conflicts(omitted)
         worktree_tree = _run_ok(
             root, ["write-tree"], op=op, extra_env=extra_env, what="write-tree"
         ).decode().strip()
@@ -770,12 +810,12 @@ def diff_worktree_vs_commit(root: Path, op: Operator, target_commit: str) -> dic
             if len(parts) != 3:
                 continue
             added_raw, deleted_raw, path = parts
-            if not path:
+            if not path or _overlaps_omission(path, *exclusions):
                 continue
             paths.append(path)
             insertions += _parse_numstat(added_raw)
             deletions += _parse_numstat(deleted_raw)
-        return {"paths": paths, "insertions": insertions, "deletions": deletions}
+        return {"paths": paths, "insertions": insertions, "deletions": deletions, "omittedPaths": omitted}
     finally:
         try:
             os.unlink(index_path)
@@ -822,13 +862,16 @@ def restore_paths(
         raise SavepointError(f"target commit not found: {target_commit}", "bad_params")
     target = (proc.stdout or b"").decode().strip()
 
+    preview = diff_worktree_vs_commit(root, op, target)
     if paths is None:
-        raw_paths = diff_worktree_vs_commit(root, op, target)["paths"]
+        raw_paths = preview["paths"]
     else:
         raw_paths = list(paths)
 
     clean_paths = [p.replace("\\", "/").lstrip("/") for p in raw_paths if p and not p.startswith("/")]
     clean_paths = [p for p in clean_paths if p and ".." not in Path(p).parts and p != ".git"]
+    exclusions = _omission_conflicts(preview["omittedPaths"])
+    clean_paths = [p for p in clean_paths if not _overlaps_omission(p, *exclusions)]
     if not clean_paths:
         return {"restored": [], "deleted": []}
 
@@ -940,8 +983,6 @@ def marker(
         meta["branch"] = branch
     if head:
         meta["baseHead"] = head
-    message = f"{label or kind}\n\n{build_trailer_block(meta)}"
-
     # Same chain-tip race as capture(): the tree a marker reuses depends on the
     # parent it reads, so read-tip -> commit-tree -> update-ref is one step.
     with _chain_lock(root, sid):
@@ -951,6 +992,8 @@ def marker(
                 proc = _run(root, ["rev-parse", f"{parent}^{{tree}}"], op=op)
                 if proc.returncode != 0:
                     return None
+                omitted = _snapshot_omissions(root, op, parent)
+                meta["omitted"] = json.dumps(omitted) if omitted else None
                 tree = (proc.stdout or b"").decode().strip()
             else:
                 fd, index_path = tempfile.mkstemp(prefix="sp-empty-", dir=str(_state_dir(op, root)))
@@ -974,6 +1017,7 @@ def marker(
             if not tree:
                 return None
 
+            message = f"{label or kind}\n\n{build_trailer_block(meta)}"
             commit_args = ["commit-tree", tree]
             if parent:
                 commit_args += ["-p", parent]

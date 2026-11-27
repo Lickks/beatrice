@@ -7589,6 +7589,7 @@
         "noChanges": "No file changes to roll back",
         "continueWillTruncate": "Continuing will remove the chat after this message",
         "noPerFileDiff": "This SDK version does not support per-file diff preview",
+        "omittedPaths": "Excluded from file rewind due to snapshot size limits ({{count}})",
         "summaryDefault": "Subsequent messages after this will be discarded, and {{count}} files in the working directory will be rolled back to that moment.",
         "summaryRunning": "The current task will stop. Later messages will be rewound. File restoration cannot be confirmed until the task has stopped.",
         "summaryEmpty": "No project file changes were detected after this message. Continuing will remove the later chat.",

@@ -42,13 +42,14 @@ type DialogState =
   | {
       kind: 'default';
       filesChanged: string[];
+      omittedPaths?: string[];
       insertions: number;
       deletions: number;
     }
   // empty: SDK 报告没有文件需要回滚（canRewind=true + filesChanged=[]，
   // 或 canRewind=false 但因"该消息无 checkpoint" / "session 未开 checkpointing"
   // 导致——两种情况语义都是"仅截断对话历史"，让用户继续 Confirm，由后端容错）
-  | { kind: 'empty'; note?: string }
+  | { kind: 'empty'; note?: string; omittedPaths?: string[] }
   // error: 真硬错（IPC 抛错，非 SDK 软拒绝）—— 阻塞 Confirm
   | { kind: 'error'; errorText: string };
 
@@ -101,6 +102,7 @@ export function RewindPreviewDialog({
           setState({
             kind: 'default',
             filesChanged: files,
+            omittedPaths: result.omittedPaths,
             insertions: result.insertions ?? 0,
             deletions: result.deletions ?? 0,
           });
@@ -112,7 +114,7 @@ export function RewindPreviewDialog({
           });
         } else if (result.canRewind) {
           // 文件层面没有检测到改动，仍允许用户回退聊天记录。
-          setState({ kind: 'empty' });
+          setState({ kind: 'empty', omittedPaths: result.omittedPaths });
         } else {
           // SDK 软拒绝（最常见："No file checkpoint found for this message"
           // = 该 user 消息之后没有任何工具改文件；或老 session 没开 checkpointing）。
@@ -215,6 +217,14 @@ export function RewindPreviewDialog({
             {state.kind === 'loading' && <BodyLoading />}
             {state.kind === 'default' && <BodyDefault files={state.filesChanged} />}
             {state.kind === 'empty' && <BodyEmpty note={state.note} />}
+            {(state.kind === 'default' || state.kind === 'empty') && !!state.omittedPaths?.length && (
+              <details className="mt-2 text-13">
+                <summary>{t('chat.rewind.dialog.omittedPaths', { count: state.omittedPaths.length })}</summary>
+                <ul className="max-h-24 overflow-auto">
+                  {state.omittedPaths.map((path) => <li className="break-all" key={path}>{path}</li>)}
+                </ul>
+              </details>
+            )}
             {state.kind === 'error' && <BodyError errorText={state.errorText} />}
           </div>
 

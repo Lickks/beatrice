@@ -462,6 +462,7 @@ export interface RewindFilesResult {
   conversationOnly?: boolean;
   error?: string;
   filesChanged?: string[];
+  omittedPaths?: string[];
   insertions?: number;
   deletions?: number;
 }

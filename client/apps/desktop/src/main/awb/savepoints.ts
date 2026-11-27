@@ -165,8 +165,7 @@ export async function awbListSavepoints(
  * Restore the worktree to `targetCommit`'s tree.
  *
  * Paths are omitted when a rewind must put back *everything* that differs from
- * the target (the usual case). When provided, they are worktree-relative and get
- * re-prefixed for the wire (mirrors `awbRpcPath`).
+ * the target (the usual case). When provided, they are relative to the selected worktree.
  */
 export async function awbRestoreSavepointPaths(
   workdir: string,
@@ -174,16 +173,13 @@ export async function awbRestoreSavepointPaths(
 ): Promise<AwbSavepointRestoreResult> {
   const client = getAwbClientOrThrow();
   const scope = savepointScope(workdir);
-  const paths = input.paths?.map((p) => {
-    const rel = (p || '').replace(/\\/g, '/').replace(/^\/+/, '');
-    return scope.cwd ? `${scope.cwd}/${rel}`.replace(/\/+$/, '') : rel;
-  });
+  const paths = input.paths;
   log.debug('restore savepoint paths', {
     count: paths?.length ?? 'all',
     commit: input.targetCommit.slice(0, 8),
   });
   const res = await client.rpc<AwbSavepointRestoreResult>('savepoint_restore', {
-    workspace: scope.workspace,
+    ...scope,
     session_id: input.sessionId,
     target_commit: input.targetCommit,
     ...(paths ? { paths } : {}),
@@ -192,6 +188,7 @@ export async function awbRestoreSavepointPaths(
 }
 
 export interface AwbSavepointDiffPreview {
+  omittedPaths: string[];
   paths: string[];
   insertions: number;
   deletions: number;
@@ -210,20 +207,17 @@ export async function awbPreviewSavepointDiff(
   const scope = savepointScope(workdir);
   const res = await client.rpc<{
     paths?: string[];
+    omittedPaths?: string[];
     insertions?: number;
     deletions?: number;
   }>('savepoint_changed_paths', {
-    workspace: scope.workspace,
+    ...scope,
     session_id: input.sessionId,
     target_commit: input.targetCommit,
   });
-  // The node reports workspace-relative paths; callers work in worktree scope.
-  const prefix = scope.cwd ? `${scope.cwd}/` : '';
-  const paths = (res?.paths ?? []).map((p) =>
-    prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p,
-  );
   return {
-    paths,
+    paths: res.paths ?? [],
+    omittedPaths: res.omittedPaths ?? [],
     insertions: Number.isFinite(res?.insertions) ? Number(res?.insertions) : 0,
     deletions: Number.isFinite(res?.deletions) ? Number(res?.deletions) : 0,
   };

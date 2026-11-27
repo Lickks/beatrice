@@ -151,7 +151,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'session-management',
     title: '任务管理(含查看已归档 / Fork / Rewind / 批量整理)',
-    oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind);agent 可批量改名与归档。',
+    oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind)，AWB Codex 文件回退预览列出因保存点大小限制跳过的路径;agent 可批量改名与归档。',
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
       'Solo 侧栏置顶区的「切换显示样式」菜单可选手动或最近活动排序。卡片标题过长时可悬停读全文。',
