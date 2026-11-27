@@ -23,6 +23,19 @@ describe('localizeAgentStatus', () => {
     expect(localizeAgentStatus('Done', i18n.t)).toBe('已完成');
   });
 
+  it.each([
+    ['zh-CN', '正在压缩上下文…'],
+    ['zh-TW', '正在壓縮上下文…'],
+    ['en', 'Compacting context…'],
+    ['ja', 'コンテキストを圧縮中…'],
+    ['ko', '컨텍스트 압축 중…'],
+  ])('localizes the initial and subsequent compaction statuses in %s', (locale, expected) => {
+    const t = i18n.getFixedT(locale);
+    expect(localizeAgentStatus('Compacting context…', t)).toBe(expected);
+    expect(localizeAgentStatus('Compacting...', t)).toBe(expected);
+    expect(localizeAgentStatus('Done', t)).toBe(t('ccAgent.agentStatus.done'));
+  });
+
   it('keeps the command or tool name while localizing the running suffix', () => {
     expect(localizeAgentStatus('powershell running...', i18n.t)).toBe('powershell 运行中…');
   });
@@ -49,6 +62,7 @@ describe('localizeAgentStatus', () => {
 
   it('preserves arbitrary vendor status text verbatim', () => {
     expect(localizeAgentStatus('Still running', i18n.t)).toBe('Still running');
+    expect(localizeAgentStatus('Compacting external records…', i18n.t)).toBe('Compacting external records…');
     expect(localizeAgentStatus('正在检查测试', i18n.t)).toBe('正在检查测试');
   });
 });

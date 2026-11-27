@@ -8,6 +8,7 @@ const STATUS_KEYS = new Map<string, string>([
   ['searching web', 'ccAgent.agentStatus.searchingWeb'],
   ['generating image', 'ccAgent.agentStatus.generatingImage'],
   ['compacting', 'ccAgent.agentStatus.compacting'],
+  ['compacting context', 'ccAgent.agentStatus.compacting'],
   ['spawning agent', 'ccAgent.agentStatus.spawningAgent'],
   ['waiting for subagents', 'ccAgent.agentStatus.waitingSubagents'],
   ['coordinating subagents', 'ccAgent.agentStatus.coordinatingSubagents'],
