@@ -59,6 +59,29 @@ const display: ConversationStreamContract = {
 function show(messages: ChatMessage[]) { return render(<MessageStream workingDir="" historyLoaded messages={messages} conversation={display} />); }
 
 describe('Team shared rich stream', () => {
+  it('keeps stopped work idle during standalone compaction and shows subsequent turn activity', async () => {
+    const messages: ChatMessage[] = [
+      { clientId: 'old-user', role: 'user', content: 'Inspect the workspace', createdAt: '2026-01-01T00:00:00Z' },
+      { clientId: 'old-thought', role: 'thinking', content: 'Checking the workspace', createdAt: '2026-01-01T00:00:01Z' },
+    ];
+    const view = render(<MessageStream workingDir="" historyLoaded messages={messages} isSessionStreaming conversation={display} />);
+    await screen.findByText('chat.workGroup.working', { exact: true });
+
+    view.rerender(<MessageStream workingDir="" historyLoaded messages={messages}
+      isSessionStreaming isWorkGroupStreaming={false} conversation={display} />);
+    await waitFor(() => expect(screen.queryByText('chat.workGroup.working', { exact: true })).toBeNull());
+    expect(screen.getByText('chat.workGroup.worked', { exact: true })).toBeTruthy();
+
+    const next: ChatMessage[] = [
+      ...messages,
+      { clientId: 'next-user', role: 'user', content: 'Continue', createdAt: '2026-01-01T00:00:02Z' },
+      { clientId: 'next-thought', role: 'thinking', content: 'Checking the result', createdAt: '2026-01-01T00:00:03Z', isStreaming: true },
+    ];
+    view.rerender(<MessageStream workingDir="" historyLoaded messages={next} isSessionStreaming conversation={display} />);
+    await screen.findByText('chat.workGroup.working', { exact: true });
+    expect(screen.getByText('chat.workGroup.worked', { exact: true })).toBeTruthy();
+  });
+
   it('uses the real Codex translator and reducer for file diffs and plan cards', () => {
     const adapter = createTeamEngineAdapter();
     adapter.start({ run_id: 'r', generation: 'g', engine: 'codex' });

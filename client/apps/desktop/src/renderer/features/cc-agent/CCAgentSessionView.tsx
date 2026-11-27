@@ -4400,6 +4400,7 @@ export function CCAgentSessionView({
       taskUpdates={taskUpdates}
       subagentRunStatuses={subagentRunStatuses}
       isSessionStreaming={isStreaming}
+      isWorkGroupStreaming={isStreaming && !manualCompactionRunning}
       continuationTurnClientId={continuationTurnClientId}
       continuationInFlightProjectionCapability={continuationInFlightProjectionCapability}
       onLoadMore={loadOlderMessages}

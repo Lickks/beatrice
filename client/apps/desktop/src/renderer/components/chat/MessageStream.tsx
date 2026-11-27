@@ -444,11 +444,10 @@ interface MessageStreamProps {
   taskUpdates?: ReadonlyMap<string, AgentTaskUpdate>;
   /** Host `subagent_runs` status of this task's Subagents (local tasks only). */
   subagentRunStatuses?: SubagentRunStatusIndex;
-  /** Kept for API compatibility. v2 — no longer threaded into render items
-   *  (AgentActionsBlock + ThinkingCard manage their own per-block expand
-   *  state via useExpandedBlockMemory). The session-level "is streaming"
-   *  state lives on each ChatMessage's own `isStreaming` field instead. */
+  /** Session-wide activity used for message actions and live decorations. */
   isSessionStreaming?: boolean;
+  /** Whether the current operation owns work groups in the transcript. */
+  isWorkGroupStreaming?: boolean;
   /** 当前 vendor turn 的续跑发起项 clientId；steer 顶替 activeTurn 后仍保持。 */
   continuationTurnClientId?: string | null;
   /** 旧被控端缺省该字段时才启用兼容兜底；unknown 在首个投影前 fail closed。 */
@@ -2937,6 +2936,7 @@ function CompleteMessageStream({
   taskUpdates,
   subagentRunStatuses,
   isSessionStreaming = false,
+  isWorkGroupStreaming = isSessionStreaming,
   continuationTurnClientId = null,
   continuationInFlightProjectionCapability = 'unknown',
   onLoadMore,
@@ -3207,14 +3207,14 @@ function CompleteMessageStream({
 
   // work-group pass:把最终回答前的工作过程折叠成 work_group,无最终回答时
   // 继续走旧的 tool_segment + thinking 折叠兼容路径。
-  // isSessionStreaming 翻转(每 turn 一次)与 items 变化时重算,O(n) 单扫描。
+  // Recompute when the work-group activity or items change, in one O(n) pass.
   const allRenderItems = useMemo(
     () =>
       insertForkOriginItem(
-        workGroupProjection(ungroupedRenderItems, isSessionStreaming),
+        workGroupProjection(ungroupedRenderItems, isWorkGroupStreaming),
         forkOrigin,
       ),
-    [ungroupedRenderItems, isSessionStreaming, forkOrigin, workGroupProjection],
+    [ungroupedRenderItems, isWorkGroupStreaming, forkOrigin, workGroupProjection],
   );
   const renderMetadataItems = renderMetadataProjection(allRenderItems);
   const entranceSignature = allRenderItems.flatMap(item => item.type === 'message'
