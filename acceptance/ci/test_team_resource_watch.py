@@ -4,10 +4,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import URLError
 
 from team_resource_queue import execute, RESERVATION
-from team_resource_watch import reconcile
+from team_resource_watch import Team, reconcile
 
 
 class TeamStub:
@@ -43,6 +44,34 @@ class TeamStub:
             self.notices[key] = body["content"]
             return {}
         raise AssertionError((method, path))
+
+
+class TeamAuthorizationTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "private" / "node-token"
+        self.team = Team("https://beatrice.example", self.path)
+
+    def test_login_and_refresh_use_official_endpoints(self):
+        with patch("team_resource_watch.sys.stdin.isatty", return_value=True), \
+             patch("team_resource_watch.getpass", return_value="test-password"), \
+             patch.object(self.team, "_request", side_effect=[
+                 {"node_token": "initial"}, {"space_id": "space"}, {"node_token": "renewed"},
+             ]) as request:
+            self.team.authorize("marcus", "project", "space")
+            self.assertEqual(self.team.read_token(), "initial")
+            self.team.refresh()
+            self.assertEqual(self.team.read_token(), "renewed")
+            request.assert_called_with("POST", "/auth/node-token", token="initial")
+
+    def test_noninteractive_authorization_has_no_side_effect(self):
+        with patch("team_resource_watch.sys.stdin.isatty", return_value=False), \
+             patch.object(self.team, "_request") as request:
+            with self.assertRaises(ValueError):
+                self.team.authorize("marcus", "project", "space")
+            request.assert_not_called()
+        self.assertFalse(self.path.exists())
 
 
 class ResourceRecoveryTest(unittest.TestCase):

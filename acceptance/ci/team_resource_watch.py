@@ -2,10 +2,14 @@
 """Reconcile a project resource queue independently of any employee run."""
 
 import argparse
+from getpass import getpass
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,21 +34,58 @@ class Team:
             raise ValueError("Team 地址必须是 HTTPS origin")
         if origin.query or origin.fragment:
             raise ValueError("Team 地址不能带 query 或 fragment")
-        self.base = url.rstrip("/") + "/team/v1"
+        self.origin = url.rstrip("/")
         self.token_file = token_file
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, method, path, body=None, *, key=None):
-        token = self.token_file.read_text().strip()
-        if not token:
-            raise ValueError("Team 节点票为空")
-        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    def _request(self, method, path, body=None, *, token=None, key=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
         if key:
             headers["Idempotency-Key"] = key
-        request = urllib.request.Request(self.base + path, headers=headers, method=method,
+        request = urllib.request.Request(self.origin + path, headers=headers, method=method,
                                          data=None if body is None else json.dumps(body).encode())
         with self.opener.open(request, timeout=10) as response:
             return json.load(response)["result"]
+
+    def read_token(self):
+        token = self.token_file.read_text(encoding="utf-8").strip()
+        if not token:
+            raise ValueError("Team 节点票为空")
+        return token
+
+    def request(self, method, path, body=None, *, key=None):
+        return self._request(method, "/team/v1" + path, body, token=self.read_token(), key=key)
+
+    def store_token(self, token):
+        directory = self.token_file.parent
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name != "nt" and directory.stat().st_mode & 0o077:
+            raise ValueError("节点票目录必须只对巡检账号开放")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as file:
+            pending = Path(file.name)
+            try:
+                file.write(token + "\n")
+                file.close()
+                pending.replace(self.token_file)
+            finally:
+                pending.unlink(missing_ok=True)
+
+    def authorize(self, username, project, space):
+        if not sys.stdin.isatty():
+            raise ValueError("首次授权需要在巡检账号的交互终端登录")
+        session = self._request("POST", "/auth/login", {"username": username, "password": getpass("Beatrice 密码：")})
+        token = session["node_token"]
+        detail = self._request("GET", "/team/v1/projects/" + urllib.parse.quote(project, safe=""), token=token)
+        if detail["space_id"] != space:
+            raise ValueError("项目不属于配置的团队空间")
+        self.store_token(token)
+
+    def refresh(self):
+        token = self.read_token()
+        session = self._request("POST", "/auth/node-token", token=token)
+        self.store_token(session["node_token"])
 
 
 def queue(args, action, now, row=None):
@@ -160,25 +201,40 @@ def reconcile_ticket(args, team, lock_free, row, now):
 
 
 def main():
-    import time
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, required=True)
-    parser.add_argument("--resource", choices=("desktop", "lab"), required=True)
+    parser.add_argument("--db", type=Path)
+    parser.add_argument("--resource", choices=("desktop", "lab"))
+    parser.add_argument("--authorize-as", help="交互登录并保存巡检节点票，本次不处理队列")
+    parser.add_argument("--refresh-token", action="store_true", help="巡检时通过正式接口定期续期节点票")
     parser.add_argument("--team-url", required=True)
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--space", required=True)
     parser.add_argument("--project", required=True)
-    parser.add_argument("--exclusive-property", required=True)
+    parser.add_argument("--exclusive-property")
     parser.add_argument("--shared-property")
-    parser.add_argument("--lock-probe", nargs=argparse.REMAINDER, required=True,
+    parser.add_argument("--lock-probe", nargs=argparse.REMAINDER,
                         help="尝试取得实际资源锁后立即释放的命令。成功退出 0。放在最后。")
     parser.add_argument("--shared-lock-probe", type=json.loads,
                         help="共享锁探测命令的 JSON 参数数组")
     args = parser.parse_args()
-    if not args.lock_probe or (args.resource == "lab" and not (args.shared_property and args.shared_lock_probe)):
-        parser.error("必须配置实际锁探测命令，lab 还需配置共享票据属性")
-    team = Team(args.team_url, args.token_file)
+    if not args.authorize_as and not (args.db and args.resource and args.exclusive_property and args.lock_probe):
+        parser.error("巡检需要队列数据库、资源、票据属性和实际锁探测命令")
+    if args.resource == "lab" and not (args.shared_property and args.shared_lock_probe):
+        parser.error("lab 需要共享票据属性和共享锁探测命令")
+    try:
+        team = Team(args.team_url, args.token_file)
+        if args.authorize_as:
+            team.authorize(args.authorize_as, args.project, args.space)
+            print("巡检授权已保存。")
+            return 0
+        if args.refresh_token and time.time() - args.token_file.stat().st_mtime >= 180:
+            team.refresh()
+    except urllib.error.HTTPError as error:
+        print(f"巡检授权或续期失败（HTTP {error.code}），请在巡检终端重新登录。", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError):
+        print("无法读取或保存巡检授权，请核对登录入口和节点票目录权限。", file=sys.stderr)
+        return 1
 
     def lock_free(mode):
         command = args.shared_lock_probe if mode == "shared" else args.lock_probe
