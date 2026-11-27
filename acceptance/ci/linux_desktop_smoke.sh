@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 # Run the same desktop acceptance cases in a disposable Linux desktop.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+
+if [[ "${1:-}" != --container ]]; then
+  launcher=$(realpath -- "$0")
+  if [[ "${1:-}" == --checkout ]]; then
+    cd -- "${2:?请指定批次的独立产品检出目录}"
+    shift 2
+    if [[ "$(git rev-parse --show-toplevel)" != "$(pwd -P)" || ! -d acceptance/desktop ]]; then
+      echo '请指定批次产品检出的仓库根目录。' >&2
+      exit 2
+    fi
+    cd -P .
+  else
+    cd "$(dirname "$launcher")/../.."
+  fi
+fi
 
 run_in_container() {
   if [[ "$1" == --release-unit ]]; then
@@ -143,7 +157,7 @@ case "$mode" in
     done ;;
   --release) [[ ${ACC_RELEASE_LOCKS_HELD:-} == 1 && -d ${ACC_LINUX_RELEASE_OUTPUT:-} ]] || exit 2 ;;
   --package|--prepare|--startup|--release-unit|run) ;;
-  *) echo '用法：bash acceptance/ci/linux_desktop_smoke.sh [--prepare|--startup|--package|--cases <用例>]' >&2; exit 2 ;;
+  *) echo '用法：bash linux_desktop_smoke.sh [--checkout <产品检出>] [--prepare|--startup|--package|--cases <用例>]' >&2; exit 2 ;;
 esac
 
 # 独立检出可缓存 workspace 依赖。不要让 lab 部署在试跑时切换这份源码。
@@ -217,10 +231,11 @@ fi
 echo "Linux 桌面日志和报告 $out"
 args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
+  -v "$launcher:/run/beatrice-desktop-smoke.sh:ro"
   -v "$state/cache/electron-gyp:/tmp/.electron-gyp"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
   -e CI -e BEATRICE_RELEASE_VERSION -e BEATRICE_RELEASE_CP_URL -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 if [[ "$mode" != --cases ]]; then set --; fi
-# 批测旧提交时，内外层使用同一份流水线启动脚本。
-docker run "${args[@]}" -e ACC_CASE "$image" bash "acceptance/ci/${0##*/}" --container "$mode" "$@"
+# 内外层使用同一份启动脚本，产品代码和用例从批次检出读取。
+docker run "${args[@]}" -e ACC_CASE "$image" bash /run/beatrice-desktop-smoke.sh --container "$mode" "$@"
