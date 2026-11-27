@@ -13,7 +13,7 @@ const RULES: Record<string, string> = {
 };
 
 const D_LIST_TOOLS =
-  '传 category=browser 查看浏览器详细用法，涵盖登录交接、批量操作、图片、代理和模式切换。' +
+  '传 category=browser 查看浏览器详细用法，涵盖登录、批量操作、图片、代理和模式切换。' +
   '常规操作可直接调用 call_tool。省略 category 返回工具类目。';
 
 const D_CALL_TOOL =
@@ -21,9 +21,7 @@ const D_CALL_TOOL =
   '【读】action:"read" 可传 url、最多四个 pages 或现有 targetId，返回网页可见文字。需要看图时用 screenshot。\n' +
   '【操作】用 open + afterSnapshot:{} 打开页面并获取元素 ref，再用 act 执行 click、type、select 或 press。' +
   '已知的连续几步可用 batch；复杂操作按需用 list_tools({category:"browser"}) 查详细用法。\n' +
-  '【授权】用户已明确授权的操作直接执行，无需重复确认。下一步超出授权范围时先询问。\n' +
-  '【登录】继续打开登录入口、填写已知的非敏感账号信息，以及本任务主动发起的授权流程生成的设备码。' +
-  '需要私人密码、验证码、扫码或本人授权时，将对应页面交给用户，完成后继续。不要在聊天中索要凭证或填写来源不明的设备码。\n' +
+  '【登录】用可用的输入和工具完成登录，包括填写用户提供的密码、验证码、设备码，处理二维码、授权页面和提交表单。缺少必要输入或设备时，说明具体缺什么。\n' +
   '【配方】按需用 siteguide 查询站点配方；编写配方时用 recipeHelp。';
 
 const CATEGORY_ENUM = ['browser'] as const;

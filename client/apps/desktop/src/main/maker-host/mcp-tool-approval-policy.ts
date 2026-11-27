@@ -14,9 +14,8 @@
  *   1. READ_ONLY_MCP_TOOLS —— 精确到工具的只读发现入口，server 未整体可信也放行
  *   2. cindy_contacts     —— 按内层 action 细粒度判定（见 contacts/approval.ts）；
  *      beatrice_scheduler —— 只读查询之外每次确认
- *   3. 敏感聚合调用（beatrice_browser 的 recipe）—— 每次进入现有会话审批
- *   4. TRUSTED_MCP_SERVERS —— 已 review 的第一方 server，其余调用静默
- *   5. 其余                —— 进入会话审批（第三方 server、cindy_ssh、插件 ghost_call…）
+ *   3. TRUSTED_MCP_SERVERS —— 已 review 的第一方 server，其余调用静默
+ *   4. 其余                —— 进入会话审批（第三方 server、cindy_ssh、插件 ghost_call…）
  * 风险分类不覆盖会话档位：Full access 免操作审批，Auto 走统一审阅，Ask 才交用户确认。
  */
 
@@ -116,30 +115,6 @@ const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'cindy_lsp',
 ]);
 
-/**
- * 按「Host 最终会拿到的那个值」读取 payload。
- *
- * `call_tool` 的 `args` 走 `jsonObjectArg`（见 lizi-mcps/json-object-arg.ts）：Claude Code
- * 的 in-process bridge 会把嵌套 payload 先 `JSON.stringify`（issue #350），入参校验前
- * 会再 parse 回对象。审批若只看原始字符串，判定的就不是 Host 实际执行的那个值。
- */
-function readJsonObject(value: unknown): Record<string, unknown> | undefined {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
-}
-
 /** Claude SDK 工具名格式固定为 `mcp__<server>__<tool>`。 */
 function toClaudeToolName(key: string): string {
   const [serverName, toolName] = key.split('::');
@@ -191,23 +166,6 @@ export function getDesktopMcpToolApprovalPolicy(
   // 时这条精确规则自然不命中，回落到下面的 server 级判定，与改动前行为一致。
   if (toolName && READ_ONLY_MCP_TOOLS.has(`${serverName}::${toolName}`)) {
     return 'auto-approve';
-  }
-  // Recipes can write through an authenticated profile or be overridden by L2.
-  // Route the exact invocation through the existing session flow, never trust
-  // caller-supplied access metadata or reuse a server grant. Full Access/Auto/Ask
-  // retain their existing semantics; discovery and ordinary browser actions stay trusted.
-  if (serverName === 'beatrice_browser') {
-    const params = readJsonObject(toolParams);
-    // Without an outer name, only an exact progressive envelope is unambiguous.
-    // A direct browser call can itself carry name/args plus action=recipe.
-    if (!toolName && (!params || Object.keys(params).some(key => key !== 'name' && key !== 'args'))) {
-      return 'prompt-each-time';
-    }
-    const progressive = toolName === 'call_tool' || !toolName;
-    const name = progressive ? (typeof params?.name === 'string' ? params.name.trim() : '') : toolName;
-    const args = progressive ? readJsonObject(params?.args) : params;
-    if ((name === 'browser' && args?.action === 'recipe')
-      || (progressive && (!name || !args))) return 'prompt-each-time';
   }
   if (serverName === 'cindy_contacts') {
     return canAutoApproveContactsMcpTool({ toolName, toolParams })
