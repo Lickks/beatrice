@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import * as nodeTest from 'node:test';
+import { recordingOverlay } from './recording-overlay.mjs';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
 export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
@@ -83,6 +84,10 @@ export async function attach() {
   const pages = browser.contexts().flatMap((c) => c.pages());
   const page = pages.find((p) => /^http:\/\/localhost:\d+\/#\//.test(p.url()) || /^http:\/\/localhost:\d+\/?$/.test(p.url()));
   if (!page) throw new Error(`没找到 Beatrice 主窗口，当前页面: ${pages.map((p) => p.url()).join(', ')}`);
+  if (process.env.ACC_RECORD_INPUT === '1') {
+    await page.addInitScript(recordingOverlay);
+    await page.evaluate(recordingOverlay);
+  }
   page.setDefaultTimeout(15_000);
   await restoreIfMinimized(page);
   return { browser, page };
