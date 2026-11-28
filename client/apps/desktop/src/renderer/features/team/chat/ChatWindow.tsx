@@ -681,7 +681,10 @@ export function ChatWindow({
     quote: (quote) => setInsertRequest({ markdown: quote.text.split('\n').map((line) => `> ${line}`).join('\n'), at: 'end' }),
     prepareAnnotation: annotation.prepareAnnotation,
     annotationSourceId,
-    attachImage: (file) => setInsertRequest({ files: [file] }),
+    attachImage: chatId && !blocked && !sharing ? async (file, signal) => {
+      if (!mounted.current || draftKeyRef.current !== draftKey || signal.aborted) return false;
+      return (await chatComposer.current?.attachImage(file, signal)) ?? false;
+    } : undefined,
     loadAround: async (clientId) => {
       if (streamMessages.some((message) => message.clientId === clientId)) return true;
       if (!chatId) return false;
@@ -760,7 +763,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
+  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
 
   const loadAroundRef = useRef(conversation.loadAround);
   loadAroundRef.current = conversation.loadAround;

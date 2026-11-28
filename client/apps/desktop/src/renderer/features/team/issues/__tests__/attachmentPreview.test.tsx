@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ readBlob: vi.fn(), readProjectFile: vi.fn(), openBlob: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn(), get: vi.fn() }));
+const api = vi.hoisted(() => ({ readBlob: vi.fn(), readProjectFile: vi.fn(), openBlob: vi.fn(), saveBlob: vi.fn(), saveProjectFile: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn(), get: vi.fn() }));
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -10,8 +10,12 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src, browserImage }: { src: string; browserImage?: boolean }) =>
-  <div data-lightbox={src} data-browser-image={browserImage || undefined} /> }));
+vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src, browserImage, attachmentSource }: {
+  src: string; browserImage?: boolean; attachmentSource?: { saveOriginal: () => Promise<void> };
+}) =>
+  <div data-lightbox={src} data-browser-image={browserImage || undefined}>
+    {attachmentSource && <button onClick={() => void attachmentSource.saveOriginal()}>Save original</button>}
+  </div> }));
 vi.mock('@/features/cc-agent/workdir-browse/FileBodyView', () => ({
   FileBodyView: ({ content, allowEdit }: { content: { content: string }; allowEdit: boolean }) =>
     <div data-editable={allowEdit}>{content.content}</div>,
@@ -23,6 +27,7 @@ vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({
 import { TeamApiError } from '../../api';
 import { AttachmentPreview, previewKind } from '../AttachmentPreview';
 import { AttachmentCards } from '../attachments';
+import { bodyImageFile } from '../markdownMedia';
 import { DeliverablesSection } from '../detail/DeliverablesSection';
 import { teamQueryClient } from '../../query/client';
 import type { TeamAttachment } from '../types';
@@ -61,6 +66,25 @@ describe('previewKind', () => {
 });
 
 describe('AttachmentPreview', () => {
+  it('downloads a referenced image under its authorized original name, without using its caption', async () => {
+    api.get.mockResolvedValue({ ...file('photo.png', 'image/png'), blob_id: 'tblob_photo' });
+    api.readBlob.mockResolvedValue(encode('image'));
+    api.saveBlob.mockResolvedValue(true);
+    render(<AttachmentPreview file={bodyImageFile('attachment://tblob_photo', 'A caption')!} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save original' }));
+    await waitFor(() => expect(api.saveBlob).toHaveBeenCalledWith('tblob_photo', 'photo.png'));
+    expect(api.get).toHaveBeenCalledWith('/team/v1/blobs/tblob_photo/metadata', expect.any(AbortSignal));
+  });
+
+  it('avoids downloading a project image after the displayed snapshot has changed', async () => {
+    const source = { ...file('photo.png', 'image/png'), url: '/team/v1/project-resources/r/files/content?path=photo.png' };
+    api.readProjectFile.mockResolvedValueOnce(encode('displayed')).mockResolvedValueOnce(encode('different'));
+    render(<AttachmentPreview file={source} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save original' }));
+    await waitFor(() => expect(api.readProjectFile).toHaveBeenCalledTimes(2));
+    expect(api.saveProjectFile).not.toHaveBeenCalled();
+  });
+
   it('shows text in the app, with a button to open it with the system app instead', async () => {
     api.readBlob.mockResolvedValue(encode('line 1\nline 2'));
     render(<AttachmentPreview file={file('main.py')} onClose={() => {}} />);

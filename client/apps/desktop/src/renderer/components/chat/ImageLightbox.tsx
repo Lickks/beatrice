@@ -419,7 +419,7 @@ export function ImageLightbox({
   const isClosingRef = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(false);
-  const sendingToChatRef = useRef(false);
+  const draftUpload = useRef<AbortController | null>(null);
   const sequenceRef = useRef(sequence);
   sequenceRef.current = sequence;
 
@@ -427,6 +427,7 @@ export function ImageLightbox({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      draftUpload.current?.abort();
       clearTimeout(closeTimer.current);
     };
   }, []);
@@ -779,7 +780,7 @@ export function ImageLightbox({
   // biome-ignore lint/correctness/useExhaustiveDependencies: galleryItems 在挂载时固定；这里只订阅一次全局键盘事件，避免反复绑定 DOM listener。
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (isClosingRef.current || e.defaultPrevented) return;
+      if (isClosingRef.current) return;
       if (e.key === 'Escape') {
         if (performance.now() - lastMenuCloseAt.current < 150) return;
         // 标注模式中 Esc = 放弃标注(清笔迹退出),再按一次才关 lightbox。
@@ -790,6 +791,7 @@ export function ImageLightbox({
         handleClose();
         return;
       }
+      if (e.defaultPrevented) return;
       // 标注模式撤销上一笔(在修饰键放行守卫之前拦截)。
       if (
         isAnnotatingRef.current &&
@@ -865,6 +867,7 @@ export function ImageLightbox({
   function handleClose() {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
+    draftUpload.current?.abort();
     setIsVisible(false);
     closeTimer.current = setTimeout(() => onClose(), 200);
   }
@@ -984,14 +987,21 @@ export function ImageLightbox({
   async function handleSendToChat(): Promise<void> {
     if (backend) {
       // 团队对话的输入框不走 Solo 草稿库：烧录好「当前所见」交给对话自己挂附件
-      if (!backend.attachImage || sendingToChatRef.current || isClosingRef.current) return;
+      if (!backend.attachImage || draftUpload.current || isClosingRef.current) return;
       setMenuPos(null);
-      sendingToChatRef.current = true;
+      const controller = new AbortController();
+      draftUpload.current = controller;
       try {
         const { blob, mimeType } = await materializeAnnotatedImage();
         if (!mountedRef.current || isClosingRef.current) return;
         const ext = mimeType === 'image/jpeg' ? '.jpg' : mimeType === 'image/png' ? '.png' : extractExt(currentSrc) || '.png';
-        backend.attachImage(new File([blob], `image-${Date.now()}${ext}`, { type: mimeType }));
+        const file = new File([blob], `image-${Date.now()}${ext}`, { type: mimeType });
+        const accepted = await backend.attachImage(file, controller.signal);
+        if (controller.signal.aborted) return;
+        if (accepted === false) {
+          toast.error(t('chat.media.sendToChatFailed'));
+          return;
+        }
         toast.success(t('chat.media.sentToChat'));
         handleClose();
       } catch (err) {
@@ -999,7 +1009,7 @@ export function ImageLightbox({
           toast.error(extractIpcError(err)?.message ?? t('chat.media.sendToChatFailed'));
         }
       } finally {
-        sendingToChatRef.current = false;
+        draftUpload.current = null;
       }
       return;
     }

@@ -356,6 +356,38 @@ describe('shared production image interactions', () => {
     expect(document.querySelector('[data-preview-position]')).not.toBeNull();
   });
 
+  it('closes the attachment image when its enclosing dialog keeps itself open on Escape', async () => {
+    const portalContainer = document.createElement('div');
+    document.body.append(portalContainer);
+    const close = vi.fn();
+    function keepDialogOpen(event: KeyboardEvent) {
+      if (event.key === 'Escape') event.preventDefault();
+    }
+    document.addEventListener('keydown', keepDialogOpen, true);
+    try {
+      render(<ImageLightbox src="blob:team-preview" portalContainer={portalContainer} onClose={close} />);
+      fireEvent.keyDown(portalContainer.querySelector('[data-lightbox-layer]')!, { key: 'Escape' });
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    } finally {
+      document.removeEventListener('keydown', keepDialogOpen, true);
+      portalContainer.remove();
+    }
+  });
+
+  it('keeps the preview open if the Team draft rejects the image', async () => {
+    const attachImage = vi.fn().mockResolvedValue(false);
+    const onClose = vi.fn();
+    render(
+      <ConversationMessageBackendProvider value={{ shareScope: 'team:s1:c1:v', actions: () => ({}), quote: vi.fn(), attachImage }}>
+        <ImageLightbox src={`data:image/png;base64,${PNG}`} onClose={onClose} />
+      </ConversationMessageBackendProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.sendToChat') }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(label('chat.media.sendToChatFailed')));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('团队对话里「发送到对话」把图片交给对话输入框，不写 Solo 草稿库', async () => {
     const attachImage = vi.fn();
     const cacheMediaForSession = vi.fn();

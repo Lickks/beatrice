@@ -109,7 +109,24 @@ export function AttachmentPreview(props: PreviewProps) {
   return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
 }
 
-function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewProps) {
+function PreviewContent({ file: requestedFile, onClose, sequence, portalContainer }: PreviewProps) {
+  const [metadata, setMetadata] = useState<PreviewFile | null>(null);
+  const [metadataFailed, setMetadataFailed] = useState(false);
+  const file = metadata ?? requestedFile;
+  const resolvingMetadata = Boolean(requestedFile.resolve_blob_metadata && !metadata && !metadataFailed);
+  useEffect(() => {
+    if (!requestedFile.resolve_blob_metadata) return;
+    const controller = new AbortController();
+    void teamApi.get<PreviewFile>(`/team/v1/blobs/${encodeURIComponent(requestedFile.blob_id)}/metadata`, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        if (result?.blob_id === requestedFile.blob_id) setMetadata(result);
+        else setMetadataFailed(true);
+      },
+      () => { if (!controller.signal.aborted) setMetadataFailed(true); },
+    );
+    return () => controller.abort();
+  }, [requestedFile.blob_id, requestedFile.resolve_blob_metadata]);
   const { t } = useTranslation('teamIssues');
   const projects = useTranslation('teamProjects').t;
   const declaredKind = previewKind(file.filename, file.content_type);
@@ -118,7 +135,7 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   const tooLarge = file.size_bytes > limit;
   const remoteImage = file.external_image_url ? externalImageUrl(file.external_image_url) : null;
   // PDF 由 PdfPreview 自己读字节
-  const fetchHere = (sniffText || (declaredKind !== null && declaredKind !== 'pdf')) && !tooLarge && !file.external_image_url;
+  const fetchHere = !resolvingMetadata && !metadataFailed && (sniffText || (declaredKind !== null && declaredKind !== 'pdf')) && !tooLarge && !file.external_image_url;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const { downloading, download: save } = useAttachmentDownload(file.url ? `url:${file.url}` : `blob:${file.blob_id}`);
   const [source, setSource] = useState(false);
@@ -211,11 +228,27 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   );
 
   if (image) {
+    // Project URLs may refer to a file which another editor has since replaced.
+    async function checkProjectOriginal(): Promise<boolean> {
+      if (!file.url || !bytes) return true;
+      try {
+        const current = await teamApi.readProjectFile(file.url);
+        if (current.byteLength === bytes.byteLength && current.every((value, index) => value === bytes[index])) return true;
+        toast.error(projects('files.error.team_project_file_changed'));
+      } catch (error) {
+        toast.error(decodeTeamError(error).message);
+      }
+      return false;
+    }
     const attachmentSource = media && !remoteImage ? {
       original: media.blob,
-      saveOriginal,
+      saveOriginal: async () => {
+        if (await checkProjectOriginal()) await saveOriginal();
+      },
       // A declared image MIME does not make an arbitrary filename safe to open.
-      openOriginal: previewKind(file.filename, '') === 'image' ? openExternal : undefined,
+      openOriginal: previewKind(file.filename, '') === 'image' ? async () => {
+        if (await checkProjectOriginal()) openExternal();
+      } : undefined,
     } : undefined;
     return (
       <ImageLightbox
@@ -238,7 +271,8 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   );
 
   let body: ReactNode;
-  if (!declaredKind && !sniffText) body = notice(t('attachment.previewUnsupported'));
+  if (metadataFailed) body = notice(t('attachment.previewFailed'));
+  else if (!declaredKind && !sniffText) body = notice(t('attachment.previewUnsupported'));
   else if (tooLarge) body = notice(t('attachment.previewTooLarge'));
   else if (loaded.state === 'error') {
     body = notice(loaded.reason.startsWith('team_project_')
