@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import * as nodeTest from 'node:test';
-import { recordingOverlay } from './recording-overlay.mjs';
+import { recordingOverlay, stopRecordingOverlay } from './recording-overlay.mjs';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
 export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
@@ -87,6 +87,8 @@ export async function attach() {
   if (process.env.ACC_RECORD_INPUT === '1') {
     await page.addInitScript(recordingOverlay);
     await page.evaluate(recordingOverlay);
+  } else {
+    await page.evaluate(stopRecordingOverlay).catch(() => {});
   }
   page.setDefaultTimeout(15_000);
   await restoreIfMinimized(page);
@@ -140,8 +142,9 @@ export async function refocusWindow(page) {
 /** 只断开 CDP，不关应用。 */
 export async function detach() {
   if (!shared) return;
-  const { browser } = shared;
+  const { browser, page } = shared;
   shared = undefined;
+  if (process.env.ACC_RECORD_INPUT === '1') await page.evaluate(stopRecordingOverlay).catch(() => {});
   await browser.close().catch(() => {});
 }
 

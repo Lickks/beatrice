@@ -7,6 +7,12 @@ export function recordingOverlay() {
   layer.setAttribute('aria-hidden', 'true');
   layer.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;overflow:hidden;';
   document.documentElement.append(layer);
+  const listeners = new AbortController();
+  const binding = { capture: true, passive: true, signal: listeners.signal };
+  layer.stopRecordingOverlay = () => {
+    listeners.abort();
+    layer.remove();
+  };
 
   const pointer = document.createElement('div');
   pointer.style.cssText = 'position:absolute;display:none;width:19px;height:23px;background:white;filter:drop-shadow(1px 1px 2px black);clip-path:polygon(0 0,0 95%,31% 68%,53% 100%,69% 89%,49% 60%,100% 60%);';
@@ -30,9 +36,9 @@ export function recordingOverlay() {
       ring(event.clientX, event.clientY, false);
       lastTrail = event.timeStamp;
     }
-  }, { capture: true, passive: true });
-  addEventListener('pointerdown', (event) => ring(event.clientX, event.clientY, true), { capture: true, passive: true });
-  document.addEventListener('pointerleave', () => { pointer.style.display = 'none'; });
+  }, binding);
+  addEventListener('pointerdown', (event) => ring(event.clientX, event.clientY, true), binding);
+  document.addEventListener('pointerleave', () => { pointer.style.display = 'none'; }, binding);
 
   const keys = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', Tab: 'Tab', Enter: 'Enter' };
   const keycap = document.createElement('div');
@@ -45,5 +51,9 @@ export function recordingOverlay() {
     keycap.style.display = 'block';
     clearTimeout(hide);
     hide = setTimeout(() => { keycap.style.display = 'none'; }, 850);
-  }, { capture: true, passive: true });
+  }, binding);
+}
+
+export function stopRecordingOverlay() {
+  document.getElementById('acc-recording-overlay')?.stopRecordingOverlay?.();
 }
