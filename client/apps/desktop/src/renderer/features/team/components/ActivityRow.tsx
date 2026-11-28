@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
-import { ActorFace, useActorFace } from '../avatar/ActorAvatar';
+import { ActorFace, EmployeeProfileFace, useActorFace } from '../avatar/ActorAvatar';
 
 function relativeTime(date: Date, language: string) {
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
@@ -37,8 +37,10 @@ export function ActivityRow({ actor, systemLabel, action, timestamp, subject, ch
   return (
     <li {...attributes} className={cn('grid min-w-0 items-start gap-x-2 py-2 text-13',
         subject ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-[auto_minmax(0,1fr)_auto]', className)}>
-      <span aria-hidden className="shrink-0">
-        <ActorFace type={actor.type} id={actor.id} name={actorName} size="sm" />
+      <span className="shrink-0">
+        {actor.type === 'employee'
+          ? <EmployeeProfileFace id={actor.id} name={actorName} size="sm" />
+          : <ActorFace type={actor.type} id={actor.id} name={actorName} size="sm" />}
       </span>
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[var(--text-secondary)]">

@@ -24,7 +24,7 @@ import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useConditionNames } from './useConditionNames';
 import { IssueSearchList } from '../issues/detail/IssueSearchList';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { ActorFace, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, teamSettingsPath, useTeamSpaceId } from '../nav';
@@ -542,7 +542,7 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
                         : t('inventory.no_target')
                       : row.employee_name && (
                           <span className="inline-flex items-center gap-1.5">
-                            <ActorFace type="employee" id={row.employee_id} name={row.employee_name} />
+                            <EmployeeProfileFace id={row.employee_id} name={row.employee_name} />
                             {row.employee_name}
                           </span>
                         )}

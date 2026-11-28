@@ -29,6 +29,7 @@ export function HoverCard({
   children,
   delay,
   avatarTrigger = false,
+  isolateContentEvents = false,
 }: {
   label: string;
   card: ReactNode;
@@ -37,6 +38,8 @@ export function HoverCard({
   delay?: number;
   /** 只包头像时，触发器贴合头像边界，不受文字基线影响。 */
   avatarTrigger?: boolean;
+  /** Portal 里的激活事件不能触发外层行或按钮。 */
+  isolateContentEvents?: boolean;
 }) {
   const hover = useHoverOpen(delay);
   return (
@@ -57,6 +60,10 @@ export function HoverCard({
         className={HOVER_CARD_CLASS}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
+        onClick={isolateContentEvents ? (e) => e.stopPropagation() : undefined}
+        onKeyDown={isolateContentEvents ? (e) => {
+          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+        } : undefined}
         onMouseEnter={hover.keep}
         onMouseLeave={() => hover.schedule(false)}
       >

@@ -47,6 +47,8 @@ export interface IssueCatalog {
   properties: TeamProperty[];
   members: TeamMember[];
   employees: TeamEmployeeLite[];
+  /** 当前可读取资料的员工，含归档；历史头像字典还包含已删除的员工。 */
+  employeeProfileIds: ReadonlySet<string>;
   squads: TeamSquadLite[];
   /** 任务的可分配项目。现有项目关系按 id 查整个字典。 */
   projects: ProjectRow[];
@@ -120,6 +122,10 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   );
   const frequencyRows = frequencyQ.data;
   const employees = useMemo(() => (allEmployees ?? NONE).filter((e) => !e.archived_at) as TeamEmployeeLite[], [allEmployees]);
+  const employeeProfileIds = useMemo(
+    () => new Set(employeesQ.isError ? [] : allEmployees?.map((employee) => employee.id)),
+    [allEmployees, employeesQ.isError],
+  );
   const squads = useMemo(() => (allSquads ?? NONE).filter((s) => !s.archived_at), [allSquads]);
   const frequency = useMemo(
     () => (frequencyRows ? new Map(frequencyRows.map((f) => [`${f.assignee_type}:${f.assignee_id}`, f.frequency])) : FREQUENCY_NONE),
@@ -153,6 +159,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       properties: propertiesQ.data ?? NONE,
       members: members.filter((member) => member.role !== 'guest'),
       employees,
+      employeeProfileIds,
       squads,
       projects: projectsQ.data ?? NONE,
       archivedProjects,
@@ -166,7 +173,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       actorAvatar: (type, id) => (type && id ? avatars.get(`${type}:${id}`) : undefined),
       squadMemberPreview: (id) => squadById.get(id)?.member_preview,
     };
-  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, dictionaryEmployees, allSquads, namedSquads, projectsQ.data, archivedProjects, archivedProjectsQ.isPending, frequency, loaded, refresh, meId]);
+  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, employeeProfileIds, squads, allEmployees, dictionaryEmployees, allSquads, namedSquads, projectsQ.data, archivedProjects, archivedProjectsQ.isPending, frequency, loaded, refresh, meId]);
 }
 
 export function IssueCatalogProvider({ spaceId, children }: { spaceId: string; children: ReactNode }) {
