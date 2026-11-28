@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { Skeleton, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { ActorFace, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import { useIssueCatalog } from '../issues/catalog';
@@ -113,7 +113,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
                     className="inline-flex max-w-48 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                     onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}
                   >
-                    <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
+                    <EmployeeProfileFace id={e.id} name={e.name} size="sm" />
                     <span className="truncate">{e.name}</span>
                   </button>
                 ))}

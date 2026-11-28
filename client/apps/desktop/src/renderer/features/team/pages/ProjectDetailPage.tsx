@@ -266,7 +266,7 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   if (!entries.length && !hasNextPage) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
   return (
     <div className={compact ? undefined : 'mx-auto w-full max-w-3xl px-5'}>
-      <ol className="divide-y divide-[var(--border-default)]">
+      <ol data-testid={compact ? 'project-activity-summary' : 'project-activity'} className="divide-y divide-[var(--border-default)]">
         {(compact ? entries.slice(0, 5) : entries).map((entry) => {
           const { issue, details } = entry;
           const currentStatus = catalog.status(issue.status);
@@ -278,7 +278,7 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
             })
             : t(`activity.${entry.action}`);
           return (
-            <ActivityRow key={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
+            <ActivityRow key={entry.id} data-project-activity-id={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
               systemLabel={t('activity.system')} action={<span className="min-w-0 break-words">{action}</span>}
               timestamp={entry.created_at}
               subject={
@@ -512,7 +512,7 @@ function ProjectDetail({ spaceId, projectId }: { spaceId: string; projectId: str
         <Button size="xs" variant="secondary" tone="quiet" compact
           onClick={() => showTab('activity')}>{t('insights.viewActivity')}</Button>
       }>
-        <ProjectActivityList activity={activity} onOpen={openIssue} compact />
+        <ProjectActivityList key={tab} activity={activity} onOpen={openIssue} compact />
       </Section>
     </>
   );

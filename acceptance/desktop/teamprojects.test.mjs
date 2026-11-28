@@ -2,14 +2,14 @@
 // D-326 空项目「待办」列引导新建第一条任务。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
-import path from 'node:path';
 
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
 let space;
 const cleanups = [];
+const employees = [];
 
 async function api(method, apiPath, { token = me?.token, body } = {}) {
   const res = await fetch(`${CP_URL}${apiPath}`, {
@@ -34,6 +34,12 @@ after(async () => {
   const errors = [];
   for (const fn of cleanups.reverse()) {
     try { await fn(); } catch (error) { errors.push(error); }
+  }
+  for (const username of employees) {
+    try {
+      await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: username });
+    } catch (error) { errors.push(error); }
   }
   try {
     if (page) await go(page, '#/cc-agent');
@@ -95,3 +101,61 @@ test(acc.case('D-326', '空项目的「待办」列写着「在这里新建第�
   await page.keyboard.press('Escape');
   await create.waitFor({ state: 'detached' });
 });
+
+test(acc.case('D-2351', '项目活动与概览的数字员工头像悬停可打开同一资料卡'),
+  { skip: !WEEKLY && '每周档' }, async () => {
+    const base = `/team/v1/spaces/${space.id}`;
+    const { models } = await api('GET', `${base}/models?engine=codex`);
+    assert.ok(models.some(({ id }) => id === TEAM_MODEL), `测试目录缺少 Codex 模型 ${TEAM_MODEL}`);
+    const employee = await api('POST', `${base}/employees`, {
+      body: { name: accName('emp'), engine: 'codex', model: TEAM_MODEL, access: 'space' },
+    });
+    employees.push(employee.username);
+    const project = await api('POST', `${base}/projects`, { body: { title: accName('proj') } });
+    const issue = await api('POST', `${base}/issues`, { body: {
+      title: accName('issue'),
+      project_id: project.id,
+      assignee_type: 'employee',
+      assignee_id: employee.id,
+      description: 'Call beatrice_team issue_update on this assigned issue and set priority to high. Then stop.',
+    } });
+    cleanups.push(() => api('POST', `/team/v1/employees/${employee.id}/cancel-tasks`));
+    const deadline = Date.now() + 240_000;
+    let activity;
+    while (Date.now() < deadline) {
+      const { entries } = await api('GET', `/team/v1/projects/${project.id}/activity`);
+      activity = entries.find((entry) => entry.actor_type === 'employee' && entry.actor_id === employee.id
+        && entry.issue.id === issue.id && entry.action === 'priority_changed' && entry.details.to === 'high');
+      if (activity) break;
+      await page.waitForTimeout(2000);
+    }
+    assert.ok(activity, '数字员工没有生成这条优先级变更活动');
+
+    const card = page.locator('[data-hover-card="employee"]');
+    const row = (container) => container.locator(`[data-project-activity-id="${activity.id}"]`);
+    const showCard = async (activityRow) => {
+      await activityRow.locator('[data-avatar="employee"]').hover();
+      await seen(card.getByText(employee.name, { exact: true }), '活动头像没有打开该员工的资料卡');
+    };
+    await openProject(project);
+    await showCard(row(page.getByTestId('project-activity-summary').filter({ visible: true })));
+    await page.getByRole('button', { name: '活动', exact: true }).click();
+    await card.waitFor({ state: 'hidden' });
+
+    const fullRow = row(page.getByTestId('project-activity'));
+    await showCard(fullRow);
+    await card.hover();
+    await page.waitForTimeout(250);
+    await seen(card, '移入资料卡后卡片提前关闭');
+    await page.mouse.move(0, 0);
+    await card.waitFor({ state: 'hidden' });
+    await fullRow.getByRole('button', { name: `${issue.identifier} ${issue.title}`, exact: true }).click();
+    await page.waitForURL(`**/#/team/${space.id}/issues/${issue.id}`);
+    await openProject(project);
+    await page.getByRole('button', { name: '活动', exact: true }).click();
+    await showCard(fullRow);
+    const detail = card.getByRole('button', { name: '详情 →', exact: true });
+    await detail.hover();
+    await detail.click();
+    await page.waitForURL(`**/#/team/${space.id}/employees/${employee.id}`);
+  });

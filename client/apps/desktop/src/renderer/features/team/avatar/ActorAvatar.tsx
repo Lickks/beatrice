@@ -73,6 +73,19 @@ export function ActorFace({ type, id, name, avatar, size = 'xs', className }: Ac
   return <Avatar kind={face.kind} name={face.name} avatar={face.avatar} size={size} className={className} />;
 }
 
+/** 可查看的数字员工头像带资料卡，头像点击留给外层。 */
+export function EmployeeProfileFace(props: Omit<ActorFaceProps, 'type'>) {
+  const { spaceId, employeeProfileIds } = useIssueCatalog();
+  const face = <ActorFace type="employee" {...props} />;
+  const { id } = props;
+  if (!spaceId || !id || !employeeProfileIds.has(id)) return face;
+  return (
+    <EmployeeHoverCard key={`${spaceId}:${id}`} employeeId={id} isolateContentEvents>
+      {face}
+    </EmployeeHoverCard>
+  );
+}
+
 export function ActorAvatar({ hoverCard, ...props }: ActorFaceProps & {
   /** 成员 / 数字员工头像悬停弹资料卡（照 Multica enableHoverCard：评论作者、负责人、列表行、收件箱） */
   hoverCard?: boolean;

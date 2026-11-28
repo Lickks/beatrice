@@ -35,6 +35,7 @@ vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: unknown }) => children,
   useIssueCatalog: () => ({
     spaceId: 's1',
+    employeeProfileIds: new Set(['e1']),
     employees: [{ id: 'e1', name: 'Emacs', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
     members: [{ user_id: 'u-bob', username: 'bob', display_name: 'Bob', role: 'member' }],
     squads: [{ id: 'sq1', name: 'Core', archived_at: null }],

@@ -29,7 +29,11 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { IssueCatalogProvider } from '../issues/catalog';
 import { TeamApiError } from '../api';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, EmployeeProfileFace } from '../avatar/ActorAvatar';
+import { ActivityRow } from '../components/ActivityRow';
+import { employeeKeys } from '../query/pageQueries';
+import { workspaceKeys } from '../query/queries';
+import { createRealtimeSync } from '../query/realtime';
 import { teamQueryClient } from '../query/client';
 
 const EMP = {
@@ -66,7 +70,7 @@ beforeEach(() => {
     }
     if (path.endsWith('/members'))
       return [{ user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' }];
-    if (path.endsWith('/employees'))
+    if (path === '/team/v1/spaces/s1/employees?include_archived=true')
       return [{ id: 'e1', name: 'Zed', avatar: '', owner_id: 'u1', archived_at: null }];
     return [];
   });
@@ -161,6 +165,23 @@ describe('数字员工头像', () => {
     expect(screen.queryByRole('button', { name: 'profileCard.detailLink' })).toBeNull();
   });
 
+  it('详情后台重取返回 403 时，不展示仍存着的旧资料', async () => {
+    const key = employeeKeys.detail('s1', 'e1');
+    teamQueryClient.setQueryData(key, EMP);
+    inSpace(<ActorAvatar name="Zed" type="employee" id="e1" hoverCard />);
+    await hover();
+    await screen.findByText('Codex · gpt-6-sol');
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/employees/e1') throw new TeamApiError('forbidden', 'team_employee_access_forbidden', 403);
+      return [];
+    });
+    await act(async () => {
+      await teamQueryClient.invalidateQueries({ queryKey: key });
+    });
+    await screen.findByText('profileCard.unavailable');
+    expect(screen.queryByText('Codex · gpt-6-sol')).toBeNull();
+  });
+
   it('取不到员工时写不可用', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/employees/e1') throw new TeamApiError('gone', 'not_found', 404);
@@ -173,5 +194,86 @@ describe('数字员工头像', () => {
     act(() => vi.advanceTimersByTime(500));
     vi.useRealTimers();
     await screen.findByText('profileCard.unavailable');
+  });
+});
+
+describe('资料卡接入动态行', () => {
+  it('资料卡的点击和激活键不触发外层行，原头像点击仍触发行', async () => {
+    const onRowClick = vi.fn();
+    const onRowKey = vi.fn();
+    inSpace(<button type="button" onClick={onRowClick} onKeyDown={onRowKey}>
+      <EmployeeProfileFace id="e1" name="Zed" />
+    </button>);
+    await waitFor(() => expect(teamQueryClient.getQueryData(workspaceKeys.employees('s1'))).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'e1' })])));
+    const face = document.querySelector('[data-avatar="employee"]')!;
+    fireEvent.click(face);
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    fireEvent.mouseEnter(face);
+    const detail = await screen.findByRole('button', { name: 'profileCard.detailLink' });
+    expect(fireEvent.keyDown(detail, { key: 'Enter' })).toBe(true);
+    fireEvent.click(detail);
+    expect(onRowKey).not.toHaveBeenCalled();
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(nav).toHaveBeenCalledWith('/team/s1/employees/e1');
+  });
+
+  it('目标切换取消旧头像的计时与已打开的卡片', async () => {
+    const next = { ...EMP, id: 'e2', name: 'Next', model: 'other-model' };
+    teamQueryClient.setQueryData(workspaceKeys.employees('s1'), [EMP, next]);
+    teamQueryClient.setQueryData(employeeKeys.detail('s1', 'e1'), EMP);
+    teamQueryClient.setQueryData(employeeKeys.detail('s1', 'e2'), next);
+    const row = (id: string) => <ActivityRow actor={{ type: 'employee', id }}
+      systemLabel="System" action="edited" timestamp="2026-11-25T00:00:00Z" />;
+    const app = (id: string) => (
+      <MemoryRouter initialEntries={['/team/s1/issues']}>
+        <IssueCatalogProvider spaceId="s1">{row(id)}</IssueCatalogProvider>
+      </MemoryRouter>
+    );
+    const { rerender, container } = render(app('e1'));
+    const face = () => container.querySelector('[data-avatar="employee"]')!;
+    vi.useFakeTimers();
+    fireEvent.mouseEnter(face());
+    act(() => vi.advanceTimersByTime(400));
+    rerender(app('e2'));
+    act(() => vi.advanceTimersByTime(600));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.mouseEnter(face());
+    act(() => vi.advanceTimersByTime(500));
+    expect(screen.getByRole('dialog').textContent).toContain('other-model');
+    rerender(app('e1'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('只给当前可查看的员工头像弹卡，撤权后即使详情仍在缓存也关卡', async () => {
+    inSpace(<ActivityRow actor={{ type: 'employee', id: 'e1', name: 'Zed' }}
+      systemLabel="System" action="edited" timestamp="2026-11-25T00:00:00Z" />);
+    await waitFor(() => expect(teamQueryClient.getQueryData(workspaceKeys.employees('s1'))).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'e1' })])));
+    const face = document.querySelector('[data-avatar="employee"]')!;
+    fireEvent.mouseEnter(face);
+    expect(document.querySelector('[data-hover-card="employee"]')).toBeNull();
+    await screen.findByText('Codex · gpt-6-sol');
+    expect(teamQueryClient.getQueryData(employeeKeys.detail('s1', 'e1'))).toEqual(EMP);
+    const currentGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => path === '/team/v1/spaces/s1/employees?include_archived=true'
+      || path === '/team/v1/employees/e1'
+      ? new Promise(() => {})
+      : currentGet(path));
+    const sync = createRealtimeSync(teamQueryClient);
+    try {
+      act(() => sync.handle({ type: 'employee:access_changed', space_id: 's1', user_id: 'u1' }));
+      expect(teamQueryClient.getQueryData(workspaceKeys.employees('s1'))).toBeUndefined();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    } finally {
+      sync.dispose();
+    }
+    expect(teamQueryClient.getQueryData(employeeKeys.detail('s1', 'e1'))).toBeUndefined();
+    const detailCalls = () => api.get.mock.calls.filter(([path]) => path === '/team/v1/employees/e1').length;
+    const requestsAtRevoke = detailCalls();
+    vi.useFakeTimers();
+    fireEvent.mouseEnter(document.querySelector('[data-avatar="employee"]')!);
+    act(() => vi.advanceTimersByTime(600));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(detailCalls()).toBe(requestsAtRevoke);
   });
 });

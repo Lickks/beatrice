@@ -8,7 +8,8 @@ import type { TeamChat } from '../../chat/model';
 import type { TeamEvent } from '../../events';
 import { createTeamQueryClient } from '../client';
 import { createRealtimeSync, applyChatEvent, type RealtimeSync } from '../realtime';
-import { chatKeys, issueListKeys, pinKeys, projectKeys, projectListOptions } from '../queries';
+import { employeeKeys } from '../pageQueries';
+import { chatKeys, issueListKeys, pinKeys, projectKeys, projectListOptions, workspaceKeys } from '../queries';
 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 
@@ -31,6 +32,37 @@ beforeEach(() => {
 afterEach(() => {
   sync.dispose();
   vi.useRealTimers();
+});
+
+it.each(['employee:access_changed', 'employee:deleted', 'member:removed', 'space:deleted'])(
+  '%s 立即撤下当前空间授权名单及详情，保留其他空间', (type) => {
+    const list = workspaceKeys.employees('S');
+    const dictionary = [...list, 'dictionary'];
+    const detail = employeeKeys.detail('S', 'e1');
+    const other = workspaceKeys.employees('other');
+    const employees = [{ id: 'e1' }];
+    qc.setQueryData(list, employees);
+    qc.setQueryData(dictionary, employees);
+    qc.setQueryData(detail, employees[0]);
+    qc.setQueryData(other, employees);
+
+    sync.handle({ ...ev(type), user_id: 'u1' });
+    expect(qc.getQueryData(list)).toBeUndefined();
+    expect(qc.getQueryData(dictionary)).toBeUndefined();
+    expect(qc.getQueryData(detail)).toBeUndefined();
+    expect(qc.getQueryData(other)).toEqual(employees);
+  },
+);
+
+it('成员更新事件立即撤下授权名单，即使成员名册已被 HTTP 更新', () => {
+  const list = workspaceKeys.employees('S');
+  const employees = [{ id: 'e1' }];
+  const member = { user_id: 'u1', role: 'member' };
+  qc.setQueryData(list, employees);
+  qc.setQueryData(workspaceKeys.members('S'), [member]);
+
+  sync.handle(ev('member:updated', 'S', { member }));
+  expect(qc.getQueryData(list)).toBeUndefined();
 });
 
 describe('前缀映射', () => {
@@ -451,10 +483,16 @@ describe('显示快照变化', () => {
 });
 
 describe('重连与忽略', () => {
-  it('reset 全部缓存失效，不走防抖', () => {
+  it('reset 立即撤下可能仍带旧权限的员工数据，其余缓存立即失效', () => {
+    const detail = employeeKeys.detail('S', 'e1');
+    const project = projectKeys.list('S');
+    qc.setQueryData(detail, { id: 'e1', can_manage: true });
+    qc.setQueryData(project, []);
     sync.handle(ev('reset', null));
+    expect(qc.getQueryData(detail)).toBeUndefined();
+    expect(qc.getQueryData(project)).toEqual([]);
+    expect(qc.getQueryState(project)?.isInvalidated).toBe(true);
     expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidate.mock.calls[0][0]).toBeUndefined();
   });
 
   it('run:message 和 connection 不触发任何失效', async () => {
