@@ -2,6 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { getDataOwnerGeneration, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import type { SessionStatusInfo } from '@/lib/makerChatStore';
 import {
   isSessionDoneSilenced,
@@ -100,6 +101,57 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('keeps a running Solo task when switching to Team and records an in-app unread without notifying externally', async () => {
+    vi.useFakeTimers();
+    const onSessionDone = vi.fn();
+    const view = renderHook(
+      ({ team }: { team: boolean }) => useSessionRunningStatus(team ? undefined : 'session', {
+        completionOnly: team,
+        onSessionDone,
+      }),
+      { initialProps: { team: false } },
+    );
+    await emitSnapshot(new Map([['session', status(true)]]));
+    view.rerender({ team: true });
+    await emitSnapshot(new Map([['session', status(false)]]));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(addSessionAttention).toHaveBeenCalledExactlyOnceWith('session', 'done', { localOnly: true });
+    expect(onSessionDone).not.toHaveBeenCalled();
+    view.rerender({ team: false });
+    expect(clearSessionAttention).toHaveBeenCalledWith('session');
+  });
+
+  it('does not recreate unread after a brief quick-chat view during completion debounce', async () => {
+    vi.useFakeTimers();
+    const onSessionDone = vi.fn();
+    renderHook(() => useSessionRunningStatus(undefined, { onSessionDone }));
+    await emitSnapshot(new Map([['session', status(true)]]));
+    await emitSnapshot(new Map([['session', status(false)]]));
+    setVisibleSoloQuickChatSessionId('session');
+    setVisibleSoloQuickChatSessionId(null);
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(addSessionAttention).not.toHaveBeenCalled();
+    expect(onSessionDone).toHaveBeenCalledExactlyOnceWith('session');
+  });
+
+  it('discards a debounced completion from a previous owner generation', async () => {
+    vi.useFakeTimers();
+    const owner = getDataOwnerGeneration();
+    const onSessionDone = vi.fn();
+    try {
+      setDataOwnerGeneration('before');
+      renderHook(() => useSessionRunningStatus(undefined, { completionOnly: true, onSessionDone }));
+      await emitSnapshot(new Map([['session', status(true)]]));
+      await emitSnapshot(new Map([['session', status(false)]]));
+      setDataOwnerGeneration('after');
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      expect(addSessionAttention).not.toHaveBeenCalled();
+      expect(onSessionDone).not.toHaveBeenCalled();
+    } finally {
+      setDataOwnerGeneration(owner.dataOwnerId, owner.generation);
+    }
   });
 
   it.each([true, false])('marks completion unread only when the quick chat was closed before the reply (open at completion: %s)', async (openAtCompletion) => {

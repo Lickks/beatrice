@@ -6,7 +6,8 @@
 // D-2016 账号栏火焰图标打开更新公告。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { dirname, join } from 'node:path';
+import { acc, accName, admin, after, app, before, CP_URL, deleteSession, detach, ensureFixtureProject, fake, go, newSession, PASSWORD, press, seen, sessionRow, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -237,6 +238,72 @@ test(acc.case('D-2000', '个人模式切换按钮上未读数超过 9 仍显示�
     await page.waitForTimeout(1000);
   }
   assert.equal(count, expected, `切换按钮上的未读数应从 ${before} 变成 ${expected}`);
+});
+
+test(acc.case('D-2317', '个人会话在团队页面等到回复，切换器的个人未读实时加一，打开会话后恢复'), async () => {
+  const checkpoint = (label) => console.log(`D-2317 ${label}`);
+  checkpoint('preparing Solo project');
+  const workspace = await ensureFixtureProject(page);
+  checkpoint('Solo project ready');
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  checkpoint('test space created');
+  const openModeMenu = async () => {
+    await switcher().press('ArrowDown');
+    await soloItem().waitFor();
+  };
+  const enterTeam = async () => {
+    await openModeMenu();
+    await page.getByRole('menuitem', { name: new RegExp(space.name) }).press('Enter');
+    await waitHash((h) => h === `#/team/${space.id}/inbox`, '没有进入团队收件箱');
+    await teamNav().waitFor();
+  };
+  await freshSolo();
+  await enterTeam();
+  const personalCount = async () => {
+    await openModeMenu();
+    const badge = soloItem().locator('.tabular-nums');
+    const count = await badge.count() ? Number(await badge.textContent()) : 0;
+    await page.keyboard.press('Escape');
+    return count;
+  };
+  const triggerBadge = switcher().locator('.tabular-nums');
+  const totalBefore = await triggerBadge.count() ? Number(await triggerBadge.textContent()) : 0;
+  const beforeCount = await personalCount();
+  checkpoint(`initial counts total=${totalBefore}, personal=${beforeCount}`);
+  assert.ok(Number.isFinite(totalBefore) && totalBefore < 99 && beforeCount < 99, '清理测试账号的未读后重跑此用例');
+  await go(page, '#/cc-agent');
+
+  const marker = accName('solo-reply');
+  const id = await newSession(page, workspace, fake({ sleep: 12, text: marker }));
+  cleanups.push(async () => {
+    await go(page, `#/cc-agent/${id}`);
+    await deleteSession(page, id);
+  });
+  await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor();
+  checkpoint('personal session running');
+  await enterTeam();
+  checkpoint('in Team while waiting for reply');
+  await triggerBadge.filter({ hasText: new RegExp(`^${totalBefore + 1}$`) }).waitFor({ timeout: 60_000 });
+  checkpoint('switcher count increased');
+  if (process.env.ACC_REPORT_PATH) {
+    await switcher().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2317-switcher.png') });
+  }
+  await openModeMenu();
+  const badge = soloItem().locator('.tabular-nums');
+  await badge.filter({ hasText: new RegExp(`^${beforeCount + 1}$`) }).waitFor({ timeout: 60_000 });
+
+  checkpoint('Personal menu count increased');
+  if (process.env.ACC_REPORT_PATH) {
+    await soloItem().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2317-solo-entry.png') });
+  }
+  await soloItem().press('Enter');
+  await waitHash((h) => h === `#/cc-agent/${id}`, '个人模式没有恢复会话');
+  await page.getByText(marker, { exact: true }).last().waitFor();
+  checkpoint('reply visible in Personal');
+  await enterTeam();
+  assert.equal(await personalCount(), beforeCount, '个人未读没有随阅读清除');
+  checkpoint('read count restored');
 });
 
 test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行、和导航同宽；当前空间只打对勾不挂未读；个人模式显示「个人」'), async () => {
