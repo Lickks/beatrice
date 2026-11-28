@@ -48,7 +48,9 @@ const TOOL_LABEL = 'hidden min-[760px]:inline';
 const WIDE_TOOL = 'hidden min-[760px]:flex';
 
 /** 一串附件里的位置；到头 / 到尾的方向给 undefined（禁用，不绕回，照 Multica） */
-export type PreviewSequence = ImagePreviewSequence;
+export interface PreviewSequence extends ImagePreviewSequence {
+  localSequenceKeys?: boolean;
+}
 
 const NAV_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent';
 
@@ -77,19 +79,20 @@ function SequenceNav({ sequence }: { sequence: PreviewSequence }) {
 }
 
 /** ←/→ 翻页（输入框里、已被别处处理的按键不接） */
+function sequenceKeyAction(e: KeyboardEvent, prev?: () => void, next?: () => void) {
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]')) return;
+  if (e.key === 'ArrowLeft') return prev;
+  if (e.key === 'ArrowRight') return next;
+}
+
 function useSequenceKeys(sequence: PreviewSequence | undefined) {
   const prev = sequence?.onPrev;
   const next = sequence?.onNext;
   const on = Boolean(sequence);
   useEffect(() => {
     if (!on) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
-      if (e.key === 'ArrowLeft' && prev) prev();
-      else if (e.key === 'ArrowRight' && next) next();
-    };
+    const handler = (e: KeyboardEvent) => sequenceKeyAction(e, prev, next)?.();
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [on, prev, next]);
@@ -108,8 +111,23 @@ type PreviewProps = {
 };
 
 export function AttachmentPreview(props: PreviewProps) {
-  const { file } = props;
-  return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
+  const { file, sequence } = props;
+  const localSequenceKeys = sequence?.localSequenceKeys;
+  useSequenceKeys(localSequenceKeys ? undefined : sequence);
+  const content = <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
+  if (!localSequenceKeys || !sequence) return content;
+  // 两个查看器都通过 portal 渲染。先处理 React 树内的按键，再由外层拦住冒泡到对话。
+  return (
+    <div className="contents" onKeyDown={(event) => {
+      if (event.shiftKey) return;
+      const action = sequenceKeyAction(event.nativeEvent, sequence.onPrev, sequence.onNext);
+      if (!action) return;
+      event.preventDefault();
+      action();
+    }}>
+      {content}
+    </div>
+  );
 }
 
 function PreviewContent({ file: requestedFile, onClose, sequence, portalContainer }: PreviewProps) {
@@ -198,7 +216,7 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
   }, [bytes, kind, file.content_type, file.filename]);
   const mediaUrl = media?.url;
   const image = kind === 'image' ? remoteImage ?? mediaUrl : undefined;
-  useSequenceKeys(image ? undefined : sequence);
+  useSequenceKeys(image || sequence?.localSequenceKeys ? undefined : sequence);
   useEffect(() => () => {
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
   }, [mediaUrl]);
@@ -349,7 +367,7 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
   const canShowSource = kind === 'html' && bytes !== null;
   const canShowRaw = structured !== null && bytes !== null;
   const copyVisible = text !== null && (kind !== 'html' || source);
-  return (
+  const dialog = (
     <PreviewDialog
       title={file.filename}
       onClose={onClose}
@@ -416,5 +434,18 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
     >
       {body}
     </PreviewDialog>
+  );
+  if (!sequence?.localSequenceKeys) return dialog;
+  // The non-image dialog is a portal. Handle arrows before the outer layer stops bubbling.
+  return (
+    <div className="contents" onKeyDown={(event) => {
+      if (event.shiftKey) return;
+      const action = sequenceKeyAction(event.nativeEvent, sequence.onPrev, sequence.onNext);
+      if (!action) return;
+      event.preventDefault();
+      action();
+    }}>
+      {dialog}
+    </div>
   );
 }

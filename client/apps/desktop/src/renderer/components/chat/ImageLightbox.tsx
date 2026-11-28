@@ -829,7 +829,7 @@ export function ImageLightbox({
       const externalSequence = sequenceRef.current;
       if (externalSequence) {
         const target = e.target;
-        if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable="true"]')) return;
+        if (e.shiftKey || (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]'))) return;
         const move = e.key === 'ArrowRight' ? externalSequence.onNext
           : e.key === 'ArrowLeft' ? externalSequence.onPrev : undefined;
         if (move) {
