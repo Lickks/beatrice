@@ -49,6 +49,7 @@ const WIDE_TOOL = 'hidden min-[760px]:flex';
 export interface PreviewSequence {
   index: number;
   total: number;
+  localSequenceKeys?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
 }
@@ -99,19 +100,20 @@ function SequenceNav({ sequence, floating }: { sequence: PreviewSequence; floati
 const FLOAT_BUTTON = 'flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 disabled:hidden';
 
 /** ←/→ 翻页（输入框里、已被别处处理的按键不接） */
+function sequenceKeyAction(e: KeyboardEvent, prev?: () => void, next?: () => void) {
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]')) return;
+  if (e.key === 'ArrowLeft') return prev;
+  if (e.key === 'ArrowRight') return next;
+}
+
 function useSequenceKeys(sequence: PreviewSequence | undefined) {
   const prev = sequence?.onPrev;
   const next = sequence?.onNext;
   const on = Boolean(sequence);
   useEffect(() => {
     if (!on) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
-      if (e.key === 'ArrowLeft' && prev) prev();
-      else if (e.key === 'ArrowRight' && next) next();
-    };
+    const handler = (e: KeyboardEvent) => sequenceKeyAction(e, prev, next)?.();
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [on, prev, next]);
@@ -130,8 +132,23 @@ type PreviewProps = {
 };
 
 export function AttachmentPreview(props: PreviewProps) {
-  const { file } = props;
-  return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
+  const { file, sequence } = props;
+  const localSequenceKeys = sequence?.localSequenceKeys;
+  useSequenceKeys(localSequenceKeys ? undefined : sequence);
+  const content = <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
+  if (!localSequenceKeys || !sequence) return content;
+  // 两个查看器都通过 portal 渲染。先处理 React 树内的按键，再由外层拦住冒泡到对话。
+  return (
+    <div className="contents" onKeyDown={(event) => {
+      if (event.shiftKey) return;
+      const action = sequenceKeyAction(event.nativeEvent, sequence.onPrev, sequence.onNext);
+      if (!action) return;
+      event.preventDefault();
+      action();
+    }}>
+      {content}
+    </div>
+  );
 }
 
 function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewProps) {
@@ -149,8 +166,6 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   const [source, setSource] = useState(false);
   const [reloads, setReloads] = useState(0);
   const structured = structuredKind(file.filename, file.content_type);
-  useSequenceKeys(sequence);
-
   useEffect(() => {
     if (!fetchHere) return;
     const controller = new AbortController();
