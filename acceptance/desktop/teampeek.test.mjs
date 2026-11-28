@@ -84,6 +84,11 @@ test(acc.case('D-990', '任务页看板 Shift+点击浮出预览：上下切换�
   const order = (await columnIds('待办')).map((id) => issues.find((i) => i.id === id));
   assert.equal(order.length, 3, '「待办」列不是 3 张卡');
   const page0 = await hash();
+  for (let i = 0; i < 18; i += 1) {
+    await api('POST', `/team/v1/issues/${order[1].id}/comments`, {
+      body: { content: `/note acc-preview-history-${i}` },
+    });
+  }
 
   await card(order[1]).click({ modifiers: ['Shift'] });
   await previewing(order[1], 'Shift+点击第二张卡没有浮出它的预览');
@@ -98,10 +103,25 @@ test(acc.case('D-990', '任务页看板 Shift+点击浮出预览：上下切换�
   await press(page.getByRole('option', { name: '高', exact: true }));
   await until(async () => (await api('GET', `/team/v1/issues/${order[1].id}`)).priority === 'high', '在预览里改的优先级没存到服务端');
 
+  const scroller = preview().locator('[data-team-page-body]');
+  const distance = () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const jump = preview().getByRole('button', { name: '跳到最新', exact: true });
+  await until(async () => (await distance()) > 250, '预览时间线没有撑过一屏');
+  await scroller.evaluate((el) => { el.scrollTop = 120; });
+  await seen(jump, '向下滚动后预览里应有「跳到最新」');
+  await jump.press('Enter');
+  await until(async () => (await distance()) <= 1, '键盘激活后预览没有滚到末尾');
+  await until(async () => (await jump.count()) === 0, '滚到底后还显示「跳到最新」');
+  await page.keyboard.press('ArrowUp');
+  await until(async () => (await distance()) > 1, '跳转后方向键没有继续滚动当前预览');
+  await previewing(order[1]);
+  await scroller.evaluate((el) => { el.scrollTop = 120; });
+  await seen(jump, '回看历史时「跳到最新」应重新出现');
+
   const text = accName('comment');
   const composer = preview().getByRole('textbox', { name: /^写评论/ });
   await composer.pressSequentially(text);
-  await press(preview().getByRole('button', { name: '发送', exact: true }));
+  await preview().getByRole('button', { name: '发送', exact: true }).click();
   await until(async () => (await api('GET', `/team/v1/issues/${order[1].id}/comments`)).some((c) => c.content.includes(text)),
     '在预览里发的评论没到服务端');
 
