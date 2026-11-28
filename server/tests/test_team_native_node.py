@@ -1431,17 +1431,22 @@ def test_claude_only_settled_reply_is_published_before_snapshot(case):
     elif case == "stopping":
         obj._interrupt_query = lambda: obj._handle_sdk({"type": "result", "subtype": "success"})
 
+    marker_counts = []
+    late_steers = []
+
     def capture(_turn_id):
         markers = [event for _, event in sink.raw if event.get("type") == "team_reply_finished"]
-        assert len(markers) == (1 if case == "success" else 0)
+        marker_counts.append(len(markers))
         if case == "success":
-            assert not obj.steer("late follow-up")
+            late_steers.append(obj.steer("late follow-up"))
 
     sink.complete_native_turn = capture
     if case == "stopping":
         obj.interrupt()
     else:
         obj._handle_sdk({"type": "result", "subtype": "success", "is_error": case == "error"})
+    assert marker_counts == [1 if case == "success" else 0]
+    assert late_steers == ([False] if case == "success" else [])
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])

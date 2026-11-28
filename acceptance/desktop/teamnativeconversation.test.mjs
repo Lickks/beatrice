@@ -277,11 +277,11 @@ for (const engine of engines) {
     await input().fill(`只回复 ${marker}。`);
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await stream().getByText(marker, { exact: true }).waitFor({ timeout: 300_000 });
+    await until(() => state(chat), (s) => !s.run_id, 'Team 回复后运行未结束', 60_000);
     await openNewDraftForProject(page, project);
+    await sessionRow(page, soloId).waitFor();
     assert.equal(await page.locator('[data-session-id]').filter({ hasText: marker }).count(), 0, 'Team 原生对话漏进 Solo 会话列表');
-    for (const id of soloIds) {
-      const row = page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);
-      assert.equal(await row.count(), 1, '原有 Solo 会话消失');
-    }
+    const currentIds = await page.locator('[data-sidebar-session-row="true"][data-session-id]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-session-id')));
+    assert.deepEqual(currentIds.sort(), soloIds.sort(), 'Team 运行前后的 Solo 会话列表不一致');
   });
 }
