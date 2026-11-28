@@ -37,7 +37,8 @@
  * 静默完成不走去抖(见下方分支)。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { makerChatStore } from '@/lib/makerChatStore';
 import type { SessionStatusInfo } from '@/lib/makerChatStore';
 import {
@@ -45,7 +46,6 @@ import {
   clearSessionAttention,
   getSessionAttentionKind,
   hasSessionAttention,
-  useSessionAttentionSnapshot,
 } from '@/lib/sessionAttentionStore';
 import {
   clearCompletedSchedulerOwnedRunForNewActivity,
@@ -53,7 +53,7 @@ import {
   isSessionTerminalNotificationOwnedByScheduler,
   isSessionDoneSilenced,
 } from '@/lib/silencedSessionDoneStore';
-import { getVisibleSoloQuickChatSessionId } from '@/lib/soloQuickChatVisibility';
+import { getVisibleSoloQuickChatSessionId, subscribeVisibleSoloQuickChatSession } from '@/lib/soloQuickChatVisibility';
 import { noteSessionTurnStartedForAlerts } from '@/hooks/usePendingAlertAttention';
 import {
   ensureAgentIslandActivitySubscribed,
@@ -70,7 +70,31 @@ import {
  */
 const QUEUE_DEBOUNCE_MS = 500;
 
+type SessionNotification = (sessionId: string, kind: 'done' | 'error' | 'needs-reply') => void;
+
+const notificationHandlers = new Set<SessionNotification>();
+
+/** Keep external notification metadata with the Solo sidebar that owns it. */
+export function useSessionNotificationHandler(handler: SessionNotification): void {
+  useLayoutEffect(() => {
+    notificationHandlers.add(handler);
+    return () => { notificationHandlers.delete(handler); };
+  }, [handler]);
+}
+
+const soloNotificationCallbacks = {
+  onSessionDone: (id: string) => notificationHandlers.forEach((handler) => handler(id, 'done')),
+  onSessionError: (id: string) => notificationHandlers.forEach((handler) => handler(id, 'error')),
+  onSessionNeedsReply: (id: string) => notificationHandlers.forEach((handler) => handler(id, 'needs-reply')),
+};
+
+export function useDesktopSessionAttention(activeSessionId: string | undefined, completionOnly: boolean): void {
+  useSessionRunningStatus(activeSessionId, { ...soloNotificationCallbacks, completionOnly });
+}
+
 interface UseSessionRunningStatusOptions {
+  /** Team adds only in-app completion unread. */
+  completionOnly?: boolean;
   /**
    * Fired when a session transitions running → done. Filters out errored
    * sessions only — does NOT filter out the active session, because the
@@ -116,6 +140,8 @@ export function useSessionRunningStatus(
   const onSessionDoneRef = useRef(options?.onSessionDone);
   const onSessionErrorRef = useRef(options?.onSessionError);
   const onSessionNeedsReplyRef = useRef(options?.onSessionNeedsReply);
+  const completionOnlyRef = useRef(options?.completionOnly ?? false);
+  completionOnlyRef.current = options?.completionOnly ?? false;
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
   useEffect(() => {
@@ -145,10 +171,15 @@ export function useSessionRunningStatus(
    */
   const pendingDoneTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
-  const notifications = useSessionAttentionSnapshot();
+  const viewedPendingDoneIds = useRef(new Set<string>());
+  useLayoutEffect(() => subscribeVisibleSoloQuickChatSession((sessionId) => {
+    if (pendingDoneTimersRef.current.has(sessionId)) viewedPendingDoneIds.current.add(sessionId);
+  }), []);
 
   // Detect transitions that should add or remove notifications.
   useEffect(() => {
+    const owner = getDataOwnerGeneration();
+    const completionOnly = completionOnlyRef.current;
     const currentRunningSet = deriveRunningSet(statusMap);
     const prevRunning = prevRunningRef.current;
 
@@ -176,7 +207,7 @@ export function useSessionRunningStatus(
         ) {
           clearSessionAttention(sessionId, { intent: 'explicit' });
         }
-        noteSessionTurnStartedForAlerts(sessionId);
+        if (!completionOnly) noteSessionTurnStartedForAlerts(sessionId);
         // Queue auto-drain cancellation:如果此 session 有 pending done 定时器
         // (刚 turn done 还在 debounce 窗口内),说明 main 正在自动衔接下一条队列
         // 消息 —— 取消这次通知/角标 fire。用户视角这是一条完整任务的中间态。
@@ -184,6 +215,7 @@ export function useSessionRunningStatus(
         if (pendingTimer !== undefined) {
           clearTimeout(pendingTimer);
           pendingDoneTimersRef.current.delete(sessionId);
+          viewedPendingDoneIds.current.delete(sessionId);
         }
       }
     }
@@ -221,6 +253,7 @@ export function useSessionRunningStatus(
         // 系统通知(onSessionError,由 renderer 侧 gate focus)都马上触发,不走
         // debounce。出错永不静默:失败的后台 turn 不能伪装成正常完成或悄无声息消失。
         if (hasError) {
+          if (completionOnly) continue;
           // 即使是当前活跃会话也挂红角标:红点跟随「告警未处理」而非「是否看到」,
           // 横幅就在眼前时列表同样亮点(2026-07 统一决策)。不能沿用「活跃会话不亮」
           // 的 done 语义。清除只能来自用户处置横幅或 pending-alerts 派生收敛。
@@ -249,6 +282,8 @@ export function useSessionRunningStatus(
           sessionId === activeSessionId || sessionId === getVisibleSoloQuickChatSessionId();
         const timer = setTimeout(() => {
           pendingDoneTimersRef.current.delete(sessionId);
+          const viewedSinceCompletion = viewedPendingDoneIds.current.delete(sessionId);
+          if (!isDataOwnerGenerationCurrent(owner)) return;
           // Recovery may have been projected after this timer was scheduled.
           if (makerChatStore.hasSessionRecoveryPending(sessionId)) return;
           // Orca Lead 只是派完活结束本轮:Worker 还欠回报,Main 让灵动岛保持运行中,
@@ -288,15 +323,20 @@ export function useSessionRunningStatus(
           const ownedNow = isSessionTerminalNotificationOwnedByScheduler(sessionId);
           if (
             !wasViewedAtCompletion &&
+            !viewedSinceCompletion &&
             !isViewed &&
             !isRunning &&
             !hasTerminalError &&
             !stillPending &&
             !ownedNow
           ) {
-            addSessionAttention(sessionId, 'done');
+            if (completionOnly || completionOnlyRef.current) {
+              addSessionAttention(sessionId, 'done', { localOnly: true });
+            } else {
+              addSessionAttention(sessionId, 'done');
+            }
           }
-          if (!ownedNow && !hasTerminalError && !isRunning) {
+          if (!completionOnly && !completionOnlyRef.current && !ownedNow && !hasTerminalError && !isRunning) {
             onSessionDoneRef.current?.(sessionId);
           }
         }, QUEUE_DEBOUNCE_MS);
@@ -324,14 +364,14 @@ export function useSessionRunningStatus(
         // the window → clearAllSessionAttention), the next tick resurrected it,
         // leaving the macOS Dock red dot impossible to clear. Edge-triggering
         // means a cleared badge stays cleared until pending clears and re-enters.
-        if (!isActive && !wasAlreadyPending) {
+        if (!completionOnly && !isActive && !wasAlreadyPending) {
           addSessionAttention(id, 'awaiting'); // 待用户回复/选择 → 黄(V5)
         }
         // System notification callback: rising edge only, no active filter.
         // Same reasoning as onSessionDone — focus state is the consumer's
         // call. Re-firing for the same session requires the pending state
         // to clear and re-enter (prevents repeat-pings).
-        if (!wasAlreadyPending) {
+        if (!completionOnly && !wasAlreadyPending) {
           onSessionNeedsReplyRef.current?.(id);
         }
       }
@@ -356,17 +396,23 @@ export function useSessionRunningStatus(
     }
 
     prevRunningRef.current = new Set(currentRunningSet);
-    prevPendingRef.current = currentPendingSet;
-  }, [statusMap, activeSessionId]);
+    // Let still-pending prompts first seen in Team enter the existing Solo
+    // notification path on return, without repeating prompts already seen there.
+    prevPendingRef.current = completionOnly
+      ? new Set([...prevPendingRef.current].filter((id) => currentPendingSet.has(id)))
+      : currentPendingSet;
+  }, [statusMap, activeSessionId, options?.completionOnly]);
 
   // Unmount cleanup:清掉所有还没 fire 的 done debounce 定时器,避免 hook 卸载后
   // 定时器仍触发 addSessionAttention / onSessionDone(referring stale refs 后果小,
   // 但 leak 不干净)。
   useEffect(() => {
     const timers = pendingDoneTimersRef.current;
+    const viewed = viewedPendingDoneIds.current;
     return () => {
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
+      viewed.clear();
     };
   }, []);
 
@@ -382,40 +428,21 @@ export function useSessionRunningStatus(
     if (pendingTimer !== undefined) {
       clearTimeout(pendingTimer);
       pendingDoneTimersRef.current.delete(activeSessionId);
+      viewedPendingDoneIds.current.delete(activeSessionId);
     }
   }, [activeSessionId]);
 
-  const clearNotification = useCallback((sessionId: string) => {
-    // 默认 passive:点击会话卡片只导航,'error' 红角标由 store 保住。
-    clearSessionAttention(sessionId);
-  }, []);
-
-  // Derive running set for the return value (outside effect, for rendering).
-  // 必须 memo:裸调用每渲染都 new Set,会顺着 effectiveRunningSessionIds →
-  // handleActionClick / handleMoveSession 一路换引用,把 SessionItem 的 memo
-  // 全表打穿(见 sidebar/SessionItem.tsx 的性能不变量第 3 条)。statusMap 来自
-  // useSyncExternalStore,只在真实状态变化时换引用,故这里的缓存是安全的。
-  const runningSessionIds = useMemo(() => deriveRunningSet(statusMap), [statusMap]);
-
-  return {
-    /** Set of session IDs currently running. */
-    runningSessionIds,
-    /** Set of session IDs needing attention (done / pending ask / pending permission). */
-    notifications,
-    /** Clear notification for a session (called on click). */
-    clearNotification,
-  } as const;
 }
 
-/** Extract the set of currently-running session IDs from the status map. */
 /** Read the same live running status as the sidebar without owning its notification timers. */
 export function useRunningSessionIds(): ReadonlySet<string> {
-  const status = useSyncExternalStore(
+  const statusMap = useSyncExternalStore(
     makerChatStore.subscribeAll,
     makerChatStore.getRunningSnapshot,
     makerChatStore.getRunningSnapshot,
   );
-  return useMemo(() => deriveRunningSet(status), [status]);
+  const runningSessionIds = useMemo(() => deriveRunningSet(statusMap), [statusMap]);
+  return runningSessionIds;
 }
 
 function deriveRunningSet(statusMap: ReadonlyMap<string, SessionStatusInfo>): ReadonlySet<string> {

@@ -32,6 +32,8 @@ export type AttentionClearIntent = 'explicit' | 'passive';
 const listeners = new Set<() => void>();
 /** sessionId → 当前 attention 语义(只存最新一次)。 */
 const attentionMap = new Map<string, AttentionKind>();
+// Team-mode completion can be shown without creating a new OS badge or device receipt.
+const localOnlySessionIds = new Set<string>();
 // 两份不可变快照:id-only Set 给"有没有未读"的布尔消费者(零改动),kind Map 给卡片读色。
 // useSyncExternalStore 要求未变化时返回同一引用 —— 故只在 emit() 时重建。
 let idSnapshot: ReadonlySet<string> = new Set();
@@ -448,11 +450,28 @@ export function hasSessionAttention(sessionId: string): boolean {
 }
 
 /** 添加/更新某会话的 attention(kind 变化也会重新广播,如 done→error)。默认 'done' 兼容旧调用。 */
-export function addSessionAttention(sessionId: string, kind: AttentionKind = 'done'): void {
-  if (attentionMap.get(sessionId) === kind) return;
+export function addSessionAttention(
+  sessionId: string,
+  kind: AttentionKind = 'done',
+  options?: { localOnly?: boolean },
+): void {
+  const previous = attentionMap.get(sessionId);
+  if (previous === kind) {
+    if (!options?.localOnly && localOnlySessionIds.delete(sessionId)) markSystemAttention(sessionId);
+    return;
+  }
+  if (options?.localOnly && previous === undefined) localOnlySessionIds.add(sessionId);
   attentionMap.set(sessionId, kind);
+  if (!options?.localOnly) localOnlySessionIds.delete(sessionId);
   emit();
-  markSystemAttention(sessionId);
+  if (!options?.localOnly) markSystemAttention(sessionId);
+}
+
+export function resetSessionAttentionForOwnerChange(): void {
+  if (attentionMap.size === 0) return;
+  attentionMap.clear();
+  localOnlySessionIds.clear();
+  emit();
 }
 
 /**
@@ -468,11 +487,12 @@ export function clearSessionAttention(
   const intent = options.intent ?? 'passive';
   if (intent === 'passive' && attentionMap.get(sessionId) === 'error') return false;
   const removed = attentionMap.delete(sessionId);
+  const localOnly = localOnlySessionIds.delete(sessionId);
   if (removed) emit();
   // explicit = 告警已处置 / 已消失:即使本地没有角标条目(renderer 重载丢内存态 /
   // 未读来自 schedule 元数据),main 侧灵动岛可能仍挂着未读 error,桥接必须照发;
   // passive 保持原语义(真的删了本地条目才同步 badge)。
-  if (removed || intent === 'explicit') {
+  if ((removed && !localOnly) || intent === 'explicit') {
     clearSystemAttention(sessionId, intent);
   }
   return removed;
@@ -488,6 +508,7 @@ export function clearSessionAttention(
 export function applyMainSessionAttentionCleared(sessionId: string, intent: AttentionClearIntent): void {
   if (intent === 'passive' && attentionMap.get(sessionId) === 'error') return;
   if (!attentionMap.delete(sessionId)) return;
+  localOnlySessionIds.delete(sessionId);
   emit();
 }
 

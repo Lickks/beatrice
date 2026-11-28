@@ -57,6 +57,7 @@ import { resetKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import { remoteSshHostsStore } from '@/lib/remoteSshHostsStore';
 import { getDataOwnerGeneration, setDataOwnerGeneration } from './dataOwnerGeneration';
+import { resetSessionAttentionForOwnerChange } from '@/lib/sessionAttentionStore';
 
 /**
  * 登录态上下文：user / isAuthenticated / isCanary / deviceId 全部来自 main 的
@@ -303,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (ownerBoundaryCommitted) {
         pendingOwnerProjectionRef.current = false;
         sessionsStore.reset();
+        resetSessionAttentionForOwnerChange();
         clearWorkersCache();
         clearTeamCaches();
         setCommentDraftOwner(state.dataOwnerId);
@@ -458,6 +460,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }).then(() => {
         activeUserIdRef.current = null;
         sessionsStore.reset();
+        resetSessionAttentionForOwnerChange();
         clearWorkersCache();
         clearTeamCaches();
         setCommentDraftOwner(null);
@@ -499,6 +502,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await runDataOwnerBoundary(() => authServiceRef.current!.logout());
     if (getDataOwnerGeneration().dataOwnerId) return;
     sessionsStore.reset();
+    resetSessionAttentionForOwnerChange();
     clearWorkersCache();
     clearTeamCaches();
   }, [runDataOwnerBoundary]);

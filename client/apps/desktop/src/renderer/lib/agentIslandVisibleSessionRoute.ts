@@ -20,6 +20,14 @@ export function resolveAgentIslandVisibleSessionIdFromPath(
   return sessionId;
 }
 
+/** Personal tasks also count as viewed in Orca and in the session's files view. */
+export function resolveViewedSoloSessionId(pathname: string): string | undefined {
+  return matchPath('/cc-agent/orca/:sessionId', pathname)?.params.sessionId
+    ?? matchPath('/cc-agent/files/:sessionId', pathname)?.params.sessionId
+    ?? resolveAgentIslandVisibleSessionIdFromPath(pathname)
+    ?? undefined;
+}
+
 /**
  * 通知/deep link 的目标路由还没渲染时，直接从完整 route target 解析首个可见
  * session payload。Orca worker query 表示 Lead 与 Worker 会同时可见。

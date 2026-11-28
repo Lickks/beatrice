@@ -119,7 +119,7 @@ import {
   countDirtyWorktreesForRemoval,
   resolveWorktreeRemovalPreflight,
 } from '@/lib/worktreeRemovalWarning';
-import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
+import { useRunningSessionIds, useSessionNotificationHandler } from '@/hooks/useSessionRunningStatus';
 import { useBackgroundActivitySessionIds } from '@/lib/sessionBackgroundActivityStore';
 import { useStartingSessionIds } from '@/lib/sessionStartingStore';
 import { useAttachedSessionIds } from '@/hooks/useAttachedSessionIds';
@@ -135,6 +135,7 @@ import {
 } from '@/lib/sessionEventNotification';
 import type { Session } from '@/lib/ccAgent.types';
 import {
+  clearSessionAttention as clearNotification,
   clearSessionAttentionMany,
   clearSystemSessionAttention,
   useSessionAttentionSnapshot,
@@ -1104,34 +1105,13 @@ function ExpandedView({
     },
     [],
   );
-  const handleSessionDone = useCallback(
-    (sessionId: string) => fireSessionNotification(sessionId, 'done'),
-    [fireSessionNotification],
-  );
-  const handleSessionError = useCallback(
-    (sessionId: string) => fireSessionNotification(sessionId, 'error'),
-    [fireSessionNotification],
-  );
-  const handleSessionNeedsReply = useCallback(
-    (sessionId: string) => fireSessionNotification(sessionId, 'needs-reply'),
-    [fireSessionNotification],
-  );
+  useSessionNotificationHandler(fireSessionNotification);
 
-  // /ctr 接管中的 sessionIds 集合 — SessionItem 用这个把左侧 vendor icon
-  // 切成 RadioTower (radio-tower) 表"被远程接管"。detach 后自动切回 vendor。
+  // /ctr 接管中的 sessionIds 集合 — detach 后恢复 vendor 图标。
   const attachedSessionIds = useAttachedSessionIds();
 
-  // F-SB-7: Session status indicators — running state + attention notifications
-  // 「active」按 viewedSessionId:files 路由下用户注视的是该会话的文件视图,
-  // 完成/待回复不能按后台会话记未读、发通知(codex review)。
-  const { runningSessionIds, notifications, clearNotification } = useSessionRunningStatus(
-    viewedSessionId,
-    {
-      onSessionDone: handleSessionDone,
-      onSessionError: handleSessionError,
-      onSessionNeedsReply: handleSessionNeedsReply,
-    },
-  );
+  const runningSessionIds = useRunningSessionIds();
+  const notifications = useSessionAttentionSnapshot();
   const unreadScheduleSessionIds = useMemo(() => {
     const next = new Set<string>();
     for (const [sessionId, info] of scheduleSessionIndex) {
@@ -2368,7 +2348,7 @@ function ExpandedView({
       if (import.meta.env.DEV) perfLog.debug(`sidebar:click sid=${id}`); // 纯诊断,生产剔除
       navigate(await resolveSessionRoute(id, target));
     },
-    [navigate, clearNotification, markAutomationSessionRunsRead],
+    [navigate, markAutomationSessionRunsRead],
   );
 
   /* ---- mod+1..9 快速切换对话 + 按住修饰键浮现序号徽标(复刻 Codex 桌面版) ----
@@ -3277,7 +3257,7 @@ function ExpandedView({
       return 'marked-read';
     }
     await handleActionClick(id, 'archive-now');
-  }, [handleActionClick, displayRunningSessionIds, scheduleSessionIndex, clearNotification, t]);
+  }, [handleActionClick, displayRunningSessionIds, scheduleSessionIndex, t]);
 
 
   const handleConfirm = useCallback(async () => {
@@ -4058,7 +4038,7 @@ function CollapsedView({
   const { t } = useTranslation();
   // 只读 running 快照——**不传 options**：通知副作用（onSessionDone 等）由
   // ExpandedView 的实例独家持有，两个视图常驻挂载，双回调会重复发桌面通知。
-  const { runningSessionIds } = useSessionRunningStatus(activeSessionId);
+  const runningSessionIds = useRunningSessionIds();
   // 后台子任务活跃会话同样点亮呼吸(与 ExpandedView 同口径,纯视觉合并)。
   const backgroundActivitySessionIds = useBackgroundActivitySessionIds();
   const startingSessionIds = useStartingSessionIds(runningSessionIds);
