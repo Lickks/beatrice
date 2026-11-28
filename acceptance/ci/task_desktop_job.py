@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 ROOT = Path.home() / "beatrice-desktop-linux" / "task-jobs"
@@ -34,10 +35,16 @@ def run(job, lock_fd):
     env["PYTHONUNBUFFERED"] = "1"
     code = 1
     try:
-        code = subprocess.run(
-            [sys.executable, str(RUNNER), request["task"], request["sha"], "--desktop", *request["files"]],
-            env=env, stdin=subprocess.DEVNULL, pass_fds=(lock_fd,), check=False,
-        ).returncode
+        deadline = time.monotonic() + 900
+        while True:
+            code = subprocess.run(
+                [sys.executable, str(RUNNER), request["task"], request["sha"], "--desktop", *request["files"]],
+                env=env, stdin=subprocess.DEVNULL, pass_fds=(lock_fd,), check=False,
+            ).returncode
+            if code != 75 or time.monotonic() >= deadline:
+                break
+            print("独立 lab 暂无名额，30 秒后复查。", flush=True)
+            time.sleep(30)
     finally:
         write_json(job / "result.json", {"exit_code": code})
         os.close(lock_fd)
