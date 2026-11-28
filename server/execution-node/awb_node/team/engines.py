@@ -276,10 +276,19 @@ class NativeConversation:
         if self.req.chat_id and start:
             start(turn_id)
 
-    def _complete_native_turn(self, turn_id: str) -> None:
+    def _complete_native_turn(self, turn_id: str) -> bool:
         complete = getattr(self.sink, "complete_native_turn", None)
         if self.req.chat_id and complete:
-            complete(turn_id)
+            try:
+                complete(turn_id)
+            except Exception:  # The reader would otherwise drop the terminal frame.
+                log.exception("cannot persist native turn completion")
+                if self._result.interrupted:
+                    self._finish()
+                else:
+                    self._fail("Could not save the completed turn", "environment_prepare_failed")
+                return False
+        return True
 
     def _hold(self, request_id: Any, kind: str, request: dict[str, Any]) -> None:
         with self._interaction_lock:
@@ -553,12 +562,6 @@ class ClaudeTurn(NativeConversation):
                         self._steering_changed.notify_all()
                 if reply_finished:
                     self._raw({"type": "team_reply_finished"})
-            native_id = message.get("userUuid") or message.get("user_uuid")
-            if not native_id and self._native_user_ids:
-                native_id = self._native_user_ids[0]
-            if native_id in self._native_user_ids:
-                self._complete_native_turn(str(native_id))
-                self._native_user_ids.remove(native_id)
             if message.get("session_id"):
                 self._result.session_id = str(message["session_id"])
             text = message.get("result")
@@ -574,6 +577,13 @@ class ClaudeTurn(NativeConversation):
                 self._result.failure_reason = reason
                 self._result.error = str(detail)[:4000]
                 self.sink.message("error", content=str(detail)[:4000])
+            native_id = message.get("userUuid") or message.get("user_uuid")
+            if not native_id and self._native_user_ids:
+                native_id = self._native_user_ids[0]
+            if native_id in self._native_user_ids:
+                if not self._complete_native_turn(str(native_id)):
+                    return
+                self._native_user_ids.remove(native_id)
             self._result_seen_at = time.monotonic()
             if self._steered_at is None:
                 self._finish()
@@ -1126,7 +1136,6 @@ class CodexTurn(NativeConversation):
             if status == "completed" and not plan and not self._stopping.is_set():
                 # The reply is settled before workspace snapshots and daemon cleanup finish.
                 self._raw({"type": "team_reply_finished"})
-            self._complete_native_turn(completed_id)
             if status == "failed":
                 err = turn.get("error") or {}
                 text = str(err.get("message") or json.dumps(err, ensure_ascii=False))
@@ -1135,7 +1144,9 @@ class CodexTurn(NativeConversation):
                 self.sink.message("error", content=text[:4000])
             elif status == "interrupted":
                 self._result.interrupted = True
-            elif status == "completed" and plan and not self._stopping.is_set():
+            if not self._complete_native_turn(completed_id):
+                return
+            if status == "completed" and plan and not self._stopping.is_set():
                 self._hold_plan(plan, completed_id)
                 return
             if not self._stopping.is_set():

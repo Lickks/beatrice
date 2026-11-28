@@ -1422,6 +1422,7 @@ def test_native_collectors_are_owned_by_turn_id_and_reset_between_queued_users()
 def test_claude_only_settled_reply_is_published_before_snapshot(case):
     obj, sink, _ = turn()
     obj._turn_active = True
+    obj._call = lambda *args: None
     obj._send_user("first")
     if case == "steered":
         assert obj.steer("follow-up")
@@ -1441,6 +1442,27 @@ def test_claude_only_settled_reply_is_published_before_snapshot(case):
         obj.interrupt()
     else:
         obj._handle_sdk({"type": "result", "subtype": "success", "is_error": case == "error"})
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_native_completion_persistence_failure_settles_the_engine(engine):
+    obj, sink, _ = turn(engine)
+
+    def capture(_turn_id):
+        raise OSError("snapshot write failed")
+
+    sink.complete_native_turn = capture
+    if engine == "claude":
+        obj._call = lambda *args: None
+        obj._turn_active = True
+        obj._send_user("first")
+        obj._handle_sdk({"type": "result", "subtype": "success"})
+    else:
+        obj._on_message({"method": "turn/completed", "params": {
+            "threadId": "thread-1", "turn": {"id": "turn-1", "status": "completed"},
+        }})
+    assert obj._done.is_set()
+    assert obj._result.failure_reason == "environment_prepare_failed"
 
 
 def test_claude_queued_result_completes_each_real_sent_user_in_order():
