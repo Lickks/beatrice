@@ -262,6 +262,35 @@ describe('image attachments in place', () => {
 });
 
 describe('PreviewSequenceProvider', () => {
+  it('pages between the image and text portals using unmodified arrow keys inside chat previews', async () => {
+    const items = [att('p1', 'photo.png', 'image/png'), att('t1', 'notes.txt', 'text/plain')];
+    const outsideKeyDown = vi.fn();
+    render(
+      <div onKeyDown={outsideKeyDown}>
+        <PreviewSequenceProvider items={items} portalContainer={document.body} localSequenceKeys>
+          <AttachmentCards attachments={items} />
+        </PreviewSequenceProvider>
+      </div>,
+    );
+    const position = () => document.querySelector('[data-preview-position]')?.textContent;
+    fireEvent.click(screen.getByRole('button', { name: /photo\.png/ }));
+    await waitFor(() => expect(document.querySelector('[data-lightbox]')).toBeTruthy());
+    const next = screen.getByRole('button', { name: 'attachment.next' });
+    fireEvent.keyDown(next, { key: 'ArrowLeft' });
+    fireEvent.keyDown(next, { key: 'ArrowRight', ctrlKey: true });
+    fireEvent.keyDown(next, { key: 'ArrowRight', shiftKey: true });
+    expect(position()).toBe('1/2');
+    fireEvent.keyDown(next, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.querySelector('[data-preview-text]')).toBeTruthy());
+    const previous = screen.getByRole('button', { name: 'attachment.previous' });
+    fireEvent.keyDown(previous, { key: 'ArrowRight' });
+    expect(position()).toBe('2/2');
+    fireEvent.keyDown(previous, { key: 'ArrowLeft' });
+    await waitFor(() => expect(document.querySelector('[data-lightbox]')).toBeTruthy());
+    expect(position()).toBe('1/2');
+    expect(outsideKeyDown).not.toHaveBeenCalled();
+  });
+
   it('opens any attachment in the page-wide sequence and pages across kinds', async () => {
     api.readBlob.mockImplementation(async (id: string) => encode(id === 'b-t1' ? 'first' : 'second'));
     const items = [att('t1', 'one.txt', 'text/plain'), att('z1', 'bin.zip', 'application/zip'), att('t2', 'two.txt', 'text/plain')];

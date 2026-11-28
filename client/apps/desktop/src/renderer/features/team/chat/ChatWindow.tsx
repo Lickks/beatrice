@@ -1057,7 +1057,7 @@ export function ChatWindow({
             <div ref={annotation.cardRef as React.RefObject<HTMLDivElement>}
               data-annotation-thread={draftKey} className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
-              <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body}>
+              <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body} localSequenceKeys>
                 {recoveringHistory && olderError ? (
                   <LoadFailed message={olderError} onRetry={() => { setOlderError(null); void loadOlder(); }} />
                 ) : showSkeleton || (recoveringHistory && projectedMessages.length === 0) ? (
