@@ -244,7 +244,8 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详情」）、排队消息编辑回输入框、停止、收到回复后「查看详情」看执行记录'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('queue-chat'));
-  await sendText('先运行 `sleep 60` 再回复 OK');
+  const started = accName('started');
+  await sendText(`先公开回复 ${started}，再运行 sleep 60，最后回复 OK。`);
 
   const status = page.getByRole('status', { name: '运行状态' });
   await status.waitFor({ timeout: 60_000 });
@@ -256,6 +257,9 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
     return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
       || event.message?.content?.some?.(block => block.type === 'tool_use'));
   }, '首轮未调用工具，无法验证排队和停止', 120_000);
+  await page.locator('[data-role="assistant"]').getByText(started).first().waitFor({ timeout: 30_000 });
+  const active = await api('GET', `/team/v1/chats/${chat.id}/pending`);
+  assert.equal(active.status, 'running', '排队测试要求首轮仍在运行');
   const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
     body: { content: 'acc 第二条', locale: 'zh-CN', steer: false },
   });
@@ -268,6 +272,8 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
 
   await input().fill('');
   await page.getByRole('button', { name: '停止', exact: true }).click();
+  await until(async () => (await api('GET', `/team/v1/runs/${active.run_id}`)).status === 'cancelled',
+    '首轮没有取消', 60_000);
   await status.waitFor({ state: 'detached', timeout: 60_000 });
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });
 
@@ -285,7 +291,7 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
 for (const engine of ['claude', 'codex']) {
   test(acc.case('D-231', `最终回复后约半秒内收起运行状态且不回跳（${engine}）`), weekly, async () => {
     const { space, emp } = await spaceWithEmployee(engine);
-    await openChat(space, emp, accName('timing-chat'));
+    const chat = await openChat(space, emp, accName('timing-chat'));
     const marker = `pong${randomBytes(4).toString('hex')}`;
     await page.evaluate(marker => {
       const timing = window.__accTeamReplyTiming = { replyAt: null, hiddenAt: null, startingAfterReply: false };
@@ -310,6 +316,21 @@ for (const engine of ['claude', 'codex']) {
       }, undefined, { timeout: 120_000 });
       const timing = await result.jsonValue();
       console.log(`D-231 ${engine} 状态收起时序 ${JSON.stringify(timing)}`);
+      let raw;
+      await until(async () => {
+        ({ events: raw } = await api('GET', `/team/v1/chats/${chat.id}/events`));
+        return raw.some(({ event }) => event.type === 'team_run_finished');
+      }, '没有收到本轮结束事件', 30_000);
+      const frames = raw.filter(({ direction, event }) => direction === 'inbound' && (
+        ['result', 'team_reply_finished', 'team_run_finished'].includes(event.type)
+        || event.method === 'turn/completed'
+        || (event.method === 'item/completed' && event.params?.item?.type === 'agentMessage')
+        || (event.type === 'assistant' && Array.isArray(event.message?.content)
+          && event.message.content.some(block => block.type === 'text' && block.text?.includes(marker)))));
+      console.log(`D-231 ${engine} 节点事件时序 ${JSON.stringify(frames.map(({ event, created_at, seq }) => ({
+        event: event.type ?? event.method, seq,
+        ms: Date.parse(created_at) - Date.parse(frames[0].created_at),
+      })))}`);
       assert.equal(timing.startingAfterReply, false, '最终正文出现后状态回跳到「正在启动」');
       // 给真机事件和渲染调度留 100 ms 余量，同时拒绝已复现的 847–960 ms 停留。
       assert.ok(timing.ms <= 600, `正文出现后 ${timing.ms.toFixed(1)} ms 才收起运行状态`);
