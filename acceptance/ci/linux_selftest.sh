@@ -2,6 +2,11 @@
 # 227 开发自测。参数是已推送的完整 SHA 和本任务的桌面用例。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+batch=0
+if [[ ${1:-} == --batch ]]; then
+  batch=1
+  shift
+fi
 sha=${1:?请提供已推送的完整提交号}
 shift
 [[ "$sha" =~ ^[0-9a-f]{40}$ && $# -gt 0 ]] || exit 2
@@ -23,6 +28,10 @@ fi
 lab=$HOME/beatrice-lab/repo
 task_network=${ACC_TASK_LAB_NETWORK:-}
 task_id=${ACC_TASK_LAB_ID:-}
+if (( batch )) && [[ -n "$task_network$task_id" ]]; then
+  echo 'Team 批测只能使用已部署的批次 lab。' >&2
+  exit 2
+fi
 keep_task_window=0
 backend_sha=${ACC_TASK_LAB_BACKEND_SHA:-$sha}
 cp_url=http://10.0.9.227:8787
@@ -65,6 +74,7 @@ desktop_locked=0
 lab_locked=0
 task_client_started=0
 window_reusable=0
+window_touched=0
 owner=${ACC_LOCK_OWNER:-桌面开发自测}
 
 start_stage() { stage=$1; stage_start=$SECONDS; }
@@ -88,7 +98,7 @@ finish() {
   local rc=$? restore_rc=0
   trap - EXIT
   if [[ -n "$stage" ]]; then end_stage "$rc"; fi
-  if (( (task_client_started && !window_reusable) || (rc && lab_locked) )); then
+  if (( (task_client_started && !window_reusable) || (rc && lab_locked && (!batch || (window_touched && !window_reusable))) )); then
     if (( rc )); then docker logs "$name" > "$out/client.log" 2>&1 || true; fi
     stop || rc=1
   fi
@@ -122,6 +132,17 @@ if [[ -z "$task_network" ]]; then
   echo "$owner $sha" > "$locks/lab.owner"
   end_stage
 fi
+if (( batch )); then
+  actual_lab=$(git -C "$lab" rev-parse HEAD)
+  printf '227 lab 服务端实际提交：%s；目标批次：%s\n' "$actual_lab" "$sha"
+  if [[ "$actual_lab" != "$sha" ]]; then
+    echo '227 lab 已换版，请由队长重新核验批次。' >&2
+    exit 3
+  fi
+  curl -fsS --max-time 10 "$cp_url/ready" >/dev/null
+  export ACC_TEAM_MODEL=gpt-6-sol ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+  rm -f "$state/latest"
+fi
 start_stage checkout
 if [[ ! -d "$repo/.git" ]]; then
   GIT_LFS_SKIP_SMUDGE=1 git clone --no-checkout --reference-if-able "$lab" "$(git -C "$lab" remote get-url origin)" "$repo"
@@ -152,6 +173,7 @@ if [[ "$window_network" == "${network_id:-}" &&
    git -C "$repo" diff --quiet "$old" "$sha" -- . ':(exclude)client/apps/desktop/src/renderer/**'; then
   warm=true
 fi
+window_touched=1
 if [[ $warm == false ]]; then stop; fi
 GIT_LFS_SKIP_SMUDGE=1 git -C "$repo" checkout -q --detach "$sha"
 git -C "$repo" diff --quiet HEAD
@@ -227,6 +249,17 @@ fi
 if [[ "$keep_task_window" == 1 ]]; then window_reusable=1; fi
 printf 'sha=%s warm=%s ready_seconds=%s\n' "$sha" "$warm" "$((SECONDS-began))" | tee "$out/version.txt"
 end_stage
+if (( batch )); then
+  start_stage workbench_ready
+  if ! docker exec -e ACC_USER -e ACC_PASSWORD -e ACC_TEAM_MODEL "$name" \
+      node /opt/selftest-window.mjs "$sha" --workbench > "$out/workbench.log" 2>&1; then
+    cat "$out/workbench.log" >&2
+    exit 3
+  fi
+  window_reusable=1
+  cat "$out/workbench.log"
+  end_stage
+fi
 if [[ $check_window == false ]]; then
   start_stage desktop_test
   docker exec -e ACC_SELFTEST_READY_HASH -e ACC_SELFTEST_READY_SELECTOR -e ACC_SELFTEST_STAGE_LOG="$inside/stages.tsv" \
@@ -236,7 +269,7 @@ if [[ $check_window == false ]]; then
 fi
 probe "$inside/ready.png"
 docker stats --no-stream --format '{{.MemUsage}}' "$name" | tee "$out/idle-memory.txt"
-if [[ -n "$task_network" ]]; then exit 0; fi
+if [[ -n "$task_network" || $batch == 1 ]]; then exit 0; fi
 # 计时器只回收本轮的实例；锁内检查防止误杀已接手的任务。
 ln -sfn "$out" "$state/latest"
 ( exec 8>&- 9>&-; sleep 300
