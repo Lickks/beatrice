@@ -243,14 +243,23 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 
 test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详情」）、排队消息编辑回输入框、停止、收到回复后「查看详情」看执行记录'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
-  await startChat(space, emp);
+  const chat = await openChat(space, emp, accName('queue-chat'));
   await sendText('先运行 `sleep 60` 再回复 OK');
 
   const status = page.getByRole('status', { name: '运行状态' });
   await status.waitFor({ timeout: 60_000 });
   assert.equal(await page.getByRole('button', { name: '查看详情', exact: true }).count(), 0, '运行中不该出现「查看详情」');
 
-  await sendText('acc 第二条');
+  // 等首轮已实际调用工具，再用公开入口明确排队。普通桌面发送可能插入当前轮。
+  await until(async () => {
+    const { events } = await api('GET', `/team/v1/chats/${chat.id}/events`);
+    return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
+      || event.message?.content?.some?.(block => block.type === 'tool_use'));
+  }, '首轮未调用工具，无法验证排队和停止', 120_000);
+  const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
+    body: { content: 'acc 第二条', locale: 'zh-CN', steer: false },
+  });
+  assert.equal(queued.queued, true, '公开入口没有把第二条消息排到首轮之后');
   const queue = page.locator('[aria-label="排队中的消息"]');
   await queue.getByText('acc 第二条').waitFor();
   await press(queue.getByRole('button', { name: '编辑（放回输入框）', exact: true }));
@@ -258,9 +267,7 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await queue.waitFor({ state: 'detached' });
 
   await input().fill('');
-  // 等 sleep 真跑起来再停：一轮还没产出就停，照 Multica 是把输入还回输入框，不写「已停止。」
-  await status.locator('[data-stage]').filter({ hasText: ' · ' }).waitFor({ timeout: 120_000 });
-  await press(page.getByRole('button', { name: '停止', exact: true }));
+  await page.getByRole('button', { name: '停止', exact: true }).click();
   await status.waitFor({ state: 'detached', timeout: 60_000 });
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });
 

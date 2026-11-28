@@ -1,8 +1,8 @@
 // Team 原生聊天。公共 HTTP 准备数据，真实界面发送和观察；不读写 renderer store / 产品内部对象。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, ensureFixtureProject, gitlabEmployeeEnv, gitlabRepo, go,
-  openNewDraftForProject, PASSWORD, press, SSH_BASE, TEAM_MODEL, test, USER, WEEKLY,
+  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, deleteSession, detach, ensureFixtureProject, gitlabEmployeeEnv, gitlabRepo, go,
+  newSession, openNewDraftForProject, PASSWORD, press, sessionRow, SSH_BASE, TEAM_MODEL, test, USER, WEEKLY,
 } from './desktop.mjs';
 
 let page;
@@ -263,14 +263,19 @@ for (const engine of engines) {
 
   test(acc.case('D-1939', `Team 对话不出现在 Solo 会话列表，原有 Solo 会话行仍在（${engine}）`), weekly, async () => {
     const project = await ensureFixtureProject(page);
-    await openNewDraftForProject(page, project);
-    await page.locator('[data-sidebar-session-row="true"]').first().waitFor();
+    const soloId = await newSession(page, project, '只回复 Solo 基准 OK。');
+    cleanup.push(async () => {
+      await openNewDraftForProject(page, project);
+      await deleteSession(page, soloId);
+    });
+    await sessionRow(page, soloId).waitFor();
     // 只采公共界面内容；本项不声称能证明 SQLite 从未写入（见清单单测项）。
     const soloIds = await page.locator('[data-sidebar-session-row="true"][data-session-id]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-session-id')));
     const { space, chat } = await fixture(engine);
     const marker = accName('team-only');
     await open(space, chat);
-    await send(`只回复 ${marker}。`);
+    await input().fill(`只回复 ${marker}。`);
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     await stream().getByText(marker, { exact: true }).waitFor({ timeout: 300_000 });
     await openNewDraftForProject(page, project);
     assert.equal(await page.locator('[data-session-id]').filter({ hasText: marker }).count(), 0, 'Team 原生对话漏进 Solo 会话列表');
