@@ -905,7 +905,7 @@ export function IssuesView({
         onClearAll={clearFilters}
       />
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
-      <IssuePeekHost peek={peek} summaryFor={(id) => {
+      <IssuePeekHost peek={peek} mode={config.mode} summaryFor={(id) => {
         const row = issues.find((issue) => issue.id === id);
         return row ? issueOpeningSummary(row, viewerId) : undefined;
       }}>

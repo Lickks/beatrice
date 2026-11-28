@@ -57,7 +57,7 @@ function List({ ids, board = false }: { ids: string[]; board?: boolean }) {
     </div>
   ));
   return (
-    <IssuePeekHost peek={peek}>
+    <IssuePeekHost peek={peek} mode={board ? 'board' : 'list'}>
       {board ? (
         <>
           <div data-peek-column>{rows.slice(0, 2)}</div>
@@ -96,7 +96,7 @@ function Windowed() {
   const peek = useIssuePeek();
   const peekClick = useIssuePeekClick(peek);
   return (
-    <IssuePeekHost peek={peek}>
+    <IssuePeekHost peek={peek} mode="list">
       <div data-peek-ids="a,b,c,d,e">
         {['b', 'c'].map((id) => (
           <div key={id} data-issue-id={id}>
@@ -237,7 +237,7 @@ describe('IssuePeekHost scrolls a covered board card clear of the panel', () => 
     const peek = useIssuePeek();
     const peekClick = useIssuePeekClick(peek);
     return (
-      <IssuePeekHost peek={peek}>
+      <IssuePeekHost peek={peek} mode="board">
         <div data-board-scroller>
           <div data-peek-column>
             <div data-issue-id="a">

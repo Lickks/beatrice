@@ -13,13 +13,14 @@
  *
  *   const peek = useIssuePeek();
  *   const peekClick = useIssuePeekClick(peek);  // 行的 onClick(e) 里先问它，返回 true 就是它处理了
- *   <IssuePeekHost peek={peek}>{视图}</IssuePeekHost>
+ *   <IssuePeekHost peek={peek} mode={mode}>{视图}</IssuePeekHost>
  */
 import { ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
+import type { ViewMode } from '../issue-views/viewConfig';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useEntered, usePresence, teamScrollBehavior } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
@@ -200,8 +201,8 @@ const ARROW_STEPS: Record<string, keyof PeekPosition> = { ArrowUp: 'prevId', Arr
 /**
  * 包住视图：一次只预览一条，面板浮在视图右侧（视图上方的工具条照常能用）。换视图（列表 ↔ 看板）面板不关。
  */
-export function IssuePeekHost({ peek, children, summaryFor }: {
-  peek: IssuePeek; children: ReactNode; summaryFor?: (id: string) => IssueOpeningSummary | undefined;
+export function IssuePeekHost({ peek, mode, children, summaryFor }: {
+  peek: IssuePeek; mode: ViewMode; children: ReactNode; summaryFor?: (id: string) => IssueOpeningSummary | undefined;
 }) {
   const { peekId, toggle } = peek;
   // 关掉时面板先播完退场动画再卸（照 Multica AnimatePresence）；让位和高亮跟 peekId 走，关的瞬间就松手
@@ -262,12 +263,15 @@ export function IssuePeekHost({ peek, children, summaryFor }: {
       }}
     >
       {children}
-      {/* 正在预览的那行 / 卡片：浅品牌色底；行（非 button）左边加一道竖线，看板卡片（button）改成整圈品牌色描边；按 id 选，不用每行订阅。只在 peekId 有值时画，退场期间高亮已撤 */}
+      {/* 预览高亮跟随 peekId，面板退场时立即撤销。表格固定列也要取预览行底色。 */}
       {peekId && (
         <style>{(() => {
           const sel = `[data-issue-id=${JSON.stringify(peekId)}]`;
           const out = ':not([data-issue-peek] *)';
-          return `${sel}${out}{background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface))}${sel}:not(button)${out}{box-shadow:inset 2px 0 0 var(--accent-cta-bg)}button${sel}${out}{border-color:var(--accent-cta-bg)}`;
+          const background = 'color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface))';
+          const stickyTint = mode === 'table' ? `;--row-bg:${background}` : '';
+          const leftStripe = mode === 'gantt' ? `${sel}:not(button)${out}{box-shadow:inset 2px 0 0 var(--accent-cta-bg)}` : '';
+          return `${sel}${out}{background-color:${background}${stickyTint}}${leftStripe}button${sel}${out}{border-color:var(--accent-cta-bg)}`;
         })()}</style>
       )}
       {presence.value && <IssuePeekPanel key="peek" summaryFor={summaryFor} issueId={presence.value} presence={presence} peek={peek} host={hostRef} />}
