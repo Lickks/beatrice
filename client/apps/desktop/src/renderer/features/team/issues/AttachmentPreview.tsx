@@ -14,10 +14,9 @@
 import { useAttachmentDownload } from './useAttachmentDownload';
 import { ChevronLeft, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, FileText, RotateCw } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { ImageLightbox } from '@/components/chat/ImageLightbox';
+import { ImageLightbox, type ImagePreviewSequence } from '@/components/chat/ImageLightbox';
 import { detectByMagicBytes } from '@/lib/fileTypeInference';
 import { toast } from '@/lib/toast';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -46,57 +45,33 @@ const TOOL_LABEL = 'hidden min-[760px]:inline';
 const WIDE_TOOL = 'hidden min-[760px]:flex';
 
 /** 一串附件里的位置；到头 / 到尾的方向给 undefined（禁用，不绕回，照 Multica） */
-export interface PreviewSequence {
-  index: number;
-  total: number;
-  onPrev?: () => void;
-  onNext?: () => void;
-}
+export type PreviewSequence = ImagePreviewSequence;
 
 const NAV_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent';
 
-function SequenceNav({ sequence, floating }: { sequence: PreviewSequence; floating?: boolean }) {
+function SequenceNav({ sequence }: { sequence: PreviewSequence }) {
   const { t } = useTranslation('teamIssues');
   const prev = (
     <TeamTip text={t('attachment.previous')}>
-      <button type="button" aria-label={t('attachment.previous')} disabled={!sequence.onPrev} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onPrev}>
+      <button type="button" aria-label={t('attachment.previous')} disabled={!sequence.onPrev} className={NAV_BUTTON} onClick={sequence.onPrev}>
         <ChevronLeft className="h-4 w-4" />
       </button>
     </TeamTip>
   );
   const next = (
     <TeamTip text={t('attachment.next')}>
-      <button type="button" aria-label={t('attachment.next')} disabled={!sequence.onNext} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onNext}>
+      <button type="button" aria-label={t('attachment.next')} disabled={!sequence.onNext} className={NAV_BUTTON} onClick={sequence.onNext}>
         <ChevronRight className="h-4 w-4" />
       </button>
     </TeamTip>
   );
   const position = (
-    <span className={floating ? 'rounded-full bg-black/60 px-3 py-1 text-xs text-white' : 'hidden shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)] min-[460px]:inline'} data-preview-position>
+    <span className="hidden shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)] min-[460px]:inline" data-preview-position>
       {t('attachment.position', { index: sequence.index + 1, total: sequence.total })}
     </span>
   );
-  if (!floating)
-    return (
-      <>
-        {prev}
-        {position}
-        {next}
-      </>
-    );
-  // 图片走看图层（整屏黑底），上一个 / 下一个浮在它上面
-  return createPortal(
-    <>
-      <div className="pointer-events-none fixed inset-x-0 top-1/2 z-[10001] flex -translate-y-1/2 justify-between px-4">
-        <span className="pointer-events-auto">{prev}</span>
-        <span className="pointer-events-auto">{next}</span>
-      </div>
-      <div className="pointer-events-none fixed bottom-6 left-1/2 z-[10001] -translate-x-1/2">{position}</div>
-    </>,
-    document.body,
-  );
+  return <>{prev}{position}{next}</>;
 }
-const FLOAT_BUTTON = 'flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 disabled:hidden';
 
 /** ←/→ 翻页（输入框里、已被别处处理的按键不接） */
 function useSequenceKeys(sequence: PreviewSequence | undefined) {
@@ -149,7 +124,6 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   const [source, setSource] = useState(false);
   const [reloads, setReloads] = useState(0);
   const structured = structuredKind(file.filename, file.content_type);
-  useSequenceKeys(sequence);
 
   useEffect(() => {
     if (!fetchHere) return;
@@ -190,10 +164,16 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
     }
   }, [bytes, declaredKind, sniffText]);
   const kind = declaredKind ?? (text !== null ? 'text' : null);
-  const mediaUrl = useMemo(
-    () => (bytes && (kind === 'image' || kind === 'video' || kind === 'audio') ? URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: file.content_type || undefined })) : null),
-    [bytes, kind, file.content_type],
-  );
+  const media = useMemo(() => {
+    if (!bytes || (kind !== 'image' && kind !== 'video' && kind !== 'audio')) return null;
+    const inferred = kind === 'image' ? detectByMagicBytes(bytes) : null;
+    const type = inferred?.category === 'image' ? inferred.mimeType : file.content_type;
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: type?.split(';', 1)[0].trim() });
+    return { blob, url: URL.createObjectURL(blob) };
+  }, [bytes, kind, file.content_type]);
+  const mediaUrl = media?.url;
+  const image = kind === 'image' ? remoteImage ?? mediaUrl : undefined;
+  useSequenceKeys(image ? undefined : sequence);
   useEffect(() => () => {
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
   }, [mediaUrl]);
@@ -215,6 +195,7 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
     </button>
   );
 
+  const saveOriginal = () => save(() => file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename));
   const download = (
     <button
       type="button"
@@ -222,21 +203,31 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
       disabled={downloading}
       aria-label={t(downloading ? 'attachment.downloading' : 'attachment.download')}
       title={t(downloading ? 'attachment.downloading' : 'attachment.download')}
-      onClick={() => void save(() => file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename))}
+      onClick={() => void saveOriginal()}
     >
       <Download className="h-3.5 w-3.5" />
       <span className={TOOL_LABEL}>{t(downloading ? 'attachment.downloading' : 'attachment.download')}</span>
     </button>
   );
 
-  const image = remoteImage ?? mediaUrl;
-  if (kind === 'image' && image)
+  if (image) {
+    const attachmentSource = media && !remoteImage ? {
+      original: media.blob,
+      saveOriginal,
+      // A declared image MIME does not make an arbitrary filename safe to open.
+      openOriginal: previewKind(file.filename, '') === 'image' ? openExternal : undefined,
+    } : undefined;
     return (
-      <>
-        <ImageLightbox src={image} onClose={onClose} browserImage={Boolean(remoteImage)} portalContainer={portalContainer} />
-        {sequence && <SequenceNav sequence={sequence} floating />}
-      </>
+      <ImageLightbox
+        src={image}
+        onClose={onClose}
+        browserImage={Boolean(remoteImage)}
+        portalContainer={portalContainer}
+        sequence={sequence}
+        attachmentSource={attachmentSource}
+      />
     );
+  }
 
   const notice = (message: string) => (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center" data-preview-fallback>

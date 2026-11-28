@@ -26,6 +26,7 @@ import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-rea
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { ConversationMessageBackendProvider } from '@/components/chat/ConversationMessageBackend';
 import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { applyConversationRunMetadata, chatMetadataIndex, messagesByIdMap, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
@@ -1057,6 +1058,7 @@ export function ChatWindow({
             <div ref={annotation.cardRef as React.RefObject<HTMLDivElement>}
               data-annotation-thread={draftKey} className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
+              <ConversationMessageBackendProvider value={conversation}>
               <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body}>
                 {recoveringHistory && olderError ? (
                   <LoadFailed message={olderError} onRetry={() => { setOlderError(null); void loadOlder(); }} />
@@ -1089,6 +1091,7 @@ export function ChatWindow({
                   </AttachmentImageSizes>
                 )}
               </PreviewSequenceProvider>
+              </ConversationMessageBackendProvider>
               </TopRightChipStackProvider>
               {annotation.popup}
             </div>

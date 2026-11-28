@@ -328,6 +328,34 @@ describe('shared production image interactions', () => {
     expect(fileCopy).not.toHaveBeenCalled();
   });
 
+  it('uses host-provided attachment actions for the displayed Blob', async () => {
+    const original = new Blob([Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0))], { type: 'image/png' });
+    const openOriginal = vi.fn().mockResolvedValue(undefined);
+    const saveOriginal = vi.fn().mockResolvedValue(undefined);
+    const next = vi.fn();
+    render(<ImageLightbox
+      src="blob:team-preview"
+      attachmentSource={{ original, openOriginal, saveOriginal }}
+      sequence={{ index: 0, total: 2, onNext: next }}
+      onClose={vi.fn()}
+    />);
+    const image = document.querySelector('[data-lightbox-layer] img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 1 }, naturalHeight: { value: 1 } });
+    fireEvent.load(image);
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.copyImage') }));
+    await waitFor(() => expect(nativeCopy).toHaveBeenCalledTimes(1));
+    expect(readBytes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.openWithApp') }));
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.saveAs') }));
+    expect(openOriginal).toHaveBeenCalledOnce();
+    expect(saveOriginal).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.keyDown(image, { key: 'ArrowRight' });
+    expect(next).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-preview-position]')).not.toBeNull();
+  });
+
   it('团队对话里「发送到对话」把图片交给对话输入框，不写 Solo 草稿库', async () => {
     const attachImage = vi.fn();
     const cacheMediaForSession = vi.fn();
