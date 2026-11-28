@@ -348,6 +348,9 @@ export function ChatWindow({
   const firstRef = empty ? ref : null;
 
   const native = useTeamConversation(chatId);
+  const headAgentStatus = headRun && native.statusRunId === headRun ? native.state?.agentStatus : null;
+  // An engine turn can end while the Team run is still waiting for a plan decision or finalizing.
+  const headStatusText = headAgentStatus ? (headAgentStatus.isRunning ? headAgentStatus.status : 'Running') : null;
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = useCallback(async () => {
     if (!chatId || !cursor || olderBusy.current === chatId) return false;
@@ -1143,11 +1146,11 @@ export function ChatWindow({
                   ))}
                 </div>
               )}
-              {pending?.run_id && !native.completedRunIds.includes(pending.run_id) && (
+              {pending?.run_id && !native.replyFinishedRunIds.includes(pending.run_id) && (
                 <LiveStatus
                   key={pending.run_id}
                   pending={pending}
-                  agentStatus={native.statusRunId === pending.run_id && native.state?.agentStatus?.isRunning ? native.state.agentStatus.status : null}
+                  agentStatus={headStatusText}
                   name={name}
                   employeeId={empId}
                 />

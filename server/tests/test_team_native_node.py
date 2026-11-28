@@ -209,7 +209,8 @@ def test_cancel_releases_interactions(engine):
 
 
 @pytest.mark.parametrize('engine', ['claude', 'codex'])
-def test_raw_loop_uses_fixed_window_without_delaying_control_events(monkeypatch, engine):
+@pytest.mark.parametrize('urgent_event', ['team_run_finished', 'team_reply_finished'])
+def test_raw_loop_uses_fixed_window_without_delaying_control_events(monkeypatch, engine, urgent_event):
     import awb_node.team.runner as runner_mod
 
     monkeypatch.setattr(threading.Thread, 'start', lambda self: None)
@@ -235,7 +236,7 @@ def test_raw_loop_uses_fixed_window_without_delaying_control_events(monkeypatch,
                 if item == 'interaction':
                     sink.interaction(1, 'ask', {'question': 'q'}, status='pending')
                 else:
-                    sink.raw_event({'type': 'team_run_finished' if item == 'end' else 'stream_event', 'text': item})
+                    sink.raw_event({'type': urgent_event if item == 'end' else 'stream_event', 'text': item})
                 return True
             if not schedule:
                 sink._stop.set()
@@ -1063,6 +1064,38 @@ def host_plan(sink):
     return next(value for value in reversed(sink.interactions) if value[1] == 'plan_review' and value[3] == 'pending')
 
 
+def test_codex_publishes_reply_finished_before_native_snapshot(monkeypatch, codex_plan_run):
+    _, sink, server, worker, results = codex_plan_run()
+    capturing = threading.Event()
+    release = threading.Event()
+
+    def capture(_turn_id):
+        capturing.set()
+        release.wait(3)
+
+    monkeypatch.setattr(sink, 'complete_native_turn', capture, raising=False)
+    server.note('item/completed', turnId='turn-1',
+                item={'id': 'answer', 'type': 'agentMessage', 'text': 'final reply'})
+    server.note('turn/completed', turn={'id': 'turn-1', 'status': 'completed'})
+    try:
+        assert capturing.wait(3)
+        assert ('inbound', {'type': 'team_reply_finished'}) in sink.raw
+        assert worker.is_alive() and not results
+    finally:
+        release.set()
+    worker.join(3)
+    assert results[0].output == 'final reply'
+
+
+@pytest.mark.parametrize('status', ['failed', 'interrupted'])
+def test_codex_does_not_publish_reply_finished_for_unsuccessful_turn(codex_plan_run, status):
+    _, sink, server, worker, _ = codex_plan_run()
+    server.complete(status=status)
+    worker.join(3)
+    assert not worker.is_alive()
+    assert not any(event.get('type') == 'team_reply_finished' for _, event in sink.raw)
+
+
 @pytest.mark.parametrize('edited', [None, 'edited plan'])
 def test_codex_host_plan_approve_runs_real_second_turn(codex_plan_run, edited):
     obj, sink, server, worker, results = codex_plan_run(resume=True)
@@ -1076,6 +1109,7 @@ def test_codex_host_plan_approve_runs_real_second_turn(codex_plan_run, edited):
     assert request['type'] == 'team_interaction_request' and 'method' not in request and 'id' not in request
     assert request['params']['plan'] == 'full plan'
     assert obj._waiting() and worker.is_alive() and not results and not obj._done.is_set()
+    assert not any(event.get('type') == 'team_reply_finished' for _, event in sink.raw)
     assert ('inbound', original) in sink.raw
     obj._last_activity = obj._turn_started_at = -1000000000
     assert obj._stalled() is None
@@ -1169,6 +1203,7 @@ def test_codex_host_plan_stop_settles_once_and_never_sends_host_id(codex_plan_ru
     obj.interrupt()
     worker.join(3)
     assert len(results) == 1 and results[0].interrupted and results[0].failure_reason == 'cancelled'
+    assert not any(event.get('type') == 'team_reply_finished' for _, event in sink.raw)
     assert server.next_turn == 1 and [v[3] for v in sink.interactions] == ['pending', 'resolved']
     assert not any(f.get('id') == rid or f.get('method') == 'turn/interrupt' for f in server.sent)
     with pytest.raises(EngineError, match='no longer pending'):

@@ -825,7 +825,8 @@ class RawEventSink(MessageSink):
             self._finish_delta_streams(event)
             if event.get("type") == "team_run_finished":
                 self._raw_finished = True
-            if event.get("type") in ("team_run_finished", "result", "control_request", "control_response", "error") or event.get("method") in ("turn/completed", "error"):
+            if event.get("type") in ("team_reply_finished", "team_run_finished", "result", "control_request",
+                                    "control_response", "error") or event.get("method") in ("turn/completed", "error"):
                 self._urgent_seq = self._seq + 1
             self._queue_raw_event(self._redact_delta(event), direction)
         self._wake.set()

@@ -42,7 +42,7 @@ async function login(username, password) {
 }
 
 /** 团队空间 + 一个「整个团队空间」可调用的数字员工；收尾先删空间，再删数字员工的 AI 账号。 */
-async function spaceWithEmployee() {
+async function spaceWithEmployee(engine = 'claude') {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   let emp = null;
@@ -53,8 +53,14 @@ async function spaceWithEmployee() {
       await admin('admin_operator_delete', { name: emp.username });
     }
   });
+  let model = TEAM_MODEL;
+  if (engine === 'codex') {
+    const { models } = await api('GET', `/team/v1/spaces/${space.id}/models?engine=codex`);
+    model = (models.find(entry => entry.id === TEAM_MODEL) ?? models[0])?.id;
+    assert.ok(model, '没有可用于测试的 Codex 模型');
+  }
   emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+    body: { name: accName('emp'), engine, model, access: 'space' },
   });
   return { space, emp };
 }
@@ -268,6 +274,46 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await dialog.locator('[data-seq]').first().waitFor({ timeout: 30_000 });
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
+
+for (const engine of ['claude', 'codex']) {
+  test(acc.case('D-231', `最终回复后约半秒内收起运行状态且不回跳（${engine}）`), weekly, async () => {
+    const { space, emp } = await spaceWithEmployee(engine);
+    await openChat(space, emp, accName('timing-chat'));
+    const marker = `pong${randomBytes(4).toString('hex')}`;
+    await page.evaluate(marker => {
+      const timing = window.__accTeamReplyTiming = { replyAt: null, hiddenAt: null, startingAfterReply: false };
+      const observer = new MutationObserver(() => {
+        if (timing.replyAt === null && Array.from(document.querySelectorAll('[data-role="assistant"]'))
+          .some(row => row.textContent.includes(marker))) timing.replyAt = performance.now();
+        if (timing.replyAt === null) return;
+        const status = document.querySelector('[role="status"][aria-label="运行状态"]');
+        if (status?.querySelector('[data-stage="starting"]')) timing.startingAfterReply = true;
+        timing.hiddenAt = status ? null : (timing.hiddenAt ?? performance.now());
+      });
+      timing.stop = () => observer.disconnect();
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ['data-stage'] });
+    }, marker);
+    try {
+      await sendText(`只回复 ${marker}，不使用工具。`);
+      const result = await page.waitForFunction(() => {
+        const { replyAt, hiddenAt, startingAfterReply } = window.__accTeamReplyTiming;
+        if (hiddenAt === null || performance.now() - hiddenAt < 200) return null;
+        return { ms: hiddenAt - replyAt, startingAfterReply };
+      }, undefined, { timeout: 120_000 });
+      const timing = await result.jsonValue();
+      console.log(`D-231 ${engine} 状态收起时序 ${JSON.stringify(timing)}`);
+      assert.equal(timing.startingAfterReply, false, '最终正文出现后状态回跳到「正在启动」');
+      // 给真机事件和渲染调度留 100 ms 余量，同时拒绝已复现的 847–960 ms 停留。
+      assert.ok(timing.ms <= 600, `正文出现后 ${timing.ms.toFixed(1)} ms 才收起运行状态`);
+    } finally {
+      await page.evaluate(() => {
+        window.__accTeamReplyTiming?.stop();
+        delete window.__accTeamReplyTiming;
+      });
+    }
+  });
+}
 
 test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip、只写员工名的员工 pill 和圆形发送钮'), async () => {
   const { space, emp } = await spaceWithEmployee();

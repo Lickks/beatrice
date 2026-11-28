@@ -1106,9 +1106,12 @@ class CodexTurn(NativeConversation):
             self._set_steering_ready(False)
             with self._descendant_changed:
                 self._descendant_changed.notify_all()
-            self._complete_native_turn(completed_id)
             status = turn.get("status")
             plan, self._proposed_plan = self._proposed_plan, None
+            if status == "completed" and not plan and not self._stopping.is_set():
+                # The reply is settled before workspace snapshots and daemon cleanup finish.
+                self._raw({"type": "team_reply_finished"})
+            self._complete_native_turn(completed_id)
             if status == "failed":
                 err = turn.get("error") or {}
                 text = str(err.get("message") or json.dumps(err, ensure_ascii=False))

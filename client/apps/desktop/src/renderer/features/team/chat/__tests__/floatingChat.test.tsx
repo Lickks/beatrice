@@ -122,7 +122,7 @@ beforeEach(() => {
       retainConversation: vi.fn(async () => undefined),
       replayConversation: vi.fn(async () => ({
         generation: 'g1', revision: 0, next_cursor: 0, high_watermark: 0,
-        events: [], anchors: [], media: [], visibleRunIds: [], completedRunIds: [], turnChangeSets: [],
+        events: [], anchors: [], media: [], visibleRunIds: [], replyFinishedRunIds: [], turnChangeSets: [],
       })),
     },
   });

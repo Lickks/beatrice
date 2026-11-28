@@ -51,7 +51,8 @@ export interface TeamConversationReplaySnapshot {
   events: TeamConversationEvent[];
   anchors: TeamConversationAnchor[];
   visibleRunIds: string[];
-  completedRunIds: string[];
+  /** The reply ended. A run in this list may still be finalizing on the server. */
+  replyFinishedRunIds: string[];
   media: TeamConversationMedia[];
   turnChangeSets: TurnChangeSetDetail[];
   next_cursor: number;

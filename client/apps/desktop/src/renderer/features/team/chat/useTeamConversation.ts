@@ -21,12 +21,12 @@ export interface NativeConversation {
   anchors: TeamConversationAnchor[];
   messageRuns: Record<string, string>;
   visibleRunIds: string[];
-  completedRunIds: string[];
+  replyFinishedRunIds: string[];
   statusRunId: string | null;
   media: TeamConversationMedia[];
   turnChangeSets: TurnChangeSetDetail[];
 }
-const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], completedRunIds: [], statusRunId: null, media: [], turnChangeSets: [] });
+const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], replyFinishedRunIds: [], statusRunId: null, media: [], turnChangeSets: [] });
 
 /** A per-view cursor: reconnect invalidations are serialized and a missed notification is repaired by replay. */
 export function useTeamConversation(chatId: string | null) {
@@ -90,8 +90,8 @@ export function useTeamConversation(chatId: string | null) {
           let copied = restart;
           if (restart) seen.clear();
           let urgent = restart || !current.loaded ||
-            page.completedRunIds.length !== current.completedRunIds.length ||
-            page.completedRunIds.some((id, index) => id !== current.completedRunIds[index]);
+            page.replyFinishedRunIds.length !== current.replyFinishedRunIds.length ||
+            page.replyFinishedRunIds.some((id, index) => id !== current.replyFinishedRunIds[index]);
           let fresh = 0;
           for (const entry of [...page.events].sort((a, b) => a.seq - b.seq || a.eventIndex - b.eventIndex)) {
             const key = `${entry.generation}:${entry.seq}:${entry.eventIndex}`;
@@ -107,7 +107,7 @@ export function useTeamConversation(chatId: string | null) {
             events.push(entry);
           }
           cursor = page.next_cursor ?? page.high_watermark;
-          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, completedRunIds: page.completedRunIds, statusRunId, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
+          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, replyFinishedRunIds: page.replyFinishedRunIds, statusRunId, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
           // 没有新展示事件的对账页仍可能带来运行完成、锚点或媒体变化，不攒
           publish(urgent || fresh === 0);
           if (cursor < page.high_watermark) requested = true;
