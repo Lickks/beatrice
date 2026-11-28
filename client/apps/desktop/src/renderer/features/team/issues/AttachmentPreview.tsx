@@ -17,7 +17,10 @@ import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 're
 import { useTranslation } from 'react-i18next';
 
 import { ImageLightbox, type ImagePreviewSequence } from '@/components/chat/ImageLightbox';
+import { blobToBase64Payload } from '@/lib/annotationBurnIn';
 import { detectByMagicBytes } from '@/lib/fileTypeInference';
+import { extractExt } from '@/lib/fileTypes';
+import { REVIEW_IMAGE_RASTER_MIME_BY_EXT } from '../../../../shared/reviewImageExts';
 import { toast } from '@/lib/toast';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
@@ -184,10 +187,15 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
   const media = useMemo(() => {
     if (!bytes || (kind !== 'image' && kind !== 'video' && kind !== 'audio')) return null;
     const inferred = kind === 'image' ? detectByMagicBytes(bytes) : null;
-    const type = inferred?.category === 'image' ? inferred.mimeType : file.content_type;
-    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: type?.split(';', 1)[0].trim() });
+    const declaredType = file.content_type?.split(';', 1)[0].trim();
+    const extension = extractExt(file.filename).toLowerCase();
+    const impliedType = extension === '.svg' ? 'image/svg+xml' : REVIEW_IMAGE_RASTER_MIME_BY_EXT.get(extension);
+    const type = kind === 'image'
+      ? inferred?.category === 'image' ? inferred.mimeType : declaredType?.startsWith('image/') ? declaredType : impliedType
+      : declaredType;
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type });
     return { blob, url: URL.createObjectURL(blob) };
-  }, [bytes, kind, file.content_type]);
+  }, [bytes, kind, file.content_type, file.filename]);
   const mediaUrl = media?.url;
   const image = kind === 'image' ? remoteImage ?? mediaUrl : undefined;
   useSequenceKeys(image ? undefined : sequence);
@@ -242,9 +250,13 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
     }
     const attachmentSource = media && !remoteImage ? {
       original: media.blob,
-      saveOriginal: async () => {
-        if (await checkProjectOriginal()) await saveOriginal();
-      },
+      saveOriginal: file.url ? () => save(async () => {
+        // The native dialog may remain open while the project file changes.
+        // Keep the bytes from this preview throughout the entire save.
+        const payload = await blobToBase64Payload(media.blob);
+        const url = `data:${media.blob.type || 'image/png'};base64,${payload}`;
+        return !(await window.electronAPI.saveMediaAs({ url, suggestedName: file.filename })).canceled;
+      }) : saveOriginal,
       // A declared image MIME does not make an arbitrary filename safe to open.
       openOriginal: previewKind(file.filename, '') === 'image' ? async () => {
         if (await checkProjectOriginal()) openExternal();

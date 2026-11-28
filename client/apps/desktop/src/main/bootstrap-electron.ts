@@ -6734,7 +6734,7 @@ const registerIpcHandlers = () => {
     ipcMain.handle('media:open-with-default-app', (_event, params: { url: string }) =>
       lightboxMedia.openWithDefaultApp(params),
     );
-    ipcMain.handle('media:save-as', (_event, params: { url: string; kind?: 'video' }) =>
+    ipcMain.handle('media:save-as', (_event, params: Parameters<typeof lightboxMedia.saveAs>[0]) =>
       lightboxMedia.saveAs(params),
     );
     ipcMain.handle(

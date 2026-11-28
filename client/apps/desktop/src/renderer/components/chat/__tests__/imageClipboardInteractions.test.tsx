@@ -356,6 +356,27 @@ describe('shared production image interactions', () => {
     expect(document.querySelector('[data-preview-position]')).not.toBeNull();
   });
 
+  it('keeps copy and export available while annotating a Team attachment', () => {
+    const original = new Blob([], { type: 'image/png' });
+    render(
+      <ConversationMessageBackendProvider value={{ shareScope: 'team:s1:c1:v', actions: () => ({}), quote: vi.fn(), attachImage: vi.fn() }}>
+        <ImageLightbox
+          src="blob:team-preview"
+          attachmentSource={{ original, saveOriginal: vi.fn() }}
+          sequence={{ index: 0, total: 2, onNext: vi.fn() }}
+          onClose={vi.fn()}
+        />
+      </ConversationMessageBackendProvider>,
+    );
+    const image = document.querySelector('[data-lightbox-layer] img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 1 }, naturalHeight: { value: 1 } });
+    fireEvent.load(image);
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.annotate') }));
+    expect(screen.getByRole('button', { name: label('chat.media.copyImage') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: label('chat.media.saveAs') })).toBeTruthy();
+    expect(document.querySelector('[data-preview-position]')).toBeNull();
+  });
+
   it('closes the attachment image when its enclosing dialog keeps itself open on Escape', async () => {
     const portalContainer = document.createElement('div');
     document.body.append(portalContainer);

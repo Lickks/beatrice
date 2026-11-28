@@ -278,6 +278,18 @@ describe('saveAs', () => {
     expect(deps.writeFile).toHaveBeenCalledWith('/downloads/out.png', Buffer.from('hello'));
   });
 
+  it('keeps the snapshot bytes and uses a basename for the proposed native save path', async () => {
+    const deps = makeDeps();
+    const image = Buffer.from('displayed snapshot');
+    await createLightboxMediaHandlers(deps).saveAs({
+      url: `data:image/png;base64,${image.toString('base64')}`,
+      suggestedName: '..\\shared/preview.png',
+    });
+    expect(deps.showSaveDialog).toHaveBeenCalledWith({ defaultPath: path.join('/downloads', 'preview.png') });
+    expect(deps.writeFile).toHaveBeenCalledWith('/downloads/out.png', image);
+    expect(deps.fetchRemoteImage).not.toHaveBeenCalled();
+  });
+
   it('rejects unsupported sources with INVALID_PARAMS', async () => {
     await expect(
       createLightboxMediaHandlers(makeDeps()).saveAs({ url: 'blob:https://x/y' }),

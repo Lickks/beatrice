@@ -1427,6 +1427,16 @@ export function ImageLightbox({
               <MessageSquarePlus className="h-4 w-4" />
             </LightboxToolbarButton>
           )}
+          {original && (
+            <>
+              <LightboxToolbarButton onClick={handleCopyImage} label={t('chat.media.copyImage')}>
+                <Copy className="h-4 w-4" />
+              </LightboxToolbarButton>
+              <LightboxToolbarButton onClick={handleSaveAs} label={t('chat.media.saveAs')}>
+                <Download className="h-4 w-4" />
+              </LightboxToolbarButton>
+            </>
+          )}
         </div>
       ) : hasAnyAction || canAnnotate ? (
         <div

@@ -76,13 +76,23 @@ describe('AttachmentPreview', () => {
     expect(api.get).toHaveBeenCalledWith('/team/v1/blobs/tblob_photo/metadata', expect.any(AbortSignal));
   });
 
-  it('avoids downloading a project image after the displayed snapshot has changed', async () => {
+  it('saves the project image from the displayed snapshot with its original name', async () => {
     const source = { ...file('photo.png', 'image/png'), url: '/team/v1/project-resources/r/files/content?path=photo.png' };
     api.readProjectFile.mockResolvedValueOnce(encode('displayed')).mockResolvedValueOnce(encode('different'));
+    const saveMediaAs = vi.fn().mockResolvedValue({ canceled: false });
+    const previousBridge = window.electronAPI;
+    window.electronAPI = { ...previousBridge, saveMediaAs };
     render(<AttachmentPreview file={source} onClose={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Save original' }));
-    await waitFor(() => expect(api.readProjectFile).toHaveBeenCalledTimes(2));
-    expect(api.saveProjectFile).not.toHaveBeenCalled();
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Save original' }));
+      await waitFor(() => expect(saveMediaAs).toHaveBeenCalledWith({
+        url: `data:image/png;base64,${btoa('displayed')}`, suggestedName: 'photo.png',
+      }));
+      expect(api.readProjectFile).toHaveBeenCalledOnce();
+      expect(api.saveProjectFile).not.toHaveBeenCalled();
+    } finally {
+      window.electronAPI = previousBridge;
+    }
   });
 
   it('shows text in the app, with a button to open it with the system app instead', async () => {
