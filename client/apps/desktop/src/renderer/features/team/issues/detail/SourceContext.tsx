@@ -24,6 +24,7 @@ import { useIssueCatalog } from '../catalog';
 import { DIALOG_ICON_BUTTON, DialogHeader } from '../DialogHeader';
 import { StatusIcon } from '../icons';
 import { TeamMarkdown } from '../mentions';
+import { unreferencedAttachments } from '../markdownMedia';
 import type {
   IssueSourceContext,
   SourceContextAttachment,
@@ -35,9 +36,10 @@ import type {
 } from '../types';
 import { CHEVRON_MOTION } from '../../components/motion';
 
-/** 单列成卡片的附件：从正文嵌入的已经在正文原位显示（Multica 的来源上下文只渲染正文，也不单列） */
-const asAttachments = (items: SourceContextAttachment[]): TeamAttachment[] =>
-  items.filter((a) => !a.embedded).map((a) => ({ ...a, issue_id: null, comment_id: null, uploader_type: '', uploader_id: '' }));
+function attachmentCards(content: string, items: SourceContextAttachment[]): TeamAttachment[] {
+  const attachments = items.map((item) => ({ ...item, issue_id: null, comment_id: null, uploader_type: '', uploader_id: '' }));
+  return unreferencedAttachments(content, attachments, { keepLinked: true, readOnlyMarkdown: true });
+}
 
 /** 预览失败的原因（照 Multica useSourceContextFailureMessage）；删了的来源不给「刷新」 */
 export function useSourceContextFailure(): (error: unknown) => { message: string; retry: boolean } {
@@ -100,7 +102,7 @@ function SourceContextContent({
           {titleSuffix}
         </h3>
         {sourceIssue.description && <TeamMarkdown content={sourceIssue.description} />}
-        <AttachmentCards attachments={asAttachments(sourceIssue.attachments)} />
+        <AttachmentCards attachments={attachmentCards(sourceIssue.description ?? '', sourceIssue.attachments)} />
       </section>
       <ol className="space-y-3" aria-label={t('sourceContext.threadHistory')}>
         {display.map((c) => {
@@ -131,7 +133,7 @@ function SourceContextContent({
                   ) : (
                     <TeamMarkdown content={c.content} />
                   )}
-                  <AttachmentCards attachments={asAttachments(c.attachments)} />
+                  <AttachmentCards attachments={attachmentCards(c.deleted ? '' : c.content, c.attachments)} />
                 </div>
               </div>
             </li>

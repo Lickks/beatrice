@@ -193,6 +193,47 @@ test(acc.case('D-631', '评论附件：图片和文件分行且保持顺序，�
   }
 });
 
+test(acc.case('D-2300', '正文引用的普通图片附件只显示一次，交付物仍可查看原图'), async () => {
+  const space = await createSpace();
+  const data = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 200 });
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'navy';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const filename = 'acc-inline-shot.png';
+  const image = await uploadBlob(space, filename, 'image/png', Buffer.from(data, 'base64'));
+  const plain = await uploadBlob(space, 'acc-inline-notes.txt');
+  const content = `![${filename}](attachment://${image})`;
+  const issue = await createIssue(space, { description: content, attachment_ids: [image] });
+  const path = `/team/v1/issues/${issue.id}/comments`;
+  const root = await api('POST', path, { body: { content, attachment_ids: [image, plain] } });
+  const reply = await api('POST', path, { body: { content, attachment_ids: [image], parent_id: root.id } });
+  await openIssue(space, issue);
+
+  for (const [body, entry] of [
+    [descEditor(), await getIssue(issue)],
+    ...[root, reply].map((comment) => [page.locator(`[data-comment-content="${comment.id}"]`), comment]),
+  ]) {
+    const attachment = entry.attachments.find((file) => file.blob_id === image);
+    assert.equal(attachment?.embedded, false);
+    await body.locator('[data-team-image-layout]').scrollIntoViewIfNeeded();
+    const pictures = body.getByRole('img', { name: filename, exact: true });
+    await pictures.waitFor();
+    await until(() => pictures.evaluate((picture) => picture.complete && picture.naturalWidth > 0), '正文图片未成像');
+    assert.equal(await pictures.count(), 1);
+    assert.equal(await page.locator(`[data-attachment-id="${attachment.id}"]`).count(), 0);
+  }
+  await page.locator(`[data-comment-id="${root.id}"] [data-attachment-id]`).getByText('acc-inline-notes.txt').waitFor();
+  const tile = page.locator('[data-issue-sidebar-section="deliverables"]').getByRole('button', { name: filename, exact: true });
+  await press(tile);
+  const original = page.locator('[data-lightbox-layer] img');
+  await original.waitFor();
+  await until(() => original.evaluate((picture) => picture.naturalWidth === 320), '交付物未显示完整原图');
+  await page.keyboard.press('Escape');
+});
+
 test(acc.case('D-632', '任务本身的表情：描述下方加 👍 显示「👍 1」并高亮，再点一次取消'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'acc 描述' });

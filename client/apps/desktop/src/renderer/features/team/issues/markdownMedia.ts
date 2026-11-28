@@ -1,7 +1,11 @@
+import { normalizeMathDelimiters } from '@cindy/maker-shared/math-markdown';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+
+import { normalizeDisplayMathFences } from '@/components/chat/normalizeDisplayMath';
 
 import type { SequenceFile } from './attachments';
 import { previewKind } from './previewKind';
@@ -24,6 +28,7 @@ interface MarkdownNode {
 
 const ATTACHMENT_PREFIX = 'https://attachment.beatrice.invalid/';
 const ATTACHMENT = /^(?:attachment:\/\/|https:\/\/attachment\.beatrice\.invalid\/)([a-z0-9_-]+)$/i;
+const MENTION_LINK = /^(?:mention:\/\/|https:\/\/mention\.beatrice\.invalid\/)(?:member|employee|squad|issue|project|goal|autopilot|all|skill)\/[a-zA-Z0-9_-]+$/;
 export const renderedAttachmentUrl = (blobId: string) => ATTACHMENT_PREFIX + blobId;
 export const previewBlobId = (url: string) => ATTACHMENT.exec(url)?.[1] ?? null;
 
@@ -116,13 +121,18 @@ export function remarkTeamHtmlImages() {
 
 interface BodyReference { url: string; label: string; image: boolean }
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkTeamHtmlImages);
+const taskParser = parser().use(remarkMath);
 const references = new Map<string, BodyReference[]>();
+const taskReferences = new Map<string, BodyReference[]>();
 
-function bodyReferences(content: string): BodyReference[] {
+function bodyReferences(content: string, taskBody = false): BodyReference[] {
   if (!content.includes('![') && !content.includes('attachment://') && !/<img(?=[\s/>])/i.test(content)) return [];
-  const cached = references.get(content);
+  const cache = taskBody ? taskReferences : references;
+  const cached = cache.get(content);
   if (cached) return cached;
-  const tree = parser.runSync(parser.parse(content)) as MarkdownNode;
+  const processor = taskBody ? taskParser : parser;
+  const source = taskBody ? normalizeDisplayMathFences(normalizeMathDelimiters(content)) : content;
+  const tree = processor.runSync(processor.parse(source)) as MarkdownNode;
   const nodes = walk(tree, (node) => node.children);
   const definitions = new Map<string, string>();
   for (const node of nodes) {
@@ -130,8 +140,17 @@ function bodyReferences(content: string): BodyReference[] {
       definitions.set(node.identifier, node.url);
     }
   }
+  // TeamMarkdown uses a text-only button for attachment links and chips for mentions.
+  const visibleNodes = taskBody ? walk(tree, (node) => {
+    const href = node.type === 'link' ? node.url
+      : node.type === 'linkReference' && node.identifier ? definitions.get(node.identifier) : undefined;
+    if (href && (previewBlobId(href) || MENTION_LINK.test(href))) {
+      return undefined;
+    }
+    return node.children;
+  }) : nodes;
   const result: BodyReference[] = [];
-  for (const node of nodes) {
+  for (const node of visibleNodes) {
     if (node.type === 'image' && node.url) result.push({ url: node.url, label: node.alt ?? '', image: true });
     if (node.type === 'imageReference' && node.identifier) {
       const url = definitions.get(node.identifier);
@@ -145,8 +164,8 @@ function bodyReferences(content: string): BodyReference[] {
       if (url && previewBlobId(url)) result.push({ url, label: '', image: false });
     }
   }
-  if (content.length <= 64 * 1024) references.set(content, result);
-  if (references.size > 200) references.delete(references.keys().next().value!);
+  if (content.length <= 64 * 1024) cache.set(content, result);
+  if (cache.size > 200) cache.delete(cache.keys().next().value!);
   return result;
 }
 
@@ -154,9 +173,15 @@ export function hasBodyPreviewImages(content: string): boolean {
   return bodyReferences(content).some(({ url, image }) => image && Boolean(previewBlobId(url) || externalImageUrl(url)));
 }
 
-export function unreferencedAttachments(content: string, attachments: readonly TeamAttachment[], { keepLinked = false } = {}): TeamAttachment[] {
-  const referenced = new Set(bodyReferences(content).filter(({ image }) => image || !keepLinked).map(({ url }) => previewBlobId(url)));
-  return attachments.filter((file) => !file.embedded && !referenced.has(file.blob_id));
+export function unreferencedAttachments(
+  content: string,
+  attachments: readonly TeamAttachment[],
+  { keepLinked = false, readOnlyMarkdown = false } = {},
+): TeamAttachment[] {
+  const cards = attachments.filter((file) => !file.embedded);
+  if (!content || !cards.length) return cards;
+  const referenced = new Set(bodyReferences(content, readOnlyMarkdown).filter(({ image }) => image || !keepLinked).map(({ url }) => previewBlobId(url)));
+  return cards.filter((file) => !referenced.has(file.blob_id) || (keepLinked && previewKind(file.filename, file.content_type) !== 'image'));
 }
 
 export function bodyImageFile(src: string, alt: string, attachment?: TeamAttachment): SequenceFile | null {

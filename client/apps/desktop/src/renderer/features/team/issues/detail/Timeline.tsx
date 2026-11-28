@@ -56,6 +56,7 @@ import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCa
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { useConditionNames } from '../../wakeups/useConditionNames';
 import { AttachmentCards, useAttachmentRemoval } from '../attachments';
+import { unreferencedAttachments } from '../markdownMedia';
 import { useIssueCatalog } from '../catalog';
 import { catalogProject } from '../../projects/model';
 import { PriorityIcon, StatusIcon } from '../icons';
@@ -944,8 +945,12 @@ const CommentCard = memo(function CommentCard({
             )}
           </>
         )}
-        {/* 从正文嵌入的图 / 文件卡片在正文里显示，不在这里再列 */}
-        <AttachmentCards attachments={comment.attachments.filter((a) => !a.embedded)} {...removal} imageLayout={imageLayout} separateMediaRows />
+        <AttachmentCards
+          attachments={unreferencedAttachments(open && !editing && !runError ? text : '', comment.attachments, { keepLinked: true, readOnlyMarkdown: true })}
+          {...removal}
+          imageLayout={imageLayout}
+          separateMediaRows
+        />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
         {supplement && (
           <div className={cn('mt-1 text-xs', SUPPLEMENT_TONE[supplement.status])} data-supplement={supplement.status}>
