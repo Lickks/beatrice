@@ -243,10 +243,20 @@ test(acc.case('D-2000', '个人模式切换按钮上未读数超过 9 仍显示�
 test(acc.case('D-2316', '个人会话在团队页面等到回复，切换器的个人未读实时加一，打开会话后恢复'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
+  const openModeMenu = async () => {
+    await switcher().press('ArrowDown');
+    await soloItem().waitFor();
+  };
+  const enterTeam = async () => {
+    await openModeMenu();
+    await page.getByRole('menuitem', { name: new RegExp(space.name) }).press('Enter');
+    await waitHash((h) => h === `#/team/${space.id}/inbox`, '没有进入团队收件箱');
+    await teamNav().waitFor();
+  };
   await freshSolo();
-  await enterSpace(space);
+  await enterTeam();
   const personalCount = async () => {
-    await openSwitcher();
+    await openModeMenu();
     const badge = soloItem().locator('.tabular-nums');
     const count = await badge.count() ? Number(await badge.textContent()) : 0;
     await page.keyboard.press('Escape');
@@ -266,22 +276,22 @@ test(acc.case('D-2316', '个人会话在团队页面等到回复，切换器的�
     await deleteSession(page, id);
   });
   await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor();
-  await enterSpace(space);
+  await enterTeam();
   await triggerBadge.filter({ hasText: new RegExp(`^${totalBefore + 1}$`) }).waitFor({ timeout: 60_000 });
   if (process.env.ACC_REPORT_PATH) {
     await switcher().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2316-switcher.png') });
   }
-  await openSwitcher();
+  await openModeMenu();
   const badge = soloItem().locator('.tabular-nums');
   await badge.filter({ hasText: new RegExp(`^${beforeCount + 1}$`) }).waitFor({ timeout: 60_000 });
 
   if (process.env.ACC_REPORT_PATH) {
     await soloItem().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2316-solo-entry.png') });
   }
-  await press(soloItem());
+  await soloItem().press('Enter');
   await waitHash((h) => h === `#/cc-agent/${id}`, '个人模式没有恢复会话');
   await page.getByText(marker, { exact: true }).last().waitFor();
-  await enterSpace(space);
+  await enterTeam();
   assert.equal(await personalCount(), beforeCount, '个人未读没有随阅读清除');
 });
 
