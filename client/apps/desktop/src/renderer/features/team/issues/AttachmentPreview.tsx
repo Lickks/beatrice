@@ -111,23 +111,8 @@ type PreviewProps = {
 };
 
 export function AttachmentPreview(props: PreviewProps) {
-  const { file, sequence } = props;
-  const localSequenceKeys = sequence?.localSequenceKeys;
-  useSequenceKeys(localSequenceKeys ? undefined : sequence);
-  const content = <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
-  if (!localSequenceKeys || !sequence) return content;
-  // 两个查看器都通过 portal 渲染。先处理 React 树内的按键，再由外层拦住冒泡到对话。
-  return (
-    <div className="contents" onKeyDown={(event) => {
-      if (event.shiftKey) return;
-      const action = sequenceKeyAction(event.nativeEvent, sequence.onPrev, sequence.onNext);
-      if (!action) return;
-      event.preventDefault();
-      action();
-    }}>
-      {content}
-    </div>
-  );
+  const { file } = props;
+  return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
 }
 
 function PreviewContent({ file: requestedFile, onClose, sequence, portalContainer }: PreviewProps) {
