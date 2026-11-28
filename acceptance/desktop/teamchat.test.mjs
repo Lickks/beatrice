@@ -14,6 +14,9 @@
 // D-2298 前台对话回复触发真正的角落角色和完成音，点击回到该对话。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { acc, accName, admin, after, app, before, CP_URL, detach, fake, go, openTeamQuickChat, PASSWORD, press, quickChatEntry, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
 
@@ -142,7 +145,8 @@ async function startChat(space, emp) {
 
 async function sendText(text) {
   await input().fill(text);
-  await press(page.getByRole('button', { name: '发送', exact: true }));
+  // Let the composer's debounced draft enable the button before clicking.
+  await page.getByRole('button', { name: '发送', exact: true }).click();
 }
 
 test(acc.case('D-2298', '前台对话回复弹角落角色、播放完成音，点开原对话'), async () => {
@@ -289,6 +293,49 @@ test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip�
   await press(page.locator(`[data-chat-project="${project.id}"]`).getByRole('button', { name: '移除项目上下文', exact: true }));
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}`)).project_id === null, '移除项目上下文没有保存到服务端');
   await chip.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-2315', '对话：拖入本机目录生成待发 ZIP，发送后能下载同一归档'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await startChat(space, emp);
+  const fixture = await mkdtemp(join(tmpdir(), 'beatrice-team-chat-'));
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const folder = join(fixture, 'acc-folder');
+    await mkdir(join(folder, 'nested'), { recursive: true });
+    await writeFile(join(folder, 'nested', 'check.txt'), 'ITKA-12');
+    await writeFile(join(folder, 'nested', 'payload.bin'), randomBytes(21 * 1024 * 1024));
+    const box = await input().boundingBox();
+    assert.ok(box, '对话输入框未显示');
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const data = { items: [], files: [folder], dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await cdp.send('Input.dispatchDragEvent', { type, ...point, data });
+    }
+    const composer = page.locator('[data-chat-composer]');
+    await composer.getByText('acc-folder.zip', { exact: true }).waitFor({ timeout: 60_000 });
+    if (process.env.ACC_REPORT_PATH) {
+      await composer.screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2315.png') });
+    }
+    await press(page.getByRole('button', { name: '发送', exact: true }));
+    const chat = await until(async () => (await chatsOf(space))[0], '附件消息未创建对话');
+    const attachment = await until(async () => {
+      const result = await api('GET', `/team/v1/chats/${chat.id}/messages`);
+      return result.messages.find(message => message.role === 'user')?.attachments[0];
+    }, '用户消息未绑定附件');
+    assert.equal(attachment.filename, 'acc-folder.zip');
+    const response = await fetch(`${CP_URL}/team/v1/blobs/${attachment.blob_id}`, {
+      headers: { Authorization: `Bearer ${me.token}` },
+    });
+    assert.equal(response.status, 200);
+    const zip = Buffer.from(await response.arrayBuffer());
+    assert.ok(zip.length > 20 * 1024 * 1024);
+    assert.equal(zip.readUInt32LE(0), 0x04034b50);
+    assert.ok(zip.includes(Buffer.from('nested/check.txt')));
+  } finally {
+    await cdp.detach();
+    await rm(fixture, { recursive: true, force: true });
+  }
 });
 
 test(acc.case('D-362', '对话：窄窗口只显示列表时，「新建对话 +」紧跟「对话」标题，中心点点到的是它自己'), async () => {

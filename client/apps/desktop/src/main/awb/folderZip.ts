@@ -422,36 +422,46 @@ async function readEocd(
   if (!eocd) return null;
   const { abs, buf, off } = eocd;
 
-  const count16 = buf.readUInt16LE(off + 10);
-  let cdSize = buf.readUInt32LE(off + 12);
-  let cdOffset = buf.readUInt32LE(off + 16);
-  let cdEndBound = abs;
+  const classic = {
+    entryCount: buf.readUInt16LE(off + 10),
+    cdSize: buf.readUInt32LE(off + 12),
+    cdOffset: buf.readUInt32LE(off + 16),
+    cdEndBound: abs,
+  };
+  const locator = off - 20;
+  const mayBeZip64 = classic.entryCount === 0xffff || classic.cdSize === 0xffffffff || classic.cdOffset === 0xffffffff;
+  // Equal-to-limit classic fields are legal for the packer. Resolve them only
+  // if a ZIP64 locator exists, then independently check the directory bounds.
+  if (!mayBeZip64 || locator < 0 || buf.readUInt32LE(locator) !== ZIP64_EOCD_LOCATOR_SIG) return classic;
+  const recordOffset = Number(buf.readBigUInt64LE(locator + 8));
+  if (!Number.isSafeInteger(recordOffset) || recordOffset + 56 > abs - 20) return null;
+  const record = Buffer.alloc(56);
+  const { bytesRead } = await fh.read(record, 0, record.length, recordOffset);
+  if (bytesRead !== record.length || record.readUInt32LE(0) !== ZIP64_EOCD_SIG) return null;
+  const entryCount = Number(record.readBigUInt64LE(32));
+  const cdSize = Number(record.readBigUInt64LE(40));
+  const cdOffset = Number(record.readBigUInt64LE(48));
+  if (![entryCount, cdSize, cdOffset].every(Number.isSafeInteger)) return null;
+  return { entryCount, cdSize, cdOffset, cdEndBound: recordOffset };
+}
 
-  const zip64Needed =
-    count16 === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff;
-  if (zip64Needed) {
-    // Zip64 EOCD locator sits 20 bytes before the EOCD.
-    const locOff = off - 20;
-    if (locOff < 0 || buf.readUInt32LE(locOff) !== ZIP64_EOCD_LOCATOR_SIG) return null;
-    const zip64EocdAbs = Number(buf.readBigUInt64LE(locOff + 8));
-    if (zip64EocdAbs < 0 || zip64EocdAbs + 56 > fileSize) return null;
-    const rec = Buffer.alloc(56);
-    await fh.read(rec, 0, 56, zip64EocdAbs);
-    if (rec.readUInt32LE(0) !== ZIP64_EOCD_SIG) return null;
-    const count64 = Number(rec.readBigUInt64LE(32));
-    const cdSize64 = Number(rec.readBigUInt64LE(40));
-    const cdOffset64 = Number(rec.readBigUInt64LE(48));
-    if (count64 > Number.MAX_SAFE_INTEGER || cdSize64 > Number.MAX_SAFE_INTEGER) return null;
-    cdSize = cdSize64;
-    cdOffset = cdOffset64;
-    // Entry count: prefer the real value; classic EOCD field may be truncated.
-    if (count16 === 0xffff) {
-      return { entryCount: count64, cdSize, cdOffset, cdEndBound };
-    }
-    cdEndBound = Math.min(cdEndBound, zip64EocdAbs);
+/** Resolve the ZIP64 sizes stored in a central-directory entry's extra fields. */
+function zip64EntrySize(extras: Buffer, uncompressed: number, compressed: number): number | null {
+  for (let off = 0; off + 4 <= extras.length;) {
+    const id = extras.readUInt16LE(off);
+    const size = extras.readUInt16LE(off + 2);
+    const data = off + 4;
+    off = data + size;
+    if (off > extras.length) return null;
+    if (id !== 1) continue;
+    const wideUncompressed = uncompressed === 0xffffffff;
+    const wideCompressed = compressed === 0xffffffff;
+    if (size < (Number(wideUncompressed) + Number(wideCompressed)) * 8) return null;
+    const value = wideUncompressed ? Number(extras.readBigUInt64LE(data)) : uncompressed;
+    return Number.isSafeInteger(value) ? value : null;
   }
-
-  return { entryCount: count16, cdSize, cdOffset, cdEndBound };
+  // A classic entry may legitimately be exactly 0xffffffff.
+  return uncompressed;
 }
 
 /**
@@ -509,11 +519,14 @@ export async function validateZipCentralDirectory(
         const commentLen = carry.readUInt16LE(off + 32);
         const headerSize = CDH_FIXED + nameLen + extraLen + commentLen;
         if (carry.length - off < headerSize) break;
-        // zip64 extras per-entry (0xFFFFFFFF sizes) are never produced by our
-        // packer (per-file cap ≪ 4GiB) — fail closed instead of misparsing.
-        if (uncompressedSize === 0xffffffff || compressedSize === 0xffffffff) return false;
+        const extraStart = off + CDH_FIXED + nameLen;
+        const actualSize = uncompressedSize === 0xffffffff || compressedSize === 0xffffffff
+          ? zip64EntrySize(carry.subarray(extraStart, extraStart + extraLen), uncompressedSize, compressedSize)
+          : uncompressedSize;
+        if (actualSize === null) return false;
         entries += 1;
-        totalUncompressed += uncompressedSize;
+        totalUncompressed += actualSize;
+        if (!Number.isSafeInteger(totalUncompressed)) return false;
         off += headerSize;
       }
       carry = carry.subarray(off);

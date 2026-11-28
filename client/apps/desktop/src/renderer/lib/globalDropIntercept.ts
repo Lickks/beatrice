@@ -40,3 +40,15 @@ export function markGlobalDropIntercepted(e: Event): void {
 export function isGlobalDropIntercepted(e: Event): boolean {
   return interceptedDrops.has(e);
 }
+
+
+/** Special-suffix drops without a browser entry can be either packages or directories. */
+const deferredDirectories = new WeakMap<DataTransfer, Promise<File | null>>();
+
+export function setDeferredDropDirectory(transfer: DataTransfer, directory: Promise<File | null>): void {
+  deferredDirectories.set(transfer, directory);
+}
+
+export function getDeferredDropDirectory(transfer: DataTransfer): Promise<File | null> | undefined {
+  return deferredDirectories.get(transfer);
+}

@@ -25,10 +25,14 @@ import {
   cleanupPackedFolderArchive,
   FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
   FOLDER_ZIP_SHARED_SKIP_DIR_NAMES,
+  FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   isFolderZipTooLargeError,
   listLocalFolderFiles,
   packLocalFolderToZip,
 } from '../awb/folderZip.js';
+import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { isDataOwnerPushStamp, sameDataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
+import { captureAwbAccount } from '../awb/controlPlane.js';
 import { describeTooLarge } from '../awb/importLocalFolder.js';
 import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument } from '../mcp-apps/sandboxProtocol.js';
 import { showTeamInboxToast, type TeamInboxToastPayload } from '../notificationService.js';
@@ -138,6 +142,13 @@ export function unmountHtmlPreview(url: unknown, caller: string): void {
   removeMcpAppDocument(id);
 }
 
+function assertChatAttachmentOwner(stamp: unknown): void {
+  if (isAppSessionBoundaryPending() || !isDataOwnerPushStamp(stamp) || !stamp.dataOwnerId ||
+      !sameDataOwnerPushStamp(stamp, getActiveDataOwnerPushStamp())) {
+    throw new TeamHttpError('Beatrice 账号已切换，请重试', 'account_changed', 409);
+  }
+}
+
 /** 空文件夹也要传一个合法的 zip（只有 end-of-central-directory 记录）。 */
 const EMPTY_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
 
@@ -148,13 +159,26 @@ const EMPTY_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.a
 export async function uploadFolderAsBlob(
   spaceId: string,
   folderPath: string,
+  chatAttachment = false,
 ): Promise<{ blob: unknown; skippedDirs: string[] }> {
   if (!spaceId) throw new TeamHttpError('spaceId required', 'invalid_params', 400);
+  const checkAccount = chatAttachment ? captureAwbAccount() : undefined;
   const st = await fs.stat(folderPath).catch(() => null);
   if (!st?.isDirectory()) throw new TeamHttpError('folder not found', 'invalid_params', 400);
+  checkAccount?.();
+  const limit = chatAttachment
+    ? (await teamRequest<{ max_bytes: number }>('GET', `/team/v1/spaces/${encodeURIComponent(spaceId)}/blobs/upload-limit`)).max_bytes
+    : undefined;
+  if (chatAttachment && (!Number.isSafeInteger(limit) || !limit || limit < 1)) {
+    throw new TeamHttpError('invalid attachment upload limit', 'team_blob_invalid', 502);
+  }
   let packed;
   try {
-    packed = await packLocalFolderToZip(folderPath, {
+    packed = await packLocalFolderToZip(folderPath, chatAttachment ? {
+      skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+      maxZipBytes: limit,
+      maxFileBytes: limit,
+    } : {
       skipDirNames: FOLDER_ZIP_SHARED_SKIP_DIR_NAMES,
       artifactDirNames: FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
     });
@@ -163,10 +187,15 @@ export async function uploadFolderAsBlob(
     throw error;
   }
   try {
+    checkAccount?.();
+    if (chatAttachment && packed.errors.length) {
+      throw new TeamHttpError(packed.errors[0].message, 'folder_read_failed', 400);
+    }
+    const purpose = chatAttachment ? { chatAttachment: true } : {};
     const filename = `${path.basename(folderPath) || 'folder'}.zip`;
     const blob = packed.archivePath
-      ? await teamUploadBlobFromFile(spaceId, packed.archivePath, { filename, contentType: 'application/zip' })
-      : await teamUploadBlob(spaceId, { filename, contentType: 'application/zip', data: EMPTY_ZIP });
+      ? await teamUploadBlobFromFile(spaceId, packed.archivePath, { filename, contentType: 'application/zip', ...purpose })
+      : await teamUploadBlob(spaceId, { filename, contentType: 'application/zip', data: EMPTY_ZIP, ...purpose });
     return { blob, skippedDirs: packed.skippedDirs };
   } finally {
     await cleanupPackedFolderArchive(packed.archivePath);
@@ -395,14 +424,18 @@ export function registerTeamIpc(): void {
     assertTrustedAppRendererEvent(event);
     try {
       const spaceId = typeof spaceIdRaw === 'string' ? spaceIdRaw : '';
-      const file = (fileRaw ?? {}) as { filePath?: string; filename?: string; contentType?: string; base64?: string; guestCommentId?: string };
+      const file = (fileRaw ?? {}) as { filePath?: string; filename?: string; contentType?: string; base64?: string; guestCommentId?: string; chatAttachmentOwner?: unknown };
       if (!spaceId) throw new TeamHttpError('spaceId required', 'invalid_params', 400);
+      const chatAttachment = file.chatAttachmentOwner !== undefined;
+      if (chatAttachment) assertChatAttachmentOwner(file.chatAttachmentOwner);
+      const purpose = chatAttachment ? { chatAttachment: true } : {};
       if (typeof file.filePath === 'string' && file.filePath) {
         // 从文件流式上传：大文件不再整份 readFile 进内存。
         return await teamUploadBlobFromFile(spaceId, file.filePath, {
           filename: file.filename || path.basename(file.filePath),
           contentType: file.contentType,
           guestCommentId: file.guestCommentId,
+          ...purpose,
         });
       }
       if (typeof file.base64 !== 'string') throw new TeamHttpError('file required', 'invalid_params', 400);
@@ -411,18 +444,22 @@ export function registerTeamIpc(): void {
         contentType: file.contentType,
         guestCommentId: file.guestCommentId,
         data: Buffer.from(file.base64, 'base64'),
+        ...purpose,
       });
     } catch (error) {
       rethrow(error);
     }
   });
 
-  ipcMain.handle('team:uploadFolder', async (event, spaceIdRaw: unknown, folderRaw: unknown) => {
+  ipcMain.handle('team:uploadFolder', async (event, spaceIdRaw: unknown, folderRaw: unknown, chatAttachmentOwner: unknown) => {
     assertTrustedAppRendererEvent(event);
     try {
+      const chatAttachment = chatAttachmentOwner !== undefined;
+      if (chatAttachment) assertChatAttachmentOwner(chatAttachmentOwner);
       return await uploadFolderAsBlob(
         typeof spaceIdRaw === 'string' ? spaceIdRaw : '',
         typeof folderRaw === 'string' ? folderRaw : '',
+        chatAttachment,
       );
     } catch (error) {
       rethrow(error);

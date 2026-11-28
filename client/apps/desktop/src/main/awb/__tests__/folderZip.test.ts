@@ -282,6 +282,52 @@ describe('awbTempArchiveRelPath', () => {
 });
 
 describe('validateZipCentralDirectory', () => {
+  it('reads a ZIP64 entry above 4 GiB without allocating a large fixture', async () => {
+    const root = await makeTempDir();
+    const archive = path.join(root, 'zip64.zip');
+    const central = Buffer.alloc(46 + 1 + 20);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(0xffffffff, 20);
+    central.writeUInt32LE(0xffffffff, 24);
+    central.writeUInt16LE(1, 28);
+    central.writeUInt16LE(20, 30);
+    central[46] = 0x61;
+    central.writeUInt16LE(1, 47);
+    central.writeUInt16LE(16, 49);
+    const size = 5 * 1024 ** 3;
+    central.writeBigUInt64LE(BigInt(size), 51);
+    central.writeBigUInt64LE(BigInt(size), 59);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(central.length, 12);
+    await writeFile(archive, Buffer.concat([central, eocd]));
+    expect(await validateZipCentralDirectory(archive, 1, size)).toBe(true);
+    expect(await validateZipCentralDirectory(archive, 1, size + 1)).toBe(false);
+    central.writeUInt16LE(8, 49);
+    await writeFile(archive, Buffer.concat([central, eocd]));
+    expect(await validateZipCentralDirectory(archive, 1, size)).toBe(false);
+  });
+
+  it('validates exact classic size and entry-count limits without ZIP64 records', async () => {
+    const root = await makeTempDir();
+    const archive = path.join(root, 'classic-limit.zip');
+    const count = 0xffff;
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt32LE(0xffffffff, 24);
+    const central = Buffer.alloc(count * entry.length);
+    central.fill(entry);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(count, 8);
+    eocd.writeUInt16LE(count, 10);
+    eocd.writeUInt32LE(central.length, 12);
+    await writeFile(archive, Buffer.concat([central, eocd]));
+    expect(await validateZipCentralDirectory(archive, count, count * 0xffffffff)).toBe(true);
+  });
+
   it('rejects a CD whose summed uncompressed size does not match the walk', async () => {
     const root = await makeTempDir();
     await writeFile(path.join(root, 'a.txt'), 'hello world\n', 'utf8');

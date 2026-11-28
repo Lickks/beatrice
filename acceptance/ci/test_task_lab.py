@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import json
 from io import StringIO
 from pathlib import Path
@@ -11,6 +12,57 @@ import task_lab
 
 
 class TaskLabTest(unittest.TestCase):
+    def test_model_bootstrap_uses_only_the_shared_test_gateway(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            env_file = source / "deploy/docker/.env.lab"
+            env_file.parent.mkdir(parents=True)
+            env_file.write_text("ANTHROPIC_BASE_URL=http://test-model:3000\n"
+                                "ANTHROPIC_API_KEY='test-key'\nAWB_ADMIN_TOKEN=do-not-copy\n")
+            settings = {
+                "base_url": task_lab.SHARED_MODEL_URL,
+                "fingerprint": hashlib.sha256(b"test-key").hexdigest()[:12],
+                "engines": {"claude": "gateway", "codex": "gateway"},
+                "model_overrides": {"claude": {}, "codex": {}},
+            }
+            result = subprocess.CompletedProcess([], 0, json.dumps(settings), "")
+            upstream_fingerprint = subprocess.CompletedProcess(
+                [], 0, hashlib.sha256(b"http://test-model:3000").hexdigest(), "",
+            )
+            with patch.object(task_lab, "command", side_effect=[result, upstream_fingerprint, result]):
+                upstream, config = task_lab.shared_model_config(source)
+                self.assertEqual(upstream, "http://test-model:3000")
+                self.assertEqual(config, {
+                    "gateway_base_url": task_lab.TASK_MODEL_URL,
+                    "gateway_api_key": "test-key",
+                    "auth_mode": "gateway", "codex_auth_mode": "gateway",
+                    "model_overrides": {"claude": {}, "codex": {}},
+                })
+                env_file.write_text("ANTHROPIC_API_KEY=outdated-key\n")
+                with self.assertRaisesRegex(RuntimeError, "部署密钥与生效模型配置不一致"):
+                    task_lab.shared_model_config(source)
+
+    def test_only_the_task_model_relay_joins_its_egress_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lab = task_lab.Lab(Path(directory), "task-7", "a" * 40)
+            proxy = lab.root / "fake_model.py"
+            proxy.touch()
+            completed = subprocess.CompletedProcess([], 0, "", "")
+            with patch.object(task_lab, "command", return_value=completed) as run, \
+                    patch.object(lab, "start") as start, patch.object(lab, "exec", return_value=completed) as cp:
+                lab.setup_models("http://test-model:3000", {"gateway_api_key": "shared-key"})
+            self.assertEqual(run.call_args_list[0].args,
+                             ("docker", "cp", task_lab.SHARED_MODEL + ":/app/fake_model.py", str(proxy)))
+            self.assertEqual(run.call_args_list[2].args, (
+                "docker", "network", "connect", lab.container("model-egress"), lab.container("model-gateway"),
+            ))
+            role, image, env = start.call_args.args[:3]
+            self.assertEqual((role, image), ("model-gateway", task_lab.MODEL_RELAY_IMAGE))
+            self.assertEqual(env["FAKE_MODEL_UPSTREAM"], "http://test-model:3000")
+            self.assertEqual(env["UPSTREAM_MODEL_KEY"], "shared-key")
+            self.assertNotEqual(env["TASK_MODEL_KEY"], "shared-key")
+            self.assertEqual(json.loads(cp.call_args.kwargs["input"])["gateway_api_key"], env["TASK_MODEL_KEY"])
+
     def test_desktop_requests_read_multiple_rounds_until_close(self):
         sha = "a" * 40
         changes = [

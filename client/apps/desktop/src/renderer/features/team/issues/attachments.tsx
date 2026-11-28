@@ -79,14 +79,21 @@ export async function uploadFiles(
   spaceId: string,
   files: File[],
   onFail?: (file: File, error: unknown) => void,
+  chat?: { isCurrent: () => boolean; owner: import('../../../../shared/dataOwnerPush').DataOwnerPushStamp },
 ): Promise<UploadedBlob[]> {
   const out: UploadedBlob[] = [];
   for (const file of files) {
+    if (chat && !chat.isCurrent()) break;
     try {
+      const contentType = file.type || 'application/octet-stream';
+      const filePath = chat ? window.electronAPI?.getFilePath?.(file) : undefined;
+      const source = filePath ? { filePath } : { base64: await toBase64(file) };
+      if (chat && !chat.isCurrent()) break;
       const blob = await teamApi.upload<UploadedBlob>(spaceId, {
         filename: file.name,
-        contentType: file.type || 'application/octet-stream',
-        base64: await toBase64(file),
+        contentType,
+        ...source,
+        ...(chat ? { chatAttachmentOwner: chat.owner } : {}),
       });
       // 刚传的图直接拿本机文件做缩略图，不从服务端读回来
       rememberLocalBlob(blob.id, file);
@@ -111,7 +118,7 @@ export function dedupFiles(files: ArrayLike<File>): File[] {
 }
 
 /** 照 Multica useFileDropZone：拖着文件进来时 isDragOver；编辑器自己处理过的 drop（defaultPrevented）不再重复上传 */
-export function useFileDropZone(onDrop: (files: File[]) => void, enabled = true) {
+export function useFileDropZone(onDrop: (files: File[], transfer: DataTransfer) => void, enabled = true) {
   const [isDragOver, setIsDragOver] = useState(false);
   const onDropRef = useRef(onDrop);
   onDropRef.current = onDrop;
@@ -140,7 +147,7 @@ export function useFileDropZone(onDrop: (files: File[]) => void, enabled = true)
       setIsDragOver(false);
       if (handled || !enabled) return;
       const files = dedupFiles(e.dataTransfer?.files ?? []);
-      if (files.length) onDropRef.current(files);
+      if (files.length || e.dataTransfer?.items?.length) onDropRef.current(files, e.dataTransfer);
     },
   };
   return { isDragOver: enabled && isDragOver, dropZoneProps };

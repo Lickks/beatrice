@@ -75,8 +75,8 @@ export const teamApi = {
   upload: async <T>(
     spaceId: string,
     file:
-      | { filePath: string; filename?: string; contentType?: string; guestCommentId?: string }
-      | { filename: string; contentType?: string; base64: string; guestCommentId?: string },
+      | { filePath: string; filename?: string; contentType?: string; guestCommentId?: string; chatAttachmentOwner?: import('../../../shared/dataOwnerPush').DataOwnerPushStamp }
+      | { filename: string; contentType?: string; base64: string; guestCommentId?: string; chatAttachmentOwner?: import('../../../shared/dataOwnerPush').DataOwnerPushStamp },
   ): Promise<T> => {
     try {
       return (await window.electronAPI.team.upload(spaceId, file)) as T;

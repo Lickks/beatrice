@@ -122,6 +122,7 @@ export function ChatPage() {
   const showWindow = Boolean(active || (draftEmployee && !sessionId));
   const createEmployee = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
   const startNew = (id: string) => {
+    commentDrafts.invalidateUploads(draftKeys.chat(spaceId, 'new'));
     setDraftGen((g) => g + 1);
     open({ employee: id });
   };

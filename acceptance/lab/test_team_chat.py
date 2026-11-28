@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import os
 import time
+import zipfile
 from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, fake
+from lab import CP_URL, Cp, Node, acc_name, fake, http
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_spaces import listen
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, new_issue, team_space
@@ -36,6 +40,33 @@ def wait_reply(node: Node, chat_id: str, count: int, timeout: float = RUN_TIMEOU
             return replies[count - 1]
         time.sleep(3)
     raise AssertionError(f"{timeout:.0f}s 内没等到第 {count} 条回复: {replies!r:.400}")
+
+
+@pytest.mark.case("W-1196")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_downloads_large_folder_attachment(cp: Cp, me: Node, engine: str) -> None:
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zip_file:
+        zip_file.writestr("nested/check.txt", "ITKA-12")
+        zip_file.writestr("nested/padding.bin", os.urandom(21 * 1024 * 1024))
+    payload = archive.getvalue()
+    digest = hashlib.sha256(payload).hexdigest()
+    with team_space(cp, me, engine) as (sid, employee):
+        blob = must(http("POST", f"{CP_URL}/team/v1/spaces/{sid}/blobs", data=payload, token=me.token, headers={
+            "X-Team-Chat-Attachment": "true", "X-Filename": "acc-folder.zip", "Content-Type": "application/zip",
+        }), "上传目录归档")
+        chat = new_chat(me, sid, employee)
+        must(team("POST", f"/chats/{chat['id']}/messages", me, {
+            "content": ("Use attachment_download to save the ZIP attached to this message. Compute the SHA-256 "
+                        "of the downloaded ZIP without printing the bytes. Open nested/check.txt inside the "
+                        "ZIP and reply with its exact text and the ZIP SHA-256."),
+            "attachment_ids": [blob["id"]],
+            "locale": "zh-CN",
+        }), "发送目录归档")
+        reply = wait_reply(me, chat["id"], 1)
+        assert "ITKA-12" in reply["content"] and digest in reply["content"]
 
 
 @pytest.mark.case("W-58")

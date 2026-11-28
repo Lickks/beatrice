@@ -18,6 +18,7 @@ from awb_common.json_response import JSONResponse
 from awb_common import fs_identity
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from awb_node.workspace import fs as fsmod
@@ -1022,6 +1023,20 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                                     content={"error": str(error), "code": error.code})
         elif action not in {"tool", "ssh"}:
             raise HTTPException(status_code=404, detail={"error": "unknown action", "code": "not_found"})
+        if action == "tool" and body.get("name") == "attachment_download":
+            try:
+                source = await asyncio.to_thread(runner.cp.open_attachment, body)
+            except CPError as error:
+                return JSONResponse(status_code=error.status or 502,
+                                    content={"error": str(error), "code": error.code, "data": error.data})
+            headers = {key: source.headers[key] for key in (
+                "Content-Length", "Content-Type", "Content-Disposition", "X-Team-Attachment",
+            ) if key in source.headers}
+            def attachment_chunks():
+                with source:
+                    while chunk := source.read(256 * 1024):
+                        yield chunk
+            return StreamingResponse(attachment_chunks(), headers=headers, background=BackgroundTask(source.close))
         try:
             proxy = runner.proxy_ssh if action == "ssh" else runner.proxy_tool
             return {"result": await asyncio.to_thread(proxy, body)}

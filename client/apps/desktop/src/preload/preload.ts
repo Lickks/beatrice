@@ -1149,10 +1149,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelRequest: (readId: string): Promise<void> => ipcRenderer.invoke('team:request-cancel', readId),
     upload: (
       spaceId: string,
-      file: { filePath: string; filename?: string; contentType?: string; guestCommentId?: string } | { filename: string; contentType?: string; base64: string; guestCommentId?: string },
+      file: { filePath: string; filename?: string; contentType?: string; guestCommentId?: string; chatAttachmentOwner?: import('../shared/dataOwnerPush').DataOwnerPushStamp } | { filename: string; contentType?: string; base64: string; guestCommentId?: string; chatAttachmentOwner?: import('../shared/dataOwnerPush').DataOwnerPushStamp },
     ): Promise<unknown> => ipcRenderer.invoke('team:upload', spaceId, file),
-    uploadFolder: (spaceId: string, folderPath: string): Promise<{ blob: unknown; skippedDirs: string[] }> =>
-      ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),
+    uploadFolder: (spaceId: string, folderPath: string, chatAttachmentOwner?: import('../shared/dataOwnerPush').DataOwnerPushStamp): Promise<{ blob: unknown; skippedDirs: string[] }> =>
+      ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath, chatAttachmentOwner),
     /** 打开数字员工的工位（ADR-0028）：票留在 main，回 remoteHostId + 工作目录清单 */
     openEmployeeWorkspace: (
       employeeId: string,

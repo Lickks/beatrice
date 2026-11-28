@@ -3,12 +3,12 @@ import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, with
 import type { ReactNode } from 'react';
 import { Tooltip } from '@/components/ui/tooltip';
 const render = (ui: ReactNode) => testingRender(<Tooltip.Provider>{ui}</Tooltip.Provider>);
-import { MemoryRouter, Route, Routes, parsePath, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, parsePath, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
 import { createRealtimeSync, type RealtimeSync } from '../../query/realtime';
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn(), upload: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 /** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
 const events = vi.hoisted(() => ({ handlers: new Set<(e: { type: string; payload?: unknown }) => void>() }));
@@ -131,8 +131,10 @@ function serve(extra: Record<string, unknown>) {
 }
 
 let location = '';
+let navigateInTest: ReturnType<typeof useNavigate>;
 function Where() {
   const loc = useLocation();
+  navigateInTest = useNavigate();
   location = loc.pathname + loc.search;
   return null;
 }
@@ -335,30 +337,92 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
   });
 
-  it('what is typed while the first message of a new chat is still sending stays in the box', async () => {
+  it.each(['success', 'failure', 'adopted draft', 'different employee', 'switched and adopted'])('keeps the correct follow-up draft after its first send (%s)', async (outcome) => {
     serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
       '/team/v1/spaces/s1/chats?status=active': [chat('c9', { title: '' })],
       '/team/v1/chats/c9/messages?limit=50': { messages: [msg('m1', 'user', '第一句', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c9/pending': { run_id: null, status: null, queued: [] },
     });
     let answer!: (v: unknown) => void;
+    let finishUpload!: (v: unknown) => void;
+    let failUpload!: (reason: Error) => void;
+    api.upload.mockImplementation(() => new Promise((resolve, reject) => {
+      finishUpload = resolve;
+      failUpload = reject;
+    }));
     api.post.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/chats') return chat('c9', { title: '' });
       if (path === '/team/v1/chats/c9/messages') return new Promise((r) => (answer = r));
       throw new Error(`unexpected post ${path}`);
     });
-    renderAt('/team/s1/chat?employee=e1');
+    const { container } = renderAt('/team/s1/chat?employee=e1');
     await screen.findByRole('button', { name: 'starters.capabilities.label' }); // 员工加载好了才能发
     const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(input, '第一句');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', expect.anything()));
+    const switchedEmployee = outcome === 'different employee' || outcome === 'switched and adopted';
+    if (switchedEmployee) {
+      await act(async () => navigateInTest('/team/s1/chat?employee=e2'));
+      await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
+    }
     typeIn((await screen.findByRole('textbox', { name: 'input.label' })) as Box, '第二句');
-    // 输入框到草稿有防抖：等这句真落进「新对话」草稿，再让第一条的发送返回
+    // 输入框到草稿有防抖：等这句真落进「新对话」草稿，此时重新取乐观消息渲染后的输入框。
     await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'new')).content).toBe('第二句'));
-    await act(async () => answer({ message: msg('m1', 'user', '第一句', 'r1'), run_id: 'r1', queued: false }));
+    const file = new File(['next'], 'follow-up.txt', { type: 'text/plain' });
+    const nextInput = screen.getByRole('textbox', { name: 'input.label' });
+    fireEvent.drop(nextInput.closest('[data-chat-composer]')!, { dataTransfer: { files: [file], items: [], types: ['Files'] } });
+    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
+    const uploaded = { id: 'tblob_follow', filename: file.name, size_bytes: 4, content_type: file.type };
+    const receipt = { message: msg('m1', 'user', '第一句', 'r1'), run_id: 'r1', queued: false };
+    const createdDraftKey = draftKeys.chat('s1', 'c9');
+    if (outcome === 'adopted draft') {
+      await act(async () => finishUpload(uploaded));
+      fireEvent.click(container.querySelector('[data-chat-id="c9"]') as HTMLElement);
+      await waitFor(() => expect(location).toContain('session=c9'));
+      const currentInput = await screen.findByRole('textbox', { name: 'input.label' }) as Box;
+      typeIn(currentInput, '已有草稿');
+      const second = new File(['other'], 'already-staged.txt', { type: 'text/plain' });
+      api.upload.mockResolvedValueOnce({ id: 'tblob_other', filename: second.name, size_bytes: 5, content_type: second.type });
+      fireEvent.drop(currentInput.closest('[data-chat-composer]')!, { dataTransfer: { files: [second], items: [], types: ['Files'] } });
+      await screen.findByText(second.name);
+      await waitFor(() => expect(commentDrafts.get(createdDraftKey).content).toBe('已有草稿'));
+      typeIn(currentInput, '已有草稿和刚输入的内容');
+      expect(commentDrafts.get(createdDraftKey).content).toBe('已有草稿');
+      await act(async () => answer(receipt));
+      expect(commentDrafts.get(createdDraftKey).content).toBe('第二句\n\n已有草稿和刚输入的内容');
+      expect(commentDrafts.get(createdDraftKey).attachments.map(({ id }) => id)).toEqual(['tblob_follow', 'tblob_other']);
+      return;
+    }
+    if (outcome === 'switched and adopted') {
+      fireEvent.click(container.querySelector('[data-chat-id="c9"]') as HTMLElement);
+      await waitFor(() => expect(location).toContain('session=c9'));
+    }
+    await act(async () => answer(receipt));
+    if (switchedEmployee) {
+      await act(async () => finishUpload(uploaded));
+      if (outcome === 'different employee') expect(location).toBe('/team/s1/chat?employee=e2');
+      else expect(location).toContain('session=c9');
+      expect(commentDrafts.get(draftKeys.chat('s1', 'new')).content).toBe('第二句');
+      expect(commentDrafts.get(draftKeys.chat('s1', 'new')).attachments.map(({ id }) => id)).toEqual(['tblob_follow']);
+      expect(commentDrafts.get(createdDraftKey).attachments).toEqual([]);
+      return;
+    }
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
     await waitFor(async () => expect(boxText((await screen.findByRole('textbox', { name: 'input.label' })) as Box)).toBe('第二句'));
+    const send = () => screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement;
+    expect(send().disabled).toBe(true);
+    if (outcome === 'success') {
+      await act(async () => finishUpload(uploaded));
+      await screen.findByText(file.name);
+    } else {
+      await act(async () => failUpload(new Error('attachment upload interrupted')));
+      expect(toasts.error).toHaveBeenCalledWith('attachment upload interrupted');
+      expect(screen.queryByText(file.name)).toBeNull();
+    }
+    expect(commentDrafts.get(draftKeys.chat('s1', 'new')).attachments).toEqual([]);
+    expect(send().disabled).toBe(false);
   });
 
   it('a starter click focuses the input with the caret at the end, so typing continues the prompt', async () => {
@@ -616,6 +680,10 @@ describe('ChatPage', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(boxText(input)).toBe('');
     expect(within(container.querySelector('[aria-label="window.messages"]') as HTMLElement).getByText('right now')).toBeTruthy();
+    const file = new File(['next'], 'next-draft.txt', { type: 'text/plain' });
+    api.upload.mockResolvedValue({ id: 'tblob_next', filename: file.name, size_bytes: 4, content_type: file.type });
+    fireEvent.paste(input, { clipboardData: { files: [file], items: [], types: ['Files'], getData: () => '' } });
+    await screen.findByText(file.name);
     routes['/team/v1/chats/c1/messages?limit=50'] = {
       messages: [msg('m0', 'user', 'earlier', null), msg('m1', 'user', 'right now', 'r1')],
       has_more: false,
@@ -624,6 +692,7 @@ describe('ChatPage', () => {
     answer({ message: msg('m1', 'user', 'right now', 'r1'), run_id: 'r1', queued: false });
     await waitFor(() => expect(container.querySelector('[data-message-id="m1"]')).toBeTruthy());
     expect(container.querySelector('[data-message-id="optimistic"]')).toBeNull();
+    expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).attachments.map(({ id }) => id)).toEqual(['tblob_next']);
   });
 
   it('a failed send puts the text back in the input', async () => {
@@ -1108,6 +1177,43 @@ describe('ChatPage', () => {
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [], locale: 'zh-CN', request_id: expect.any(String), steer: true }));
     await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).content).toBe(''));
+  });
+
+  it('still waits for a folder when returning to the chat before its upload finishes', async () => {
+    const pending = { run_id: null, status: null, queued: [] };
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'one', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c2/messages?limit=50': { messages: [{ ...msg('m2', 'user', 'two', null), chat_id: 'c2' }], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': pending,
+      '/team/v1/chats/c2/pending': pending,
+    });
+    let finishUpload!: (v: unknown) => void;
+    const uploadFolder = vi.fn(() => new Promise((resolve) => { finishUpload = resolve; }));
+    const desktop = window.electronAPI;
+    vi.stubGlobal('electronAPI', { ...desktop, getFilePath: () => 'C:\\folder', team: { ...desktop.team, uploadFolder } });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('one');
+    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(box(), 'with folder');
+    await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).content).toBe('with folder'));
+    const folder = new File([], 'folder');
+    fireEvent.drop(box().closest('[data-chat-composer]')!, { dataTransfer: {
+      files: [folder], items: [{ kind: 'file', getAsFile: () => folder, webkitGetAsEntry: () => ({ isDirectory: true }) }], types: ['Files'],
+    } });
+    await waitFor(() => expect(uploadFolder).toHaveBeenCalledTimes(1));
+    fireEvent.click(container.querySelector('[data-chat-id="c2"]') as HTMLElement);
+    await screen.findByText('two');
+    fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
+    await screen.findByText('one');
+    expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(nonReadPosts()).toEqual([]);
+    await act(async () => finishUpload({ blob: { id: 'tblob_folder', filename: 'folder.zip', size_bytes: 42, content_type: 'application/zip' }, skippedDirs: [] }));
+    await screen.findByText('folder.zip');
+    api.post.mockResolvedValue({ message: msg('m3', 'user', 'with folder', 'r1'), run_id: 'r1', queued: false });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', expect.objectContaining({ attachment_ids: ['tblob_folder'] })));
   });
 
   it('D-2211 pages CP users, attachments and native replies as one window instead of exposing the full raw history', async () => {
