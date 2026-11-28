@@ -10,12 +10,12 @@
  * `applyIssueChange` 是共用入口：实时事件、乐观更新、写入成功后的落定都走它，任务详情那边的缓存也可以复用同一个入口。
  * 返回值是「拿不准、需要失效」的 query key，调用方决定什么时候 invalidate（实时同步里 100ms 合并）。
  */
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { replaceEqualDeep, type QueryClient, type QueryKey } from '@tanstack/react-query';
 
 import type { TeamEvent } from '../events';
 import type { IssueFilters, MyIssuesScope } from '../issues/useIssues';
 import type { TeamIssue } from '../issues/types';
-import { refreshTeamQueries } from './client';
+import { refreshTeamEventQueries, refreshTeamQueries } from './client';
 import { issueDetailKeys } from './issueDetail';
 import { issueKeys, issueListKeys, projectKeys } from './queries';
 
@@ -32,6 +32,9 @@ export interface IssueListData {
   total: number;
   /** 每次列表重取都换一个标记，防止旧分页回包合进新快照。 */
   fetchVersion: symbol;
+  archiveMode: NonNullable<IssueFilters['archived']> | 'exclude';
+  /** 归档变动会移动服务端的分页偏移，等整表对账后再翻页。 */
+  archivePending?: boolean;
   /** 按组分页的分组方式；没分组为 null */
   groupBy: string | null;
   /** 按组分页时每组的全量条数 / 已加载条数 */
@@ -59,7 +62,7 @@ const ANY = '*';
 const ASSIGNEE_FIELDS = ['assignee_type', 'assignee_id'];
 
 /** 从筛选 / 范围 / 排序 / 分组算出 `IssueListData` 里的判据 */
-export function listCriteria(filters: IssueFilters, scope: MyIssuesScope | undefined): Pick<IssueListData, 'leaveOn' | 'joinOn' | 'sortOn' | 'byPosition'> {
+export function listCriteria(filters: IssueFilters, scope: MyIssuesScope | undefined): Pick<IssueListData, 'archiveMode' | 'leaveOn' | 'joinOn' | 'sortOn' | 'byPosition'> {
   const on = new Set<string>();
   if (filters.status?.length || filters.status_category?.length) on.add('status');
   if (filters.priority?.length) on.add('priority');
@@ -80,7 +83,7 @@ export function listCriteria(filters: IssueFilters, scope: MyIssuesScope | undef
   }
   const sort = filters.sort ?? 'position';
   const sortOn = sort === 'position' ? [] : sort === 'updated_at' ? [ANY] : sort.startsWith('property:') ? ['properties'] : [sort];
-  return { leaveOn: [...leave], joinOn: [...join], sortOn, byPosition: sort === 'position' };
+  return { archiveMode: filters.archived ?? 'exclude', leaveOn: [...leave], joinOn: [...join], sortOn, byPosition: sort === 'position' };
 }
 
 const touches = (fields: readonly string[], changes: readonly string[] | undefined): boolean =>
@@ -109,21 +112,46 @@ export interface IssueChange {
   changes?: readonly string[];
   /** 事件 / 响应里的新 revision：缓存里的比它新或一样就整条丢掉。乐观更新不带 */
   revision?: number;
+  /** 本机成功回包没有 changes，用写入前的值确认归档边界是否改变。 */
+  archiveChanged?: boolean;
   /** 乐观更新：只改本地显示，不产生任何失效 */
   optimistic?: boolean;
 }
+
+function removeListRow(d: IssueListData, issue: TeamIssue): IssueListData {
+  const group = d.groupBy ? groupKeyOf(issue, d.groupBy) : null;
+  return {
+    ...d,
+    issues: d.issues.filter((row) => row.id !== issue.id),
+    total: Math.max(0, d.total - 1),
+    totals: group === null ? d.totals : bump(d.totals, group, -1),
+    loaded: group === null ? d.loaded : bump(d.loaded, group, -1),
+  };
+}
+
+const archiveReconciliation = (data: IssueListData) => ({
+  data: { ...data, archivePending: true, fetchVersion: Symbol() },
+  stale: true,
+});
 
 /** 改一份列表缓存里的一条任务；返回 `[新数据, 是否要重取]`，没有变化返回 null */
 function patchList(d: IssueListData, patch: Partial<TeamIssue> & { id: string }, o: IssueChange): { data: IssueListData; stale: boolean } | null {
   const idx = d.issues.findIndex((i) => i.id === patch.id);
   const changes = o.changes ?? (o.optimistic ? Object.keys(patch) : undefined);
+  const checksArchive = !o.optimistic && d.archiveMode !== 'include' && patch.archived_at !== undefined;
+  const matchesArchive = Boolean(patch.archived_at) === (d.archiveMode === 'only');
   if (idx < 0) {
     if (o.optimistic) return null;
+    // 行没加载时，恢复后的排名、隐藏组计数和其余筛选都由服务端决定。
+    if (checksArchive && (o.archiveChanged || changes?.includes('archived_at')) && (matchesArchive || isPartial(d) || d.hiddenTotal > 0)) {
+      return archiveReconciliation(d);
+    }
     const stale = touches(d.joinOn, changes) || (isPartial(d) && (touches(d.sortOn, changes) || (d.groupBy !== null && touches(groupFields(d.groupBy), changes))));
     return stale ? { data: d, stale: true } : null;
   }
   const existing = d.issues[idx];
   if (o.revision !== undefined && existing.revision >= o.revision) return null;
+  if (checksArchive && !matchesArchive) return archiveReconciliation(removeListRow(d, existing));
   const next = { ...existing, ...patch } as TeamIssue;
   let stale = false;
   let { totals, loaded } = d;
@@ -161,10 +189,28 @@ export function applyIssueChange(qc: QueryClient, spaceId: string, patch: Partia
     const refreshBlockers = !o.optimistic && touches(['title', 'status', 'project_id'], o.changes)
       && data.issues.some((issue) => issue.unblock?.issues?.some((blocker) => blocker.issue_id === patch.id));
     const r = patchList(data, patch, o);
-    if (r && r.data !== data) qc.setQueryData<IssueListData>(key, r.data);
+    if (r && r.data !== data) {
+      // 已经发出的整表请求可能含刚离开的行。在写新快照前取消，避免取消时回退新快照。
+      if (r.data.archivePending && r.data.fetchVersion !== data.fetchVersion) {
+        void qc.cancelQueries({ queryKey: key, exact: true });
+      }
+      qc.setQueryData<IssueListData>(key, r.data);
+    }
     if (r?.stale || refreshBlockers) stale.push(key);
   }
   return stale;
+}
+
+/** 菜单和详情的保存结果可先于实时事件抵达，也可能遇到尚未返回的首次请求。 */
+export function syncIssueArchiveSave(qc: QueryClient, before: TeamIssue, saved: TeamIssue): void {
+  if (saved.archived_at === undefined || Boolean(before.archived_at) === Boolean(saved.archived_at)) return;
+  const stale = applyIssueChange(qc, before.space_id, saved, { revision: saved.revision, archiveChanged: true });
+  for (const query of qc.getQueryCache().findAll({ queryKey: issueListKeys.all(before.space_id), fetchStatus: 'fetching' })) {
+    if (!stale.includes(query.queryKey)) stale.push(query.queryKey);
+  }
+  for (const queryKey of [...stale, issueListKeys.facetsAll(before.space_id)]) {
+    void refreshTeamEventQueries(qc, { queryKey });
+  }
 }
 
 /**
@@ -191,24 +237,38 @@ export function removeIssueFromLists(qc: QueryClient, spaceId: string, id: strin
       if (isPartial(data)) stale.push(key);
       continue;
     }
-    const k = data.groupBy ? groupKeyOf(found, data.groupBy) : null;
-    qc.setQueryData<IssueListData>(key, {
-      ...data,
-      issues: data.issues.filter((i) => i.id !== id),
-      total: Math.max(0, data.total - 1),
-      totals: k ? bump(data.totals, k, -1) : data.totals,
-      loaded: k ? bump(data.loaded, k, -1) : data.loaded,
-    });
+    qc.setQueryData<IssueListData>(key, removeListRow(data, found));
   }
   return stale;
 }
 
-/** 回滚用：把每份列表缓存取个快照，出错时原样放回去 */
+/** 回滚用：保留编辑前的值，失败时按行与版本撤回仍生效的乐观字段。 */
 export function snapshotIssueLists(qc: QueryClient, spaceId: string): Array<[QueryKey, IssueListData | undefined]> {
   return qc.getQueriesData<IssueListData>({ queryKey: issueListKeys.all(spaceId) });
 }
-export function restoreIssueLists(qc: QueryClient, snapshot: Array<[QueryKey, IssueListData | undefined]>): void {
-  for (const [key, data] of snapshot) qc.setQueryData(key, data);
+export function restoreIssueLists(
+  qc: QueryClient,
+  snapshot: Array<[QueryKey, IssueListData | undefined]>,
+  patch: Partial<TeamIssue> & { id: string },
+): void {
+  const fields = Object.keys(patch).filter((key) => key !== 'id') as (keyof TeamIssue)[];
+  for (const [key, data] of snapshot) {
+    if (!data) continue;
+    const before = data.issues.find((row) => row.id === patch.id);
+    const current = qc.getQueryData<IssueListData>(key);
+    const after = current?.issues.find((row) => row.id === patch.id);
+    if (!before || !current || !after || before.revision !== after.revision) continue;
+    const optimistic = patchList(data, patch, { optimistic: true })?.data;
+    if (optimistic && replaceEqualDeep(current, optimistic) === current) {
+      qc.setQueryData(key, data);
+      continue;
+    }
+    const reverted = Object.fromEntries(fields.filter((field) => Object.is(after[field], replaceEqualDeep(after[field], patch[field])))
+      .map((field) => [field, before[field]]));
+    if (!Object.keys(reverted).length) continue;
+    const result = patchList(current, { ...reverted, id: patch.id }, { optimistic: true });
+    if (result) qc.setQueryData(key, result.data);
+  }
 }
 
 /** 新建顶层任务：默认顺序下只写入已加载完整且还能容纳新行的组。 */
@@ -217,7 +277,7 @@ function insertCreatedIssue(qc: QueryClient, spaceId: string, issue: TeamIssue):
   for (const query of qc.getQueryCache().findAll({ queryKey: issueListKeys.all(spaceId) })) {
     const { queryKey } = query;
     const data = qc.getQueryData<IssueListData>(queryKey);
-    if (!data || !data.createPageSize || query.state.fetchStatus !== 'idle' || query.state.isInvalidated) {
+    if (!data || data.archivePending || !data.createPageSize || query.state.fetchStatus !== 'idle' || query.state.isInvalidated) {
       stale.push(queryKey);
       continue;
     }
@@ -296,7 +356,9 @@ export function applyIssueEvent(qc: QueryClient, spaceId: string | null, event: 
   })();
   // 首次请求还没有可修改的行，后台重取也可能用旧结果覆盖增量。把正在请求的列表交给实时刷新。
   if (stale !== all && event.type !== 'issue:created') {
+    const archiveChanged = event.type === 'issue:updated' && p.changes?.includes('archived_at');
     for (const query of qc.getQueryCache().findAll({ queryKey: issueListKeys.all(spaceId), fetchStatus: 'fetching' })) {
+      if (archiveChanged) void qc.cancelQueries({ queryKey: query.queryKey, exact: true });
       if (!stale.includes(query.queryKey)) stale.push(query.queryKey);
     }
   }

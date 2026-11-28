@@ -7,6 +7,7 @@ const get = vi.fn();
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get: (...a: unknown[]) => get(...a) } }));
 
 import { refreshTeamQueries, teamQueryClient } from '../../query/client';
+import { applyIssueEvent } from '../../query/issueUpdaters';
 import { issueListKeys } from '../../query/queries';
 import { createRealtimeSync } from '../../query/realtime';
 import { GROUP_PAGE, useIssues } from '../useIssues';
@@ -70,6 +71,108 @@ it('任务列表刷新后，迟到的旧分页不会把行加回来或修改组�
   expect(result.current.paging?.total('todo')).toBe(GROUP_PAGE + 1);
   act(() => result.current.paging?.loadMore('todo'));
   await waitFor(() => expect(result.current.issues.at(-1)?.id).toBe('new'));
+});
+
+it('关闭含已归档时，等待默认列表期间不显示上一档数据', async () => {
+  const archived = { ...(issue('done') as object), archived_at: '2026-11-28' };
+  const next = deferred<{ issues: unknown[]; total: number }>();
+  get.mockResolvedValueOnce({ issues: [archived], total: 1 }).mockReturnValueOnce(next.promise);
+  const { result, rerender } = renderHook(
+    ({ archived }: { archived?: 'include' }) => useIssues('s1', { archived }),
+    { initialProps: { archived: 'include' } as { archived?: 'include' } },
+  );
+  await waitFor(() => expect(result.current.issues).toHaveLength(1));
+  rerender({});
+  expect(result.current.issues).toEqual([]);
+  expect(result.current.total).toBe(0);
+  expect(result.current.loading).toBe(true);
+  await act(async () => next.resolve({ issues: [], total: 0 }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+});
+
+it('归档确认后，旧整表请求不覆盖已移除的行', async () => {
+  const row = { ...(issue('done') as object), archived_at: null };
+  const old = deferred<{ issues: unknown[]; total: number }>();
+  const list = { issues: [row], total: 1 };
+  get.mockResolvedValueOnce(list).mockReturnValueOnce(old.promise);
+  const { result } = renderHook(() => useIssues('s1', {}));
+  await waitFor(() => expect(result.current.issues).toHaveLength(1));
+  act(() => result.current.refresh());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  act(() => {
+    applyIssueEvent(teamQueryClient, 's1', { type: 'issue:updated', payload: {
+      issue: { ...row, archived_at: '2026-11-28', revision: 2 }, changes: ['archived_at'],
+    } });
+  });
+  await act(async () => old.resolve(list));
+  await waitFor(() => expect(result.current.issues).toEqual([]));
+  expect(result.current.total).toBe(0);
+});
+
+it('首次列表尚未返回时，实时归档立即作废旧响应', async () => {
+  const row = { ...(issue('done') as object), archived_at: null };
+  const old = deferred<{ issues: unknown[]; total: number }>();
+  get.mockReturnValueOnce(old.promise).mockResolvedValue({ issues: [], total: 0 });
+  const sync = createRealtimeSync(teamQueryClient);
+  try {
+    const { result } = renderHook(() => useIssues('s1', {}));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => sync.handle({ type: 'issue:updated', space_id: 's1', payload: {
+      issue: { ...row, archived_at: '2026-11-28', revision: 2 }, changes: ['archived_at'],
+    } }));
+    await act(async () => old.resolve({ issues: [row], total: 1 }));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(result.current.issues).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(result.current.issues).toEqual([]);
+  } finally {
+    sync.dispose();
+  }
+});
+
+it('归档未加载的任务后丢弃在途旧分页，在服务器对账后恢复分页', async () => {
+  const first = Array.from({ length: GROUP_PAGE }, (_, i) => ({ id: `i-${i}`, status: 'done' }));
+  const page = deferred<{ issues: unknown[]; total: number }>();
+  const list = { issues: first, total: GROUP_PAGE + 2, groups: [{ key: 'done', total: GROUP_PAGE + 2 }] };
+  get.mockResolvedValueOnce(list).mockReturnValueOnce(page.promise)
+    .mockResolvedValueOnce({ ...list, total: GROUP_PAGE + 1, groups: [{ key: 'done', total: GROUP_PAGE + 1 }] })
+    .mockResolvedValueOnce({ issues: [{ id: 'remaining', status: 'done' }], total: GROUP_PAGE + 1 });
+  const { result } = renderHook(() => useIssues('s1', {}, { groupBy: 'status' }));
+  await waitFor(() => expect(result.current.issues).toHaveLength(GROUP_PAGE));
+  act(() => result.current.paging?.loadMore('done'));
+  const archived = { id: 'i1', status: 'done', archived_at: '2026-11-28', revision: 2 };
+  await act(async () => { applyIssueEvent(teamQueryClient, 's1', { type: 'issue:updated', payload: {
+    issue: archived, changes: ['archived_at'],
+  } }); });
+  expect(result.current.paging?.hasMore('done')).toBe(false);
+  await act(async () => page.resolve({ issues: [archived], total: GROUP_PAGE + 2 }));
+  expect(result.current.issues).toHaveLength(GROUP_PAGE);
+  await act(async () => refreshTeamQueries({ queryKey: issueListKeys.all('s1') }));
+  await waitFor(() => expect(result.current.paging?.hasMore('done')).toBe(true));
+  act(() => result.current.paging?.loadMore('done'));
+  await waitFor(() => expect(result.current.issues.at(-1)?.id).toBe('remaining'));
+});
+
+it('归档对账失败后，分页重试先重取整表再恢复翻页', async () => {
+  const first = Array.from({ length: GROUP_PAGE }, (_, i) => ({ id: `i-${i}`, status: 'done' }));
+  const list = { issues: first, total: GROUP_PAGE + 2, groups: [{ key: 'done', total: GROUP_PAGE + 2 }] };
+  get.mockResolvedValueOnce(list).mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ...list, total: GROUP_PAGE + 1, groups: [{ key: 'done', total: GROUP_PAGE + 1 }] });
+  const { result } = renderHook(() => useIssues('s1', {}, { groupBy: 'status' }));
+  await waitFor(() => expect(result.current.issues).toHaveLength(GROUP_PAGE));
+  act(() => { applyIssueEvent(teamQueryClient, 's1', { type: 'issue:updated', payload: {
+    issue: { id: 'off-page', status: 'done', archived_at: '2026-11-28', revision: 2 },
+    changes: ['archived_at'],
+  } }); });
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.paging?.failed('done')).toBe(true), { timeout: 3000 });
+  expect(result.current.paging?.hasMore('done')).toBe(true);
+  act(() => result.current.paging?.loadMore('done'));
+  await waitFor(() => expect(result.current.paging?.total('done')).toBe(GROUP_PAGE + 1));
+  expect(result.current.paging?.failed('done')).toBe(false);
+  expect(get.mock.calls.at(-1)?.[0]).not.toMatch(/[?&]group=done/);
 });
 
 describe('任务建好后的实时更新', () => {

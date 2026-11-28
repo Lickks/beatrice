@@ -182,6 +182,7 @@ function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: M
       key === 'limit' || key === 'direction' || (key === 'sort' && value === 'position'));
   const groupQuery = groupBy ? `&${qs({ group_by: groupBy, hidden_status: hidden.join(',') || undefined }).slice(1)}` : '';
   const queryKey = issueListKeys.list(spaceId, `${path}${groupQuery}`);
+  const criteria = listCriteria(filters, scope);
   return {
     path,
     groupQuery,
@@ -189,7 +190,8 @@ function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: M
     options: queryOptions({
       queryKey,
       enabled: !!spaceId && o.enabled,
-      placeholderData: keepPreviousData,
+      placeholderData: (previous, previousQuery) =>
+        previous?.archiveMode === criteria.archiveMode && previousQuery?.queryKey[1] === spaceId ? previous : undefined,
       queryFn: async (): Promise<IssueListData> => {
         // 重取时翻过页的组各自取到已经翻到的条数（不把翻过的页收回去），其余组只取第一页
         const depths = groupBy ? (teamQueryClient.getQueryData<IssueListData>(queryKey)?.depths ?? NO_DEPTHS) : NO_DEPTHS;
@@ -210,7 +212,7 @@ function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: M
           createPageSize: canInsertCreated
             ? groupBy ? GROUP_PAGE : Math.max(1, Math.min(filters.limit ?? 500, 500))
             : undefined,
-          ...listCriteria(filters, scope),
+          ...criteria,
         };
       },
     }),
@@ -276,6 +278,10 @@ export function useIssues(
       const cur = teamQueryClient.getQueryData<IssueListData>(queryKey);
       const offset = cur?.loaded[key] ?? 0;
       if (!cur || !groupBy || loadingGroups.has(key) || offset >= (cur.totals[key] ?? 0)) return;
+      if (cur.archivePending) {
+        if (teamQueryClient.getQueryState(queryKey)?.status === 'error') refresh();
+        return;
+      }
       setLoadingGroups((s) => new Set(s).add(key));
       setFailedGroups((s) => {
         if (!s.has(failedId(key))) return s;
@@ -316,23 +322,24 @@ export function useIssues(
     },
     // path 随筛选变；queryKey 已含它
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [queryKey, path, groupQuery, groupBy, spaceId, scope, filters, loadingGroups],
+    [queryKey, path, groupQuery, groupBy, spaceId, scope, filters, loadingGroups, refresh],
   );
 
+  const archiveRefreshFailed = Boolean(data?.archivePending && query.isError && !query.isFetching);
   const paging = useMemo<GroupPaging | null>(
     () =>
       groupBy && data
         ? {
             total: (key) => data.totals[key],
-            hasMore: (key) => (data.loaded[key] ?? 0) < (data.totals[key] ?? 0),
+            hasMore: (key) => (!data.archivePending || archiveRefreshFailed) && (data.loaded[key] ?? 0) < (data.totals[key] ?? 0),
             loading: (key) => loadingGroups.has(key),
-            failed: (key) => failedGroups.has(failedId(key)),
+            failed: (key) => archiveRefreshFailed || failedGroups.has(failedId(key)),
             loadMore,
           }
         : null,
     // failedId 只读 queryKey，queryKey 变了 loadMore 也跟着变
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [groupBy, data, loadingGroups, failedGroups, loadMore],
+    [groupBy, data, loadingGroups, failedGroups, loadMore, archiveRefreshFailed],
   );
 
   return {

@@ -209,6 +209,45 @@ async function chooseInDisplay(group, option) {
   await page.keyboard.press('Escape');
 }
 
+test(acc.case('D-2810', '项目任务：归档后移出默认列表，开启含已归档可见，恢复后重新列出'), async () => {
+  const space = await createSpace();
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const active = await createIssue(space, { project_id: project.id, status: 'todo' });
+  const finished = await createIssue(space, { project_id: project.id, status: 'done' });
+  await go(page, `#/team/${space.id}/projects/${project.id}`);
+  await press(page.getByRole('button', { name: '任务', exact: true }));
+  const body = page.getByTestId('issues-body');
+  const finishedRow = body.locator(`[data-issue-id="${finished.id}"]`);
+  const activeRow = body.locator(`[data-issue-id="${active.id}"]`);
+  const total = (n) => page.getByText(`共 ${n} 个任务`, { exact: true });
+  const toggleArchived = async (wasChecked) => {
+    await press(page.getByRole('button', { name: '筛选', exact: true }));
+    const toggle = page.getByRole('menuitemcheckbox', { name: '含已归档', exact: true });
+    assert.equal(await toggle.getAttribute('aria-checked'), String(wasChecked));
+    await press(toggle);
+    await page.keyboard.press('Escape');
+  };
+
+  await finishedRow.waitFor();
+  await total(2).waitFor();
+  await finishedRow.click({ button: 'right' });
+  await press(page.getByRole('menuitem', { name: '归档', exact: true }));
+  await until(async () => (await getIssue(finished)).archived_at, '归档未保存');
+  await finishedRow.waitFor({ state: 'detached' });
+  await activeRow.waitFor();
+  await total(1).waitFor();
+
+  await toggleArchived(false);
+  await finishedRow.waitFor();
+  await total(2).waitFor();
+  await toggleArchived(true);
+  await finishedRow.waitFor({ state: 'detached' });
+  await total(1).waitFor();
+  await api('PATCH', `/team/v1/issues/${finished.id}`, { body: { archived: false } });
+  await finishedRow.waitFor();
+  await total(2).waitFor();
+});
+
 test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的列即改负责人 / 属性'), async () => {
   const space = await createSpace();
   const prop = await api('POST', `/team/v1/spaces/${space.id}/properties`, {

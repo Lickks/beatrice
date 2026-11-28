@@ -13,6 +13,8 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
+import { teamQueryClient } from '../query/client';
+import { syncIssueArchiveSave } from '../query/issueUpdaters';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import type { IssueWriteResult, StatusCategory, TeamIssue } from './types';
 
@@ -103,13 +105,18 @@ export function useIssueWriter(): (
   const ask = useRunConfirm();
   const showDispatchNotice = useIssueDispatchNotice();
   return async (issue, patch, handoff, onSend) => {
+    const finish = (saved: IssueWriteResult) => {
+      const confirmed = showDispatchNotice(saved);
+      if (confirmed) syncIssueArchiveSave(teamQueryClient, issue, confirmed);
+      return confirmed;
+    };
     if (handoff) {
       onSend?.();
       const saved = await teamApi.patch<IssueWriteResult>(`/team/v1/issues/${issue.id}`, {
         ...patch,
         stop_previous_assignee_runs: handoff.stopPreviousRuns,
       });
-      return showDispatchNotice(saved);
+      return finish(saved);
     }
     const status = (patch.status as string) ?? issue.status;
     const unblock = patch.unblock as { issue_ids?: string[] } | null | undefined;
@@ -132,6 +139,6 @@ export function useIssueWriter(): (
       ...patch,
       ...(suppress ? { suppress_run: true } : {}),
     });
-    return showDispatchNotice(saved);
+    return finish(saved);
   };
 }
