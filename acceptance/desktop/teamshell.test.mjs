@@ -240,8 +240,8 @@ test(acc.case('D-2000', '个人模式切换按钮上未读数超过 9 仍显示�
   assert.equal(count, expected, `切换按钮上的未读数应从 ${before} 变成 ${expected}`);
 });
 
-test(acc.case('D-2316', '个人会话在团队页面等到回复，切换器的个人未读实时加一，打开会话后恢复'), async () => {
-  const checkpoint = (label) => console.log(`D-2316 ${label}`);
+test(acc.case('D-2317', '个人会话在团队页面等到回复，切换器的个人未读实时加一，打开会话后恢复'), async () => {
+  const checkpoint = (label) => console.log(`D-2317 ${label}`);
   checkpoint('preparing Solo project');
   const workspace = await ensureFixtureProject(page);
   checkpoint('Solo project ready');
@@ -287,7 +287,7 @@ test(acc.case('D-2316', '个人会话在团队页面等到回复，切换器的�
   await triggerBadge.filter({ hasText: new RegExp(`^${totalBefore + 1}$`) }).waitFor({ timeout: 60_000 });
   checkpoint('switcher count increased');
   if (process.env.ACC_REPORT_PATH) {
-    await switcher().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2316-switcher.png') });
+    await switcher().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2317-switcher.png') });
   }
   await openModeMenu();
   const badge = soloItem().locator('.tabular-nums');
@@ -295,7 +295,7 @@ test(acc.case('D-2316', '个人会话在团队页面等到回复，切换器的�
 
   checkpoint('Personal menu count increased');
   if (process.env.ACC_REPORT_PATH) {
-    await soloItem().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2316-solo-entry.png') });
+    await soloItem().screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2317-solo-entry.png') });
   }
   await soloItem().press('Enter');
   await waitHash((h) => h === `#/cc-agent/${id}`, '个人模式没有恢复会话');
