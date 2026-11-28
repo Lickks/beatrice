@@ -1,6 +1,7 @@
 // D-255 离开团队空间清掉那里的评论草稿。
 // D-2244 Team 收件箱新通知弹角落角色（空间名、任务标题、主题色，点开落到收件箱，主窗口最大化在前台时浮在它上面，正在看时不弹）；
 // D-1280 详情头「标记为已完成」。
+// D-2316 收件箱长标题在行内「延后」与「更多」之前省略。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, showDevWindow, test, topWindowSizeAt, USER } from './desktop.mjs';
@@ -25,7 +26,7 @@ async function login(username, password) {
 }
 
 /** 临时号建 acc- 团队空间、把我拉进去、给我派一个任务；返回 { me, other, space, issue }。 */
-async function setup() {
+async function setup(title = accName('inbox-issue')) {
   const me = await login(USER, PASSWORD);
   const username = accName('tmp').replace(/-/g, '_');
   const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
@@ -40,7 +41,7 @@ async function setup() {
   await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
     token: other.token,
-    body: { title: accName('inbox-issue'), assignee_type: 'member', assignee_id: me.userId },
+    body: { title, assignee_type: 'member', assignee_id: me.userId },
   });
   return { me, other, space, issue };
 }
@@ -65,6 +66,74 @@ after(async () => {
 });
 
 const rows = () => page.getByTestId('inbox-row');
+
+test(acc.case('D-2316', '收件箱长标题给悬停及键盘操作让位'), async () => {
+  const title = `${accName('inbox-issue')}-${'长标题保留操作空间'.repeat(6)}-Long inbox notification`;
+  const { space } = await setup(title);
+  const hash = `#/team/${space.id}/inbox`;
+  const original = await page.evaluate(() => Object.fromEntries(
+    ['team.listWidth', 'team.inbox.compact'].map((key) => [key, localStorage.getItem(key)]),
+  ));
+  try {
+    for (const [width, compact] of [[320, false], [280, true]]) {
+      await go(page, '#/cc-agent');
+      await page.evaluate(({ width, compact }) => {
+        localStorage.setItem('team.listWidth', String(width));
+        localStorage.setItem('team.inbox.compact', compact ? '1' : '0');
+      }, { width, compact });
+      await go(page, hash);
+      const pane = page.getByTestId('inbox-list-pane');
+      const row = rows().filter({ hasText: title });
+      const titleText = row.getByText(title, { exact: true });
+      const clock = row.locator('button[aria-label="延后"]');
+      const more = row.locator('button[aria-label="通知操作"]');
+      const menu = page.getByRole('menu').filter({ hasText: '选择日期和时间' });
+      await row.waitFor({ state: 'visible' });
+      assert.equal((await pane.boundingBox()).width, width);
+      const expectedHeight = compact ? 40 : 56;
+      assert.equal(await row.getAttribute('data-compact'), compact ? 'true' : null);
+
+      const assertRoomForActions = async () => {
+        const [titleBox, clockBox, moreBox, rowBox] = await Promise.all(
+          [titleText, clock, more, row].map((locator) => locator.boundingBox()),
+        );
+        assert.equal(rowBox.height, expectedHeight, '行高不随操作态变化');
+        assert.ok(titleBox.x + titleBox.width <= clockBox.x, '标题与延后按钮重叠');
+        assert.ok(clockBox.x + clockBox.width <= moreBox.x, '延后按钮与更多按钮重叠');
+        assert.ok(await titleText.evaluate((el) => el.scrollWidth > el.clientWidth), '长标题应省略');
+      };
+
+      await row.hover({ position: { x: 100, y: 13 } });
+      await assertRoomForActions();
+      await clock.click();
+      await menu.waitFor({ state: 'visible' });
+      await page.mouse.move(1, 100);
+      await assertRoomForActions();
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+
+      await row.focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await clock.evaluate((el) => document.activeElement === el), 'Tab 应聚焦延后按钮');
+      await assertRoomForActions();
+      await page.keyboard.press('Enter');
+      await menu.waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      await pane.getByRole('button', { name: '收件箱操作' }).focus();
+      assert.equal(await clock.evaluate((el) => getComputedStyle(el).opacity), '0', '离开行后隐藏延后按钮');
+    }
+  } finally {
+    await page.keyboard.press('Escape');
+    await page.evaluate((saved) => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      }
+    }, original);
+    await go(page, '#/cc-agent');
+  }
+});
 
 test(acc.case('D-2291', '通过实际 Team IPC 取消收件箱读取，下一次读取正常'), async () => {
   const { space, issue } = await setup();
