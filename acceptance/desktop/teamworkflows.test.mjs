@@ -240,6 +240,43 @@ test(acc.case('D-2060', '项目页只有右侧工作流入口；按钮只写名�
   }
 });
 
+test(acc.case('D-2811', '跨项目列表中，工作流独有状态的分组标题和任务行都用状态库里的颜色'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const name = accName('review');
+  const color = '#238b8b';
+  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token, body: { name: accName('flow'), steps: [{ new_status: { name, category: 'started', color } }] },
+  });
+  const statuses = await api('GET', `/team/v1/spaces/${space.id}/statuses`, { token });
+  const status = statuses.find((entry) => entry.name === name);
+  assert.ok(status && flow.steps.some((step) => step.status_key === status.key));
+  const { workflows } = await api('GET', `/team/v1/spaces/${space.id}/workflows`, { token });
+  const defaultWorkflow = workflows.find((entry) => entry.is_default);
+  assert.ok(defaultWorkflow && !defaultWorkflow.steps.some((step) => step.status_key === status.key));
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, {
+    token, body: { title: accName('proj') },
+  });
+  await api('POST', `/team/v1/projects/${project.id}/workflow`, { token, body: { workflow_id: flow.id } });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token, body: { title: accName('issue'), project_id: project.id, status: status.key },
+  });
+  const view = await api('POST', `/team/v1/spaces/${space.id}/issue-views`, {
+    token, body: { name: accName('view'), config: { scope: 'issues', mode: 'list', grouping: 'status', hidden_statuses: [] } },
+  });
+  await go(page, `#/team/${space.id}/issues?view=${view.id}`);
+  // 等 Default 排序生效：只有补出来的进行中类状态才排在已取消之后。
+  const group = page.locator(`section[data-status="cancelled"] ~ section[data-status="${status.key}"]`);
+  const header = group.locator('header');
+  await header.getByText(name, { exact: true }).waitFor();
+  const iconRing = 'svg[viewBox="0 0 16 16"] circle[stroke]';
+  await until(async () => (await header.locator(iconRing).getAttribute('stroke')) === color, '分组头没有使用状态库的颜色');
+  const issueRow = group.locator(`[data-issue-id="${issue.id}"]`);
+  if (!await issueRow.isVisible()) await header.locator('button[aria-expanded="false"]').click();
+  await issueRow.waitFor();
+  assert.equal(await issueRow.locator(iconRing).getAttribute('stroke'), color, '任务行没有使用同一状态颜色');
+});
+
 test(acc.case('D-2263', '项目看板列压到最窄 220px、列头露出「交给…」时，「进行中」仍是一行，列头不超出列宽'), async () => {
   const token = await login();
   const space = await createSpace(token);

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { STATE } from '../../stateColors';
+import { STATE, STATUS_DEFAULT_COLORS } from '../../stateColors';
 import { teamQueryClient } from '../../query/client';
 import { issueListKeys } from '../../query/queries';
 const { post, get, patch, del, confirm, confirmRun } = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) 
 const catalogState = vi.hoisted(() => ({
   employees: [] as TeamEmployeeLite[],
   properties: null as TeamProperty[] | null,
+  extraStatuses: [] as TeamStatus[],
   role: 'owner' as 'owner' | 'member',
 }));
 
@@ -66,11 +67,13 @@ vi.mock('../../workflows/useIssueStatuses', () => ({
   }),
 }));
 
-const STATUSES = [
+const STATUSES: TeamStatus[] = [
   {
     id: '1',
     key: 'todo',
     name: 'Todo',
+    description: '',
+    icon: '',
     category: 'unstarted',
     color: '#999',
     position: 1,
@@ -81,6 +84,8 @@ const STATUSES = [
     id: '2',
     key: 'in_progress',
     name: 'In Progress',
+    description: '',
+    icon: '',
     category: 'started',
     color: '#f90',
     position: 2,
@@ -91,6 +96,8 @@ const STATUSES = [
     id: '3',
     key: 'cancelled',
     name: 'Cancelled',
+    description: '',
+    icon: '',
     category: 'closed',
     color: '#999',
     position: 3,
@@ -115,7 +122,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
     spaceId: 's1',
-    statuses: STATUSES,
+    statuses: catalogState.extraStatuses.length ? [...STATUSES, ...catalogState.extraStatuses] : STATUSES,
     labels: [{ id: 'l1', space_id: 's1', name: 'bug', color: '#f00', description: '' }],
     properties: catalogState.properties ?? PROPS,
     members: [{ user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' }],
@@ -125,7 +132,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
     loaded: true,
     me: { user_id: 'u1', role: catalogState.role, username: 'alice', display_name: 'Alice' },
     refresh: () => {},
-    status: (k: string) => STATUSES.find((s) => s.key === k),
+    status: (k: string) => STATUSES.find((s) => s.key === k) ?? catalogState.extraStatuses.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'member' && id === 'u1' ? 'Alice' : ''),
     actorAvatar: () => undefined,
     squadMemberPreview: () => undefined,
@@ -137,7 +144,7 @@ import { teamTimezone } from '../../timezone';
 import { toast } from '@/lib/toast';
 
 import { IssuesView } from '../../issues/IssuesView';
-import { latestFailedRun, type TeamEmployeeLite, type TeamIssue, type TeamProperty, type TeamRun } from '../../issues/types';
+import { latestFailedRun, type TeamEmployeeLite, type TeamIssue, type TeamProperty, type TeamRun, type TeamStatus } from '../../issues/types';
 import { removeDeletedIssuesFromInbox } from '../../inbox/useInboxList';
 import { SubIssues } from '../../issues/detail/SubIssues';
 import { BatchToolbar } from '../BatchToolbar';
@@ -225,6 +232,7 @@ beforeEach(() => {
   catalogState.role = 'owner';
   catalogState.employees = [];
   catalogState.properties = null;
+  catalogState.extraStatuses = [];
   get.mockResolvedValue({ issues: [], total: 0 });
   localStorage.clear();
 });
@@ -1223,6 +1231,31 @@ describe('selectionRange', () => {
 });
 
 describe('IssueListView group header', () => {
+  it.each(['list', 'board'] as const)('resolves appended status groups from the catalog in the %s', (view) => {
+    const status: TeamStatus = {
+      ...STATUSES[1], id: 'qa-status', key: 'qa', name: 'Quality review', color: '#238b8b', is_system: false,
+    };
+    catalogState.extraStatuses = [status];
+    const issues = [
+      issue('a', { status: 'qa', status_category: 'started', status_name: 'Previous name' }),
+      issue('b', { status: 'qa', status_category: 'started', status_name: 'Previous name' }),
+      issue('c', { status: 'missing', status_category: 'started', status_name: 'Unavailable status' }),
+    ];
+    const props = { issues, ordered: [STATUSES[0]], onOpen: vi.fn() };
+    const { container } = render(view === 'list'
+      ? <IssueListView {...props} />
+      : <IssueBoardView {...props} onMove={vi.fn()} reorderable={false} />);
+    expect(Array.from(container.querySelectorAll('section[data-status]'), (group) => group.getAttribute('data-status')))
+      .toEqual(['todo', 'qa', 'missing']);
+    const header = (key: string) => container.querySelector(`section[data-status="${key}"] header`);
+    const stroke = (key: string) => header(key)?.querySelector('svg[viewBox="0 0 16 16"] circle')?.getAttribute('stroke');
+    expect(header('qa')?.textContent).toContain(status.name);
+    expect(stroke('qa')).toBe(status.color);
+    expect(header('missing')?.textContent).toContain('Unavailable status');
+    expect(stroke('missing')).toBe(STATUS_DEFAULT_COLORS.started);
+    expect(stroke('todo')).toBe(STATUSES[0].color);
+  });
+
   it('the group checkbox selects the whole group and shows a half state for a partial pick', () => {
     const onSelect = vi.fn();
     const { rerender, container } = render(
