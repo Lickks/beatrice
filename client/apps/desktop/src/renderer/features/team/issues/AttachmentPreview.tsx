@@ -20,6 +20,7 @@ import { ImageLightbox, type ImagePreviewSequence } from '@/components/chat/Imag
 import { blobToBase64Payload } from '@/lib/annotationBurnIn';
 import { detectByMagicBytes } from '@/lib/fileTypeInference';
 import { extractExt } from '@/lib/fileTypes';
+import { TEAM_HTML_PREVIEW_MAX_BYTES } from '../../../../shared/teamHtmlPreview';
 import { REVIEW_IMAGE_RASTER_MIME_BY_EXT } from '../../../../shared/reviewImageExts';
 import { toast } from '@/lib/toast';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -137,7 +138,12 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
   const projects = useTranslation('teamProjects').t;
   const declaredKind = previewKind(file.filename, file.content_type);
   const sniffText = Boolean(file.url && !declaredKind);
-  const limit = sniffText || (declaredKind && TEXT_KINDS.has(declaredKind)) ? TEXT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
+  let limit = PREVIEW_MAX_BYTES;
+  if (declaredKind === 'html') {
+    limit = TEAM_HTML_PREVIEW_MAX_BYTES;
+  } else if (sniffText || (declaredKind && TEXT_KINDS.has(declaredKind))) {
+    limit = TEXT_PREVIEW_MAX_BYTES;
+  }
   const tooLarge = file.size_bytes > limit;
   const remoteImage = file.external_image_url ? externalImageUrl(file.external_image_url) : null;
   // PDF 由 PdfPreview 自己读字节

@@ -2675,6 +2675,7 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
        "A digital employee can download private attachments from its current chat. "
        "The file is streamed into output_dir (default: your working directory) and its path is returned. "
        "Folders sent in Team chat arrive as ZIP attachments. "
+       "The desktop app previews HTML attachments up to 8 MiB; larger HTML files can be downloaded. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
            "attachment_id": _p("string", "Attachment id (or blob id) from a task, comment, or chat message; the <id> of an `attachment://<id>` link"),

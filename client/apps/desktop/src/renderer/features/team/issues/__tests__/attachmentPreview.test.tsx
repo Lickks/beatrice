@@ -123,6 +123,18 @@ describe('AttachmentPreview', () => {
     expect(await screen.findByText('attachment.previewAccessDenied')).toBeTruthy();
   });
 
+  it('previews HTML up to 8 MiB and refuses larger attachments before reading', async () => {
+    const limit = 8 * 1024 * 1024;
+    api.readBlob.mockResolvedValue(encode('x'.repeat(limit)));
+    const { unmount } = render(<AttachmentPreview file={file('report.html', 'text/html', limit)} onClose={() => {}} />);
+    await waitFor(() => expect(api.mountHtml).toHaveBeenCalled());
+    unmount();
+    api.readBlob.mockClear();
+    render(<AttachmentPreview file={file('large.html', 'text/html', limit + 1)} onClose={() => {}} />);
+    expect(screen.getByText('attachment.previewTooLarge')).toBeTruthy();
+    expect(api.readBlob).not.toHaveBeenCalled();
+  });
+
   it('runs html in the isolated frame and can switch to its source', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480);
