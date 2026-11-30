@@ -1,170 +1,122 @@
 # Beatrice
 
-小团队共享 Linux 上的 **Claude Code / Codex** 工作台：桌面客户端 **Beatrice** 经应用协议连接 Server；Server 管理每人独立工作区与引擎进程。
+**给团队一套自托管的 Claude Code 和 Codex 工作台。成员使用各自的账号和工作区，管理员在服务器上统一维护 AI 引擎和订阅。**
 
-| 层 | 选型 |
-|---|---|
-| 桌面客户端 | **Beatrice** — 基于开源 [Cindy](https://github.com/makecindy/cindy) 桌面 fork（`client/`），产品默认裁剪，不含 Android / iOS |
-| 远程 | **应用协议**（HTTP/WS + Control session / 短期 Node token），**不是 SSH 主路径** |
-| 引擎 | 服务器上的 Claude Code 与 Codex，两个引擎都常驻在 Server；Claude 经 **cc-mgr**（Node Claude SDK WebSocket）接入 |
-| 模式 | **Solo**：个人会话；**Team**：团队空间里的数字员工、任务协作、目标，概念与行为见 [`CONTEXT.md`](CONTEXT.md) |
-| 供给 | Control Plane Admin Web `/admin/`：账号 / 节点 / 隔离；元数据 **MySQL** |
-| 隔离 | 每 Operator 独立 Linux uid + HOME/workspace/state；可选 bwrap 沙箱 |
+如果一个研发组里有几个人都在用 Claude Code，每台电脑分别安装工具、配置登录、管理额度，很快就会变成一套重复的工作。Beatrice 把 Claude Code 和 Codex 放到团队自己的 Linux 服务器上运行，把对话、文件、权限和任务进度放进同一个桌面客户端。
 
-### 命名
+- **Solo** 是团队成员每天使用的个人工作台。同一执行节点上的多位成员可以共用节点配置的 Claude 订阅，各自在自己的项目里开会话、改代码和跑测试。
+- **Team** 是分工和交付发生的地方。你可以把工作分给数字员工或小队，让它们在各自的服务器工位里执行，在任务里交付结果，由人验收。
 
-| 名称 | 含义 |
-|---|---|
-| **Beatrice** | 对用户展示的桌面客户端 / 产品品牌（`productName`、`BRAND_NAME`） |
-| **Cindy** | 上游开源项目；包名仍多 `@cindy/*`，桌面代码在 `client/` |
-| **AWB / Workbench** | Server + Admin + 协议 + 供给；Beatrice 的远程工作台形态 |
+[五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [部署服务端](docs/ops/部署手册-生产总览.md) · [团队模式](server/control-plane/docs-site/team/overview.md) · [反馈问题](https://github.com/Lickks/beatrice/issues)
 
-### 底座版本（Cindy）
+## Solo · 一个团队共用服务，每个人独立工作
 
-桌面工程 `client/` 来自 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork，**不是**从零写的客户端。本仓是单一仓库，不再用 git submodule。
+### 订阅和运行环境留在服务器
 
-| 项 | 值 |
-|---|---|
-| 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
-| 对齐的官方 tag | **[v0.1.144](https://github.com/makecindy/cindy/releases/tag/v0.1.144)**（2026-11-23） |
-| fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 已挑合的上游改动 | 按 PR 挑合，最新一批对照上游 `main` 的 `e506614b25`（`v0.1.144` 之后），覆盖 11 月 24 日批准的 A、B 档 24 项、C 档 29 项（31 个 PR），并接入 Solo 收件箱。11 月 25 日补接 25 个产品 PR、1 个开发维护 PR，以及文件浏览器 #11392 和 Windows 预览修正 #11694。每轮接入内容见接入手册「接入历史」 |
-| 桌面目录 | `client/`（产品改动直接落在本仓） |
-| 不包含 | Cindy 的 Android / iOS（已从本仓移除） |
+管理员在 Beatrice 执行节点上完成 Claude Code 订阅授权。团队成员登录的是各自的 Beatrice 账号，日常使用时无需在每台电脑上再登录这份订阅。Claude Code 真正执行任务的地方是服务器，成员换电脑登录后，仍然通过原来的节点访问自己的工作区。分到同一订阅的成员，使用的是节点统一维护的那份登录，并由节点上的 Claude Code 向 Anthropic 发起请求。
 
-说明：
+一个节点可以只配置一份订阅，也可以配置多个订阅账号。配置多份时，平台按成员分配账号，并读取订阅用量。成员可以查看自己的 Beatrice 额度和用量记录。订阅的总可用量由对应账号决定，一份订阅所分配到的成员会消耗这份订阅的共同额度。Beatrice 也支持在工作台里选择 Codex，引擎和模型由服务端配置。[引擎、模型与权限](server/control-plane/docs-site/solo/models.md)
 
-- 上游更新**按需挑选**合入 `client/`，不要整仓快进 Cindy `main`。接入流程与基线更新记录见 [docs/guides/Cindy上游接入手册.md](docs/guides/Cindy上游接入手册.md)。
+### 项目和会话归各自所有
 
-## 架构
+一次对话通常从一个项目开始。同一个人可以在同一个项目下开多个任务，例如一个任务排查生产报错，另一个任务补测试。不同成员有自己的服务器工作区，可以分别管理项目文件和会话历史。
 
-```text
-Beatrice 桌面 ──HTTPS──► Control Plane ──► Execution Node
-       │                     │                    │
-       └─ Control session    ├─ MySQL（账号 / 节点 / 归属）
-                             └─ 短期 Node token   ├─ MySQL（会话元数据）
-                                                  ├─ /data/operators/<user>/
-                                                  └─ per-operator 引擎进程（Claude Code / Codex）
-```
+| 项目从哪来 | 适合什么情况 |
+| --- | --- |
+| 新建空白项目 | 从零开始写代码、整理资料，或先导入几份附件。 |
+| 上传本机文件夹 | 已经有项目文件，希望复制到服务器上让 AI 处理。后续改动落在服务器副本上。 |
+| 接入 SSH 目录 | 项目文件或开发环境在另一台机器上。AI 在 Beatrice Server 上运行，通过配置好的 SSH 连接操作那台机器。 |
 
-- 登录链：账号密码换取 Control session、归属节点地址和短期 Node access token
-- 产品会话：`remoteHostId === 'awb'`，模型目录来自 Server catalog
-- 文件树 / 上传下载 / 审批：走 Server `fs_*` / SSE，不走 SSH
+发出任务后，你能在会话里看到 AI 用了哪些工具、执行了什么命令、改了哪些文件，也可以在文件浏览器里打开产物。对写文件、执行命令等操作，可以按任务选择权限模式。[项目与工作区](server/control-plane/docs-site/solo/projects.md) · [会话操作](server/control-plane/docs-site/solo/chat.md)
 
-## 仓库目录结构
+### 让运行环境和桌面工具各做各的事
 
-```text
-beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
-├── README.md                  # 产品总览、目录、快速开始、文档索引
-├── AGENTS.md                  # 给 coding agent / 协作者的工作区硬约定
-├── CHANGELOG.md               # 每版发了什么、截止 commit、产物与 SHA256（只给开发对账）
-├── CONTEXT.md                 # Team 模式（数字员工、团队任务协作）的概念与行为
-│
-├── client/                    # 【桌面客户端】Cindy 桌面 fork（不含 Android / iOS）
-│   ├── apps/desktop/          # Electron 主进程 + preload + renderer
-│   ├── packages/              # monorepo 包（maker-core、maker-cc-manager 等）
-│   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
-│
-├── server/                    # 【Beatrice Server】FastAPI 应用协议
-│   ├── control-plane/         # 控制面：前端 + 后端
-│   │   ├── frontend/          #   Admin Web（React），构建产物 → awb_cp/static/admin/
-│   │   ├── docs-site/         #   用户使用文档（VitePress），产物 → awb_cp/static/help/
-│   │   └── awb_cp/            #   后端包：登录、节点归属、控制面库、客户端发版
-│   ├── execution-node/        # 执行节点：只有后端
-│   │   └── awb_node/          #   后端包：RPC、工作区、会话、git、MCP 工具
-│   ├── shared/awb_common/     # 两个角色都加载：配置、鉴权、节点库、隔离、配额、引擎
-│   ├── tests/                 # Server 全部 Python 用例 + smoke_fs
-│   └── requirements.txt
-│
-├── deploy/                    # 【部署底稿】
-│   ├── config.example.toml    # 本地开发配置样例（生产走 Docker + 环境变量）
-│   ├── systemd/               # 宿主 AppArmor 守护 unit（beatrice-apparmor-guard，供 Docker 生产用）
-│   ├── production/            # 生产离线交付模板（应用镜像 / 数据库 SQL）
-│   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
-│
-├── docs/                      # 【文档】规范、手册、在办方案、发版、ADR
-│   ├── guides/                # 给 AI 读的：规范（隔离不变量、隐藏清单）+ 现状（架构、术语、RPC）+ 内部手册
-│   ├── ops/                   # 部署手册（随发布包外发给运维，唯一有仓外读者的文档）
-│   ├── plans/                 # 在办方案与建设清单，做完即删
-│   ├── release/               # 发版说明 / 各版本公告 JSON
-│   └── adr/                   # 架构决策
-│
-├── acceptance/                # 【行为验收】用例清单、lab / 桌面用例、CI 脚本、上线测试记录
-│
-├── scripts/                   # 【仓库级脚本】（不进 Docker 镜像业务路径）
-│   ├── smoke/                 # smoke / e2e，smoke_mvp_all 是总闸
-│   ├── migrate/               # 一次性数据迁移，默认 dry-run
-│   └── upstream_gate.py       # Cindy 上游接入落点门禁
-├── data/                      # 【本地运行数据】operators 文件树等（默认 gitignore）
-└── assets/brand/              # 品牌/素材导出工作区（非运行时依赖）
-```
+代码修改、测试和文件处理通常在服务器上完成。已经开始的服务器端任务可以在桌面客户端关闭后继续运行，重新打开就能查看结果。这样，耗时的工作可以留在服务器上跑，你可以先去开会，回来再检查。
 
-| 路径 | 干什么 | 谁在用 |
-|---|---|---|
-| `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
-| `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
-| `server/control-plane/` | 控制面：Admin Web 前端 + 后端（建号、节点归属、隔离 Doctor、用量） | 管理员 |
-| `server/execution-node/` | 执行节点：跑 Claude 的后端 | 运维 / 自动化 |
-| `server/shared/` | 两个角色都加载的公共后端代码 | 后端开发 |
-| `deploy/` | lab 与生产部署样例（Compose / TOML / 宿主 AppArmor 守护 unit） | 运维 |
-| `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
-| `scripts/` | 一键 smoke、契约测试 | CI / 本地验收 |
-| `data/` | 本机/容器挂载的 Personal Root 与运行态 | 运行时 |
+有些步骤确实需要用到你电脑上的东西，例如打开一个只有本机能访问的测试网页、操作桌面软件，或者把电脑上的表格传进项目。Beatrice 提供浏览器、本机命令和桌面操作工具，把这些动作交给在线的客户端执行。任务使用这些工具时，需要对应电脑和客户端保持在线。[桌面工具](server/control-plane/docs-site/solo/desktop-tools.md)
 
-**不要搞混：**
+### 按工作量选择怎么交给 AI
 
-- 产品窗口叫 **Beatrice**；桌面代码在 `client/`。上游开源项目仍叫 **Cindy**。
-- 包名 `@cindy/*` 是 monorepo 工程标识，**不是**要求用户改口叫 Cindy。
-- `server/control-plane/frontend/` 是管理端；用户日常用的是 `client/` 桌面，不是这个 Web。
+- **直接发任务**。适合定位一个报错、解释一段代码、做一处修改。可以随时补充要求，也可以停止当前运行。
+- **先看计划**。涉及跨模块或批量修改时，先让 AI 调查并拟出方案，你确认后再让它动手。
+- **给一个可检查的目标**。例如「修复三个失败的测试，重新跑相关用例，并记录结果」。AI 会分轮推进，直到达成、受阻或被叫停。
+- **把重复工作设成自动化**。例如每天把项目的新报错整理成一份清单。Solo 的定时自动化由桌面客户端触发，已经发到服务器上的任务可继续执行。需要在客户端离线时也能触发的团队定时任务，可以使用 Team 自动化。
 
-## 快速开始
+[目标与计划模式](server/control-plane/docs-site/solo/goal.md) · [Solo 自动化](server/control-plane/docs-site/solo/automation.md) · [Team 自动化](server/control-plane/docs-site/team/autopilots.md)
 
-本机（Windows）只跑桌面客户端；Server（CP、执行节点、MySQL、MinIO）跑在远程测试机的 Docker lab 里。
+## 哪些团队适合用 Beatrice
 
-- 桌面客户端起停：[`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md)
-- lab 起停、重建、Server 测试：[`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)
+### 小研发组想一起用 Claude Code
 
-产品模式默认 **ON**（`AWB_PRODUCT_MODE=0` 关闭）。
+几位同事平时各自维护代码，使用 AI 的频率也不同。团队可以在服务器上集中配置订阅，让成员从各自的 Beatrice 账号进入。有人在排查线上日志，有人在给前端加测试，还有人在整理迁移步骤。工作各自进行，管理员能按人查看 Beatrice 用量。团队增加订阅时，可以从节点账号池扩容。
 
-### 自动化验收
+### 代码和工具已经放在 Linux 机器上
 
-```bash
-bash scripts/smoke/smoke_mvp_all.sh
-# Windows: pwsh scripts/smoke/smoke_mvp_all.ps1
-# 期望最后一行: SMOKE_MVP_ALL_OK
-```
+团队的构建依赖和测试数据可能已经部署在服务器，给每个人的电脑再配一遍会比较麻烦。大家可以从桌面端进入服务器项目，让 Claude Code 或 Codex 在那套环境里干活。项目必须留在指定机器上的话，可以把那个 SSH 目录接入 Beatrice。客户端可以用来读日志、审批操作和查看结果。
 
-分项 smoke（节选）：
+### 给研发之外的同事开通项目工作区
 
-```bash
-python server/tests/smoke_fs.py                      # SMOKE_FS_OK
-python scripts/smoke/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-python scripts/smoke/smoke_awb_hardening.py          # SMOKE_AWB_HARDENING_OK
-node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
-```
+测试同事可以上传脱敏日志，让 AI 按现象分组并整理复测清单。产品同事可以把多份反馈放进项目，按问题归类，并让 AI 把结论和引用出处写入一份文档。他们用自己的账号、自己选择的项目和会话，团队可以集中维护服务器上的引擎和模型配置。
 
-## 文档索引
+### 让个人工作接到团队交付
 
-| 文档 | 内容 |
-|---|---|
-| [`docs/guides/术语表.md`](docs/guides/术语表.md) | 术语（Beatrice / Cindy / AWB） |
-| [`docs/ops/部署手册-生产总览.md`](docs/ops/部署手册-生产总览.md) | **正式上线**（CP / Node 分册见其链接） |
-| [`docs/release/发版说明.md`](docs/release/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
-| [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本机拉起桌面客户端（隔离的 `Beatrice-dev`）做开发验证 |
-| [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md) | 远程测试机上的 Docker lab：起停、重建、数据、Server 测试 |
-| [`CONTEXT.md`](CONTEXT.md) | Team 模式：数字员工、团队任务协作的概念与行为 |
-| [`acceptance/用例清单.md`](acceptance/用例清单.md) | 行为验收用例清单 |
-| [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
-| [`docs/guides/RPC方法.md`](docs/guides/RPC方法.md) | RPC 一览 |
-| [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
-| [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
-| [`docs/adr/0003-应用协议非SSH.md`](docs/adr/0003-应用协议非SSH.md) | ADR：应用协议非 SSH |
-| [`docs/adr/0004-beatrice-ssh-tool.md`](docs/adr/0004-beatrice-ssh-tool.md) | ADR：beatrice_ssh 按用户隔离的 SSH 工具 |
+自己排查缺陷、比较几种实现或看一次测试结果，用 Solo 就能完成。工作需要分给不同角色时，可以在 Team 里开一张任务卡，把复现条件和验收要求写清楚。研发、测试和最终验收可以各有负责人，过程和产物都从任务里查看。
 
-## 运维速记
+## Team · 数字员工有自己的工位
 
-- 生产使用离线应用镜像包；CP 正式地址为 `http://beatrice.bgintech.local`，由宿主 Nginx 监听 80 并反代到 `127.0.0.1:8788`
-- 生产使用现场共享 MySQL；首次执行 `sql/init-databases.sql` 建库建账号，再用 `init-schema-*.sql` 建表
-- 客户端以账号密码登录；Control session 负责刷新短期 Node token 和登出
-- 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
-- 用户侧客户端名称：**Beatrice**；仓库/包命名里的 Cindy 是上游与工程标识
+Team 的协作方式参考 [Multica](https://multica.ai/docs/zh)。团队成员可以建项目和任务，把任务分给数字员工或小队，在评论里提及它们，并把讨论、文件和执行记录留在任务上。
+
+Beatrice 的数字员工以独立的 Linux 用户身份在服务器上执行，每个员工都有自己的**工位**。工位是它实际使用的工作目录，可以有项目副本、任务草稿和中间结果。员工处理的是授予它访问权的项目。需要交付时，可以提交到代码仓库、写入项目共享文件夹，或者在任务里附上文件和执行结果。员工所有者和团队管理员可以打开获准查看的工位目录，浏览文件或使用终端。
+
+一次研发任务可以这样推进：
+
+1. **描述问题。** 在任务里写下复现步骤、受影响范围和验收条件，并指派给研发数字员工。
+2. **实现和交付。** 研发员工在自己的工位检出项目、排查并修复，将提交或合并请求链接写回任务。
+3. **独立复测。** 测试员工在自己的工位拿到待测版本，按用例复测，把结果和证据回填到同一张任务卡。
+4. **由人验收。** 项目负责人可以看任务记录，也可以查看有权限的工位目录，确认结果后关闭任务。
+
+员工收到任务、评论提及或自动化触发时才开始一次运行。团队可以在任务里看进展、继续补充信息或停止运行。[数字员工](server/control-plane/docs-site/team/employees.md) · [项目与资源](server/control-plane/docs-site/team/projects.md) · [团队协作](server/control-plane/docs-site/team/collaborate.md)
+
+## 开始使用
+
+### 团队已经部署 Beatrice
+
+1. **安装并登录。** 向管理员获取 Beatrice 桌面安装包、服务器地址和自己的账号。
+2. **在 Solo 新建项目。** 可以先开一个空白项目，或上传一份适合试跑的项目副本。
+3. **发出第一个任务。** 选择 Claude Code 或 Codex，写清楚任务和完成条件。例如「读一下这个项目，找出测试入口并运行相关测试，把失败项和原因整理到一份 Markdown 文件里」。
+4. **查看结果。** 在会话里核对执行过程，从文件栏打开产物。团队任务可以再到 Team 里分配和验收。
+
+### 自己搭一套
+
+从 [服务端部署手册](docs/ops/部署手册-生产总览.md) 开始。Beatrice Server 包括控制面和执行节点。控制面管理账号和节点，执行节点承载 AI 进程与工作区。服务器就绪后，在管理端添加执行节点、配置引擎认证、开通成员账号，再用桌面客户端登录验证。
+
+| 如果你想了解 | 从这里开始 |
+| --- | --- |
+| 首次登录和发起会话 | [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) |
+| 部署控制面与执行节点 | [部署手册](docs/ops/部署手册-生产总览.md) |
+| 给团队安排任务和工位 | [Team 模式怎么运转](server/control-plane/docs-site/team/overview.md) |
+| 了解服务器如何划分工作区及管理认证 | [隔离与凭证边界](docs/guides/隔离与凭证边界.md) |
+
+## 部署前常见问题
+
+**成员需要在电脑上安装 Claude Code 或 Codex 吗？**
+
+成员日常使用的是 Beatrice 桌面客户端。Claude Code 或 Codex 由执行节点运行，管理员负责在服务端准备引擎、认证和模型配置。浏览器与桌面工具是需要时才使用的本机能力。
+
+**大家共用同一份订阅，也会看到彼此的项目和对话吗？**
+
+订阅属于服务端的引擎认证配置；Solo 的项目文件和会话属于各自的 Beatrice 用户。有人需要和同事共同交付时，可以把成果放到 Team 的任务、共享文件夹或代码仓库里。
+
+**我电脑上的项目和服务器里的项目会自动同步吗？**
+
+上传本机文件夹会在服务端建立一份副本，AI 修改的是这份副本。想带回本机的文件，可以从工作区下载。项目已经放在另一台机器上时，可以使用 SSH 项目，由 AI 通过 SSH 操作远程目录。
+
+**每个数字员工都要另外准备一台电脑吗？**
+
+数字员工在 Beatrice 执行节点上以自己的 Linux 用户身份运行。团队可以在同一个实例里配置多个员工，让它们按各自获得的项目权限工作。只有需要操作特定电脑上的软件时，才需要为这类操作准备可用的桌面连接。
+
+## 项目与贡献
+
+桌面客户端基于 [Cindy](https://github.com/makecindy/cindy)。本仓的 `client/` 是桌面端，`server/` 是 Beatrice Server，`deploy/` 包含部署配置和打包脚本。
+
+遇到问题，欢迎在 [GitHub Issues](https://github.com/Lickks/beatrice/issues) 描述场景、预期结果和复现步骤。也欢迎 fork 项目后提交 Pull Request。
