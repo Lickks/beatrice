@@ -24,6 +24,9 @@ export function canReuseRenderer(changes) {
     file.startsWith(renderer) ||
     file.startsWith('docs/') ||
     file.startsWith('acceptance/desktop/') ||
+    file === '.agents/skills/beatrice-desktop-drive/SKILL.md' ||
+    file === 'acceptance/ci/dev_renderer_check.mjs' ||
+    file === 'acceptance/ci/test_dev_renderer_check.mjs' ||
     file === 'acceptance/用例清单.md');
 }
 
