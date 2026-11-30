@@ -173,6 +173,20 @@ test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被�
     await press(page.getByRole('menuitemradio', { name, exact: true }));
   };
   const rowOf = (issue) => page.getByRole('main').locator(`[data-issue-id="${issue.id}"]`).first();
+  const paint = (row) => row.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      background: style.backgroundColor,
+      shadow: style.boxShadow,
+      stickyShadows: Array.from(el.querySelectorAll('.wallpaper-sticky-left'), (cell) => getComputedStyle(cell).boxShadow),
+    };
+  });
+  const filled = async () => {
+    const active = await paint(rowOf(todo));
+    assert.notEqual(active.background, (await paint(rowOf(done))).background, '预览行应该有独立的底色');
+    assert.equal(active.shadow, 'none', '预览行左侧不应有阴影描边');
+    return active;
+  };
 
   try {
     await card(done).click({ modifiers: ['Shift'] });
@@ -187,6 +201,7 @@ test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被�
     await seen(rowOf(todo), '切到列表后没看到这条任务');
     await rowOf(todo).click({ modifiers: ['Shift'] });
     await previewing(todo);
+    await filled();
     await clear(rowOf(todo), '列表行');
     await blur();
     await page.keyboard.press('Escape');
@@ -196,11 +211,16 @@ test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被�
     await seen(rowOf(todo), '切到表格后没看到这条任务');
     await rowOf(todo).click({ modifiers: ['Shift'] });
     await previewing(todo);
+    await filled();
     const table = page.getByRole('table', { name: '表格', exact: true });
     await table.evaluate((el) => {
       const scroller = el.closest('.overflow-auto');
       scroller.scrollLeft = scroller.scrollWidth;
     });
+    await until(async () => {
+      const { background, stickyShadows } = await paint(rowOf(todo));
+      return stickyShadows.length === 2 && stickyShadows.every((shadow) => shadow.includes(background));
+    }, '横向滚动后固定勾选列、标题列应与预览行同色');
     await clear(table.locator('thead th[data-column]').last(), '表格最后一列');
   } finally {
     await chooseMode('看板');
