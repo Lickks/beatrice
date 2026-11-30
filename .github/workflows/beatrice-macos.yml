@@ -18,6 +18,10 @@ on:
       control_plane_url:
         description: Control Plane URL embedded in the app
         type: string
+      public_build:
+        description: Let the user enter the server address at sign-in
+        type: boolean
+        default: false
       live_activity:
         description: Include the system Live Activity (requires macOS SDK 27.3 or newer)
         type: boolean
@@ -35,7 +39,8 @@ jobs:
     env:
       BEATRICE_RELEASE_VERSION: ${{ inputs.version || '2.2.0' }}
       BEATRICE_BUILD_FLAVOR: awb
-      AWB_CONTROL_PLANE_URL: ${{ inputs.control_plane_url || 'http://beatrice.bgintech.local' }}
+      AWB_CONTROL_PLANE_URL: ${{ !inputs.public_build && (inputs.control_plane_url || 'http://beatrice.bgintech.local') || '' }}
+      BEATRICE_PUBLIC_BUILD: ${{ inputs.public_build && '1' || '0' }}
       XDT_MIGRATION_BASE_REF: HEAD
       BEATRICE_REQUIRE_LIVE_ACTIVITY: ${{ inputs.live_activity && '1' || '0' }}
     steps:
