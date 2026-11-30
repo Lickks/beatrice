@@ -1761,7 +1761,8 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         "employee": _p("string", "Executor digital employee (id or exact name)"),
         "squad": _p("string", "Executor squad (id or exact name); work goes to its leader"),
         "mode": _p("string", "Output mode", enum=list(MODES)),
-        "project": _p("string", "Project id for created issues"),
+        "project": _p("string", "Associated project id for both output modes. Run-only automations can use its SSH "
+                      "machines when the executor has SSH enabled and the run is authorized for the project."),
         "issue_title_template": _p("string", "Issue title template (create_issue mode); only {{date}} is supported"),
         "subscriber": _p("array", "Members notified about created issues (user id, username or name)",
                          items={"type": "string"}),

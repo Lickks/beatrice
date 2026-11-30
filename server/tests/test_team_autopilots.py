@@ -1147,6 +1147,54 @@ def test_independent_run_keeps_project_and_cannot_change_it_through_tools() -> N
     assert e.tool(token, "autopilot_list", {}).status_code == 403
 
 
+@pytest.mark.parametrize("bound,ssh_enabled", [(True, True), (True, False), (False, True)])
+def test_run_only_ssh_uses_the_saved_project_and_rechecks_access(bound: bool, ssh_enabled: bool) -> None:
+    e = Env()
+    projects = [e.call("POST", f"/spaces/{e.space}/projects", json={"title": title, "visibility": "private"})
+                for title in ("Batch", "Other")]
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).ssh_enabled = ssh_enabled
+        for i, project in enumerate(projects):
+            host = f"lab-{i}"
+            session.add(tm.TeamProjectResource(
+                id=f"tpr_lab_{i}", project_id=project["id"], space_id=e.space, kind="ssh",
+                label=host, position=0, secret=f"test-password-{i}",
+                created_by=e.alice["id"], created_at=iso(),
+                ref_json={"host_id": f"dev@{host}", "host": host, "port": 22, "user": "dev", "auth": "password"},
+            ))
+
+    rule = e.autopilot(project_id=projects[0]["id"] if bound else None, execution_mode="run_only")
+    path = f"/autopilots/{rule['id']}"
+    execution = e.call("POST", path + "/trigger")
+    run_id = execution["run_id"]
+    with e.h.ctx.session() as session:
+        runs = e.h.ctx.services["runs"]
+        run = session.get(tm.TeamRun, run_id)
+        spec = runs._workspace_spec(session, run)
+        dispatch = runs._dispatch(session, run, e.h.default_node["id"], spec)
+    assert spec["type"] == "scratch"
+    granted = bound and ssh_enabled
+    assert dispatch["ssh_machines"] == ([{"host_id": "dev@lab-0", "label": "lab-0"}] if granted else [])
+    assert "test-password" not in json.dumps(dispatch)
+    e.h.start_dispatch(dispatch, {})
+    target_path = f"/team/node/v1/runs/{run_id}/ssh-targets"
+    token = {"token": dispatch["run_token"]}
+    headers = e.h.default_node["headers"]
+    response = e.h.client.post(target_path, headers=headers, json=token)
+    assert response.status_code == 200, response.text
+    assert [(row["host_id"], row["secret"]) for row in response.json()["result"]] == (
+        [("dev@lab-0", "test-password-0")] if granted else []
+    )
+    if granted:
+        with e.h.ctx.session() as session:
+            session.delete(session.get(tm.TeamProjectResource, "tpr_lab_0"))
+        assert e.h.client.post(target_path, headers=headers, json=token).json()["result"] == []
+        with e.h.ctx.session() as session:
+            member = session.get(tm.TeamProjectMember, (projects[0]["id"], e.alice["id"]))
+            session.delete(member)
+        assert e.h.client.post(target_path, headers=headers, json=token).status_code == 404
+
+
 def test_legacy_history_backfill_uses_original_task_project() -> None:
     from awb_cp.team.autopilots import backfill_project_scope
 

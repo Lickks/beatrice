@@ -1354,9 +1354,7 @@ class RunService:
                 return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
         elif run.autopilot_run_id:
-            record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
-            scope = record.project_scope_json if record else None
-            project_id = scope[0] if scope else None
+            project_id = self._autopilot_project(session, run)
             workspace = f"team-run-{run.id[-12:]}"
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": workspace,
                     "project_id": project_id, "memory_scope": f"ssh:awb:awb://{workspace}"}
@@ -1432,6 +1430,12 @@ class RunService:
     def _ssh_target_identity(target: dict[str, Any]) -> list[Any]:
         return [target.get(key) for key in ("host_id", "host", "port", "user", "auth")]
 
+    @staticmethod
+    def _autopilot_project(session: Session, run: tm.TeamRun) -> str | None:
+        record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+        scope = record.project_scope_json if record else None
+        return scope[0] if isinstance(scope, list) and len(scope) == 1 and isinstance(scope[0], str) else None
+
     def _project_machines(self, session: Session, run: tm.TeamRun, employee: tm.TeamEmployee) -> list[dict[str, Any]]:
         """运行当前可访问项目的 SSH 资源。"""
         if not employee.ssh_enabled:
@@ -1441,6 +1445,8 @@ class RunService:
             project_id = issue.project_id
         elif run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
             project_id = access.chat_project(session, chat, access.for_run(session, run))
+        elif run.autopilot_run_id:
+            project_id = self._autopilot_project(session, run)
         projects = self.ctx.services.get("projects")
         if not project_id or projects is None or not access.allows(
             session, run.space_id, project_id, access.for_run(session, run)
