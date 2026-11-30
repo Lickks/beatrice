@@ -605,6 +605,7 @@ async function main() {
       files,
       signing,
     });
+    if (process.env.BEATRICE_PUBLIC_BUILD === '1') buildInfo.publicBuild = true;
     buildInfoPath = path.join(artifactDir, 'build-info.json');
     fs.writeFileSync(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n');
 

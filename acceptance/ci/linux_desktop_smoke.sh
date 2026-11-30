@@ -290,7 +290,7 @@ args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -v "$launcher:/run/beatrice-desktop-smoke.sh:ro"
   -v "$state/cache/electron-gyp:/tmp/.electron-gyp"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
-  -e CI -e BEATRICE_RELEASE_VERSION -e BEATRICE_RELEASE_CP_URL -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
+  -e CI -e BEATRICE_RELEASE_VERSION -e BEATRICE_RELEASE_CP_URL -e BEATRICE_PUBLIC_BUILD -e npm_config_registry -e npm_config_cache=/cache/npm -e ELECTRON_MIRROR
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 if [[ "$mode" != --cases ]]; then set --; fi
 if (( batch_cases )); then
