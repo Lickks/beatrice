@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { TeamIssue } from '../../issues/types';
 import { createTeamQueryClient } from '../client';
-import { applyIssueChange, applyIssueEvent, applyOptimisticIssuePatch, groupKeyOf, type IssueListData, listCriteria, removeIssueFromLists } from '../issueUpdaters';
+import { applyIssueChange, applyIssueEvent, applyOptimisticIssuePatch, groupKeyOf, type IssueListData, listCriteria, removeIssueFromLists, restoreIssueLists, snapshotIssueLists, syncIssueArchiveSave } from '../issueUpdaters';
 import { issueListKeys } from '../queries';
 
 const mk = (id: string, over: Partial<TeamIssue> = {}): TeamIssue =>
@@ -33,6 +33,62 @@ const read = (shape = 'a') => qc.getQueryData<IssueListData>(key(shape))!;
 
 beforeEach(() => {
   qc = createTeamQueryClient();
+});
+
+describe('任务归档', () => {
+  const active = mk('a', { space_id: 'S', status: 'done', archived_at: null });
+  const archived = { ...active, archived_at: '2026-11-28', revision: 2 };
+  const restored = { ...active, revision: 3 };
+
+  it('仅从退出的档位移除，按原组修正计数，不丢包含归档的行', () => {
+    const include = listCriteria({ archived: 'include' }, undefined);
+    const only = listCriteria({ archived: 'only' }, undefined);
+    qc.setQueryData(key(), data([active], { groupBy: 'status', totals: { done: 3 }, loaded: { done: 1 }, total: 3 }));
+    qc.setQueryData(key('include'), data([active], include));
+    qc.setQueryData(key('only'), data([], only));
+    const version = read().fetchVersion;
+    expect(applyIssueChange(qc, 'S', archived, { revision: 2, changes: ['archived_at'] })).toEqual([key(), key('only')]);
+    expect(read()).toMatchObject({ issues: [], total: 2, totals: { done: 2 }, loaded: { done: 0 }, archivePending: true });
+    expect(read().fetchVersion).not.toBe(version);
+    expect(read('include').issues).toEqual([archived]);
+    expect(read('only').issues).toEqual([]);
+
+    qc.setQueryData(key('only'), data([archived], only));
+    expect(applyIssueChange(qc, 'S', restored, { revision: 3, changes: ['archived_at'] })).toEqual([key(), key('only')]);
+    expect(read('only')).toMatchObject({ issues: [], total: 0 });
+    expect(read('include').issues).toEqual([restored]);
+  });
+
+  it('较新的完整事件携带归档状态时，changes 无归档键也能移除', () => {
+    qc.setQueryData(key(), data([active]));
+    const options = { revision: 2, changes: ['title'] };
+    expect(applyIssueChange(qc, 'S', archived, options)).toEqual([key()]);
+    expect(read().issues).toEqual([]);
+    qc.setQueryData(key(), data([restored]));
+    expect(applyIssueChange(qc, 'S', archived, options)).toEqual([]);
+    expect(read().issues).toEqual([restored]);
+  });
+
+  it('乐观写失败只撤回该行的字段，保留在途收到的归档结果', () => {
+    const other = mk('b', { priority: 'low' });
+    qc.setQueryData(key(), data([active, other]));
+    const snapshot = snapshotIssueLists(qc, 'S');
+    const patch = { id: 'b', priority: 'high' } as const;
+    applyOptimisticIssuePatch(qc, 'S', patch);
+    applyIssueChange(qc, 'S', archived, { revision: 2, changes: ['archived_at'] });
+    restoreIssueLists(qc, snapshot, patch);
+    expect(read()).toMatchObject({ issues: [other], total: 1, archivePending: true });
+  });
+
+  it('菜单的成功回包移除归档行，取消归档回包使默认列表重取', () => {
+    qc.setQueryData(key(), data([active]));
+    syncIssueArchiveSave(qc, active, archived);
+    expect(read().issues).toEqual([]);
+    qc.setQueryData(key(), data([]));
+    syncIssueArchiveSave(qc, archived, restored);
+    expect(qc.getQueryState(key())?.isInvalidated).toBe(true);
+    expect(read().issues).toEqual([]);
+  });
 });
 
 describe('applyIssueChange', () => {
