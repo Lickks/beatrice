@@ -2,6 +2,7 @@
 """Report queue recovery candidates to the project's existing Team webhook."""
 
 import argparse
+from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -18,7 +19,6 @@ from team_resource_queue import RESERVATION, RUN_LIMIT, execute
 
 EVENT = "resource_queue.reconcile"
 HANDOFF_GRACE = 60
-RETRY_INTERVAL = 180
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -67,17 +67,23 @@ def report(args, lock_free, *, now):
             "observed_at": now, "reserved": reservations, "recovery": recovery}}
 
 
-def deliver(webhook, envelope, *, signing_secret=None, opener=None):
+def event_key(payload):
+    recovery = payload["recovery"]
+    handoff = (["recovery", recovery["previous"]["ticket"], recovery["previous"]["run_id"],
+                recovery["next"]["ticket"]] if recovery else
+               ["reserved", *sorted(row["ticket"] for row in payload["reserved"])])
+    identity = [payload["project"], payload["resource"], *handoff]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def deliver(webhook, envelope, *, signing_secret=None, opener=None, retry=False):
     url = urllib.parse.urlsplit(webhook)
     if (url.scheme not in {"http", "https"} or not url.hostname or url.username or url.query or url.fragment
             or not url.path.startswith("/team/hooks/autopilots/")):
         raise ValueError("配置文件必须包含 Team 自动化的 HTTP(S) Webhook")
     if url.scheme == "http" and not signing_secret:
         raise ValueError("HTTP Webhook 必须配置签名密钥")
-    payload = envelope["eventPayload"]
-    identity = {**payload, "observed_at": payload["observed_at"] // RETRY_INTERVAL}
-    # Keep the same key within a retry window even if a grant's hold was extended.
-    dedupe = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    dedupe = event_key(envelope["eventPayload"]) + ("-retry" if retry else "")
     body = json.dumps(envelope).encode("utf-8")
     headers = {"Content-Type": "application/json", "Idempotency-Key": "resource-queue-" + dedupe}
     if signing_secret:
@@ -86,9 +92,47 @@ def deliver(webhook, envelope, *, signing_secret=None, opener=None):
     request = urllib.request.Request(webhook, method="POST", data=body, headers=headers)
     opener = opener or urllib.request.build_opener(NoRedirect())
     with opener.open(request, timeout=10) as response:
-        status = json.load(response)["status"]
-    if status not in {"accepted", "duplicate"}:
+        receipt = json.load(response)
+    if receipt["status"] not in {"accepted", "duplicate", "ignored", "skipped", "failed"}:
         raise ValueError("Team 没有接受巡检信号")
+    return receipt
+
+
+def notify(db_path, webhook, envelope, signing_secret, retry_delivery=None):
+    payload = envelope["eventPayload"]
+    # A reservation can disappear from a shared batch while its peers still wait.
+    # Give each reservation a stable identity across changes to that batch.
+    candidates = [dict(payload, reserved=[row]) for row in payload["reserved"]] or [payload]
+    outbox = db_path.with_name(db_path.name + ".notifications")
+    delivered = []
+    with closing(sqlite3.connect(outbox, timeout=2)) as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS receipts (
+                event_key TEXT NOT NULL, retry INTEGER NOT NULL, delivery_id TEXT NOT NULL,
+                PRIMARY KEY (event_key, retry)
+            )""")
+        for item in candidates:
+            key = event_key(item)
+            retry = retry_delivery is not None
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                original = db.execute("SELECT delivery_id FROM receipts WHERE event_key = ? AND retry = 0",
+                                      (key,)).fetchone()
+                if retry and original != (retry_delivery,):
+                    continue
+                if (not retry and original) or db.execute(
+                    "SELECT 1 FROM receipts WHERE event_key = ? AND retry = 1", (key,)
+                ).fetchone():
+                    continue
+                receipt = deliver(webhook, {**envelope, "eventPayload": item},
+                                  signing_secret=signing_secret, retry=retry)
+                delivery_id = receipt["delivery_id"]
+                if not isinstance(delivery_id, str) or not delivery_id:
+                    raise ValueError("Team 未返回投递编号")
+                db.execute("INSERT INTO receipts VALUES (?, ?, ?)", (key, int(retry), delivery_id))
+                delivered.append(receipt)
+    return delivered
 
 
 def main():
@@ -99,6 +143,7 @@ def main():
     parser.add_argument("--webhook-file", type=Path, required=True)
     parser.add_argument("--signing-secret-file", type=Path, help="HTTP Webhook 必填的签名密钥文件")
     parser.add_argument("--log-file", type=Path, help="无窗口运行时使用的错误日志")
+    parser.add_argument("--retry-delivery", help="额度恢复后，用原投递编号重试仍有效的交接一次")
     parser.add_argument("--shared-lock-probe", type=json.loads)
     parser.add_argument("--lock-probe", nargs=argparse.REMAINDER, required=True)
     args = parser.parse_args()
@@ -113,20 +158,28 @@ def main():
                               stderr=subprocess.DEVNULL, timeout=15, check=False,
                               creationflags=creation_flags).returncode == 0
 
-    try:
-        webhook = args.webhook_file.read_text(encoding="utf-8").strip()
-        signing_secret = (args.signing_secret_file.read_text(encoding="utf-8").strip()
-                          if args.signing_secret_file else None)
-        if envelope := report(args, lock_free, now=int(time.time())):
-            deliver(webhook, envelope, signing_secret=signing_secret)
-    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
-        # HTTP exceptions can contain the URL, which is the webhook credential.
-        message = f"资源巡检未完成（{type(error).__name__}），请检查锁探测、Webhook 配置及投递记录。"
+    def log_message(message):
         if args.log_file:
             with args.log_file.open("a", encoding="utf-8") as log:
                 log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
         else:
             print(message, file=sys.stderr)
+
+    try:
+        webhook = args.webhook_file.read_text(encoding="utf-8").strip()
+        signing_secret = (args.signing_secret_file.read_text(encoding="utf-8").strip()
+                          if args.signing_secret_file else None)
+        envelope = report(args, lock_free, now=int(time.time()))
+        receipts = notify(args.db, webhook, envelope, signing_secret, args.retry_delivery) if envelope else []
+        for receipt in receipts:
+            log_message(f"资源交接投递 {receipt['delivery_id']} 状态 {receipt['status']}")
+        if args.retry_delivery and not receipts:
+            log_message("原投递对应的交接已变化、资源仍忙或已补发。")
+            return 1
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        # HTTP exceptions can contain the URL, which is the webhook credential.
+        message = f"资源巡检未完成（{type(error).__name__}），请检查锁探测、Webhook 配置及投递记录。"
+        log_message(message)
         return 1
     return 0
 

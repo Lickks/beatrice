@@ -6,10 +6,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from team_resource_queue import RESERVATION, WAIT_LIMIT, execute
-from team_resource_watch import deliver, report
+from team_resource_watch import deliver, notify, report
 
 
 class ResourceRecoveryTest(unittest.TestCase):
@@ -128,11 +128,57 @@ class ResourceRecoveryTest(unittest.TestCase):
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value.read.return_value = '{"status":"accepted"}'
         url = "https://team.example/team/hooks/autopilots/test"
-        for second in (self.now, self.now + 1):
-            deliver(url, report(self.args, lambda mode: True, now=second), opener=opener)
+        envelope = report(self.args, lambda mode: True, now=self.now)
+        deliver(url, envelope, opener=opener)
+        renewed = report(self.args, lambda mode: True, now=self.now + RESERVATION)
+        deliver(url, renewed, opener=opener)
         requests = [call.args[0] for call in opener.open.call_args_list]
         self.assertEqual(requests[0].get_header("Idempotency-key"), requests[1].get_header("Idempotency-key"))
         self.assertIsNone(requests[0].get_header("Authorization"))
+
+    @patch("team_resource_watch.deliver")
+    def test_receipt_stops_recurring_recovery_and_allows_one_explicit_retry(self, deliver_mock):
+        self.enroll()
+        self.change("claim", "A", run_id="run-a")
+        self.now += 61
+        url = "https://team.example/team/hooks/autopilots/test"
+        deliver_mock.side_effect = [OSError(), {"status": "duplicate", "delivery_id": "delivery-b"},
+                                    {"status": "accepted", "delivery_id": "retry-b"},
+                                    {"status": "accepted", "delivery_id": "delivery-c"}]
+
+        def check(retry=None):
+            envelope = report(self.args, lambda mode: True, now=self.now)
+            return notify(self.args.db, url, envelope, None, retry)
+
+        with self.assertRaises(OSError):
+            check()
+        self.now += 181
+        self.assertEqual(check()[0]["delivery_id"], "delivery-b")
+        self.now += 181
+        self.assertEqual(check(), [])
+        self.assertEqual(check("wrong-delivery"), [])
+        self.assertEqual(check("delivery-b")[0]["delivery_id"], "retry-b")
+        self.assertEqual(check("delivery-b"), [])
+        self.change("finish", "B")
+        self.assertEqual(check("delivery-b"), [])
+        self.assertEqual(check()[0]["delivery_id"], "delivery-c")
+        self.assertEqual(deliver_mock.call_count, 4)
+        requested = [call.args[1]["eventPayload"]["recovery"]["next"]["issue"]
+                     for call in deliver_mock.call_args_list]
+        self.assertEqual(requested, ["B", "B", "B", "C"])
+
+    @patch("team_resource_watch.deliver")
+    def test_remaining_shared_reservations_keep_their_receipts(self, deliver_mock):
+        self.args.resource = "lab"
+        self.enroll()
+        self.now += 61
+        url = "https://team.example/team/hooks/autopilots/test"
+        deliver_mock.return_value = {"status": "ignored", "delivery_id": "paused"}
+        check = lambda: notify(self.args.db, url, report(self.args, lambda mode: True, now=self.now), None)
+        self.assertEqual(len(check()), 6)
+        self.change("claim", "A", run_id="run-a")
+        self.assertEqual(check(), [])
+        self.assertEqual(deliver_mock.call_count, 6)
 
 
 if __name__ == "__main__":
