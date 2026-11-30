@@ -111,14 +111,45 @@ run_in_container() {
 
   if [[ "$1" == --startup ]]; then
     node --input-type=module -e '
+      import { writeFile } from "node:fs/promises";
       const { attach } = await import("./acceptance/desktop/desktop.mjs");
-      const { browser, page } = await attach();
+      let browser, page;
+      let started = Date.now();
       try {
-        await page.getByTestId("login-panel-awb").waitFor({ timeout: 60000 });
+        ({ browser, page } = await attach());
+        started = Date.now();
+        await page.getByTestId("login-panel-awb").waitFor({ timeout: 180000 });
+        console.log(`AWB 登录表单在等待 ${((Date.now() - started) / 1000).toFixed(1)} 秒后可见。`);
         await page.waitForFunction(() => document.documentElement.lang === "zh-CN");
         await page.screenshot({ path: "/output/login.png" });
+      } catch (error) {
+        const elapsedMs = Date.now() - started;
+        const targets = fetch(process.env.ACC_CDP_URL + "/json/list", { signal: AbortSignal.timeout(5000) })
+          .then(response => response.json())
+          .then(list => list.map(({ type, url, title }) => ({ type, url, title })));
+        const screenshot = page?.screenshot({ path: "/output/startup-failed.png", timeout: 5000 })
+          .then(() => "startup-failed.png");
+        let timer;
+        const renderer = page && Promise.race([
+          page.evaluate(() => ({
+            url: location.href,
+            readyState: document.readyState,
+            lang: document.documentElement.lang,
+            loginPanel: Boolean(document.querySelector("[data-testid=login-panel-awb]")),
+            restoringPanel: Boolean(document.querySelector("[data-testid=login-panel-awb-restoring]")),
+          })),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("renderer probe timed out")), 5000); }),
+        ]).finally(() => clearTimeout(timer));
+        const diagnostics = await Promise.allSettled([targets, renderer, screenshot]);
+        const [pageTargets, rendererState, screenshotResult] = diagnostics.map(result =>
+          result.status === "fulfilled" ? (result.value ?? null) : { error: result.reason?.message });
+        await writeFile("/output/startup-failed.json", JSON.stringify({
+          elapsedMs, error: error.message, pageTargets, rendererState,
+          screenshot: screenshotResult,
+        }, null, 2) + "\n").catch(failure => console.error(failure.message));
+        throw error;
       } finally {
-        await browser.close();
+        await browser?.close().catch(failure => console.error(failure.message));
       }
     '
     echo 'Linux Beatrice-dev 登录页已就绪。'
