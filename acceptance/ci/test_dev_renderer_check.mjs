@@ -76,6 +76,9 @@ test('an older UI candidate keeps the current runtime and restores the checkout 
   write(launcher, '300 seconds\n');
   write('acceptance/ci/team_resource_watch.py', 'current watcher\n');
   const original = commit();
+  const current = check('--check-current', live);
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /PID 123/);
 
   for (const status of [0, 4]) {
     const result = check(candidate, live, status);

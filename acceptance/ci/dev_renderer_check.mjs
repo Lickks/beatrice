@@ -28,7 +28,8 @@ function changedPaths(base, target) {
 
 function affectsDesktopRuntime(file) {
   return file.startsWith('client/') && !file.startsWith(renderer) &&
-    file !== 'client/scripts/restart-desktop-remote.mjs';
+    file !== 'client/scripts/restart-desktop-remote.mjs' &&
+    file !== 'client/scripts/desktop-whoami.mjs';
 }
 
 function readyInstances(userData) {
@@ -68,7 +69,10 @@ function prepareRendererCommit(original, base, candidate) {
 
 function check(commit, script) {
   if (process.env.ACC_DEV_LOCK_HELD !== '1') throw new Error('请先通过 dev_lock.sh 取得本机开发锁。');
-  if (!commitPattern.test(commit || '') || !script) throw new Error('请提供完整提交号和桌面走查脚本路径。');
+  const checkCurrent = commit === '--check-current';
+  if (!checkCurrent && (!commitPattern.test(commit || '') || !script)) {
+    throw new Error('请提供完整提交号和桌面走查脚本路径。');
+  }
   if (git('status', '--porcelain', '--untracked-files=no').trim()) throw new Error('本机有未提交的改动。');
   if (!process.env.APPDATA) throw new Error('此入口用于 Windows 本机 Beatrice-dev。');
   const original = git('rev-parse', 'HEAD').trim();
@@ -77,8 +81,8 @@ function check(commit, script) {
     throw new Error('上次取证的临时检出尚未恢复。请按上次日志切回原检出后再试。');
   }
   const userData = path.resolve(process.env.APPDATA, 'Beatrice-dev');
-  const base = git('merge-base', original, commit).trim();
-  const taskChanges = changedPaths(base, commit);
+  const base = checkCurrent ? original : git('merge-base', original, commit).trim();
+  const taskChanges = checkCurrent ? [] : changedPaths(base, commit);
   const taskBlockers = taskChanges.filter(affectsDesktopRuntime);
   if (taskBlockers.length) {
     console.error(`候选包含界面以外的客户端运行差异，请确认本轮是否需要验证这些改动：\n${taskBlockers.join('\n')}`);
@@ -94,6 +98,10 @@ function check(commit, script) {
   if (baselineBlockers.length) {
     console.error(`运行实例和当前检出的客户端运行文件不同，请核对验证基线：\n${baselineBlockers.join('\n')}`);
     return 78;
+  }
+  if (checkCurrent) {
+    console.log(`Beatrice-dev PID ${instance.pid} 已就绪，客户端运行文件与当前检出一致。`);
+    return 0;
   }
   const target = taskChanges.some((file) => file.startsWith(renderer))
     ? prepareRendererCommit(original, base, commit)

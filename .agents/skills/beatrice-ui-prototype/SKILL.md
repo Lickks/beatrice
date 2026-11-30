@@ -21,7 +21,7 @@ description: 在本机 Beatrice-dev 的真实界面上画原型、出几个 UI �
 
 1. **同步本机检出**：`host_exec`，`cwd` 为本机检出，`git pull --ff-only origin Beatrice`。本机检出有未提交改动导致拉不下来时停下问用户。
 2. **检查**：`pwsh -File .agents\skills\beatrice-ui-prototype\scripts\preflight.ps1`。
-   - cdp 不通：dev 没在跑，按 `AGENTS.md`「手动重启」起 dev。
+   - 调试端口暂不可达时，先核对 dev 锁和 `desktop-whoami`。实例正在启动就等就绪，确认未启动后走[开发版启动入口](../../../docs/guides/开发手册-本地启动.md#21-启动)。
    - 主窗口最小化：截图会一直卡住。请用户把窗口打开，不要自己去恢复用户的窗口。
    - dev 锁被占：有人在跑桌面用例，下一步经锁排队；`exit 75` 是「没轮到」，等一会儿再来，不删别人的锁。
 3. **写配置**：用 `host_write` 写到 `C:\Temp\ui-proto\<题目>\config.mjs`，格式见 `proto.mjs` 文件头，样例见 `examples/inbox-unread-dot.config.mjs`。
