@@ -458,7 +458,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',
       '项目可归档或恢复，归档后保留任务和文件历史，并暂停向该项目建任务的自动化。项目列表支持批量归档和恢复，归档时有影响提示及撤销入口。project_set_archived 返回本次暂停的 paused_autopilot_ids；恢复项目后自动化继续保持暂停，需手动恢复。批量任务更新可以改项目、父任务、标签、日期、子任务阶段和自定义属性，并返回逐条结果。Team 批量工具栏直接提供标签、项目和截止日期，其余操作在「更多操作」。工具 issue_batch_update 支持 validate_only 预检字段。',
       'Solo 可以在团队空间管理自己的保存视图。永久删除任务前，可用 issue_delete 的 dry_run 预检准确范围并取得用户确认，执行后逐条返回删除与跳过结果。',
-      '任务时间线按页加载，重复打开长评论时复用 Markdown 解析和代码高亮，Ctrl+F 可查找展开讨论里的历史评论和未发布为评论的运行输出，旧讨论加载失败可重试；可跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants，wait_reason 区分等待数字员工并发名额和等待节点内存。',
+      '任务时间线按页加载，重复打开长评论时复用 Markdown 解析和代码高亮，Ctrl+F 可查找展开讨论里的历史评论和未发布为评论的运行输出，旧讨论加载失败可重试；任务详情和侧边预览可跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants，wait_reason 区分等待数字员工并发名额和等待节点内存。',
       '补建或重开子任务只更新阶段进度。阶段完成时，系统唤醒父任务的负责数字员工，或给负责人发通知。任务详情右侧「产物」显示评论交付的最近 3 张图片和 4 个其他文件。点「查看全部」打开全窗口产物总览，按来源评论分组，可按图片、文档、视频、其他筛选、预览文件或定位回评论。从总览打开的预览叠在总览上，关闭时保留原筛选和滚动位置。',
       'MR 卡片: 任务详情右栏"合并请求"里开着的 MR 显示改动了几个文件和合并状态(可合并 / 有冲突 / 落后目标分支 / 暂不能合并), Beatrice 每次收到这个 MR 的 GitLab 事件后去查一次, 推了新提交后要等查完才显示; beatrice_team 的 issue_pull_requests 返回同样的 changed_files 和 merge_status。',
       '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
