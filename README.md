@@ -1,35 +1,47 @@
 # Beatrice
 
-**一份 Claude 订阅，多人共用。管理员在网页管理端统一配置订阅、开通成员账号、分配额度、查看用量。**
+**一份 Claude 订阅，多人共用。每个成员账号独立隔离，订阅、额度和用量由网页管理端统一管理。**
 
-Beatrice 是面向团队的自托管 AI 工作台。Claude Code 在团队自己的 Linux 服务器上运行。成员用各自的 Beatrice 账号登录桌面端，在独立的工作区里用 AI 写代码、跑测试、整理文档。工作台也支持 Codex。
+Beatrice 是一个面向团队的自托管 AI 工作台。在团队自己的 Linux 服务器上部署一次，成员用各自的 Beatrice 账号登录桌面端，就能在自己的工作区里使用 Claude Code。工作台也支持 Codex。
 
-[部署服务端](docs/ops/部署手册-生产总览.md) · [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [GitHub Issues](https://github.com/Lickks/beatrice/issues)
+[部署服务端](docs/ops/部署手册-生产总览.md) · [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [反馈问题](https://github.com/Lickks/beatrice/issues)
 
-## Solo · 共享订阅，独立工作
+## 设计理念
 
-管理员在执行节点上配置一份 Claude 订阅，同一节点上的多位成员就可以共用。Claude Code 由节点运行，订阅登录由节点统一维护。成员用自己的 Beatrice 账号登录，项目文件、会话历史和个人用量各自记录。
+团队共用的是执行节点上的 **Claude 订阅**。每个人独立使用的是 **Beatrice 账号和工作环境**。
 
-比如一个研发组里，三位同事分别在修接口、补测试、写迁移文档。他们可以同时使用同一个节点上的 Claude 订阅，在各自的项目里工作。测试同事也可以上传日志，让 AI 整理复测清单。离开电脑前已经发出的服务器端任务可以继续跑，回来再看结果。
+- **订阅和执行都留在服务器。** 管理员在执行节点上完成 Claude 订阅授权。分到同一份订阅的成员，由同一节点上的 Claude Code 使用这份登录并向 Anthropic 发起请求。成员换一台电脑登录 Beatrice，Claude Code 仍在服务器上运行。
+- **每个成员都有自己的隔离环境。** 执行节点给每个 Beatrice 账号分配独立的 Linux 用户、家目录和工作区。AI 以该用户身份在沙箱里运行，其他成员的目录不挂载到它的环境里。项目文件、会话历史和运行进程按账号隔离。
+- **用一个管理端管整个团队。** 成员增减、订阅配置和用量管理都在同一个网页管理端完成。
 
-## 管理端 · 管账号、订阅和用量
+## Solo · 团队里每个人的 AI 工作台
 
-| 管什么 | 管理员可以做什么 |
+一个研发组可以共用一份订阅。有人让 Claude Code 修接口，有人用它跑回归测试，还有人在另一个项目里整理迁移文档。三个人各自登录、各自开会话，管理员能看到每个人用了多少，也能查订阅还剩多少。
+
+成员可以新建空白项目、上传本机文件夹，或通过 SSH 接入另一台机器上的项目。AI 读了什么文件、改了什么、跑了哪些命令，都能在会话里查看。服务器端任务发出去后可以继续跑，关闭桌面客户端后回来仍能看结果。
+
+需要打开电脑上的网页、操作桌面软件或上传本机文件时，可以使用 Beatrice 的桌面工具。此类操作在连接的电脑上执行，需要客户端在线。[项目与工作区](server/control-plane/docs-site/solo/projects.md) · [桌面工具](server/control-plane/docs-site/solo/desktop-tools.md)
+
+## 管理端 · 订阅和个人额度分别看
+
+| 你要管什么 | 在管理端能做什么 |
 | --- | --- |
-| **成员** | 开通或停用账号，将成员分配到执行节点。 |
-| **订阅和模型** | 在节点上完成订阅授权、查看剩余额度，并管理可用模型。需要更多额度时，一个节点也能配置多份订阅。 |
-| **个人额度和用量** | 给不同成员配置 Beatrice 额度，按人查看用量。成员共用订阅的总额度，个人额度由团队在 Beatrice 里管理。 |
+| **成员账号** | 开通、停用成员账号，并为成员分配执行节点。 |
+| **节点订阅** | 完成引擎授权，查看节点订阅余量。一个节点可以配置一份或多份订阅。 |
+| **个人用量** | 按成员配置 Beatrice 额度、查看用量，了解共同额度消耗在哪些成员的任务上。 |
 
-## Team · 数字员工有自己的工位
+订阅有自己的总额度，共用这份订阅的成员一起消耗它。Beatrice 的个人额度用于限制各成员在平台上的使用量。
 
-Team 的任务协作参考 [Multica](https://multica.ai/docs/zh)。你可以把任务指派给数字员工或小队，在任务里跟进并验收。
+## Team · 每个数字员工有自己的工位
 
-每个数字员工以独立的 Linux 用户身份在服务器上运行，有自己的工位和获准访问的项目。例如，研发员工在自己的工位修复问题、提交 PR，测试员工在另一个工位复测，两者把结果写回同一张任务卡。员工所有者和团队管理员可以进入获准访问的工位目录查看文件或打开终端。[Team 使用指南](server/control-plane/docs-site/team/overview.md)
+Team 的任务协作参考 [Multica](https://multica.ai/docs/zh)。团队可以把任务分给数字员工或小队，在任务里补充要求、查看进度并验收结果。
 
-## 开始使用
+**每个数字员工以独立的 Linux 用户身份在服务器上运行，有自己的工位。** 研发员工可以在自己的工位修复问题并提交 PR，测试员工在另一个工位复测，把结果写回同一张任务卡。员工所有者和团队管理员可以打开获准访问的工位目录，查看文件或开终端。[Team 使用指南](server/control-plane/docs-site/team/overview.md)
 
-1. 按[部署手册](docs/ops/部署手册-生产总览.md)搭建 Beatrice Server，在管理端添加执行节点、配置订阅并为成员开户。
-2. 成员用服务器地址和自己的账号登录桌面端，在 Solo 里新建项目、上传本机文件夹或接入 SSH 目录。
-3. 选择 Claude Code 或 Codex，发出第一个任务。[Solo 上手指南](server/control-plane/docs-site/guide/quickstart.md)
+## 三步开始
+
+1. **管理员部署并配置订阅。** 按[部署手册](docs/ops/部署手册-生产总览.md)搭建 Beatrice Server，在管理端添加执行节点、完成订阅授权并开通成员账号。
+2. **成员安装并登录。** 从管理员处获取桌面安装包、服务器地址和自己的账号。
+3. **打开项目，发出第一个任务。** 在 Solo 新建项目或导入代码，选择 Claude Code 或 Codex，告诉它要做什么、怎样算完成。[五分钟上手](server/control-plane/docs-site/guide/quickstart.md)
 
 桌面客户端基于 [Cindy](https://github.com/makecindy/cindy)。欢迎通过 [GitHub Issues](https://github.com/Lickks/beatrice/issues) 反馈问题，或 fork 后提交 Pull Request。
