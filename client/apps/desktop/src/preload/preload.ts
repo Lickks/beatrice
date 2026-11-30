@@ -3936,7 +3936,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('media:open-with-default-app', params),
 
   // 另存为:弹系统保存对话框;用户取消返回 { canceled: true },不算错误。
-  saveMediaAs: (params: { url: string; kind?: 'video' }): Promise<{ canceled: boolean; savedPath?: string }> =>
+  saveMediaAs: (params: { url: string; kind?: 'video'; suggestedName?: string }): Promise<{ canceled: boolean; savedPath?: string }> =>
     ipcRenderer.invoke('media:save-as', params),
 
   // "发送到对话":把图片复制成目标会话的一份新 xdt-image:// 缓存(draft

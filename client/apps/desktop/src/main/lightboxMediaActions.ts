@@ -325,7 +325,7 @@ export interface CacheForSessionResult {
 
 export interface LightboxMediaHandlers {
   openWithDefaultApp(params: { url: string }): Promise<void>;
-  saveAs(params: { url: string; kind?: "video" }): Promise<{ canceled: boolean; savedPath?: string }>;
+  saveAs(params: { url: string; kind?: "video"; suggestedName?: string }): Promise<{ canceled: boolean; savedPath?: string }>;
   cacheForSession(params: {
     url: string;
     sessionId: string;
@@ -512,6 +512,11 @@ export function createLightboxMediaHandlers(deps: LightboxMediaDeps): LightboxMe
         suggested = suggestSaveFileName(source, localAbsPath, deps.now());
       }
 
+      if (source.kind === 'data' && typeof params.suggestedName === 'string') {
+        const basename = path.win32.basename(path.posix.basename(params.suggestedName));
+        const safeName = basename.replace(/[<>:"|?*\x00-\x1f]/g, '_').trim();
+        if (safeName && safeName !== '.' && safeName !== '..') suggested = safeName;
+      }
       const { canceled, filePath } = await deps.showSaveDialog({
         defaultPath: path.join(deps.getDownloadsDir(), suggested),
       });

@@ -13,7 +13,16 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
+vi.mock('@/components/chat/ImageLightbox', () => ({
+  ImageLightbox: ({ src, sequence }: { src: string; sequence?: { onPrev?: () => void; onNext?: () => void } }) => (
+    <div data-lightbox={src}>
+      {sequence && <>
+        <button disabled={!sequence.onPrev} onClick={sequence.onPrev}>attachment.previous</button>
+        <button disabled={!sequence.onNext} onClick={sequence.onNext}>attachment.next</button>
+      </>}
+    </div>
+  ),
+}));
 
 import { IssueCatalogProvider } from '../../issues/catalog';
 import { collectIssuePreviewSequence } from '../../issues/markdownMedia';

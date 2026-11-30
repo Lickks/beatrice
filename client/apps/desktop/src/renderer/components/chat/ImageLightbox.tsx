@@ -61,6 +61,7 @@ import { cn } from '@/lib/utils';
 import { extractIpcError } from '@/utils/ipcError';
 import { getMimeType, extractExt, type AttachedFile } from '@/lib/fileTypes';
 import {
+  blobToBase64Payload,
   blobToDataUrl,
   burnInAnnotations,
   isImageBytesReachable,
@@ -110,7 +111,24 @@ const DRAG_CLICK_SUPPRESS_PX = 4;
 /** 视口初始态:适配窗口、无平移。 */
 const FIT_VIEWPORT: LightboxViewport = { scale: 1, tx: 0, ty: 0 };
 
+export interface ImagePreviewSequence {
+  index: number;
+  total: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+}
+
+export interface ImageAttachmentSource {
+  original: Blob;
+  openOriginal?: () => void | Promise<void>;
+  saveOriginal: () => Promise<void>;
+}
+
 interface ImageLightboxProps {
+  /** A host-controlled sequence may include non-image attachments. */
+  sequence?: ImagePreviewSequence;
+  /** Already-authorized renderer bytes. Never pass their object URL to native media IPC. */
+  attachmentSource?: ImageAttachmentSource;
   /** 嵌在对话框里时，挂在该对话框的层级和焦点范围内。 */
   portalContainer?: HTMLElement;
   src: string;
@@ -340,6 +358,8 @@ export function ImageLightbox({
   src,
   onClose,
   browserImage = false,
+  sequence,
+  attachmentSource,
   enableGallery = false,
   galleryId,
   sessionId: sessionIdProp,
@@ -397,6 +417,20 @@ export function ImageLightbox({
       ? currentItem.annotationSourceUrl
       : currentItem.src;
   const isClosingRef = useRef(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(false);
+  const draftUpload = useRef<AbortController | null>(null);
+  const sequenceRef = useRef(sequence);
+  sequenceRef.current = sequence;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      draftUpload.current?.abort();
+      clearTimeout(closeTimer.current);
+    };
+  }, []);
   // 右键菜单位置；行为与 LightboxImage 缩略图保持一致。
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   // 下拉菜单关闭时记录 performance.now()。overlay click 与 document Esc 会读取它,
@@ -448,6 +482,11 @@ export function ImageLightbox({
   const strokesRef = useRef<AnnotationStroke[]>([]);
   isAnnotatingRef.current = isAnnotating;
   strokesRef.current = strokes;
+
+  useEffect(() => {
+    // Changing toolbars removes the focused button. Keep keyboard input in the preview.
+    if (portalContainer || sequenceRef.current) overlayRef.current?.focus();
+  }, [isAnnotating, portalContainer]);
 
   useEffect(() => {
     const updateViewportSize = () => {
@@ -711,12 +750,18 @@ export function ImageLightbox({
     };
   }, [isDrawing]);
 
+  const original = browserImage ? undefined : attachmentSource?.original;
+  const readAttachmentSource = original
+    ? async () => ({ base64: await blobToBase64Payload(original), mimeType: original.type })
+    : undefined;
+
   /** 即时烧录当前所见(复制/另存为用),实现在共享模块 annotationBurnIn。 */
   async function materializeAnnotatedImage(
     outMimeOverride?: 'image/png' | 'image/jpeg',
   ): Promise<{ blob: Blob; mimeType: string }> {
-    const source = await loadImageSourceBase64(currentSrc);
-    return burnInAnnotations(source, strokesRef.current, outMimeOverride);
+    const currentStrokes = strokesRef.current;
+    const source = await (readAttachmentSource ? readAttachmentSource() : loadImageSourceBase64(currentSrc));
+    return burnInAnnotations(source, currentStrokes, outMimeOverride);
   }
 
   // 挂载后触发淡入。
@@ -735,6 +780,7 @@ export function ImageLightbox({
   // biome-ignore lint/correctness/useExhaustiveDependencies: galleryItems 在挂载时固定；这里只订阅一次全局键盘事件，避免反复绑定 DOM listener。
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (isClosingRef.current) return;
       if (e.key === 'Escape') {
         if (performance.now() - lastMenuCloseAt.current < 150) return;
         // 标注模式中 Esc = 放弃标注(清笔迹退出),再按一次才关 lightbox。
@@ -745,6 +791,7 @@ export function ImageLightbox({
         handleClose();
         return;
       }
+      if (e.defaultPrevented) return;
       // 标注模式撤销上一笔(在修饰键放行守卫之前拦截)。
       if (
         isAnnotatingRef.current &&
@@ -779,6 +826,18 @@ export function ImageLightbox({
       // 过期的下标。环形翻页,到头/到尾自动绕回。
       // 标注模式中禁用翻页(翻页会清空笔迹,误触代价高)。
       if (isAnnotatingRef.current) return;
+      const externalSequence = sequenceRef.current;
+      if (externalSequence) {
+        const target = e.target;
+        if (e.shiftKey || (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]'))) return;
+        const move = e.key === 'ArrowRight' ? externalSequence.onNext
+          : e.key === 'ArrowLeft' ? externalSequence.onPrev : undefined;
+        if (move) {
+          e.preventDefault();
+          move();
+        }
+        return;
+      }
       if (galleryItems.length <= 1) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
@@ -788,7 +847,7 @@ export function ImageLightbox({
         setIndex((i) => (i - 1 + galleryItems.length) % galleryItems.length);
       }
     };
-    const keyboardTarget = portalContainer ? overlayRef.current : document;
+    const keyboardTarget = portalContainer || sequenceRef.current ? overlayRef.current : document;
     keyboardTarget?.addEventListener('keydown', handler as EventListener);
     return () => keyboardTarget?.removeEventListener('keydown', handler as EventListener);
     // handleClose / gallery 都在组件生命周期内稳定(onClose 是调用方传的稳定
@@ -808,17 +867,23 @@ export function ImageLightbox({
   function handleClose() {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
+    draftUpload.current?.abort();
     setIsVisible(false);
-    setTimeout(() => onClose(), 200);
+    closeTimer.current = setTimeout(() => onClose(), 200);
   }
 
-  const { copyImage } = useImageClipboard(currentSrc);
+  const { copyImage } = useImageClipboard(currentSrc, readAttachmentSource);
 
   // 有笔迹时动作不隐藏,而是按对象分层:位图级动作(复制/另存为)作用于
   // "当前所见"——烧录合成图;文件级动作(默认应用打开/定位目录)指向原图
   // 文件(合成图没有磁盘实体)。
-  const { canCopy, canReveal, canOpenWith, canSaveAs, canSendToChat, canOpenInBrowser } =
+  const sourceCapabilities =
     mediaActionCapabilities(browserImage ? '' : currentSrc, backend ? Boolean(backend.attachImage) : Boolean(chatSessionId));
+  const { canReveal, canOpenInBrowser } = sourceCapabilities;
+  const canCopy = sourceCapabilities.canCopy || Boolean(original);
+  const canOpenWith = sourceCapabilities.canOpenWith || Boolean(original && currentNaturalSize && attachmentSource?.openOriginal);
+  const canSaveAs = sourceCapabilities.canSaveAs || Boolean(original);
+  const canSendToChat = sourceCapabilities.canSendToChat || Boolean(original && backend?.attachImage);
   // 远程会话图:origUrl 是 workdir 内文件时,"打开所在目录"经侧边栏文件浏览器
   // 定位远端目录(被控端文件本机 Finder 无从 reveal;缓存图在 workdir 外,
   // 文件浏览器根覆盖不到,不提供)。
@@ -843,8 +908,7 @@ export function ImageLightbox({
   // 经 main 取字节进 canvas,无 taint 问题)。
   const canAnnotate =
     (annotationEdit ? true : canSendToChat) &&
-    naturalSize !== null &&
-    isImageBytesReachable(currentSrc);
+    currentNaturalSize !== null && canCopy;
 
   async function handleRevealInFolder(): Promise<void> {
     const res = await window.electronAPI.showItemInFolder(legacyMediaIpcParams(currentSrc));
@@ -882,7 +946,8 @@ export function ImageLightbox({
 
   async function handleOpenWithApp(): Promise<void> {
     try {
-      await window.electronAPI.openMediaWithDefaultApp({ url: currentSrc });
+      if (original && attachmentSource?.openOriginal) await attachmentSource.openOriginal();
+      else await window.electronAPI.openMediaWithDefaultApp({ url: currentSrc });
     } catch (err) {
       toast.error(extractIpcError(err)?.message ?? t('chat.media.openWithAppFailed'));
     }
@@ -890,7 +955,12 @@ export function ImageLightbox({
   }
 
   async function handleSaveAs(): Promise<void> {
+    setMenuPos(null);
     try {
+      if (original && attachmentSource && strokesRef.current.length === 0) {
+        await attachmentSource.saveOriginal();
+        return;
+      }
       // 有笔迹时另存"所见":烧录成 data: URL 交给同一个 save-as IPC
       // (main 侧 classify 原生支持 data:image),原图不动。
       let saveUrl = currentSrc;
@@ -917,16 +987,29 @@ export function ImageLightbox({
   async function handleSendToChat(): Promise<void> {
     if (backend) {
       // 团队对话的输入框不走 Solo 草稿库：烧录好「当前所见」交给对话自己挂附件
-      if (!backend.attachImage) return;
+      if (!backend.attachImage || draftUpload.current || isClosingRef.current) return;
       setMenuPos(null);
+      const controller = new AbortController();
+      draftUpload.current = controller;
       try {
         const { blob, mimeType } = await materializeAnnotatedImage();
+        if (!mountedRef.current || isClosingRef.current) return;
         const ext = mimeType === 'image/jpeg' ? '.jpg' : mimeType === 'image/png' ? '.png' : extractExt(currentSrc) || '.png';
-        backend.attachImage(new File([blob], `image-${Date.now()}${ext}`, { type: mimeType }));
+        const file = new File([blob], `image-${Date.now()}${ext}`, { type: mimeType });
+        const accepted = await backend.attachImage(file, controller.signal);
+        if (controller.signal.aborted) return;
+        if (accepted === false) {
+          toast.error(t('chat.media.sendToChatFailed'));
+          return;
+        }
         toast.success(t('chat.media.sentToChat'));
         handleClose();
       } catch (err) {
-        toast.error(extractIpcError(err)?.message ?? t('chat.media.sendToChatFailed'));
+        if (mountedRef.current && !isClosingRef.current) {
+          toast.error(extractIpcError(err)?.message ?? t('chat.media.sendToChatFailed'));
+        }
+      } finally {
+        draftUpload.current = null;
       }
       return;
     }
@@ -1344,6 +1427,16 @@ export function ImageLightbox({
               <MessageSquarePlus className="h-4 w-4" />
             </LightboxToolbarButton>
           )}
+          {original && (
+            <>
+              <LightboxToolbarButton onClick={handleCopyImage} label={t('chat.media.copyImage')}>
+                <Copy className="h-4 w-4" />
+              </LightboxToolbarButton>
+              <LightboxToolbarButton onClick={handleSaveAs} label={t('chat.media.saveAs')}>
+                <Download className="h-4 w-4" />
+              </LightboxToolbarButton>
+            </>
+          )}
         </div>
       ) : hasAnyAction || canAnnotate ? (
         <div
@@ -1405,7 +1498,36 @@ export function ImageLightbox({
       {/* 会话内翻图:左右箭头 + 计数。点按钮时 stopPropagation,否则会冒泡到
           overlay 的 onClick 把整个 lightbox 关掉。只有 >1 张才显示;标注中或
           标注模式中隐藏(翻页会清空笔迹,防误触)。 */}
-      {hasMultiple && !isAnnotating ? (
+      {sequence && !isAnnotating ? (
+        <>
+          {(['left', 'right'] as const).map((side) => {
+            const move = side === 'left' ? sequence.onPrev : sequence.onNext;
+            if (!move) return null;
+            const Chevron = side === 'left' ? ChevronLeft : ChevronRight;
+            return (
+              <button
+                key={side}
+                type="button"
+                aria-label={t(side === 'left' ? 'attachment.previous' : 'attachment.next', { ns: 'teamIssues' })}
+                style={navButtonStyle(side)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!isClosingRef.current) move();
+                }}
+              >
+                <Chevron size={24} />
+              </button>
+            );
+          })}
+          <div
+            data-preview-position
+            style={{ ...counterStyle, top: 'auto', bottom: hasAnyAction ? 70 : 24 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {t('attachment.position', { ns: 'teamIssues', index: sequence.index + 1, total: sequence.total })}
+          </div>
+        </>
+      ) : hasMultiple && !isAnnotating ? (
         <>
           <button
             type="button"

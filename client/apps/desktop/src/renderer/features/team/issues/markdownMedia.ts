@@ -188,7 +188,7 @@ export function bodyImageFile(src: string, alt: string, attachment?: TeamAttachm
   if (attachment) return { ...attachment, content_type: previewKind(attachment.filename, attachment.content_type) === 'image'
     ? attachment.content_type : 'image/*' };
   const blobId = previewBlobId(src);
-  if (blobId) return { id: blobId, blob_id: blobId, filename: alt || blobId, content_type: 'image/*', size_bytes: 0 };
+  if (blobId) return { id: blobId, blob_id: blobId, filename: alt || blobId, content_type: 'image/*', size_bytes: 0, resolve_blob_metadata: true };
   const url = externalImageUrl(src);
   if (url) return { id: url, blob_id: '', external_image_url: url, filename: alt || new URL(url).pathname.split('/').pop() || 'Image',
     content_type: 'image/*', size_bytes: 0 };

@@ -6,6 +6,8 @@ import { detectRenderable } from '@/lib/textPreview';
 
 export interface PreviewFile {
   blob_id: string;
+  /** A Markdown caption is not authoritative attachment metadata. */
+  resolve_blob_metadata?: boolean;
   /** 项目文件（共享文件夹 / Git 只读浏览）的下载地址；有它就按地址取，不按 blob_id */
   url?: string;
   /** 正文中的网络图片由浏览器直接显示。 */

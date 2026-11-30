@@ -11,7 +11,21 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('@/lib/toast', () => ({ toast }));
-vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
+vi.mock('@/components/chat/ImageLightbox', () => ({
+  ImageLightbox: ({ src, sequence }: { src: string; sequence?: { index: number; total: number; onPrev?: () => void; onNext?: () => void } }) => (
+    <div data-lightbox={src} onKeyDown={(event) => {
+      if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === 'ArrowLeft') sequence?.onPrev?.();
+      if (event.key === 'ArrowRight') sequence?.onNext?.();
+    }}>
+      {sequence && <>
+        <button disabled={!sequence.onPrev} onClick={sequence.onPrev}>attachment.previous</button>
+        <span data-preview-position>{sequence.index + 1}/{sequence.total}</span>
+        <button disabled={!sequence.onNext} onClick={sequence.onNext}>attachment.next</button>
+      </>}
+    </div>
+  ),
+}));
 vi.mock('@/features/cc-agent/workdir-browse/FileBodyView', () => ({
   FileBodyView: ({ content }: { content: { content: string } }) => <div>{content.content}</div>,
 }));

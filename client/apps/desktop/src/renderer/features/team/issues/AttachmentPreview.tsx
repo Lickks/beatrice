@@ -14,11 +14,13 @@
 import { useAttachmentDownload } from './useAttachmentDownload';
 import { ChevronLeft, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, FileText, RotateCw } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { ImageLightbox } from '@/components/chat/ImageLightbox';
+import { ImageLightbox, type ImagePreviewSequence } from '@/components/chat/ImageLightbox';
+import { blobToBase64Payload } from '@/lib/annotationBurnIn';
 import { detectByMagicBytes } from '@/lib/fileTypeInference';
+import { extractExt } from '@/lib/fileTypes';
+import { REVIEW_IMAGE_RASTER_MIME_BY_EXT } from '../../../../shared/reviewImageExts';
 import { toast } from '@/lib/toast';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
@@ -46,58 +48,35 @@ const TOOL_LABEL = 'hidden min-[760px]:inline';
 const WIDE_TOOL = 'hidden min-[760px]:flex';
 
 /** 一串附件里的位置；到头 / 到尾的方向给 undefined（禁用，不绕回，照 Multica） */
-export interface PreviewSequence {
-  index: number;
-  total: number;
+export interface PreviewSequence extends ImagePreviewSequence {
   localSequenceKeys?: boolean;
-  onPrev?: () => void;
-  onNext?: () => void;
 }
 
 const NAV_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent';
 
-function SequenceNav({ sequence, floating }: { sequence: PreviewSequence; floating?: boolean }) {
+function SequenceNav({ sequence }: { sequence: PreviewSequence }) {
   const { t } = useTranslation('teamIssues');
   const prev = (
     <TeamTip text={t('attachment.previous')}>
-      <button type="button" aria-label={t('attachment.previous')} disabled={!sequence.onPrev} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onPrev}>
+      <button type="button" aria-label={t('attachment.previous')} disabled={!sequence.onPrev} className={NAV_BUTTON} onClick={sequence.onPrev}>
         <ChevronLeft className="h-4 w-4" />
       </button>
     </TeamTip>
   );
   const next = (
     <TeamTip text={t('attachment.next')}>
-      <button type="button" aria-label={t('attachment.next')} disabled={!sequence.onNext} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onNext}>
+      <button type="button" aria-label={t('attachment.next')} disabled={!sequence.onNext} className={NAV_BUTTON} onClick={sequence.onNext}>
         <ChevronRight className="h-4 w-4" />
       </button>
     </TeamTip>
   );
   const position = (
-    <span className={floating ? 'rounded-full bg-black/60 px-3 py-1 text-xs text-white' : 'hidden shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)] min-[460px]:inline'} data-preview-position>
+    <span className="hidden shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)] min-[460px]:inline" data-preview-position>
       {t('attachment.position', { index: sequence.index + 1, total: sequence.total })}
     </span>
   );
-  if (!floating)
-    return (
-      <>
-        {prev}
-        {position}
-        {next}
-      </>
-    );
-  // 图片走看图层（整屏黑底），上一个 / 下一个浮在它上面
-  return createPortal(
-    <>
-      <div className="pointer-events-none fixed inset-x-0 top-1/2 z-[10001] flex -translate-y-1/2 justify-between px-4">
-        <span className="pointer-events-auto">{prev}</span>
-        <span className="pointer-events-auto">{next}</span>
-      </div>
-      <div className="pointer-events-none fixed bottom-6 left-1/2 z-[10001] -translate-x-1/2">{position}</div>
-    </>,
-    document.body,
-  );
+  return <>{prev}{position}{next}</>;
 }
-const FLOAT_BUTTON = 'flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 disabled:hidden';
 
 /** ←/→ 翻页（输入框里、已被别处处理的按键不接） */
 function sequenceKeyAction(e: KeyboardEvent, prev?: () => void, next?: () => void) {
@@ -132,26 +111,28 @@ type PreviewProps = {
 };
 
 export function AttachmentPreview(props: PreviewProps) {
-  const { file, sequence } = props;
-  const localSequenceKeys = sequence?.localSequenceKeys;
-  useSequenceKeys(localSequenceKeys ? undefined : sequence);
-  const content = <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
-  if (!localSequenceKeys || !sequence) return content;
-  // 两个查看器都通过 portal 渲染。先处理 React 树内的按键，再由外层拦住冒泡到对话。
-  return (
-    <div className="contents" onKeyDown={(event) => {
-      if (event.shiftKey) return;
-      const action = sequenceKeyAction(event.nativeEvent, sequence.onPrev, sequence.onNext);
-      if (!action) return;
-      event.preventDefault();
-      action();
-    }}>
-      {content}
-    </div>
-  );
+  const { file } = props;
+  return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
 }
 
-function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewProps) {
+function PreviewContent({ file: requestedFile, onClose, sequence, portalContainer }: PreviewProps) {
+  const [metadata, setMetadata] = useState<PreviewFile | null>(null);
+  const [metadataFailed, setMetadataFailed] = useState(false);
+  const file = metadata ?? requestedFile;
+  const resolvingMetadata = Boolean(requestedFile.resolve_blob_metadata && !metadata && !metadataFailed);
+  useEffect(() => {
+    if (!requestedFile.resolve_blob_metadata) return;
+    const controller = new AbortController();
+    void teamApi.get<PreviewFile>(`/team/v1/blobs/${encodeURIComponent(requestedFile.blob_id)}/metadata`, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        if (result?.blob_id === requestedFile.blob_id) setMetadata(result);
+        else setMetadataFailed(true);
+      },
+      () => { if (!controller.signal.aborted) setMetadataFailed(true); },
+    );
+    return () => controller.abort();
+  }, [requestedFile.blob_id, requestedFile.resolve_blob_metadata]);
   const { t } = useTranslation('teamIssues');
   const projects = useTranslation('teamProjects').t;
   const declaredKind = previewKind(file.filename, file.content_type);
@@ -160,12 +141,13 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   const tooLarge = file.size_bytes > limit;
   const remoteImage = file.external_image_url ? externalImageUrl(file.external_image_url) : null;
   // PDF 由 PdfPreview 自己读字节
-  const fetchHere = (sniffText || (declaredKind !== null && declaredKind !== 'pdf')) && !tooLarge && !file.external_image_url;
+  const fetchHere = !resolvingMetadata && !metadataFailed && (sniffText || (declaredKind !== null && declaredKind !== 'pdf')) && !tooLarge && !file.external_image_url;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const { downloading, download: save } = useAttachmentDownload(file.url ? `url:${file.url}` : `blob:${file.blob_id}`);
   const [source, setSource] = useState(false);
   const [reloads, setReloads] = useState(0);
   const structured = structuredKind(file.filename, file.content_type);
+
   useEffect(() => {
     if (!fetchHere) return;
     const controller = new AbortController();
@@ -205,10 +187,21 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
     }
   }, [bytes, declaredKind, sniffText]);
   const kind = declaredKind ?? (text !== null ? 'text' : null);
-  const mediaUrl = useMemo(
-    () => (bytes && (kind === 'image' || kind === 'video' || kind === 'audio') ? URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: file.content_type || undefined })) : null),
-    [bytes, kind, file.content_type],
-  );
+  const media = useMemo(() => {
+    if (!bytes || (kind !== 'image' && kind !== 'video' && kind !== 'audio')) return null;
+    const inferred = kind === 'image' ? detectByMagicBytes(bytes) : null;
+    const declaredType = file.content_type?.split(';', 1)[0].trim();
+    const extension = extractExt(file.filename).toLowerCase();
+    const impliedType = extension === '.svg' ? 'image/svg+xml' : REVIEW_IMAGE_RASTER_MIME_BY_EXT.get(extension);
+    const type = kind === 'image'
+      ? inferred?.category === 'image' ? inferred.mimeType : declaredType?.startsWith('image/') ? declaredType : impliedType
+      : declaredType;
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type });
+    return { blob, url: URL.createObjectURL(blob) };
+  }, [bytes, kind, file.content_type, file.filename]);
+  const mediaUrl = media?.url;
+  const image = kind === 'image' ? remoteImage ?? mediaUrl : undefined;
+  useSequenceKeys(image || sequence?.localSequenceKeys ? undefined : sequence);
   useEffect(() => () => {
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
   }, [mediaUrl]);
@@ -230,6 +223,7 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
     </button>
   );
 
+  const saveOriginal = () => save(() => file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename));
   const download = (
     <button
       type="button"
@@ -237,21 +231,51 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
       disabled={downloading}
       aria-label={t(downloading ? 'attachment.downloading' : 'attachment.download')}
       title={t(downloading ? 'attachment.downloading' : 'attachment.download')}
-      onClick={() => void save(() => file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename))}
+      onClick={() => void saveOriginal()}
     >
       <Download className="h-3.5 w-3.5" />
       <span className={TOOL_LABEL}>{t(downloading ? 'attachment.downloading' : 'attachment.download')}</span>
     </button>
   );
 
-  const image = remoteImage ?? mediaUrl;
-  if (kind === 'image' && image)
+  if (image) {
+    // Project URLs may refer to a file which another editor has since replaced.
+    async function checkProjectOriginal(): Promise<boolean> {
+      if (!file.url || !bytes) return true;
+      try {
+        const current = await teamApi.readProjectFile(file.url);
+        if (current.byteLength === bytes.byteLength && current.every((value, index) => value === bytes[index])) return true;
+        toast.error(projects('files.error.team_project_file_changed'));
+      } catch (error) {
+        toast.error(decodeTeamError(error).message);
+      }
+      return false;
+    }
+    const attachmentSource = media && !remoteImage ? {
+      original: media.blob,
+      saveOriginal: file.url ? () => save(async () => {
+        // The native dialog may remain open while the project file changes.
+        // Keep the bytes from this preview throughout the entire save.
+        const payload = await blobToBase64Payload(media.blob);
+        const url = `data:${media.blob.type || 'image/png'};base64,${payload}`;
+        return !(await window.electronAPI.saveMediaAs({ url, suggestedName: file.filename })).canceled;
+      }) : saveOriginal,
+      // A declared image MIME does not make an arbitrary filename safe to open.
+      openOriginal: previewKind(file.filename, '') === 'image' ? async () => {
+        if (await checkProjectOriginal()) openExternal();
+      } : undefined,
+    } : undefined;
     return (
-      <>
-        <ImageLightbox src={image} onClose={onClose} browserImage={Boolean(remoteImage)} portalContainer={portalContainer} />
-        {sequence && <SequenceNav sequence={sequence} floating />}
-      </>
+      <ImageLightbox
+        src={image}
+        onClose={onClose}
+        browserImage={Boolean(remoteImage)}
+        portalContainer={portalContainer}
+        sequence={sequence}
+        attachmentSource={attachmentSource}
+      />
     );
+  }
 
   const notice = (message: string) => (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center" data-preview-fallback>
@@ -262,7 +286,8 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   );
 
   let body: ReactNode;
-  if (!declaredKind && !sniffText) body = notice(t('attachment.previewUnsupported'));
+  if (metadataFailed) body = notice(t('attachment.previewFailed'));
+  else if (!declaredKind && !sniffText) body = notice(t('attachment.previewUnsupported'));
   else if (tooLarge) body = notice(t('attachment.previewTooLarge'));
   else if (loaded.state === 'error') {
     body = notice(loaded.reason.startsWith('team_project_')
@@ -327,7 +352,7 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
   const canShowSource = kind === 'html' && bytes !== null;
   const canShowRaw = structured !== null && bytes !== null;
   const copyVisible = text !== null && (kind !== 'html' || source);
-  return (
+  const dialog = (
     <PreviewDialog
       title={file.filename}
       onClose={onClose}
@@ -394,5 +419,18 @@ function PreviewContent({ file, onClose, sequence, portalContainer }: PreviewPro
     >
       {body}
     </PreviewDialog>
+  );
+  if (!sequence?.localSequenceKeys) return dialog;
+  // The non-image dialog is a portal. Handle arrows before the outer layer stops bubbling.
+  return (
+    <div className="contents" onKeyDown={(event) => {
+      if (event.shiftKey) return;
+      const action = sequenceKeyAction(event.nativeEvent, sequence.onPrev, sequence.onNext);
+      if (!action) return;
+      event.preventDefault();
+      action();
+    }}>
+      {dialog}
+    </div>
   );
 }
