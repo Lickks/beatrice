@@ -159,21 +159,19 @@ describe('ChatSessionFileContext', () => {
 
   it('旧工具行的相对文件引用使用源项目，移动后的消息使用当前项目', () => {
     const through = Date.parse('2026-12-01T00:00:00.000Z');
-    render(
-      <ChatSessionFileProvider value={{
+    render(React.createElement(ChatSessionFileProvider, {
+      value: {
         sessionId: 'moved',
         workingDir: 'ssh://target/project',
         origin: { kind: 'ssh', remoteHostId: 'target' },
         projectFileHistory: [{ through, workingDir: 'ssh://source/project', remoteHostId: 'source' }],
-      }}>
-        <ChatMessageFileProvider createdAt={new Date(through).toISOString()}>
-          <OriginProbe />
-        </ChatMessageFileProvider>
-        <ChatMessageFileProvider createdAt={new Date(through + 1).toISOString()}>
-          <OriginProbe />
-        </ChatMessageFileProvider>
-      </ChatSessionFileProvider>,
-    );
+      },
+      children: [through, through + 1].map(timestamp =>
+        React.createElement(ChatMessageFileProvider, {
+          key: timestamp, createdAt: new Date(timestamp).toISOString(), children: React.createElement(OriginProbe),
+        }),
+      ),
+    }));
     expect(screen.getAllByTestId('probe').map(node => node.textContent)).toEqual([
       'ssh:source|moved|ssh://source/project',
       'ssh:target|moved|ssh://target/project',
