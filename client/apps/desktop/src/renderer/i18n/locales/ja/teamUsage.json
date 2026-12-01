@@ -165,5 +165,20 @@
     "agent_error_provider_quota_limit": "モデルのクォータを使い切りました",
     "agent_error_provider_server_error": "プロバイダーのサーバーエラー",
     "quota_window_exhausted": "Beatrice の 5 時間クォータを使い切りました"
+  },
+  "nodeSubscription": {
+    "title": "ノードのサブスクリプションクォータ",
+    "refresh": "更新",
+    "no_node": "このデジタル従業員には実行ノードが割り当てられていません。",
+    "node_unavailable": "実行ノードを利用できません。",
+    "assignment_changed": "実行ノードが変更されました。更新して現在のクォータを確認してください。",
+    "gateway": "ゲートウェイ認証にはサブスクリプションクォータがありません。",
+    "not_configured": "サブスクリプションが設定されていません。",
+    "no_data": "サブスクリプションの使用量データはまだありません。",
+    "stale": "最新のスナップショットは期限切れです。",
+    "unavailable": "サブスクリプションの使用量を一時的に取得できません。",
+    "window": "使用期間",
+    "resetUnknown": "リセット時刻は不明です",
+    "collected": "取得時刻 {{time}}"
   }
 }

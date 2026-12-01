@@ -5,6 +5,7 @@ import logging
 import time
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, RLock, local
@@ -441,6 +442,7 @@ class NodeOperations:
             "codex_credential_verify": lambda p: self._codex_credential_call(p, "verify"),
             "codex_credential_clear": lambda p: self._codex_credential_call(p, "clear"),
             "codex_usage": self.codex_usage,
+            "user_subscription_usage": self.user_subscription_usage,
             "user_detail": self.user_detail,
             "user_workspace_list": self.user_workspace_list,
             "user_workspace_create": self.user_workspace_create,
@@ -1096,6 +1098,27 @@ class NodeOperations:
         if usage is None:
             return {"available": False, "reason": "codex_usage_unavailable"}
         return {"available": True, "account": codex_auth.PRIMARY, **usage}
+
+    def user_subscription_usage(self, params: dict[str, Any]) -> dict[str, Any]:
+        if set(params) != {"user_id"} or not isinstance(params["user_id"], str) or not params["user_id"]:
+            raise NodeOpsError("user_subscription_usage requires user_id", "bad_params")
+        # The control-plane user ID is stored as the name of the local projection.
+        operator = self.store.get_operator_by_name(params["user_id"])
+        if operator is None:
+            raise NodeOpsError("user not found", "not_found")
+
+        from awb_common.engine import subscription_usage
+
+        def read(engine: str) -> dict[str, Any]:
+            try:
+                return subscription_usage.read(engine, operator.id)
+            except Exception:  # noqa: BLE001 — one provider must not hide the other
+                log.warning("could not read %s subscription usage", engine)
+                return {"status": "unavailable"}
+
+        engines = (ENGINE_CLAUDE, ENGINE_CODEX)
+        with ThreadPoolExecutor(max_workers=len(engines)) as executor:
+            return dict(zip(engines, executor.map(read, engines), strict=True))
 
     def user_detail(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

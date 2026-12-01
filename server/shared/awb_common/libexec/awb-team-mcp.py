@@ -375,6 +375,12 @@ def list_tools(arguments: dict) -> dict:
         names = {tool.get("name") for tool in result.get("tools", [])}
         if "node_usage_get" in names:
             result["rules"] = {"node-usage": "Human node leaders only, checked on every call. Read-only current budget windows or this node's historical usage. Windows follow the administrator schedule (normally 5h, final daily window 4h); the history date filter does not change current budgets. History includes daily token totals by engine and model. Token totals include cache read/write and are not a bill. Never expose conversations, reset budgets, or assume employee ownership grants leader access."}
+        if "employee_subscription_usage" in names:
+            result.setdefault("rules", {})["employee-subscription-usage"] = (
+                "Only signed-in people who manage the target employee can read its node's shared provider windows. "
+                "Use this for Claude Code and Codex subscription quota, not for personal token budgets or run history. "
+                "Unavailable windows do not imply zero usage."
+            )
         if "chat_thread" in names:
             result.setdefault("rules", {})["chat-attachments"] = (
                 "Use a chat message's attachments list to find images and call attachment_download to read them. "
