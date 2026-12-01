@@ -3353,17 +3353,18 @@ const createWindow = () => {
     }
     if (!app.isPackaged) markDesktopDevWindowReady();
     void runComputerUseSmokeIfRequested();
-    // 资源用量窗口不应与主窗口首帧争 CPU。主窗口可见后再后台完成 BrowserWindow、
-    // renderer 和首份进程快照预热；回调绑定当代主窗口，重建/退出后不会创建孤儿窗。
-    resourceUsagePrewarmTimer = setTimeout(() => {
-      resourceUsagePrewarmTimer = null;
-      if (isQuitting || mainWindowRef !== mainWindow || mainWindow.isDestroyed()) return;
-      resourceUsageWindowController.setLocale(
-        currentApplicationMenuLocale ?? getPreferredApplicationLocale(),
-      );
-      resourceUsageWindowController.prewarm();
-    }, 1_500);
-    resourceUsagePrewarmTimer.unref?.();
+    // 资源用量入口只在非 AWB 模式显示。等主窗首帧后再为该入口预热。
+    if (!isAwbProductModeEnabled()) {
+      resourceUsagePrewarmTimer = setTimeout(() => {
+        resourceUsagePrewarmTimer = null;
+        if (isQuitting || mainWindowRef !== mainWindow || mainWindow.isDestroyed()) return;
+        resourceUsageWindowController.setLocale(
+          currentApplicationMenuLocale ?? getPreferredApplicationLocale(),
+        );
+        resourceUsageWindowController.prewarm();
+      }, 1_500);
+      resourceUsagePrewarmTimer.unref?.();
+    }
     // 日志上报的启动补传:采集 + 脱敏是同步的重活,必须让主窗口先出来(内部再延迟 15s,
     // 避开首帧的 IO 争用)。没有待补传标记时是零成本 no-op；补传之后接着试一次当天例行
     // 上报（短会话等不到定时器第一跳）。

@@ -532,10 +532,17 @@ def test_direct_handoff_routes_to_member_then_returns_to_leader() -> None:
     issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
     e.set_runs(issue_id, "completed")
     start = e.run(first, issue_id)
+    from awb_cp.team import desktop_host
+
+    device = desktop_host.sha256_hex("a" * 64)
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamRun, start).context_json = {"desktop_host": device}
+
     _, outcomes = e.emp_comment(issue_id, first, m("employee", second), run_id=start)
     assert [row["target_id"] for row in outcomes] == [second]
     [second_run] = [row for row in e.runs_of(issue_id, status="queued") if row.employee_id == second]
     assert second_run.trigger_source == "squad_handoff_direct"
+    assert desktop_host.bound_device(second_run) == device
     with e.h.ctx.session() as session:
         from awb_cp.team.squads import brief_extension
 

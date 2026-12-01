@@ -2245,7 +2245,7 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "ssh_enabled": _p("boolean", "SSH tool switch: whether it can reach the hosts registered for it "
                                         "(employee_ssh_host_*). Only a person acting as themselves"),
            "memory_enabled": _p("boolean", "Memory switch. Only a person acting as themselves"),
-           "host_enabled": _p("boolean", "Full access to host tools on the run originator’s desktop. Only a person acting as themselves"),
+           "host_enabled": _p("boolean", "Full access to host tools on the run originator’s desktop. Trusted handoffs on the same issue can retain the originating device. Only a person acting as themselves"),
            "docs_enabled": _p("boolean", "Document tools switch (Word / Excel / PPT / PDF). Only a person acting as "
                                          "themselves"),
            "allow_manage_employees": _p("boolean", "Whether it may create / copy / manage digital employees. Only a "

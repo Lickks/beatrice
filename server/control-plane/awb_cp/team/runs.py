@@ -533,6 +533,7 @@ class RunService:
         usage_parent_run_id: str | None = None,
         continuation_of: tm.TeamRun | None = None,
         inherit_host: bool = True,
+        issue_host_handoff: bool = False,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
@@ -547,7 +548,13 @@ class RunService:
             workflow_step = workflow_step or source.workflow_step
             if inherit_host and source.employee_id == employee_id:
                 host_source = source
+        if issue_host_handoff and issue_id and not chat_id and originator_user_id and host_source is None:
+            host_source = desktop_host.issue_handoff_source(
+                session, space_id=employee.space_id, issue_id=issue_id, originator_user_id=originator_user_id,
+            )
         device = desktop_host.attach_to_context(context, originator_user_id, continuation=host_source)
+        if device and issue_id and (bound_issue := session.get(tm.TeamIssue, issue_id)) is not None:
+            context["desktop_host_project_id"] = bound_issue.project_id
         usage_squad = squad_id
         source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
         if not usage_squad and source_id:
