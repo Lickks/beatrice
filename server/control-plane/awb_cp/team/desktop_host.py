@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterator
 
 from fastapi import APIRouter, Body, Header, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -72,6 +73,23 @@ def same_continuation(run: tm.TeamRun | None, *, space_id: str, user_id: str | N
     return bool(run is not None and user_id and (issue_id or chat_id)
                 and run.space_id == space_id and run.originator_user_id == user_id
                 and run.issue_id == issue_id and run.chat_id == chat_id)
+
+
+def issue_handoff_source(session: Session, *, space_id: str, issue_id: str,
+                         originator_user_id: str) -> tm.TeamRun | None:
+    """Find the server-recorded device for a trusted handoff on the same issue."""
+    issue = session.get(tm.TeamIssue, issue_id)
+    if issue is None or issue.space_id != space_id:
+        return None
+    rows = session.scalars(select(tm.TeamRun).where(
+        tm.TeamRun.space_id == space_id,
+        tm.TeamRun.issue_id == issue_id,
+        tm.TeamRun.originator_user_id == originator_user_id,
+        tm.TeamRun.context_json[_BINDING].as_string().is_not(None),
+    ).order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()))
+    return next((row for row in rows if bound_device(row)
+                 and (row.context_json or {}).get("desktop_host_project_id",
+                      (row.context_json or {}).get("runtime_project_id", issue.project_id)) == issue.project_id), None)
 
 
 def remember_wakeup_grant(session: Session, source: tm.TeamRun, rule_id: str, digest: str) -> None:
@@ -138,6 +156,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if run.node_id != node_id or run.status not in ACTIVE:
                 raise TeamForbidden("本次运行已停止或执行节点已变更。", "host_run_unavailable")
             employee = session.get(tm.TeamEmployee, run.employee_id)
+            if failure := ctx.services["runs"].access_failure(session, run):
+                raise TeamForbidden("任务权限已变更，本次运行不能使用本机工具。", failure[0])
             if employee is None or not employee.host_enabled:
                 raise TeamForbidden("数字员工的「本机命令执行」已关闭。请在员工能力中开启后重试。", "host_employee_disabled")
             device = bound_device(run)

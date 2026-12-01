@@ -54,6 +54,28 @@ def test_task_wakeup_keeps_step_and_grants_only_the_registered_desktop_continuat
         e.h.close()
 
 
+@pytest.mark.parametrize(("same_issue", "trusted", "inherits"), [
+    (True, True, True), (True, False, False), (False, True, False),
+])
+def test_issue_handoff_scopes_historical_device_to_trusted_same_issue(same_issue, trusted, inherits):
+    e = WakeupEnv()
+    try:
+        source_issue = e.issue()["id"]
+        target_issue = source_issue if same_issue else e.issue()["id"]
+        device = desktop_host.sha256_hex(DEVICE)
+        e.run_token(source_issue, context={"desktop_host": device})
+        target_employee = e.employee()
+        with e.h.ctx.session() as session:
+            result = e.h.ctx.services["runs"].enqueue(
+                session, employee_id=target_employee, trigger_source="mention",
+                issue_id=target_issue, originator_user_id=e.alice["id"], issue_host_handoff=trusted,
+            )
+            child = session.get(tm.TeamRun, result["run_id"])
+            assert desktop_host.bound_device(child) == (device if inherits else None)
+    finally:
+        e.h.close()
+
+
 def test_desktop_task_wakeup_does_not_join_a_run_from_another_device():
     e = WakeupEnv()
     try:
