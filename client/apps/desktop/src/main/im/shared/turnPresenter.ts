@@ -31,7 +31,7 @@
 import {
   TELEGRAM_PERSONAL_CAPABILITIES,
   type TelegramDriverCapabilities,
-} from '@cindy/im';
+} from '@cindy/im/telegram/presentation-capabilities';
 import type { AgentEvent } from '@cindy/maker-core';
 import {
   buildMessageRenderItems,

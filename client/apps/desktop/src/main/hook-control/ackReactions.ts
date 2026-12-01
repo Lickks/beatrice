@@ -26,7 +26,7 @@ import {
   EXPRESSIVE_DONE_POOL,
   EXPRESSIVE_ERROR_POOL,
   pickExpressiveReaction,
-} from '@cindy/im';
+} from '@cindy/im/telegram/reaction-pool';
 
 /** minimal 档 —— 与个人 bot 逐个对齐, 两个 bot 的表情语义不该各说各话。 */
 const ACK_EMOJI = '👀';

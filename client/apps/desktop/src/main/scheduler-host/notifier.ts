@@ -12,7 +12,8 @@
 
 import type { BrowserWindow } from 'electron';
 import type { Notifier, Schedule, ScheduleRun } from '@cindy/maker-scheduler';
-import { stripXdtFileLinks, stripXdtImageLinks, type FeishuIM } from '@cindy/im';
+import { stripXdtFileLinks, stripXdtImageLinks } from '@cindy/im/xdt-refs';
+import type { FeishuIM } from '@cindy/im';
 
 import type { Logger } from '@cindy/maker-scheduler';
 
@@ -24,7 +25,7 @@ import type { WecomGroupNotificationPublisher } from '../wecomGroupNotification'
 
 export interface DesktopNotifierDeps {
   getMainWindow: () => BrowserWindow | null;
-  feishuIm: FeishuIM;
+  feishuIm: FeishuIM | null;
   logger: Logger;
   /** Global desktop preference and Agent Island arbitration, evaluated at send time. */
   shouldNotifyDesktop: () => boolean;
@@ -98,7 +99,9 @@ export class DesktopNotifier implements Notifier {
     // 飞书 open_id 是 per-app 的,只有 bot 自己 app 内的 open_id 能调它的 IM API;
     // 历史上曾注入登录用户的主 app feishuOpenId 作参考,该字段已随飞书登录
     // 下线一并退役(2026-07)。
-    const ownerOpenId = this.deps.feishuIm.getOwnerOpenId();
+    const { feishuIm } = this.deps;
+    if (!feishuIm) return;
+    const ownerOpenId = feishuIm.getOwnerOpenId();
     if (!ownerOpenId) {
       this.deps.logger.warn?.(
         `[scheduler-notifier] feishu notify skipped: no bot owner bound — user must DM the bot once first (schedule=${schedule.id})`,
@@ -107,7 +110,7 @@ export class DesktopNotifier implements Notifier {
     }
     const text = renderExternalMessage(schedule, run);
     try {
-      await this.deps.feishuIm.sendMarkdownText(ownerOpenId, text);
+      await feishuIm.sendMarkdownText(ownerOpenId, text);
     } catch (err) {
       // 飞书 SDK 包了一层 axios; 400 等业务错误的真正 message 在 response.data.code/msg
       // 里, axios.toString() 看不到。显式拆出来 log, 否则只看到 'Request failed

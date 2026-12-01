@@ -102,7 +102,7 @@ import {
   initGhostGrantConfirmBridge,
   type GhostGrantConfirmInteractionSnapshot,
 } from '../beatrice-brain/ghostGrantConfirmBridge.js';
-import { createFeishuDesktopConfirmNotifier } from '../im/desktopConfirmNoticeWiring.js';
+import { createFeishuDesktopConfirmNotifier } from '@beatrice/desktop-im';
 import {
   initGhostSetupInteractionBridge,
   parseGhostSetupInteractionCommand,
@@ -893,7 +893,7 @@ import {
   resolveScheduledModelSelectionLive,
   verdictForModelRoute,
 } from '../maker-host/model-route-guard-live.js';
-import { setClaudeProxySessionIdResolver } from '../maker-host/anthropic-compat-proxy-host.js';
+import { setClaudeProxySessionIdResolver } from '@beatrice/local-claude-proxy';
 import {
   clearClaudeSessionBackgroundActivity,
   getClaudeSessionBackgroundActivity,

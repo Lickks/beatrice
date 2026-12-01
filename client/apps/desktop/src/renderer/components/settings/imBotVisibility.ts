@@ -62,3 +62,10 @@ export function showTelegramBot(identity: ImBotIdentity): boolean {
   if (awbImOff()) return false;
   return !isCnPersonalIdentity(identity);
 }
+
+/** 「IM 机器人」页面分区 id(与 ?imGroup= 参数共用)。 */
+export type ImBotSettingsGroup = 'cindy' | 'personal';
+
+export function isImBotSettingsGroup(value: string | null): value is ImBotSettingsGroup {
+  return value === 'cindy' || value === 'personal';
+}

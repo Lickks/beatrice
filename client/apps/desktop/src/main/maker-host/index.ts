@@ -121,7 +121,7 @@ import {
   getClaudeEndpoint,
   setClaudeProxyGatewayKeyReader,
   setClaudeProxyOAuthSpawnChecker,
-} from './anthropic-compat-proxy-host.js';
+} from '@beatrice/local-claude-proxy';
 import { resolveRemoteClaudeRoute } from './remote-claude-route.js';
 import { claudeSubagentUsageBridge } from './claude-subagent-usage-bridge.js';
 import { createAutoPermissionReviewer } from './auto-permission-reviewer.js';

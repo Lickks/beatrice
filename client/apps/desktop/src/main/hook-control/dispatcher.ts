@@ -59,7 +59,7 @@ import {
   type TurnDeliveryPayload,
   type TurnEndPayload,
 } from '@cindy/slack-hook-protocol';
-import { createTelegramMessageLifecycle, type TelegramMessageLifecycle } from '@cindy/im';
+import { createTelegramMessageLifecycle, type TelegramMessageLifecycle } from '@cindy/im/telegram/message-lifecycle';
 
 import { HOOK_CHAT_WORKSPACE_ALIAS } from '../../shared/hookControlIpc.js';
 import type { GroupHistoryAccessScope } from '../im/shared/groupHistoryAccess.js';

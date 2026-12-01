@@ -79,7 +79,7 @@ export interface StartSchedulerDeps {
   maker: Maker;
   getDb: () => SchedulerDrizzleDb;
   getMainWindow: () => BrowserWindow | null;
-  feishuIm: FeishuIM;
+  feishuIm: FeishuIM | null;
   logger: Logger;
   beforeDispatchUserTurn?: (sessionId: string) => void | Promise<void>;
   onUndispatchedUserTurn?: (sessionId: string) => void;

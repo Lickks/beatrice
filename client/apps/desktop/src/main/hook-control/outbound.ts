@@ -30,7 +30,7 @@ import {
   collectXdtImageRefs,
   normalizeXdtAbsPath,
   transformXdtRefs,
-} from '@cindy/im';
+} from '@cindy/im/xdt-refs';
 
 const MAX_OUT_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_OUT_FILE_BYTES = 10 * 1024 * 1024;

@@ -26,7 +26,7 @@ import { awbUploadBytes, awbDownloadFile } from '../awb/fsBridge.js';
 import { isAwbRoot, type WriteDocsOutputFn, type ReadRemoteFileFn } from '@cindy/mcps';
 import { getBrowserMcpDeps } from './browser.js';
 import { getComputerMcpDeps } from './computer.js';
-import { feishuIm, wechatIm } from '../im';
+import { feishuIm, wechatIm } from '@beatrice/desktop-im';
 import { getSlackToolBridge } from '../hook-control/slackToolBridge.js';
 import { createLogger } from '../logger.js';
 import { getScheduler } from '../scheduler-host/index.js';
@@ -168,7 +168,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     // githubAccountsMigration 无感搬进意识保险库)。
     // lizi_gitlab 已于 2026-07-14 退役(迁入内置意识 cindy-gitlab;老 PAT +
     // 实例地址由 gitlabAccountsMigration 无感搬进意识多连接声明)。
-    feishuBot: {
+    feishuBot: feishuIm ? {
       // Fallback receiver for send_message_to_user / send_file_to_user when
       // the current session isn't a feishu one — semantically "notify the
       // bot's human owner". Same TOFU accessor scheduler completion
@@ -211,8 +211,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         }
       },
       logger: createLogger('mcp/cindy_feishu_bot'),
-    },
-    wechatBot: {
+    } : undefined,
+    wechatBot: wechatIm ? {
       getActivePeerIdForSession: (sessionId) =>
         wechatIm.getActivePeerIdForSession(sessionId),
       getMostRecentPeerId: () => wechatIm.getMostRecentPeerId(),
@@ -241,7 +241,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         return result;
       },
       logger: createLogger('mcp/cindy_wechat'),
-    },
+    } : undefined,
     // cindy_slack(2026-07-19): Slack 网关工具。桥经 hook-control 的零依赖
     // 注册表取用(静态 import ipc.ts 会与 maker-host 闭环, 见 slackToolBridge
     // 模块头); 未注册 = null, provider isEnabled fail-closed。

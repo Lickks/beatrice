@@ -74,7 +74,7 @@ import {
   invalidateClaudeOAuthRefresh,
   setClaudeOAuthInvalidGrantHandler,
 } from './claude-oauth-refresh.js';
-import { isAnthropicCompatProxyHandleReady } from './anthropic-compat-proxy-host.js';
+import { isAnthropicCompatProxyHandleReady } from '@beatrice/local-claude-proxy';
 import { claudeUpstreamEndpoint } from './runtime-configs.js';
 import { getProviderSecretStore } from '../secrets/providerSecretStore.js';
 import { getAppCapabilities } from '../appCapabilities.js';

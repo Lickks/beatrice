@@ -7,7 +7,11 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./xdt-refs": "./src/xdtRefs.ts",
+    "./telegram/message-lifecycle": "./src/telegram/messageLifecycle.ts",
+    "./telegram/presentation-capabilities": "./src/telegram/presentationCapabilities.ts",
+    "./telegram/reaction-pool": "./src/telegram/reactionPool.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

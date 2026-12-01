@@ -38,10 +38,8 @@ import {
   showLarkBot,
   showTelegramBot,
   type ImBotIdentity,
+  type ImBotSettingsGroup,
 } from './imBotVisibility';
-
-/** 「IM 机器人」页面分区 id(与 ?imGroup= 参数共用)。 */
-export type ImBotSettingsGroup = 'cindy' | 'personal';
 
 /** 分区标题的 i18n key。 */
 const IM_BOT_GROUP_LABEL_KEY: Record<ImBotSettingsGroup, string> = {
@@ -62,10 +60,6 @@ function GroupTip({ message }: { message: string }) {
       <p className="text-12 leading-[1.6] text-[var(--text-secondary)]">{message}</p>
     </div>
   );
-}
-
-export function isImBotSettingsGroup(value: string | null): value is ImBotSettingsGroup {
-  return value === 'cindy' || value === 'personal';
 }
 
 /** 个人栏内容 —— 用户自配凭证的机器人(国区个人账号无 Discord/Lark/Telegram)。 */
