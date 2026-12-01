@@ -318,18 +318,8 @@
     "delete": "오토파일럿 삭제",
     "replay": "재생",
     "replayed": "전달을 재생했습니다",
-    "versions": "규칙 버전",
-    "ruleStatus": "상태",
-    "systemActor": "시스템",
     "statusSwitch": "오토파일럿 켜기",
-    "versionCreated": "생성",
     "createdVia": "{{employee}}({{creator}} 대신 생성)",
-    "onBehalf": "{{employee}}({{creator}} 대신)",
-    "versionStatus": {
-      "active": "재개",
-      "paused": "일시 중지",
-      "archived": "삭제"
-    },
     "lastRunFailed": "마지막 실행 실패",
     "retried": "재시도를 시작했습니다",
     "retrying": "실행 중…",

@@ -318,18 +318,8 @@
     "delete": "刪除自動化",
     "replay": "重放",
     "replayed": "已重放這次投遞",
-    "versions": "規則版本",
-    "ruleStatus": "啟用狀態",
-    "systemActor": "系統",
     "statusSwitch": "啟用自動化",
-    "versionCreated": "新建",
     "createdVia": "{{employee}}（代 {{creator}} 建立）",
-    "onBehalf": "{{employee}}（代 {{creator}}）",
-    "versionStatus": {
-      "active": "恢復",
-      "paused": "暫停",
-      "archived": "刪除"
-    },
     "lastRunFailed": "最近一次運行失敗",
     "retried": "已開始重試",
     "retrying": "運行中…",

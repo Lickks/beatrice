@@ -103,7 +103,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 投递记录就是自动化运行表里 `source='webhook'` 的行（Multica 单独一张投递表、由后台 worker 派发）；重放接口不按 `Idempotency-Key` 去重。
       投递详情照 Multica 存签名结果、挑出来的请求头（签名头只记有没有）、原始请求体、回给发送方的响应码和响应体、收到次数，单条详情走 `GET /autopilots/{id}/runs/{run_id}`（Multica `/deliveries/{id}`）。没有 Multica 的「分发尝试次数」「下次分发时间」「去重来源」：我们收到就同步派发，去重键只认 `Idempotency-Key` / `X-GitHub-Delivery`。
     - 同一触发器每分钟派发超过 60 次直接回 429（Multica 先收下投递、推迟派发）。限流计数在进程内：Multica 配了 Redis 才跨实例共享，控制面单进程、不带 Redis。
-    - 规则版本记在动态里（Multica 单独一张表），只给详情页列最近 20 条、带改动字段；不给运行记 `rule_version_id`、不做责任人归属。
+    - 规则版本记在动态里（Multica 单独一张表），详情页和详情接口照 Multica 省略历史版本；不给运行记 `rule_version_id`、不做责任人归属。
 21. **事件唤醒**：事件名（`task.*`）、任务 metadata 键值与 `issue.metadata_changed`、头部 chip 含 `child_done` 系统规则都和 Multica 一致。剩下的差别：
     - metadata / 属性事件里改动键的列表叫 `changed_keys`（Multica 叫 `changed_fields`）。
     - metadata 改动推的实时事件是 `issue:updated`（Multica 是 `issue_metadata:changed`）。

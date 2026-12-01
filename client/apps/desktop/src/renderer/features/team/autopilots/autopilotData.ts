@@ -90,20 +90,6 @@ export interface Autopilot {
   updated_at: string;
   can_write?: boolean;
   can_manage_access?: boolean;
-  /** 详情接口才带：最近的规则版本（改执行方 / 状态 / 模式 / Runbook / 标题模板 / 触发器） */
-  rule_versions?: RuleVersion[];
-}
-
-export interface RuleVersion {
-  id: string;
-  created_at: string;
-  actor_type: 'member' | 'system' | 'employee';
-  actor_name: string;
-  /** 员工代主人操作时的主人 */
-  on_behalf_of_name?: string | null;
-  changed: string[];
-  /** 改完之后的执行方、状态、模式 */
-  config_summary?: { status?: AutopilotStatus };
 }
 
 export interface AutopilotRun {

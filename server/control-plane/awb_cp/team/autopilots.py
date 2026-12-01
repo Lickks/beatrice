@@ -19,8 +19,7 @@
   满了这个 IP 的所有投递都拒）；同一触发器每分钟派发 60 次
 - 规则版本（照 Multica ``RecordAutopilotRuleVersion``）：建自动化、改执行方 / 状态 / 模式 / Runbook / 标题模板、
   加删触发器、改触发器的启用 / 时间表 / 事件过滤、归档、自动暂停时在 ``team_activity``（``issue_id`` 为空、
-  ``action='autopilot_rule_version'``）记一条，配置摘要只有执行方、状态、模式（不存 Runbook）；
-  详情接口的 ``rule_versions`` 带最近 20 条
+  ``action='autopilot_rule_version'``）记一条，配置摘要只有执行方、状态、模式（不存 Runbook）。
 """
 
 from __future__ import annotations
@@ -767,26 +766,6 @@ def _created_via_employee(session: Session, ap: tm.TeamAutopilot) -> str | None:
         tm.TeamActivity.space_id == ap.space_id, tm.TeamActivity.issue_id.is_(None),
         tm.TeamActivity.action == RULE_VERSION_ACTION, tm.TeamActivity.actor_type == ACTOR_EMPLOYEE))
     return next((row.actor_id for row in rows if (row.details_json or {}).get("autopilot_id") == ap.id), None)
-
-
-def rule_versions(session: Session, ap: tm.TeamAutopilot, limit: int = 20) -> list[dict[str, Any]]:
-    # ponytail: 版本行按空间取再按 autopilot_id 过滤（JSON 列不跨库建索引），量大时给 team_activity 加列
-    rows = session.scalars(select(tm.TeamActivity).where(
-        tm.TeamActivity.space_id == ap.space_id, tm.TeamActivity.issue_id.is_(None),
-        tm.TeamActivity.action == RULE_VERSION_ACTION).order_by(tm.TeamActivity.created_at.desc()).limit(1000))
-    out = []
-    for row in rows:
-        d = row.details_json or {}
-        if d.get("autopilot_id") == ap.id:
-            out.append({"id": row.id, "created_at": row.created_at, "actor_type": row.actor_type, "actor_id": row.actor_id,
-                        "actor_name": _assignee_name(session, ACTOR_EMPLOYEE, row.actor_id)
-                        if row.actor_type == ACTOR_EMPLOYEE else display_name(session, row.actor_id),
-                        "changed": d.get("changed") or [],
-                        "on_behalf_of_name": display_name(session, d.get("on_behalf_of")) or None,
-                        "config_summary": d.get("config_summary") or {}})
-            if len(out) >= limit:
-                break
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1866,7 +1845,8 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     def autopilot_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return {"autopilots": svc.list(session, ident.space_id, _viewer(ident), args.get("status"), access.for_identity(session, ident))}
 
-    @tool("autopilot_get", "One autopilot with its triggers (multica autopilot get). Webhook URLs are never returned; "
+    @tool("autopilot_get", "Current autopilot configuration and triggers (multica autopilot get). "
+          "For execution history, use autopilot_runs. Webhook URLs are never returned; "
           "triggers carry has_webhook_token / webhook_token_hint instead.", {"autopilot_id": ap_ref}, ("autopilot_id",))
     def autopilot_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         principals = access.for_identity(session, ident)
@@ -2016,7 +1996,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_route(autopilot_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             ap = svc.load(session, autopilot_id, user["id"])
-            return ok({**autopilot_view(session, ap, user["id"]), "rule_versions": rule_versions(session, ap)})
+            return ok(autopilot_view(session, ap, user["id"]))
 
     @router.patch("/v1/autopilots/{autopilot_id}")
     def update_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),

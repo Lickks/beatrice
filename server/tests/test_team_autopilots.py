@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import null, select
 
 from awb_cp.team import models as tm
+from awb_cp.team.autopilots import RULE_VERSION_ACTION
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
 from awb_cp.team.cron import CronError, parse
 from team_harness import TeamHarness
@@ -979,6 +980,17 @@ def test_webhook_per_trigger_budget_counts_only_dispatched_deliveries() -> None:
     assert [x["status"] for x in e.runs(ap["id"])] == ["ignored"]  # 超额的投递不落库
 
 
+def _rule_version_activities(e: Env, autopilot_id: str) -> list[tm.TeamActivity]:
+    with e.h.ctx.session() as session:
+        rows = list(session.scalars(select(tm.TeamActivity).where(
+            tm.TeamActivity.space_id == e.space,
+            tm.TeamActivity.issue_id.is_(None),
+            tm.TeamActivity.action == RULE_VERSION_ACTION,
+        ).order_by(tm.TeamActivity.created_at.desc())))
+        session.expunge_all()
+    return [row for row in rows if row.details_json["autopilot_id"] == autopilot_id]
+
+
 def test_rule_versions_follow_multica_publishes() -> None:
     e = Env()
     ap = e.autopilot()
@@ -992,15 +1004,21 @@ def test_rule_versions_follow_multica_publishes() -> None:
            json={"signing_secret": "s3cret-s3cret-s3cret"})  # 换密钥不算
     e.call("DELETE", f"/autopilots/{ap['id']}/triggers/{trig['id']}")
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "active"})
     e.call("DELETE", f"/autopilots/{ap['id']}")
-    versions = e.call("GET", f"/autopilots/{ap['id']}")["rule_versions"]
-    assert [v["changed"] for v in versions] == [
-        ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
+    detail = e.call("GET", f"/autopilots/{ap['id']}")
+    assert detail["description"] == "New runbook"
+    assert detail["status"] == "archived"
+    assert "rule_versions" not in detail
+    versions = _rule_version_activities(e, ap["id"])
+    assert [v.details_json["changed"] for v in versions] == [
+        ["status"], ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
         ["execution_mode", "description"],
         ["assignee_type", "assignee_id", "status", "execution_mode", "description", "issue_title_template"]]
-    assert versions[0]["config_summary"] == {"assignee_type": "employee", "assignee_id": e.emp, "status": "archived",
-                                             "execution_mode": "run_only"}
-    assert versions[0]["actor_type"] == "member" and versions[0]["actor_name"]
+    assert versions[0].details_json["config_summary"] == {
+        "assignee_type": "employee", "assignee_id": e.emp, "status": "archived", "execution_mode": "run_only"}
+    assert [v.details_json["config_summary"]["status"] for v in versions[:3]] == ["archived", "active", "paused"]
+    assert (versions[0].actor_type, versions[0].actor_id) == ("member", e.alice["id"])
 
 
 def test_auto_pause_records_system_rule_version() -> None:
@@ -1008,9 +1026,10 @@ def test_auto_pause_records_system_rule_version() -> None:
     noisy = e.autopilot(execution_mode="run_only")
     _seed_runs(e, noisy["id"], failed=50, completed=0)
     assert e.h.ctx.services["autopilots"].failure_monitor() == [noisy["id"]]
-    latest = e.call("GET", f"/autopilots/{noisy['id']}")["rule_versions"][0]
-    assert (latest["actor_type"], latest["changed"], latest["config_summary"]["status"]) == ("system", ["status"],
-                                                                                             "paused")
+    latest = _rule_version_activities(e, noisy["id"])[0]
+    assert latest.actor_type == "system"
+    assert latest.details_json["changed"] == ["status"]
+    assert latest.details_json["config_summary"]["status"] == "paused"
 
 
 # ---------------------------------------------------------------------------
@@ -1054,8 +1073,9 @@ def test_employee_creates_autopilot_with_triggers_in_one_call() -> None:
     got = e.call("GET", f"/autopilots/{created['id']}")
     assert (got["created_by"], got["created_via_employee_id"], got["created_via_employee_name"]) == (
         e.alice["id"], e.emp, "Bot")
-    version = got["rule_versions"][-1]
-    assert (version["actor_type"], version["actor_name"], version["on_behalf_of_name"]) == ("employee", "Bot", "Alice")
+    version, = _rule_version_activities(e, created["id"])
+    assert (version.actor_type, version.actor_id, version.details_json["on_behalf_of"]) == (
+        "employee", e.emp, e.alice["id"])
     # 人在页面上建的没有代建人
     assert e.autopilot()["created_via_employee_id"] is None
     # 时间表缺 cron、webhook 带 cron 都拒；拒了不留半截自动化

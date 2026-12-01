@@ -17,7 +17,7 @@
  * 数据没回来前画属性 / 触发器 / 运行历史三段骨架，请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该自动化」。
  * 宽窗口原因列最多两行不截断，窄窗口能展开的行在状态后挂 ›；从列表「上次运行」进来先滚到这里）、
  * Webhook 运行展开后还有收起的事件预览（照 Multica webhook-payload-preview）、
- * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、规则版本（暂停 / 恢复分开写）、协作者、
+ * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
 import { toggleAtScrollAnchor } from '../components/scrollAnchorToggle';
@@ -57,7 +57,6 @@ import {
   STATUS_TEXT,
   type Autopilot,
   type AutopilotRun,
-  type RuleVersion,
 } from '../autopilots/autopilotData';
 import { DeliveryDetailDialog, WebhookPayloadPreview } from '../autopilots/DeliveryDetail';
 import { TriggersSection } from '../autopilots/TriggersSection';
@@ -143,15 +142,6 @@ const EMPTY_LINE = 'py-4 text-center text-13 text-muted-foreground';
 /** Runbook 里的 Markdown 标题封顶到正文大小，不把页面撑开 */
 const RUNBOOK_CLASS = '[&_h1]:!my-2 [&_h1]:!text-[15px] [&_h1]:!font-semibold [&_h2]:!my-2 [&_h2]:!text-[14px] [&_h2]:!font-semibold '
   + '[&_h3]:!text-[14px] [&_h4]:!text-[14px]';
-
-/** 规则版本里改动的字段 → 属性区的文案 key */
-const VERSION_FIELD: Record<string, string> = {
-  assignee_type: 'assignee', assignee_id: 'assignee', status: 'ruleStatus', description: 'runbook',
-  execution_mode: 'outputMode', issue_title_template: 'titleTemplate', triggers: 'triggers',
-};
-
-/** 新建那一版把这些字段全记成「改了」，显示成「新建」 */
-const CREATED_FIELDS = 6;
 
 const HISTORY_ID = 'autopilot-run-history';
 
@@ -383,21 +373,6 @@ export function AutopilotDetailPage() {
     act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed')).then((ok) => { if (ok) revealHistory(); return ok; });
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
-
-  /** 新建 / 暂停 / 恢复 / 删除单独说，其余列出改了哪些 */
-  const versionLabel = (v: RuleVersion) => {
-    if (v.changed.length >= CREATED_FIELDS) return t('detail.versionCreated');
-    const status = v.config_summary?.status;
-    return [...new Set(v.changed.map((f) => (f === 'status' && status
-      ? t(`detail.versionStatus.${status}`)
-      : t(`detail.${VERSION_FIELD[f] ?? 'properties'}`))))].join('、');
-  };
-  const versionActor = (v: RuleVersion) => {
-    if (v.actor_type === 'system') return t('detail.systemActor');
-    return v.actor_type === 'employee' && v.on_behalf_of_name
-      ? t('detail.onBehalf', { employee: v.actor_name, creator: v.on_behalf_of_name })
-      : v.actor_name;
-  };
 
   return (
     <TeamPage
@@ -693,20 +668,6 @@ export function AutopilotDetailPage() {
                 ))}
               </ul>
             )}
-          </Section>
-        )}
-
-        {(ap.rule_versions ?? []).length > 0 && (
-          <Section title={t('detail.versions')}>
-            <ul className="flex flex-col gap-1.5 text-13">
-              {(ap.rule_versions ?? []).map((v) => (
-                <li key={v.id} className="flex flex-wrap gap-x-3">
-                  <span className="whitespace-nowrap text-12 text-muted-foreground">{formatShortDateTime(v.created_at, i18n.language)}</span>
-                  <span>{versionActor(v)}</span>
-                  <span className="text-muted-foreground">{versionLabel(v)}</span>
-                </li>
-              ))}
-            </ul>
           </Section>
         )}
 
