@@ -104,6 +104,7 @@ class Target:
     handoff_squad_id: str | None = None
     handoff_reason: str | None = None
     handoff_round: int | None = None
+    leader_dispatch: bool = False
 
 
 @dataclass
@@ -345,10 +346,21 @@ class TriggerService:
         if change.entered_handoff_step and decision.squad_id:
             workflow_step = change.issue.status
             context["workflow_handoff_revision"] = int(change.issue.revision)
+        source_run = session.get(tm.TeamRun, change.run_id) if change.run_id else None
+        trusted_transition = change.entered_handoff_step and (
+            change.actor_type == ACTOR_MEMBER or
+            (change.actor_type == ACTOR_EMPLOYEE and source_run is not None and
+             source_run.employee_id == change.actor_id and source_run.space_id == change.issue.space_id and (
+                source_run.issue_id == change.issue.id or
+                (source_run.kind == "autopilot" and change.issue.project_id and
+                 (source_run.context_json or {}).get("runtime_project_id") == change.issue.project_id)
+            ))
+        )
         result = runs.enqueue(
             session, employee_id=decision.employee.user_id, kind="issue", trigger_source=decision.source,
             issue_id=change.issue.id, handoff_note=change.handoff_note, is_leader=decision.squad_id is not None,
             squad_id=decision.squad_id, workflow_step=workflow_step,
+            issue_host_handoff=bool(trusted_transition),
             originator_user_id=self.originator(session, change.actor_type, change.actor_id, change.run_id),
             # 第 27 项：数字员工在运行里分配 / 移出 backlog 出来的运行，最终失败时回传给这次运行
             delegated_from_run_id=change.run_id if change.actor_type == ACTOR_EMPLOYEE else None,
@@ -587,10 +599,12 @@ class TriggerService:
             author_run = session.get(tm.TeamRun, run_id)
             if author_run and author_run.employee_id == actor_id and author_run.issue_id == issue.id:
                 squad = leader_squad(session, author_run)
-                if squad and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id and squad.collaboration_mode == "direct":
+                if squad and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id:
                     for target in targets:
                         if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, target.employee.user_id)):
-                            target.handoff_squad_id, target.handoff_reason = squad.id, "leader_dispatch"
+                            target.leader_dispatch = True
+                            if squad.collaboration_mode == "direct":
+                                target.handoff_squad_id, target.handoff_reason = squad.id, "leader_dispatch"
                 elif not targets and not blocked and (squad := squad_for_member_run(session, issue, author_run)) and squad.collaboration_mode == "direct":
                     human = next((m for m in parse_mentions(comment.content) if m.type == ACTOR_MEMBER), None)
                     if human and member_role(session, issue.space_id, human.id):
@@ -731,6 +745,8 @@ class TriggerService:
                     context={"handoff_squad_id": target.handoff_squad_id} if target.handoff_reason == "direct" else None,
                     handoff_note=("Review this squad handoff: " + target.handoff_reason
                                   if target.source == "squad_handoff_return" and target.handoff_reason else ""),
+                    issue_host_handoff=bool(target.leader_dispatch or target.handoff_reason == "direct" or
+                                            target.source == "squad_handoff_return"),
                     delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None,
                 )
             if target.handoff_reason and result["status"] in ("queued", "coalesced", "deferred", "steered"):

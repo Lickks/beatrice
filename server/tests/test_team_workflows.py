@@ -271,7 +271,9 @@ def test_handoff_assigns_and_runs(previous_status: str) -> None:
     manual = e.issue(project_id=project, assignee_type="member", assignee_id=e.carol["id"])
     assert manual["assignee_id"] == e.carol["id"]
     with e.h.ctx.session() as session:
-        session.get(tm.TeamRun, run.id).status = previous_status
+        previous = session.get(tm.TeamRun, run.id)
+        previous.status = previous_status
+        previous.context_json = {"desktop_host": "a" * 64, "desktop_host_project_id": project}
     # 交接预览
     preview = e.req("GET", f"/issues/{created['id']}/workflow-handoff?status=in_review")
     assert preview["handoff"] and (preview["handler_type"], preview["handler_id"]) == ("employee", reviewer)
@@ -289,6 +291,7 @@ def test_handoff_assigns_and_runs(previous_status: str) -> None:
     assert runs[builder].status == "cancelled"
     assert (runs[reviewer].status, runs[reviewer].trigger_source, runs[reviewer].workflow_step) == \
         ("queued", "assign", "in_review")
+    assert runs[reviewer].context_json["desktop_host"] == "a" * 64
     with e.h.ctx.session() as s:
         acts = [a.details_json for a in s.scalars(select(tm.TeamActivity).where(
             tm.TeamActivity.issue_id == created["id"], tm.TeamActivity.action == "workflow_handoff"))]
