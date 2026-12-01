@@ -2898,6 +2898,7 @@ function MessageFileOrigin({ boundary, children }: { boundary?: SessionProjectFi
       ...current,
       workingDir: boundary.workingDir,
       origin: resolveSessionFileOrigin(undefined, boundary.remoteHostId),
+      fromPreviousProject: boundary.workingDir !== current.workingDir,
     }
     : current, [boundary, current]);
   return <ChatSessionFileProvider value={context}>{children}</ChatSessionFileProvider>;

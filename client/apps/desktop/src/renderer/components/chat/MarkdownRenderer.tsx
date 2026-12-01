@@ -1453,6 +1453,7 @@ async function activateResolvedLocalTarget(
     origin: SessionFileOrigin;
     workingDir: string;
     sessionId?: string;
+    fromPreviousProject?: boolean;
     sidebarTargetSessionId?: string;
   },
   setLightboxSrc: (src: string) => void,
@@ -1464,7 +1465,7 @@ async function activateResolvedLocalTarget(
   // 已按会话路由远端)。workdir 外目录进不了树:本地退回 Finder 定位,远程给
   // 明确提示;无会话上下文(理论不可达,防御)同样走本地定位兜底。
   if (target.localKind === 'directory') {
-    const rel = toWorkdirRel(ctx.workingDir, target.absPath);
+    const rel = ctx.fromPreviousProject ? null : toWorkdirRel(ctx.workingDir, target.absPath);
     const sidebarTargetSessionId = ctx.sidebarTargetSessionId ?? ctx.sessionId;
     if (rel && sidebarTargetSessionId) {
       await openDirInSidebarFileBrowser(sidebarTargetSessionId, rel);

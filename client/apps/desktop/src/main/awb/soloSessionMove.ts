@@ -67,6 +67,11 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
   const readBinding = () => client.rpc<{ id: string; workspace_name: string }>(
     'session_get', { session_id: serverId },
   );
+  const reconcile = (observeOnly: boolean) => client.rpc<{ id: string; workspace_name: string }>(
+    'session_move_workspace', {
+      session_id: serverId, source: sourceWorkspace, target: targetWorkspace, observe_only: observeOnly,
+    },
+  );
   const clearIntent = async (bindingMissing = false) => {
     scope.assertCurrent();
     // A deleted Server binding must not fall through to an empty conversation.
@@ -92,11 +97,7 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
       // even when its scratch workspace is still registered on the node.
       await ensureRegisteredTarget(target, scope.assertCurrent);
       scope.assertCurrent();
-      const result = await client.rpc<{ id: string; workspace_name: string }>('session_move_workspace', {
-        session_id: serverId,
-        source: sourceWorkspace,
-        target: targetWorkspace,
-      });
+      const result = await reconcile(false);
       if (result.id !== serverId || result.workspace_name !== targetWorkspace) {
         throw new SoloSessionMoveError('unconfirmed');
       }
@@ -104,7 +105,9 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
       const definitive = error instanceof SoloSessionMoveError && error.reason === 'unavailable' ||
         error instanceof AwbHttpError && definitiveErrors.has(error.code);
       if (!definitive) throw new SoloSessionMoveError('unconfirmed');
-      const observed = await readBinding().catch(() => null);
+      // A disconnected move may still be committing. Observe under its lock
+      // before clearing the only durable record of the pending route change.
+      const observed = await reconcile(true).catch(() => null);
       if (observed?.id !== serverId) throw new SoloSessionMoveError('unconfirmed');
       if (observed.workspace_name === sourceWorkspace) return clearIntent();
       if (observed.workspace_name !== targetWorkspace) throw new SoloSessionMoveError('unconfirmed');

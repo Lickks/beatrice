@@ -38,6 +38,8 @@ export interface ChatSessionFileContextValue {
   workingDir: string;
   /** 文件来源判别(local / device / ssh)。 */
   origin: SessionFileOrigin;
+  /** The message's project differs from the workspace currently shown in the sidebar. */
+  fromPreviousProject?: boolean;
 }
 
 const DEFAULT_VALUE: ChatSessionFileContextValue = Object.freeze({

@@ -218,7 +218,7 @@ export function useFileChipContextMenu({
     const sessionId = sidebarFileTargetSessionId;
     if (!sessionId) return;
     const abs = await getAbsPath();
-    const rel = toWorkdirRel(sessionFileCtx.workingDir, abs);
+    const rel = sessionFileCtx.fromPreviousProject ? null : toWorkdirRel(sessionFileCtx.workingDir, abs);
     try {
       if (sidebarFileBrowserKind === 'directory') {
         if (!rel) {
@@ -286,7 +286,8 @@ export function useFileChipContextMenu({
   const run = (action: () => Promise<void>) => () => {
     void action().catch(() => toast.error(t('chat.markdownRenderer.openLinkFailed')));
   };
-  const canLocateInSidebar = Boolean(sidebarFileTargetSessionId && sessionFileCtx.workingDir);
+  const canLocateInSidebar = Boolean(sidebarFileTargetSessionId && sessionFileCtx.workingDir &&
+    !(sessionFileCtx.fromPreviousProject && sidebarFileBrowserKind === 'directory'));
   const canOpenWithDefault =
     sidebarFileBrowserKind === 'file' && !(remoteOrigin && isDangerousAttachmentName(fileName));
   const hasOpenActions = canOpenInBrowser || canLocateInSidebar || canOpenWithDefault;

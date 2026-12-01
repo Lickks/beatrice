@@ -159,7 +159,9 @@ export function TextLightbox({ filePath, fileName, initialLine, initialHeadingId
   // 能定位到缓存副本,跟文件在远端的真实位置无关)。不依赖缓存副本,恒可点。
   const sidebarSessionId = useSidebarTargetSessionId(sessionFileCtx.sessionId);
   const sidebarRelPath =
-    remoteOrigin && sidebarSessionId ? toWorkdirRel(sessionFileCtx.workingDir, filePath) : null;
+    remoteOrigin && sidebarSessionId && !sessionFileCtx.fromPreviousProject
+      ? toWorkdirRel(sessionFileCtx.workingDir, filePath)
+      : null;
 
   const handleClose = useCallback(() => {
     if (isClosingRef.current) return;

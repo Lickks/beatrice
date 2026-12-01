@@ -57,7 +57,7 @@ describe('pending Solo project move', () => {
       workingDir: 'awb://target', remoteHostId: 'awb',
     });
     expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
-      session_id: 'sess_1', source: 'source', target: 'target',
+      session_id: 'sess_1', source: 'source', target: 'target', observe_only: false,
     });
   });
 
@@ -69,8 +69,20 @@ describe('pending Solo project move', () => {
 
     await expect(finishPendingSoloSessionMove(row, scope)).rejects.toMatchObject({ reason: 'unavailable' });
     expect(written).toEqual([{ pendingProjectMove: null }]);
-    expect(h.rpc).not.toHaveBeenCalledWith('session_move_workspace', expect.anything());
+    expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
+      session_id: 'sess_1', source: 'source', target: 'ssh-host', observe_only: true,
+    });
     expect(h.ensureWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('preserves a committed route when its reply was lost and the SSH catalog changed', async () => {
+    const { row, scope, written } = fixture('ssh://host/');
+    h.rpc.mockResolvedValueOnce({ id: 'sess_1', workspace_name: 'source' })
+      .mockResolvedValueOnce({ hosts: [] })
+      .mockResolvedValueOnce({ id: 'sess_1', workspace_name: 'ssh-host' });
+
+    await expect(finishPendingSoloSessionMove(row, scope)).resolves.toMatchObject({ workingDir: 'ssh://host/' });
+    expect(written).toEqual([expect.objectContaining({ projectMoved: true })]);
   });
 
   it('finalizes a lost successful SSH root move with no duplicate RPC', async () => {

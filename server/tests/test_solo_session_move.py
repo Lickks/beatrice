@@ -23,10 +23,13 @@ def test_move_preserves_solo_binding_and_is_idempotent(tmp_path, monkeypatch):
         lambda *args: prepared.append(args),
     )
     context = AuthContext(kind="operator", operator=operator)
-    request = {"session_id": session["id"], "source": source.name, "target": target.name}
+    request = {"session_id": session["id"], "source": source.name, "target": target.name, "observe_only": False}
 
+    assert router.session_move_workspace(context, {**request, "observe_only": True})["workspace_name"] == source.name
+    assert not prepared
     assert router.session_move_workspace(context, request)["workspace_name"] == target.name
     assert router.session_move_workspace(context, request)["workspace_name"] == target.name
+    assert router.session_move_workspace(context, {**request, "observe_only": True})["workspace_name"] == target.name
     assert len(prepared) == 1
     assert store.get_session(operator, session["id"])["resume_id"] == native_id
     assert len(store.list_sessions(operator)) == 1
@@ -43,7 +46,7 @@ def test_move_rejects_another_operators_session(tmp_path):
     with pytest.raises(RpcError, match="session not found"):
         router.session_move_workspace(
             AuthContext(kind="operator", operator=bob),
-            {"session_id": session["id"], "source": "source", "target": "target"},
+            {"session_id": session["id"], "source": "source", "target": "target", "observe_only": True},
         )
 
 

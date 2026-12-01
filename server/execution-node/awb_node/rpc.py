@@ -1344,6 +1344,9 @@ class RpcRouter:
         sid, source, target = (params.get(key) for key in ("session_id", "source", "target"))
         if not all(isinstance(v, str) and v and len(v) <= 128 for v in (sid, source, target)):
             raise RpcError("session_id, source and target are required", "bad_params")
+        observe_only = params.get("observe_only")
+        if not isinstance(observe_only, bool):
+            raise RpcError("observe_only must be a boolean", "bad_params")
         if source == target or target == "default":
             raise RpcError("select another project", "bad_params")
 
@@ -1354,6 +1357,8 @@ class RpcRouter:
             if (is_team_chat_workspace(session["workspace_name"]) or is_team_chat_workspace(target)
                     or str(session["title"]).startswith("[team]")):
                 raise RpcError("workspace move requires a Solo session", "forbidden", 403)
+            if observe_only:
+                return {"id": sid, "workspace_name": session["workspace_name"]}
             target_row = self.store.get_workspace(operator, target)
             if not target_row or target_row.name != target:
                 raise RpcError("workspace not found", "not_found", 404)
