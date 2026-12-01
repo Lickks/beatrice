@@ -28,6 +28,8 @@ import logging
 import time
 from typing import Any, Callable, Protocol
 
+from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, MIGRATION_TARGET_WRITE_PHASES
+
 log = logging.getLogger("awb.cp.migration")
 
 #: 各类节点调用的超时（秒）。传输类调用不设整体超时，这里是「多久没有任何数据
@@ -67,7 +69,7 @@ PHASES = (
 )
 
 #: 落位已经动过目标节点上的账号目录与账本行：从这里起失败要清目标。
-_TOUCHED_TARGET_PHASES = ("commit", "verify", "flip")
+_TOUCHED_TARGET_PHASES = MIGRATION_TARGET_WRITE_PHASES
 
 
 class MigrationError(RuntimeError):
@@ -109,11 +111,11 @@ class MigrationTransport(Protocol):
         """
         ...
 
-    def commit(self, node_id: str, user_id: str) -> dict[str, Any]: ...
+    def commit(self, node_id: str, user_id: str, migration_id: str) -> dict[str, Any]: ...
 
     def clear_staging(self, node_id: str, user_id: str) -> Any: ...
 
-    def clear_user_data(self, node_id: str, user_id: str) -> Any: ...
+    def clear_user_data(self, node_id: str, user_id: str, migration_id: str) -> Any: ...
 
     def remove_user(self, node_id: str, user_id: str) -> Any: ...
 
@@ -131,6 +133,8 @@ def build_plan(service: Any, params: dict[str, Any]) -> dict[str, Any]:
     target_node_id = str(params.get("home_node_id") or params.get("node_id") or "")
     blockers: list[str] = []
     warnings: list[str] = []
+    if not source_node_id:
+        blockers.append("source_node_required")
     if not target_node_id:
         blockers.append("target_node_required")
     if source_node_id == target_node_id:
@@ -294,7 +298,7 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
 
         # 5) 目标节点落位（改名 + 导入账本行 + 隔离修复）。
         phase("commit")
-        committed = transport.commit(target_node_id, user_id)
+        committed = transport.commit(target_node_id, user_id, migration_id)
         if not committed.get("ok", True):
             raise MigrationError(str(committed.get("error") or "target commit failed"), "commit_failed")
 
@@ -302,14 +306,12 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         _verify_counts(expected_rows, committed.get("rows") or {})
         _verify_files(expected_files, committed.get("files_total"))
 
-        # 6) 全部数据落地后才翻归属。``assign_user`` 一成功就立刻落 flipped=True：
-        #    那一刻是真正的不可逆点，之后任何失败（哪怕只是推投影失败）都该走
-        #    「翻回源」而不是「清目标」——否则归属已指目标、数据却被清掉。
+        # 6) 全部数据落地后才翻归属，同事务记下 flipped=True，供回滚和重启恢复使用。
         phase("flip")
-        store.assign_user(user_id, target_node_id)
-        store.update_migration(migration_id, flipped=True)
+        store.assign_user(user_id, target_node_id, migration_id=migration_id)
         refreshed = store.get_user(user_id) or user
-        transport.push_projection(target_node_id, refreshed)
+        projection = transport.push_projection(target_node_id, refreshed)
+        projection_pending = isinstance(projection, dict) and projection.get("ok") is False
 
         # 7) 翻完再驱逐一次源节点：冻结之后到翻归属之间若有推送把投影挂回去过，
         #    这里兜底摘掉。失败只告警——心跳对账也会摘，只是慢一点。
@@ -319,9 +321,9 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         except Exception:  # noqa: BLE001
             log.warning("migration %s: evict source projection failed (non-fatal)", migration_id)
 
-        phase("done")
         store.update_migration(
             migration_id,
+            phase="projection_pending" if projection_pending else "done",
             state="succeeded",
             finished_at=_now(store),
         )
@@ -330,23 +332,26 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
     except Exception as error:  # noqa: BLE001 — 任何失败都要回收 + 记账
         cancelled = isinstance(error, MigrationCancelled)
         reached = str((store.get_migration(migration_id) or {}).get("phase") or "")
-        # 先落终态：账号不再算「迁移中」，回滚推回源节点的投影才不会被挡掉，
-        # 心跳对账也会照常下发。
-        store.update_migration(
-            migration_id,
-            state="cancelled" if cancelled else "failed",
-            error_text=None if cancelled else str(error)[:2000],
-            finished_at=_now(store),
-        )
-        _rollback(
+        # Allow source projection during rollback without releasing account admission.
+        touched_target = reached in _TOUCHED_TARGET_PHASES
+        current = store.get_migration(migration_id) or {}
+        phase("rollback_target" if touched_target and not current.get("flipped") else "rollback")
+        cleanup_confirmed = _rollback(
             service,
             store,
             migration_id,
             user_id,
             source_node_id,
             target_node_id,
-            touched_target=reached in _TOUCHED_TARGET_PHASES,
+            touched_target=touched_target,
             drop_staging=cancelled,
+        )
+        store.update_migration(
+            migration_id,
+            phase=reached if cleanup_confirmed else MIGRATION_CLEANUP_PENDING,
+            state="cancelled" if cancelled else "failed",
+            error_text=None if cancelled else str(error)[:2000],
+            finished_at=_now(store),
         )
         if cancelled:
             log.info("migration %s cancelled", migration_id)
@@ -389,7 +394,7 @@ def _rollback(
     *,
     touched_target: bool,
     drop_staging: bool,
-) -> None:
+) -> bool:
     """失败回收。
 
     - 翻归属之后：反向 flip 回源（源数据没动过）。
@@ -402,19 +407,21 @@ def _rollback(
     current = store.get_migration(migration_id) or {}
     if bool(current.get("flipped")):
         try:
-            store.assign_user(user_id, source_node_id)
+            store.assign_user(user_id, source_node_id, migration_id=migration_id)
             user = store.get_user(user_id)
             if user is not None:
                 transport.push_projection(source_node_id, user)
         except Exception:  # noqa: BLE001
             log.exception("migration %s: rollback flip back to source failed", migration_id)
-        return
+        return True
+    cleanup_confirmed = True
     if touched_target:
         try:
-            transport.clear_user_data(target_node_id, user_id)
+            confirm_rollback_cleanup(transport, target_node_id, user_id, migration_id)
         except Exception:  # noqa: BLE001
-            log.warning("migration %s: rollback cleanup on target failed", migration_id)
-    if touched_target or drop_staging:
+            cleanup_confirmed = False
+            log.warning("migration %s: rollback cleanup on target not confirmed", migration_id, exc_info=True)
+    elif drop_staging:
         try:
             transport.clear_staging(target_node_id, user_id)
         except Exception:  # noqa: BLE001
@@ -425,6 +432,13 @@ def _rollback(
             transport.push_projection(source_node_id, user)
     except Exception:  # noqa: BLE001
         log.warning("migration %s: rollback re-projection on source failed", migration_id)
+    return cleanup_confirmed
+
+
+def confirm_rollback_cleanup(transport: MigrationTransport, target: str, user_id: str, migration_id: str) -> None:
+    result = transport.clear_user_data(target, user_id, migration_id)
+    if isinstance(result, dict) and result.get("ok") is False:
+        raise MigrationError(str(result.get("error") or "target cleanup failed"), "cleanup_incomplete")
 
 
 def _now(store: Any) -> str:

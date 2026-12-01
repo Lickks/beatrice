@@ -27,12 +27,13 @@ export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
   const percent = !done && total > 0 ? Math.floor((Math.min(Number(migration.bytes_done || 0), total) / total) * 100) : null;
   const failed = migration.state === "failed";
   const resumable = failed && !migration.flipped;
+  const cleanupPending = migration.phase === "rollback_pending";
   const shown = open ?? failed;
   const disabled = ctx.busy;
 
   const text =
     migration.state === "running" ? `正在迁移 ${route} · ${phase}${percent !== null ? ` · ${percent}%` : ""}${migration.cancel_requested ? " · 正在取消…" : ""}`
-    : migration.state === "succeeded" ? `已迁移完成 ${route}，源节点数据待清理`
+    : migration.state === "succeeded" ? `已迁移完成 ${route}，源节点数据待清理${migration.phase === "projection_pending" ? "，请先确认目标节点可用" : ""}`
     : failed ? `迁移失败 ${route} · 停在「${phase}」`
     : `迁移已取消 ${route}`;
 
@@ -46,7 +47,7 @@ export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
               <button type="button" className="secondary sm" disabled={disabled} onClick={() => void ctx.run(async () => { ctx.setMigration((await cancelOperatorMigration(token, migration.id)).migration); }, "已请求取消，目标节点上已传的部分会删掉", { reload: "control" })}>取消迁移</button>
             )}
             {resumable && (
-              <button type="button" className="secondary sm" disabled={disabled} onClick={() => void ctx.run(async () => { await discardMigrationStaging(token, migration.id); }, "已清理目标节点上的暂存", { reload: "control" })}>放弃续传</button>
+              <button type="button" className="secondary sm" disabled={disabled} onClick={() => void ctx.run(async () => { await discardMigrationStaging(token, migration.id); await ctx.refreshMigration(); }, cleanupPending ? "目标节点已清理，可以重新迁移" : "已清理目标节点上的暂存", { reload: "control" })}>{cleanupPending ? "重试清理目标节点" : "放弃续传"}</button>
             )}
             {migration.state === "succeeded" && (
               <button type="button" className="danger sm" disabled={disabled} onClick={() => void ctx.run(async () => { await cleanupMigratedSource(token, { migrationId: migration.id }); hide(); }, "源节点数据已清理", { reload: "control" })}>清理源节点数据</button>
@@ -68,7 +69,7 @@ export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
             <Field label="用时">{migrationElapsed(migration.created_at, migration.finished_at)}</Field>
           </Fields>
           {migration.error && <p className="err acc-empty">失败原因：{migration.error}</p>}
-          {resumable && <p className="muted acc-empty">已传到目标节点的部分保留着，再次「迁移到其它节点…」选同一个目标会接着传；不打算再迁就放弃续传，释放目标节点磁盘。</p>}
+          {resumable && !cleanupPending && <p className="muted acc-empty">已传到目标节点的部分保留着，再次「迁移到其它节点…」选同一个目标会接着传；不打算再迁就放弃续传，释放目标节点磁盘。</p>}
         </div>
       )}
     </div>

@@ -9,6 +9,8 @@ import NodeSelect from "../../components/NodeSelect";
 import { toast } from "../../components/ui";
 import { CONFIRM_BODY, isAi, lifecycleOf, message, setOperatorLifecycle, type OperatorRow } from "../operatorShared";
 
+export const MAX_MIGRATION_BATCH = 50;
+
 type Dialog = null | "assign" | "group" | "suspend";
 
 export default function BulkBar({
@@ -17,6 +19,7 @@ export default function BulkBar({
   nodes,
   groups,
   onClear,
+  onMigrate,
   onDone,
   onError,
 }: {
@@ -25,6 +28,7 @@ export default function BulkBar({
   nodes: ControlPlaneNode[];
   groups: ModelGroup[];
   onClear: () => void;
+  onMigrate: () => void;
   onDone: () => Promise<void>;
   onError: (text: string) => void;
 }) {
@@ -75,6 +79,13 @@ export default function BulkBar({
           title={unassigned.length ? undefined : "所选账号都已有归属节点；换节点属于迁移，请到账号详情或把账号拖到别的节点上"}
           onClick={() => { setNodeId(""); setDialog("assign"); }}
         >分配节点</button>
+        <button
+          type="button"
+          className="secondary sm"
+          disabled={busy || picked.length > MAX_MIGRATION_BATCH || unassigned.length === picked.length}
+          title={picked.length > MAX_MIGRATION_BATCH ? `每批最多 ${MAX_MIGRATION_BATCH} 个账号` : undefined}
+          onClick={onMigrate}
+        >批量迁移…</button>
         <button className="secondary sm" disabled={busy} onClick={() => { setGroupId(""); setDialog("group"); }}>模型分组</button>
         <button className="secondary sm" disabled={busy || !suspendable.length} onClick={() => setDialog("suspend")}>停用</button>
         <button

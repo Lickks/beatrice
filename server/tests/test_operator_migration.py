@@ -102,7 +102,7 @@ class FakeTransport:
         self._maybe_fail(kind)
         return {"plan": plan, "stage": {"ok": True, "files": 1, "rows": dict(self.rows) if with_rows else None}}
 
-    def commit(self, node_id: str, user_id: str) -> dict[str, Any]:
+    def commit(self, node_id: str, user_id: str, migration_id: str) -> dict[str, Any]:
         self.calls.append(f"commit:{node_id}")
         self._maybe_fail("commit")
         return {"ok": True, "rows": dict(self.rows), "files_total": self.committed_files}
@@ -115,9 +115,9 @@ class FakeTransport:
         self.calls.append(f"clear_staging:{node_id}")
         return {"ok": True}
 
-    def clear_user_data(self, node_id: str, user_id: str) -> Any:
+    def clear_user_data(self, node_id: str, user_id: str, migration_id: str) -> Any:
         self.calls.append(f"clear:{node_id}")
-        return {"ok": True}
+        return self.clear_staging(node_id, user_id)
 
     def remove_user(self, node_id: str, user_id: str) -> Any:
         self.calls.append(f"remove:{node_id}")
@@ -967,3 +967,153 @@ def test_migration_projection_uses_tree_repair_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", open_request)
     assert service.migration_transport.push_projection(node["id"], user)["ok"]
     assert seen == [("user_projection_upsert", COMMIT_TIMEOUT)]
+
+
+def test_flip_and_recovery_share_the_same_durable_assignment(tmp_path: Path) -> None:
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    migration = service.store.create_migration(user_id, source, target)
+
+    service.store.assign_user(user_id, target, migration_id=migration["id"])
+    assert service.store.recover_interrupted_migrations() == 1
+    assert service.store.get_migration(migration["id"])["state"] == "succeeded"
+    assert service.store.get_user_assignment(user_id)["node_id"] == target
+
+
+def test_batch_continues_after_changed_source_and_returns_same_request(tmp_path: Path, monkeypatch) -> None:
+    from awb_cp.operator_migration_batches import OperatorMigrationBatches
+
+    class DeferredWorker:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("awb_cp.operator_migration_batches.Thread", DeferredWorker)
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    first = ctx["user"]["id"]
+    second = service.create_user(username="bob", password="pw-123456", display_name="Bob", node_id=source)["user"]["id"]
+    skipped = service.create_user(username="carol", password="pw-123456", display_name="Carol", node_id=target)["user"]["id"]
+    batcher = OperatorMigrationBatches(service, lambda _user: None)
+    assert batcher.preview({"user_id": skipped, "target_node_id": target})["blockers"] == ["already_on_target_node"]
+    assert batcher.preview({"user_id": "alice", "target_node_id": target})["blockers"] == ["user_missing"]
+    params = {
+        "request_id": "8abd6dbb-c76b-4d29-8dc3-9d0c57c1f40f", "target_node_id": target,
+        "items": [
+            {"user_id": first, "source_node_id": source, "source_revision": 1},
+            {"user_id": second, "source_node_id": source, "source_revision": 1},
+            {"user_id": skipped, "source_node_id": target, "source_revision": 1, "skip_reason": "already_on_target_node"},
+        ],
+    }
+
+    batch = batcher.start(params)["batch"]
+    assert batcher.start(params)["batch"]["id"] == batch["id"]
+    with pytest.raises(ConflictError):
+        batcher.start({**params, "items": params["items"][1:]})
+    with pytest.raises(ConflictError):
+        batcher.start({**params, "request_id": "1abd6dbb-c76b-4d29-8dc3-9d0c57c1f40f"})
+    # A round trip leaves the same source node with a different revision.
+    service.assign_user(first, target)
+    service.assign_user(first, source)
+    batcher.run(batch["id"])
+
+    finished = batcher.status({"batch_id": batch["id"]})["batch"]
+    assert finished["state"] == "finished"
+    assert [item["state"] for item in finished["items"]] == ["not_run", "succeeded", "skipped"]
+    assert finished["items"][0]["migration"] is None
+    assert "归属已变化" in finished["items"][0]["reason"]
+    assert finished["items"][1]["migration"]["id"] == service.store.latest_migration_for_user(second)["id"]
+    assert service.store.get_user_assignment(first)["node_id"] == source
+    assert service.store.get_user_assignment(second)["node_id"] == target
+    assert service.store.latest_migration_for_user(skipped) is None
+    assert batcher.list({})["batches"][0]["id"] == batch["id"]
+
+
+def test_recovery_reports_only_the_child_that_actually_started(tmp_path: Path) -> None:
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    first = ctx["user"]["id"]
+    second = service.create_user(username="bob", password="pw-123456", display_name="Bob", node_id=source)["user"]["id"]
+    service.store.submit_migration_batch("mb_test", target, "test", [
+        {"user_id": first, "state": "queued"}, {"user_id": second, "state": "queued"},
+    ])
+    migration = service.store.create_migration(first, source, target, batch_id="mb_test")
+    service.store.assign_user(first, target, migration_id=migration["id"])
+
+    service.store.recover_interrupted_migrations()
+
+    batch = service.store.get_migration_batch("mb_test")
+    assert batch["state"] == "finished"
+    assert [item["state"] for item in batch["items"]] == ["succeeded", "not_run"]
+    assert batch["items"][0]["migration"]["id"] == migration["id"]
+    assert batch["items"][1]["migration"] is None
+
+
+def test_rollback_keeps_running_guard_until_cleaned(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    migration = service.store.create_migration(user_id, source, target)
+    transport.fail_on = "commit"
+
+    def clear(_node, _user, _migration):
+        assert service.store.active_migration_for_user(user_id)["id"] == migration["id"]
+        assert user_id not in service.store.users_migrating_off(source)
+        with pytest.raises(ConflictError):
+            service.assign_user(user_id, target)
+
+    transport.clear_user_data = clear
+    run_migration(service, service.store, migration)
+    assert service.store.get_migration(migration["id"])["state"] == "failed"
+    assert service.store.active_migration_for_user(user_id) is None
+
+
+def test_unconfirmed_rollback_blocks_migration_until_target_acknowledges(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    job = service.store.create_migration(user_id, source, target)
+    transport.fail_on = "commit"
+    cleanup = transport.clear_user_data
+
+    def unavailable(_node, _user, _job):
+        raise TimeoutError("node has not confirmed cleanup")
+
+    transport.clear_user_data = unavailable
+    run_migration(service, service.store, job)
+    terminal = service.store.get_migration(job["id"])
+    assert terminal["state"] == "failed"
+    assert terminal["phase"] == "rollback_pending"
+    assert service.store.get_user_assignment(user_id)["node_id"] == source
+    with pytest.raises(ControlPlaneError, match="already running"):
+        service.start_operator_migration({"user_id": user_id, "node_id": target})
+    assert service.store.recover_interrupted_migrations() == 0
+    assert service.store.active_migration_for_user(user_id)["id"] == job["id"]
+
+    transport.clear_user_data = cleanup
+    service.discard_migration_staging({"migration_id": job["id"]})
+    assert service.store.active_migration_for_user(user_id) is None
+
+
+def test_restart_fences_target_if_interrupted_during_commit(tmp_path: Path) -> None:
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    job = service.store.create_migration(user_id, source, target)
+    service.store.update_migration(job["id"], phase="commit")
+
+    service.store.recover_interrupted_migrations()
+
+    assert service.store.active_migration_for_user(user_id)["phase"] == "rollback_pending"
+    assert service.store.get_user_assignment(user_id)["node_id"] == source

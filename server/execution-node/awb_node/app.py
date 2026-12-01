@@ -1752,7 +1752,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             chunks = transfer.manifest_chunks(operator)
         except (NodeOpsError, TransferError) as error:
             return _transfer_error(error, user_id)
-        return StreamingResponse(chunks, media_type="application/x-ndjson")
+        def guarded_chunks() -> Any:
+            with node_ops.migration_write_guard(operator):
+                yield from chunks
+
+        return StreamingResponse(guarded_chunks(), media_type="application/x-ndjson")
 
     @app.get("/internal/admin/transfer/log")
     def transfer_log(
@@ -1785,7 +1789,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         def work() -> Any:
             transfer, operator = _transfer_target(user_id)
-            return {"result": transfer.plan(operator, _request_reader(request, loop))}
+            with node_ops.migration_write_guard(operator):
+                return {"result": transfer.plan(operator, _request_reader(request, loop))}
 
         try:
             return await asyncio.to_thread(work)
@@ -1834,7 +1839,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         def chunks() -> Any:
             try:
-                yield from transfer.export_chunks(operator, need, rows=rows)
+                with node_ops.migration_write_guard(operator):
+                    yield from transfer.export_chunks(operator, need, rows=rows)
             finally:
                 need.close()
 
@@ -1851,7 +1857,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         def work() -> Any:
             transfer, operator = _transfer_target(user_id)
-            return {"result": transfer.stage(operator, _request_reader(request, loop))}
+            with node_ops.migration_write_guard(operator):
+                return {"result": transfer.stage(operator, _request_reader(request, loop))}
 
         try:
             return await asyncio.to_thread(work)

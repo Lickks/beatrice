@@ -889,12 +889,22 @@ class RunService:
     # 节点侧：领取
     # ------------------------------------------------------------------
 
+    def migration_dispatch_guard(self):
+        """A migration start and dispatch must not both take the same employee."""
+        return self._claim_lock
+
     def _node_employee_ids(self, session: Session, node_id: str) -> list[str]:
         return list(
             session.scalars(
                 select(tm.TeamEmployee.user_id)
                 .join(cm.UserNodeAssignment, cm.UserNodeAssignment.user_id == tm.TeamEmployee.user_id)
-                .where(cm.UserNodeAssignment.node_id == node_id, tm.TeamEmployee.archived_at.is_(None))
+                .where(
+                    cm.UserNodeAssignment.node_id == node_id, tm.TeamEmployee.archived_at.is_(None),
+                    ~select(cm.OperatorMigration.id).where(
+                        cm.OperatorMigration.user_id == tm.TeamEmployee.user_id,
+                        cm.OperatorMigration.state == "running",
+                    ).exists(),
+                )
             )
         )
 
