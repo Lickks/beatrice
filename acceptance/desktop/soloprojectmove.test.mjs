@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   WEEKLY, SSH_BASE, SSH_HOST, acc, accName, after, app, chooseEngine, choosePermission,
@@ -22,6 +24,7 @@ for (const engine of ['Claude Code', 'Codex']) {
         const created = [];
         let id;
         let originalEngine;
+        let localFixture;
         try {
           for (const project of targetKind === 'AWB' ? [origin, target] : [origin]) {
             await api.must('workspace_create', { name: project });
@@ -32,6 +35,22 @@ for (const engine of ['Claude Code', 'Codex']) {
           originalEngine = await currentEngine(page);
           await chooseEngine(page, engine === 'Claude Code' ? 'Claude' : engine);
           await choosePermission(page, '完全访问');
+          const attachmentName = 'move-source-file.txt';
+          const attachmentText = `File from ${origin}`;
+          localFixture = mkdtempSync(join(tmpdir(), 'acc-move-'));
+          const attachmentPath = join(localFixture, attachmentName);
+          writeFileSync(attachmentPath, attachmentText);
+          const editor = page.locator('[contenteditable="true"]').first();
+          await editor.click();
+          await page.keyboard.press('Control+A');
+          await page.keyboard.press('Delete');
+          await editor.type('@');
+          const [chooser] = await Promise.all([
+            page.waitForEvent('filechooser'),
+            page.getByText('添加文件、图片或视频…', { exact: true }).first().click(),
+          ]);
+          await chooser.setFiles(attachmentPath);
+          await page.getByRole('button', { name: /move-source-file\.txt/ }).first().waitFor({ timeout: 30_000 });
           await sendChatMessage(page, `记住这次谈话的暗号 ${marker}。不要调用工具，只回复 MOVE_READY。`);
           await page.waitForFunction(() => /^#\/cc-agent\/[0-9a-f-]{36}(?:\?|$)/.test(location.hash));
           id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
@@ -63,6 +82,9 @@ for (const engine of ['Claude Code', 'Codex']) {
           await go(page, '#/cc-agent/new');
           await go(page, `#/cc-agent/${id}`);
           await stream.getByText('MOVE_READY', { exact: true }).waitFor();
+          await stream.getByRole('button', { name: /move-source-file\.txt/ }).first().click();
+          await page.getByText(attachmentText, { exact: true }).first().waitFor();
+          await closeMenus(page);
           await sendChatMessage(page, '运行 pwd。用一行回复：上轮记住的暗号，然后一个空格，最后跟 pwd 输出路径的最后一级目录名。');
           const cwdName = targetKind === 'SSH'
             ? ('ssh-' + expected.slice('ssh://'.length).replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 48))
@@ -75,6 +97,7 @@ for (const engine of ['Claude Code', 'Codex']) {
             });
           }
         } finally {
+          if (localFixture) rmSync(localFixture, { recursive: true, force: true });
           await closeMenus(page);
           if (id) await deleteSession(page, id);
           if (originalEngine) {

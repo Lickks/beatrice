@@ -79,3 +79,20 @@ def test_claude_move_back_preserves_new_history_and_operator_ownership(tmp_path)
     with pytest.raises(MoveUnavailable, match="diverged"):
         _copy_claude_history(operator, native_id, source, target)
     assert second.read_text() == two
+
+
+def test_codex_move_finds_archived_rollout_beyond_active_listing_cap(tmp_path):
+    from awb_node.session.codex_host import find_unique_rollout_path
+
+    active = tmp_path / "sessions" / "2026" / "12" / "01"
+    archived = tmp_path / "archived_sessions"
+    active.mkdir(parents=True)
+    archived.mkdir()
+    for i in range(2001):
+        (active / f"rollout-hidden-{i}.jsonl").touch()
+    thread = "11111111-2222-3333-4444-555555555555"
+    exact = archived / f"rollout-2026-12-01-{thread}.jsonl"
+    exact.touch()
+    assert find_unique_rollout_path(tmp_path, thread) == exact
+    (active / exact.name).touch()
+    assert find_unique_rollout_path(tmp_path, thread) is None

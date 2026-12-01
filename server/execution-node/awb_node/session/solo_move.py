@@ -13,6 +13,7 @@ from uuid import uuid4
 from awb_common import fs_identity
 from awb_common.ownership import open_operator_dir
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
+from awb_node.session.codex_host import codex_home_dir, find_unique_rollout_path
 from awb_node.session.startup_resume import (
     _claude_live_sessions,
     _codex_loaded_threads,
@@ -65,15 +66,11 @@ def prepare_native_history(operator, session, source: Path, target: Path, ccmgr,
 
     # The Codex rollout is operator-wide, so the same thread is resumed in
     # the new cwd. Check the persisted thread identity before committing.
-    matches = [
-        entry["path"] for entry in fs.list_agent_transcripts(
-            agent="codex", home_dir=operator.home_dir, personal_root=operator.personal_root,
-        )["files"] if entry["path"].endswith(f"-{native_id}.jsonl")
-    ]
-    if len(matches) != 1:
+    rollout = find_unique_rollout_path(codex_home_dir(operator.personal_root), native_id)
+    if rollout is None:
         raise MoveUnavailable("Codex rollout is missing or ambiguous")
     first = fs.read_agent_transcript(
-        matches[0], agent="codex", home_dir=operator.home_dir, personal_root=operator.personal_root,
+        str(rollout), agent="codex", home_dir=operator.home_dir, personal_root=operator.personal_root,
         offset=0, max_bytes=256 * 1024,
     )
     if not first:

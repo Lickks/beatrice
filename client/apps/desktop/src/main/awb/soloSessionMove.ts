@@ -64,30 +64,51 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
     eq(sessions.pendingProjectMove, target));
   scope.assertCurrent();
   const client = createAwbNodeClient();
+  const readBinding = () => client.rpc<{ id: string; workspace_name: string }>(
+    'session_get', { session_id: serverId },
+  );
+  const clearIntent = async (bindingMissing = false) => {
+    scope.assertCurrent();
+    // A deleted Server binding must not fall through to an empty conversation.
+    await scope.db.update(sessions).set({
+      pendingProjectMove: null,
+      ...(bindingMissing ? { projectMoved: true } : {}),
+    }).where(where).run();
+    throw new SoloSessionMoveError('unavailable');
+  };
+  let binding;
   try {
-    const result = await client.rpc<{ id: string; workspace_name: string }>('session_move_workspace', {
-      session_id: serverId,
-      source: sourceWorkspace,
-      target: targetWorkspace,
-    });
-    if (result.id !== serverId || result.workspace_name !== targetWorkspace) {
-      throw new SoloSessionMoveError('unconfirmed');
-    }
+    binding = await readBinding();
   } catch (error) {
-    // An explicit rejection may follow a previously lost success. Confirm
-    // source on the same Server binding before canceling the durable intent.
-    if (error instanceof AwbHttpError && definitiveErrors.has(error.code)) {
-      scope.assertCurrent();
-      const bound = await client.rpc<{ workspace_name: string }>('session_get', {
-        session_id: serverId,
-      }).catch(() => null);
-      scope.assertCurrent();
-      if (bound?.workspace_name === sourceWorkspace) {
-        await scope.db.update(sessions).set({ pendingProjectMove: null }).where(where).run();
-        throw new SoloSessionMoveError('unavailable');
-      }
-    }
+    if (error instanceof AwbHttpError && error.code === 'not_found') return clearIntent(true);
     throw new SoloSessionMoveError('unconfirmed');
+  }
+  scope.assertCurrent();
+  if (binding.id !== serverId) throw new SoloSessionMoveError('unconfirmed');
+  if (binding.workspace_name !== targetWorkspace) {
+    if (binding.workspace_name !== sourceWorkspace) throw new SoloSessionMoveError('unconfirmed');
+    try {
+      // The SSH project catalog may have changed while the intent was pending,
+      // even when its scratch workspace is still registered on the node.
+      await ensureRegisteredTarget(target, scope.assertCurrent);
+      scope.assertCurrent();
+      const result = await client.rpc<{ id: string; workspace_name: string }>('session_move_workspace', {
+        session_id: serverId,
+        source: sourceWorkspace,
+        target: targetWorkspace,
+      });
+      if (result.id !== serverId || result.workspace_name !== targetWorkspace) {
+        throw new SoloSessionMoveError('unconfirmed');
+      }
+    } catch (error) {
+      const definitive = error instanceof SoloSessionMoveError && error.reason === 'unavailable' ||
+        error instanceof AwbHttpError && definitiveErrors.has(error.code);
+      if (!definitive) throw new SoloSessionMoveError('unconfirmed');
+      const observed = await readBinding().catch(() => null);
+      if (observed?.id !== serverId) throw new SoloSessionMoveError('unconfirmed');
+      if (observed.workspace_name === sourceWorkspace) return clearIntent();
+      if (observed.workspace_name !== targetWorkspace) throw new SoloSessionMoveError('unconfirmed');
+    }
   }
   scope.assertCurrent();
   const patch = { workingDir: target, ...resolveAwbWorkspaceTarget(target) };
@@ -109,7 +130,7 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
   return patch;
 }
 
-async function ensureRegisteredTarget(target: string, assertCurrent: () => void) {
+async function ensureRegisteredTarget(target: string, assertCurrent: () => void, prepare = true) {
   const ssh = parseSshProjectWorkingDir(target);
   const workspace = workspaceName(target);
   if (workspace === 'default') throw new SoloSessionMoveError('unavailable');
@@ -129,7 +150,7 @@ async function ensureRegisteredTarget(target: string, assertCurrent: () => void)
   }
   assertCurrent();
   // The catalog registers the SSH target before any conversation needs its scratch root.
-  await awbEnsureWorkspaceNamed(workspace, { createIfMissing: true });
+  if (prepare) await awbEnsureWorkspaceNamed(workspace, { createIfMissing: true });
 }
 
 /** Run only from a trusted Solo renderer, under the session send/route lock. */
@@ -179,7 +200,7 @@ export async function moveSoloSessionProject(
     throw new SoloSessionMoveError('busy');
   }
   assertCurrent();
-  await ensureRegisteredTarget(target, assertCurrent);
+  await ensureRegisteredTarget(target, assertCurrent, false);
   assertCurrent();
   await prepareRuntime();
   assertCurrent();

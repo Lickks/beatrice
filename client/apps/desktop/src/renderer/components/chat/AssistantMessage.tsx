@@ -53,7 +53,7 @@ import type { AgentKind as RendererAgentKind } from '@/lib/ccAgent.types';
 import type { TurnUsageDetails } from '../../../shared/turnUsageDetails';
 import type { RegionalMoney } from '../../../shared/regionalMoney';
 import { useAgentCapabilities, type AgentKind as MakerAgentKind } from '@/hooks/useAgentCapabilities';
-import { useSessionFileOrigin } from './ChatSessionFileContext';
+import { useChatSessionFile } from './ChatSessionFileContext';
 import { isAwbBackedSession } from '../../../shared/awbProfile';
 import { originDeviceId } from '@/lib/sessionFileOrigin';
 import { buildSessionMessageDeepLink } from '@/lib/deepLink';
@@ -265,7 +265,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   const makerKind: MakerAgentKind = agentKind === 'codex' || agentKind === 'pi' ? agentKind : 'claude-code';
   // device-link 远程会话:fork 能力按被控端读(本机会话 deviceId undefined,行为不变)。
   // deviceId 取自 ChatSessionFileContext(MessageStream 顶层订阅式构造,见该文件注释)。
-  const sessionFileOrigin = useSessionFileOrigin();
+  const { origin: sessionFileOrigin, workingDir: contextWorkdir } = useChatSessionFile();
+  const fileWorkingDir = contextWorkdir || workingDir;
   const { capabilities } = useAgentCapabilities(
     backend ? null : makerKind,
     currentSessionId ? originDeviceId(sessionFileOrigin) : undefined,
@@ -371,7 +372,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             />
           ) : isStreaming && USE_LINE_COMMIT_STREAMING && !hasRichAnswer(content) ? (
             <StreamingBody
-              workingDir={workingDir}
+              workingDir={fileWorkingDir}
               content={displayContent}
               localFileRefs={localFileRefs}
               currentSessionId={currentSessionId}
@@ -385,7 +386,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             // 100ms throttle, false 时无节流, 行为和该文件性能优化前完全一致。
             <MarkdownRenderer
               renderRichAnswers
-              workingDir={workingDir}
+              workingDir={fileWorkingDir}
               content={displayContent}
               isStreaming={isStreaming}
               streamFadeKey={streamFadeKey}

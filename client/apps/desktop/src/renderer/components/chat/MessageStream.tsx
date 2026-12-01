@@ -1444,6 +1444,7 @@ export function buildRenderItems(
     turnChangeSets?: readonly TurnChangeSetSummary[];
     /** Session working directory for opaque generated-file fallback chips. */
     workingDir?: string;
+    projectFileHistory?: readonly SessionProjectFileBoundary[] | null;
     /** Durable Subagent status; a terminal record outranks the paired result text. */
     subagentRunStatuses?: SubagentRunStatusIndex;
   },
@@ -1774,7 +1775,8 @@ export function buildRenderItems(
     const slice = originalTurnSlice(lo, hi);
     const hasFollowingUser = hi < messages.length;
     const turnSealed = isGeneratedFilesTurnSealed(slice, hasFollowingUser);
-    const workingDir = opts?.workingDir ?? '';
+    const fileBoundary = historicalProjectFileBoundary(opts?.projectFileHistory, slice[0]?.createdAt);
+    const workingDir = fileBoundary?.workingDir ?? opts?.workingDir ?? '';
     const generatedFiles = workingDir
       ? collectCachedGeneratedFiles(slice, workingDir).filter((file) => {
           const normalized = pathKey(file.path);
@@ -2690,15 +2692,17 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                     }
 
                     if (item.type === 'generated_files') {
+                      const recordedAt = item.turnStartMs === null ? undefined : new Date(item.turnStartMs).toISOString();
                       return (
-                        <GeneratedFilesCard
-                          key={item.key}
-                          renderItemKey={item.key}
-                          files={item.files}
-                          turnStartMs={item.turnStartMs}
-                          turnEndMs={item.turnEndMs}
-                          turnSealed={item.turnSealed === true}
-                        />
+                        <MessageFileOrigin key={item.key} boundary={historicalProjectFileBoundary(projectFileHistory, recordedAt)}>
+                          <GeneratedFilesCard
+                            renderItemKey={item.key}
+                            files={item.files}
+                            turnStartMs={item.turnStartMs}
+                            turnEndMs={item.turnEndMs}
+                            turnSealed={item.turnSealed === true}
+                          />
+                        </MessageFileOrigin>
                       );
                     }
 
@@ -2855,33 +2859,33 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                           <ShareMessageCheckbox clientId={msg.clientId} />
                         ) : null}
                         <MessageFileOrigin boundary={historicalProjectFileBoundary(projectFileHistory, msg.createdAt)}>
-                        <MessageItem
-                          message={msg}
-                          toolResult={singleResultMap.get(msg.clientId)}
-                          workingDir={workingDir}
-                          sessionId={sessionId}
-                          sessionTitle={sessionTitle}
-                          agentKind={agentKind}
-                          remoteHostId={remoteHostId}
-                          sessionRunning={isSessionStreaming}
-                          assistantForkBlocked={shouldBlockAssistantFork(
-                            isSessionStreaming,
-                            msg,
-                            assistantsWithFollowingUserBoundary,
-                          )}
-                          assistantIsTurnFinal={turnFinalAssistantClientIds.has(msg.clientId)}
-                          userTurnUsageDetails={userTurnUsageDetailsByAssistantId.get(msg.clientId)}
-                          isFirstUserMessage={msg.clientId === firstUserMessageClientId}
-                          isLastUserMessage={msg.clientId === lastUserMessageClientId}
-                          isLastUserInput={msg.clientId === lastUserInputClientId}
-                          isContinuationTurnOwner={msg.clientId === continuationTurnClientId}
-                          continuationInFlightProjectionCapability={
-                            continuationInFlightProjectionCapability
-                          }
-                          isActiveError={msg.role === 'error' && msg.clientId === activeErrorClientId}
-                          conversation={conversation}
-                          localFileRefs={localFileRefs}
-                        />
+                          <MessageItem
+                            message={msg}
+                            toolResult={singleResultMap.get(msg.clientId)}
+                            workingDir={workingDir}
+                            sessionId={sessionId}
+                            sessionTitle={sessionTitle}
+                            agentKind={agentKind}
+                            remoteHostId={remoteHostId}
+                            sessionRunning={isSessionStreaming}
+                            assistantForkBlocked={shouldBlockAssistantFork(
+                              isSessionStreaming,
+                              msg,
+                              assistantsWithFollowingUserBoundary,
+                            )}
+                            assistantIsTurnFinal={turnFinalAssistantClientIds.has(msg.clientId)}
+                            userTurnUsageDetails={userTurnUsageDetailsByAssistantId.get(msg.clientId)}
+                            isFirstUserMessage={msg.clientId === firstUserMessageClientId}
+                            isLastUserMessage={msg.clientId === lastUserMessageClientId}
+                            isLastUserInput={msg.clientId === lastUserInputClientId}
+                            isContinuationTurnOwner={msg.clientId === continuationTurnClientId}
+                            continuationInFlightProjectionCapability={
+                              continuationInFlightProjectionCapability
+                            }
+                            isActiveError={msg.role === 'error' && msg.clientId === activeErrorClientId}
+                            conversation={conversation}
+                            localFileRefs={localFileRefs}
+                          />
                         </MessageFileOrigin>
                       </div>
                     );
@@ -3189,6 +3193,7 @@ function CompleteMessageStream({
         historyWindowHasIsland,
         turnChangeSets,
         workingDir,
+        projectFileHistory,
         sessionId,
         subagentRunStatuses,
       ],
@@ -3198,6 +3203,7 @@ function CompleteMessageStream({
             !historyLoaded || Boolean(hasMoreMessages) || historyWindowHasIsland,
           turnChangeSets,
           workingDir,
+          projectFileHistory,
           subagentRunStatuses,
         }),
     );
@@ -3215,6 +3221,7 @@ function CompleteMessageStream({
     historyWindowHasIsland,
     turnChangeSets,
     workingDir,
+    projectFileHistory,
     sessionId,
     streamProjection,
   ]);
