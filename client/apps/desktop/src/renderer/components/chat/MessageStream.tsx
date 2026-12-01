@@ -350,7 +350,9 @@ import {
 import { ChatImageView } from './ChatImageView';
 import { ImageGalleryContext, type GalleryImage } from './ImageGalleryContext';
 import { GhostFulfillmentContext } from './GhostSummonCard';
-import { ChatSessionFileProvider, useChatSessionFileValue } from './ChatSessionFileContext';
+import { historicalProjectFileBoundary, type SessionProjectFileBoundary } from '../../../shared/sessionProjectFileHistory';
+import { resolveSessionFileOrigin } from '@/lib/sessionFileOrigin';
+import { ChatSessionFileProvider, useChatSessionFile, useChatSessionFileValue } from './ChatSessionFileContext';
 import { toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
 import { rewriteToRemoteMediaOrigin, type RemoteMediaOrigin } from '@/../shared/remoteMediaUrl';
 import { isGhostCallToolName } from '@/../shared/ghost';
@@ -436,6 +438,7 @@ interface MessageStreamProps {
    *  triggers extra re-renders mid-session. */
   workingDir: string;
   messages: ChatMessage[];
+  projectFileHistory?: readonly SessionProjectFileBoundary[] | null;
   /** Persisted row already owned by the live error banner; keep its recovery state there. */
   activeErrorClientId?: string | null;
   historyLoaded: boolean;
@@ -2619,6 +2622,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
 });
 
 export interface MessageStreamItemContext extends WorkGroupRenderContext {
+  projectFileHistory?: readonly SessionProjectFileBoundary[] | null;
   conversation?: ConversationStreamContract;
   shareSelectionActive?: boolean;
   highlightMessageClientId?: string | null;
@@ -2641,7 +2645,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
     subagentModelByToolUseId, userTurnUsageDetailsByAssistantId, conversation,
     shareSelectionActive = false, highlightMessageClientId,
     latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey, onOpenForkOrigin,
-    ghostCardSnapshot, activeErrorClientId, enterMessage,
+    ghostCardSnapshot, activeErrorClientId, enterMessage, projectFileHistory,
   } = context;
                     if (item.type === 'fork_origin') {
                       return (
@@ -2850,6 +2854,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                         {shareable && shareSelectionActive ? (
                           <ShareMessageCheckbox clientId={msg.clientId} />
                         ) : null}
+                        <MessageFileOrigin boundary={historicalProjectFileBoundary(projectFileHistory, msg.createdAt)}>
                         <MessageItem
                           message={msg}
                           toolResult={singleResultMap.get(msg.clientId)}
@@ -2877,8 +2882,21 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                           conversation={conversation}
                           localFileRefs={localFileRefs}
                         />
+                        </MessageFileOrigin>
                       </div>
                     );
+}
+
+function MessageFileOrigin({ boundary, children }: { boundary?: SessionProjectFileBoundary; children: ReactNode }) {
+  const current = useChatSessionFile();
+  const context = useMemo(() => boundary && current.origin.kind !== 'device'
+    ? {
+      ...current,
+      workingDir: boundary.workingDir,
+      origin: resolveSessionFileOrigin(undefined, boundary.remoteHostId),
+    }
+    : current, [boundary, current]);
+  return <ChatSessionFileProvider value={context}>{children}</ChatSessionFileProvider>;
 }
 
 function deriveMessageStreamMetadata(messages: ChatMessage[], hasMoreMessages = false) {
@@ -2929,6 +2947,7 @@ function CompleteMessageStream({
   agentKind,
   remoteHostId,
   workingDir,
+  projectFileHistory,
   messages,
   activeErrorClientId = null,
   historyLoaded,
@@ -5998,9 +6017,10 @@ function CompleteMessageStream({
     previousLocalFileRefsRef.current = localFileRefs;
   }, [localFileRefs]);
 
-  const workGroupRenderContext = useMemo<WorkGroupRenderContext>(
+  const workGroupRenderContext = useMemo<MessageStreamItemContext>(
     () => ({
       workingDir,
+      projectFileHistory,
       sessionId,
       sessionTitle,
       agentKind,
@@ -6021,6 +6041,7 @@ function CompleteMessageStream({
     }),
     [
       workingDir,
+      projectFileHistory,
       sessionId,
       sessionTitle,
       agentKind,

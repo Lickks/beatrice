@@ -79,7 +79,8 @@ def prepare_native_history(operator, session, source: Path, target: Path, ccmgr,
     if not first:
         raise MoveUnavailable("Codex rollout cannot be read")
     row = json.loads(first["content"].partition("\n")[0])
-    if not isinstance(row, dict) or row.get("type") != "session_meta" or row.get("payload", {}).get("id") != native_id:
+    meta = row.get("payload") if isinstance(row, dict) and row.get("type") == "session_meta" else None
+    if not isinstance(meta, dict) or meta.get("id") != native_id:
         raise MoveUnavailable("Codex rollout identity mismatch")
 
 

@@ -4391,6 +4391,7 @@ export function CCAgentSessionView({
       // The spec guarantees `session.workingDir` is set; `?? ''` is purely
       // a TS-narrowing fallback, never expected to fire at runtime.
       workingDir={session?.workingDir ?? ''}
+      projectFileHistory={session?.projectFileHistory}
       messages={messages}
       activeErrorClientId={renderLiveError
         ? errorPersistId ?? persistedTailRowIdForLiveError({ error, historyLoaded, messages, disposedErrorPersistId })

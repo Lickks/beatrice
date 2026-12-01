@@ -54,6 +54,8 @@ export const sessions = sqliteTable(
     // A pending move must survive lost RPC replies and desktop restarts.
     pendingProjectMove: text('pending_project_move'),
     projectMoved: integer('project_moved', { mode: 'boolean' }).notNull().default(false),
+    projectFileHistory: text('project_file_history', { mode: 'json' })
+      .$type<import('../../shared/sessionProjectFileHistory.js').SessionProjectFileBoundary[]>(),
     /**
      * Beatrice 额度用完后排着的自动续跑(unix ms)。NULL = 没有;
      * 0 = 不知道何时重置,等轮询发现额度恢复。见 main/awb/quotaAutoResume.ts。

@@ -235,6 +235,7 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     userId: '', // 本地 db 已按 user 隔离，无需冗余存储
     title: row.title,
     workingDir: row.workingDir,
+    ...(row.projectFileHistory?.length ? { projectFileHistory: row.projectFileHistory } : {}),
     model: row.model,
     effort: row.effort as Effort,
     permissionMode: row.permissionMode as PermissionMode,

@@ -1,7 +1,8 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import {
   awbAttachmentWorkdir,
+  awbServerWorkdir,
   buildSshProjectWorkingDir,
   parseAwbWorkdirParts,
   parseSshProjectWorkingDir,
@@ -11,7 +12,7 @@ import { normalizeWorkingDirForStorage } from '../../shared/workingDir.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
 import { notifyAgentIslandSessionPatch } from '../localDb/agentIslandSessionPatch.js';
-import { imBindings, schedules, sessionGoals, sessions } from '../localDb/schema.js';
+import { imBindings, messages, schedules, sessionGoals, sessions } from '../localDb/schema.js';
 import { isAppSessionBoundaryPending } from '../appSessionState.js';
 import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap.js';
 import { clearAwbSessionMap, decodeAwbSdkSessionId } from './chatTransport.js';
@@ -31,7 +32,7 @@ export class SoloSessionMoveError extends Error {
 }
 
 function workspaceName(workingDir: string, remoteHostId?: string | null): string {
-  const resolved = awbAttachmentWorkdir(workingDir, remoteHostId);
+  const resolved = awbServerWorkdir(workingDir) ?? awbAttachmentWorkdir(workingDir, remoteHostId);
   if (!resolved) throw new SoloSessionMoveError('unavailable');
   const { workspace, rel } = parseAwbWorkdirParts(resolved);
   if (rel) throw new SoloSessionMoveError('unavailable');
@@ -90,15 +91,21 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
   }
   scope.assertCurrent();
   const patch = { workingDir: target, ...resolveAwbWorkspaceTarget(target) };
-  const result = await scope.db.update(sessions).set({
+  // Capture the file origin and commit the new route in a single SQLite statement.
+  const [updated] = await scope.db.update(sessions).set({
     ...patch, pendingProjectMove: null, projectMoved: true,
-  }).where(where).run();
-  if (!result.changes) throw new SoloSessionMoveError('unconfirmed');
+    projectFileHistory: sql`json_insert(
+      coalesce(${sessions.projectFileHistory}, '[]'), '$[#]',
+      json_object('through', (select max(${messages.createdAt}) from messages where ${messages.sessionId} = ${row.id}),
+        'workingDir', ${row.workingDir}, 'remoteHostId', ${row.remoteHostId})
+    )`,
+  }).where(where).returning({ projectFileHistory: sessions.projectFileHistory });
+  if (!updated) throw new SoloSessionMoveError('unconfirmed');
   scope.assertCurrent();
   await clearAwbSessionMap(row.id);
   scope.assertCurrent();
   notifyAgentIslandSessionPatch(row.id, patch);
-  broadcastSessionPatched(row.id, patch, scope.owner);
+  broadcastSessionPatched(row.id, { ...patch, projectFileHistory: updated.projectFileHistory }, scope.owner);
   return patch;
 }
 
@@ -135,7 +142,10 @@ export async function moveSoloSessionProject(
 ) {
   scope.assertCurrent();
   const { db, assertCurrent } = scope;
-  const target = normalizeWorkingDirForStorage(requestedTarget);
+  const ssh = parseSshProjectWorkingDir(requestedTarget.trim());
+  const target = ssh
+    ? buildSshProjectWorkingDir(ssh.host, ssh.dir)
+    : normalizeWorkingDirForStorage(requestedTarget);
   const [row] = await db.select().from(sessions).where(eq(sessions.id, id)).limit(1);
   if (!row || !target || !row.workingDir ||
     (row.workingDir !== expected && row.workingDir !== target)) {
