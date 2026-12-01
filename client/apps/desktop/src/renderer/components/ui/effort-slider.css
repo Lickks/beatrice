@@ -1,0 +1,92 @@
+.cindy-effort-slider {
+  --effort-thumb-radius: 10px;
+  --effort-ribbon: linear-gradient(100deg, #087c9e, #15b8d7 43%, #586dff);
+  cursor: ew-resize;
+}
+
+.cindy-effort-slider[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.cindy-effort-slider[data-top-tier] {
+  --effort-ribbon: linear-gradient(100deg, #06798e, #12bdd2 24%, #5766ff 60%, #a34cf2 82%, #ea84fc);
+}
+
+.cindy-effort-track {
+  position: absolute;
+  inset-inline: 0;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--slider-track);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 18%);
+}
+
+.cindy-effort-fill {
+  position: relative;
+  overflow: hidden;
+  height: 100%;
+  border-radius: inherit;
+  background:
+    linear-gradient(171deg, transparent 41%, #b4ebff53 47%, #fff8 49%, #dbd5ff30 52%, transparent 64%),
+    linear-gradient(180deg, #9fcbff52, transparent 55%, #0002),
+    var(--effort-ribbon);
+  box-shadow: inset 0 1px 0 #fff2;
+  transition: width var(--motion-base) var(--motion-ease-out);
+}
+
+.cindy-effort-tick {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+  background: rgb(15 22 51 / 26%);
+  box-shadow: 1px 0 0 rgb(255 255 255 / 28%);
+  pointer-events: none;
+}
+
+.cindy-effort-thumb {
+  position: absolute;
+  width: calc(2 * var(--effort-thumb-radius));
+  height: calc(2 * var(--effort-thumb-radius));
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: linear-gradient(145deg, #fff, #ded7ff);
+  box-shadow: 0 0 0 2px #69a9ff42, 0 2px 5px #0007;
+  transition: left var(--motion-base) var(--motion-ease-out);
+}
+
+.cindy-effort-slider[data-top-tier] .cindy-effort-track {
+  box-shadow: 0 0 13px #a455f051;
+}
+
+.cindy-effort-slider[data-top-tier] .cindy-effort-thumb {
+  box-shadow: 0 0 0 2px #cf9aff5c, 0 0 10px #e5a9ffb0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cindy-effort-slider[data-flowing]:not([aria-disabled='true']) .cindy-effort-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 38%, #f2e8ff54 50%, transparent 62%)
+      no-repeat 0 0 / 58% 100%;
+    animation: effort-light-flow 3s linear infinite;
+  }
+
+  @keyframes effort-light-flow {
+    from { background-position: -150% 0; }
+    to { background-position: 250% 0; }
+  }
+}
+
+.cindy-effort-slider[data-dragging] :is(.cindy-effort-fill, .cindy-effort-thumb) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cindy-effort-slider :is(.cindy-effort-fill, .cindy-effort-thumb) {
+    transition: none;
+  }
+}
