@@ -193,6 +193,61 @@ describe('DeliverablesSection', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it.each([true, false])('keeps mixed cards usable when video frame decoding succeeds=%s', async (decoded) => {
+    imageDecode();
+    const load = vi.fn();
+    const createElement = document.createElement.bind(document);
+    const creation = vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
+      const element = createElement(tag, options);
+      if (tag !== 'video') return element;
+      Object.defineProperties(element, {
+        load: { value: load },
+        videoWidth: { value: 640 },
+        videoHeight: { value: 360 },
+        src: { set: () => queueMicrotask(() => element.dispatchEvent(new Event(decoded ? 'loadeddata' : 'error'))) },
+      });
+      return element;
+    });
+    const drawImage = vi.fn();
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/webp;base64,AA==');
+    try {
+      const attachment = (filename: string, content_type: string, size_bytes = 24, versions = 1) => {
+        const latest = { id: filename, blob_id: filename, filename, content_type, comment_id: 'c1', size_bytes, created_at: '' };
+        return { key: filename, latest, versions: Array.from({ length: versions }, () => latest), has_thumbnail: false };
+      };
+      const video = 'a-very-long-video-filename.webm';
+      const note = 'a-very-long-report-filename.txt';
+      api.get.mockResolvedValue({ files: [
+        attachment(video, 'video/webm'),
+        attachment(note, 'text/plain', 4096, 2),
+        attachment('.env', 'text/plain'),
+        attachment('example.mp4', 'video/mp4', 31 * 1024 * 1024),
+      ] });
+      api.readBlob.mockResolvedValue(new Uint8Array([1]));
+      wrap(<DeliverablesSection issueId="i1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'deliverables.viewAll|4' }));
+      const overview = await screen.findByRole('dialog');
+      const card = within(overview).getByRole('button', { name: video, exact: true });
+      const file = within(overview).getByRole('button', { name: note, exact: true });
+      expect(within(card).getByText('WEBM')).toBeTruthy();
+      expect(within(file).getByText('TXT')).toBeTruthy();
+      expect(within(file).getByText('4.0 KB')).toBeTruthy();
+      expect(within(file).getByText('deliverables.version|2')).toBeTruthy();
+      expect(within(within(overview).getByRole('button', { name: '.env' })).queryByText('ENV')).toBeNull();
+      await waitFor(() => expect(load).toHaveBeenCalledOnce());
+      expect(api.readBlob.mock.calls.map(([id]) => id)).toEqual([video]);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:deliverable');
+      expect(Boolean(card.querySelector('[data-deliverable-video-frame]'))).toBe(decoded);
+      expect(drawImage).toHaveBeenCalledTimes(decoded ? 1 : 0);
+    } finally {
+      creation.mockRestore();
+      context.mockRestore();
+      encode.mockRestore();
+    }
+  });
+
   it('renders nothing when there are no deliverables', async () => {
     api.get.mockResolvedValue({ files: [] });
     const { container } = wrap(<DeliverablesSection issueId="i1" />);
