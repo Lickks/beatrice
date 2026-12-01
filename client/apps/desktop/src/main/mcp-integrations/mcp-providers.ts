@@ -26,7 +26,7 @@ import { awbUploadBytes, awbDownloadFile } from '../awb/fsBridge.js';
 import { isAwbRoot, type WriteDocsOutputFn, type ReadRemoteFileFn } from '@cindy/mcps';
 import { getBrowserMcpDeps } from './browser.js';
 import { getComputerMcpDeps } from './computer.js';
-import { feishuIm, wechatIm } from '@beatrice/desktop-im';
+import * as desktopIm from '@beatrice/desktop-im';
 import { getSlackToolBridge } from '../hook-control/slackToolBridge.js';
 import { createLogger } from '../logger.js';
 import { getScheduler } from '../scheduler-host/index.js';
@@ -131,6 +131,7 @@ export interface DesktopMcpProvidersDeps {
 
 export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMcpProvider[] {
   const { pluginRegistry } = deps;
+  const { feishuIm, wechatIm } = desktopIm;
 
   // 辅助桥接 OrcaCollabService → OrcaMcpDeps / sendToSession，
   // 并在边界捕获 HOST_NOT_READY / INTERNAL。
