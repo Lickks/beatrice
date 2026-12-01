@@ -1003,6 +1003,12 @@ import {
 } from './interruptedTurnAutoResume.js';
 import { readInterruptedTurnAutoResumeSettings } from '../maker-host/interrupted-turn-auto-resume-store.js';
 import { archiveIdleSoloTasks } from '../localDb/soloIdleArchive.js';
+import {
+  captureMoveScope,
+  finishPendingSoloSessionMove,
+  moveSoloSessionProject,
+  SoloSessionMoveError,
+} from '../awb/soloSessionMove.js';
 import { reportSoloArchiveProtection } from '../localDb/soloArchiveProtection.js';
 import { IDLE_ARCHIVE_DAYS } from '../../shared/soloTaskPreferences.js';
 import { isDataOwnerPushStamp, sameDataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
@@ -9060,10 +9066,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // 再读一次当前落库值,否则降档后仍免确认、升档后仍重复询问。AWB 会话没有 live
   // 进程时切档只落库,这里读到的就是用户最新选的档位。
   async function reconcileCreateOptsAgainstDb(sessionId: string, co: CreateOpts): Promise<void> {
+    let verifiedMoveRouteRequired = false;
     try {
       const db = getDbClient().drizzle;
       const [row] = await db
         .select({
+          id: sessions.id,
+          awbSessionId: sessions.awbSessionId,
+          pendingProjectMove: sessions.pendingProjectMove,
+          projectMoved: sessions.projectMoved,
           agentKind: sessions.agentKind,
           model: sessions.model,
           sdkSessionId: sessions.sdkSessionId,
@@ -9084,6 +9095,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .where(eq(sessions.id, sessionId))
         .limit(1);
       if (!row) return;
+      verifiedMoveRouteRequired = row.projectMoved || Boolean(row.pendingProjectMove);
+      if (row.pendingProjectMove) {
+        Object.assign(row, await finishPendingSoloSessionMove(row));
+      }
+      if (verifiedMoveRouteRequired && row.workingDir) {
+        co.workingDir = row.workingDir;
+        if (row.remoteHostId) co.remoteHostId = row.remoteHostId;
+      }
       const dbMakerKind = dbToMakerAgentKind(row.agentKind);
       if (co.agentKind !== dbMakerKind) {
         log.warn('lazy-create: createOpts agentKind drifted from DB (agent switch); reconciling', {
@@ -9161,7 +9180,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // 归一成 `ssh://host/dir`:下游按它换算 scratch 工作区名,老会话行里的
           // 裸绝对路径直接递过去会被当成 awb:// 工作区名解析。
           reconcileWorkdirForAwb,
-          row.sdkSessionId,
+          verifiedMoveRouteRequired ? null : row.sdkSessionId,
         );
       }
       // Codex 的 threadId 归位。codex 的 sdk_session_id 正常存的是 threadId(冷启动
@@ -9176,9 +9195,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         co.resumeSessionId = await resolveAwbCodexResumeId(
           sessionId,
           reconcileWorkdirForAwb,
-          row.sdkSessionId,
+          verifiedMoveRouteRequired ? null : row.sdkSessionId,
         );
       }
+      if (verifiedMoveRouteRequired && co.resumeSessionId) co.requireNativeResume = true;
       // 辅助对话首启:让跑在 Server 上的 agent 从宿主任务的转录分叉出自己的一条。
       // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,
       // 再决定要不要改成"分叉宿主"。
@@ -9261,6 +9281,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         vendorOptions: co.vendorOptions ? Object.keys(co.vendorOptions) : null,
       });
     } catch (error) {
+      if (verifiedMoveRouteRequired || error instanceof SoloSessionMoveError) throw error;
       if (error instanceof CodexMessageForkPreparationError) {
         log.warn('Codex message fork preparation failed', { sessionId, error: error.cause });
         throw error;
@@ -11618,6 +11639,38 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       log.warn('ignored Solo archive protection from an invalid renderer', error);
     }
   });
+  ipcMain.handle('local-db:sessions:move-project', async (event, id: unknown, source: unknown, target: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (isDeviceLinkInvoke() || typeof id !== 'string' || !id || id.length > 128 ||
+      typeof source !== 'string' || !source || source.length > 4096 ||
+      typeof target !== 'string' || !target || target.length > 4096) {
+      throwIpcError('INVALID_PARAMS', 'Invalid Solo session project move');
+    }
+    const scope = captureMoveScope();
+    return withSendToSessionLock(id, async () => {
+      try {
+        const patch = await moveSoloSessionProject(id, source, target, async () => {
+          await inputCoordinator.ensureQueueRestored(id);
+          const live = maker.getSession(id);
+          if (!inputCoordinator.isQueueRestored(id) || live?.isTurnRunning() ||
+            sessionTurnActivityTracker.isSessionInTurn(id) || getClaudeSessionBackgroundActivity(id) ||
+            inputCoordinator.hasPendingQueuedWork(id) ||
+            inputCoordinator.hasQueuedItemWhere(id, () => true, { includeRecovery: true }) ||
+            getPendingInteractionsForSession(id).length || worktreeStore.get(id)) {
+            throw new SoloSessionMoveError('busy');
+          }
+          scope.assertCurrent();
+          if (live) await withRehydrateCloseSuppressed(id, () => maker.closeSession(id));
+          if (maker.getSession(id)) throw new SoloSessionMoveError('busy');
+        }, scope);
+        return { ok: true as const, patch };
+      } catch (error) {
+        log.warn('Solo session project move failed', { id, error });
+        return { ok: false as const, reason: error instanceof SoloSessionMoveError ? error.reason : 'unavailable' };
+      }
+    });
+  });
+
   ipcMain.handle('local-db:sessions:archive-idle-solo', async (event, stamp: unknown, days: unknown, protectedIds: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (isDeviceLinkInvoke()) throwIpcError('INVALID_PARAMS', 'Solo maintenance is local to the account');

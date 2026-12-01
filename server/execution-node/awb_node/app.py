@@ -84,6 +84,7 @@ SSH_RPC_EXECUTOR_WORKERS = 16
 #: seconds behind them.
 SLOW_RPC_METHODS = frozenset({
     "session_interrupted_resume_candidates",
+    "session_move_workspace",
     "model_oneshot",
     "model_list",
     "agent_capabilities",

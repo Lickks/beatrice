@@ -848,6 +848,13 @@
       "when": 1795478400000,
       "tag": "0120_subscription_resume_turn",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "6",
+      "when": 1796094069915,
+      "tag": "0121_solo_session_project_move",
+      "breakpoints": true
     }
   ]
 }

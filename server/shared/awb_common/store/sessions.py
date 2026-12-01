@@ -182,6 +182,26 @@ class SessionMixin:
                 "operator": op_name,
             }
 
+    def move_session_workspace(
+        self, operator: Operator, source: dict[str, Any], target: Workspace,
+    ) -> bool:
+        if target.operator_id != operator.id:
+            return False
+        with self._session() as s:
+            result = s.execute(
+                update(SessionRow)
+                .where(
+                    SessionRow.id == source["id"],
+                    SessionRow.operator_id == operator.id,
+                    SessionRow.workspace_id == source["workspace_id"],
+                    SessionRow.resume_id == source["resume_id"],
+                    SessionRow.engine == source["engine"],
+                    SessionRow.status == source["status"],
+                )
+                .values(workspace_id=target.id)
+            )
+            return bool(result.rowcount)
+
     def set_session_engine(self, operator: Operator, session_id: str, engine: str) -> bool:
         """改会话行的引擎，并清掉上一引擎留下来的 ``resume_id``。
 

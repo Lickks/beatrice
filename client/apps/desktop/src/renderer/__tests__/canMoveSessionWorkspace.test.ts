@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Session } from '../lib/ccAgent.types';
 import { canMoveSessionWorkspace } from '../features/cc-agent/sidebar/canMoveSessionWorkspace';
 
+const session = {
+  id: 'solo', status: 'active', source: 'desktop', title: 'Existing conversation',
+  agentKind: 'cc', workingDir: 'awb://project', remoteHostId: 'awb',
+} as Session;
+
 describe('canMoveSessionWorkspace', () => {
-  it('allows AWB sessions — product mode has no other kind, so blocking them removes the feature', () => {
-    expect(canMoveSessionWorkspace({ remoteHostId: 'awb' })).toBe(true);
+  it('allows an existing Solo conversation in an AWB or SSH project', () => {
+    expect(canMoveSessionWorkspace(session)).toBe(true);
+    expect(canMoveSessionWorkspace({
+      ...session, agentKind: 'codex', workingDir: 'ssh://host/srv/app', remoteHostId: 'host',
+    })).toBe(true);
   });
 
-  it('allows SSH projects: they run on the Server too, only the host differs', () => {
-    expect(canMoveSessionWorkspace({ remoteHostId: 'my-ssh-host' })).toBe(true);
-  });
-
-  it('allows plain local sessions', () => {
-    expect(canMoveSessionWorkspace({ remoteHostId: null })).toBe(true);
-  });
-
-  it('blocks device-link sessions: the workspace lives on the paired device', () => {
-    expect(canMoveSessionWorkspace({ remoteHostId: 'awb', deviceLinkDeviceId: 'dev-1' })).toBe(false);
+  it.each<Partial<Session>>([
+    { deviceLinkDeviceId: 'device' },
+    { status: 'archived' },
+    { workingDir: '/tmp/local', remoteHostId: null },
+    { source: 'scheduler' },
+    { orcaRole: 'lead' },
+    { worktreePath: '/tmp/worktree' },
+  ])('rejects an unsupported Solo move source: %o', (patch) => {
+    expect(canMoveSessionWorkspace({ ...session, ...patch })).toBe(false);
   });
 });

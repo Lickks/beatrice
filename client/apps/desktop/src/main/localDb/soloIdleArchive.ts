@@ -22,6 +22,7 @@ export function soloIdleArchiveCondition(db: DbClient['drizzle'], cutoff: number
     isNull(sessions.hiddenAt),
     isNull(sessions.orcaRole),
     isNull(sessions.worktreePath),
+    isNull(sessions.pendingProjectMove),
     isNull(sessions.awbQuotaResumeAt),
     sql`(${sessions.workingDir} LIKE 'awb://%' OR ${sessions.workingDir} LIKE 'ssh://%')`,
     lte(sessions.updatedAt, cutoff),

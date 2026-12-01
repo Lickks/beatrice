@@ -263,8 +263,7 @@ import {
 import { getSessionListCollapseView } from './lib/sessionListCollapse';
 import { hasSessionSelectionModifier, type SessionClickModifiers } from './sidebar/SessionItem';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
-import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
-import { buildSessionMovePatch } from './sidebar/buildSessionMovePatch';
+import { moveSessionToProject } from './sidebar/moveSessionToProject';
 import {
   DIALOGUE_FILTER_KEY,
   projectFilterIncludes,
@@ -284,7 +283,6 @@ import {
   evictDeviceGitSafetySettings,
   prefetchDeviceGitSafetySettings,
 } from '@/hooks/useGitSafetySettings';
-import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import {
   requestRemoteSessionStatus,
   useRemoteArchivedFailedDeviceIds,
@@ -3001,105 +2999,18 @@ function ExpandedView({
     [filter, t],
   );
 
-  // Event-only state: metadata updates recreate the collapsed Set even when
-  // membership is unchanged. Do not propagate that identity to every task row.
-  const collapsedProjectsForMoveRef = useRef(collapse.collapsed);
-  useLayoutEffect(() => {
-    collapsedProjectsForMoveRef.current = collapse.collapsed;
-  }, [collapse.collapsed]);
   const handleMoveSession = useCallback(
     async (sessionId: string, target: SessionMoveTarget) => {
       const session = sessionsByIdRef.current.get(sessionId);
       if (!session) return;
-      if (!canMoveSessionWorkspace(session)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRemoteUnsupported'));
-        return;
-      }
-      if (effectiveRunningSessionIds.has(sessionId)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRunningBlocked'));
-        return;
-      }
-      try {
-        const binding = await window.electronAPI.binding.resolveSession(sessionId);
-        if (binding.attached) {
-          toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectAttachedBlocked'));
-          return;
-        }
-      } catch {
-        // resolveSession 失败时不阻断移动；它只是 IM 接管保护的额外检查。
-      }
-
-      let targetWorkingDir = target.kind === 'project' ? target.workingDir : undefined;
-      if (target.kind === 'browseProject') {
-        try {
-          const result = await window.electronAPI.showOpenDirectoryDialog();
-          if (result.canceled || !result.path) return;
-          targetWorkingDir = result.path;
-        } catch (err) {
-          log.warn('[session move to project] directory picker failed', err);
-          toast.error(t('ccAgent.sidebar.sessionMenu.moveToProjectFailed'));
-          return;
-        }
-      }
-
-      const oldPatch = {
-        workingDir: session.workingDir,
-        remoteHostId: session.remoteHostId ?? null,
-      };
-      if (target.kind !== 'dialogue' && !targetWorkingDir) return;
-      // 上一行保证了非 dialogue 分支里它一定有值,下面的分支类型收窄不到,单独取一次。
-      const nextWorkingDir = targetWorkingDir ?? '';
-      const nextPatch = buildSessionMovePatch(
-        target.kind === 'dialogue'
-          ? { kind: 'dialogue' }
-          : { kind: 'project', workingDir: nextWorkingDir },
-        session,
+      const patch = await moveSessionToProject(
+        session, target.workingDir, effectiveRunningSessionIds.has(sessionId), t,
       );
-      patchLocal(sessionId, nextPatch);
-      let expandedProjectKey: string | null = null;
-      let wasExpandedProjectCollapsed = false;
-      if (targetWorkingDir) {
-        const normalized = normalizeWorkingDir(targetWorkingDir);
-        if (normalized) {
-          expandedProjectKey = projectIdentityKey('local', normalized, null);
-          wasExpandedProjectCollapsed = collapsedProjectsForMoveRef.current.has(expandedProjectKey);
-          collapse.expand(expandedProjectKey);
-        }
-      }
-      try {
-        await sessionService.update(sessionId, nextPatch);
-        // live session 上的 workDir 是 spawn 时定死的,DB 改了它不会跟着变,下一条
-        // 消息还会发到旧工作区。移动被「执行中」挡过,这里关掉的必然是空闲句柄,
-        // 下次发送走 lazy-create 按新 workingDir 重建。
-        if (session.remoteHostId) {
-          void window.electronAPI.maker.closeSession(sessionId).catch(() => undefined);
-        }
-        if (target.kind !== 'dialogue') {
-          void recentWorkdirsStore.forceRefresh().catch(() => undefined);
-        }
-        toast.success(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueDone'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectDone',
-          ),
-        );
-      } catch (err) {
-        log.error('[session move]', err);
-        patchLocal(sessionId, oldPatch);
-        if (expandedProjectKey && wasExpandedProjectCollapsed) {
-          collapse.setCollapsed(expandedProjectKey, true);
-        }
-        toast.error(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueFailed'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectFailed',
-          ),
-        );
-      }
+      if (!patch) return;
+      const targetKey = projectIdentityKeyForSession(patch);
+      if (targetKey) collapse.expand(targetKey);
     },
-    [collapse.expand, collapse.setCollapsed, effectiveRunningSessionIds, patchLocal, t],
+    [collapse.expand, effectiveRunningSessionIds, t],
   );
 
   /* ---- Delete / Archive / Unarchive action handlers ----

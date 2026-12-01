@@ -4481,6 +4481,14 @@ interface ElectronAPI {
        * 单字段 bump：把 user_send_at 设为 atMs（默认当前时间）。
        * fire-and-forget；renderer 应在 emitPatch userSendAt 之后调用，作为持久化兜底。
        */
+      moveProject: (
+        id: string,
+        source: string,
+        target: string,
+      ) => Promise<
+        | { ok: true; patch: { workingDir: string; remoteHostId: string } }
+        | { ok: false; reason: 'busy' | 'attached' | 'unavailable' | 'unconfirmed' }
+      >;
       touchUserSend: (id: string, atMs?: number) => Promise<void>;
       /** 置顶段切到卡片模式才生成/回填任务摘要。 */
       setPinnedCardSummaries: (enabled: boolean) => Promise<void>;

@@ -137,6 +137,10 @@ export async function restoreIfArchived(
   );
 }
 
+export function moveProject(id: string, source: string, target: string) {
+  return window.electronAPI.localDb.sessions.moveProject(id, source, target);
+}
+
 export async function update(
   id: string,
   patch: {

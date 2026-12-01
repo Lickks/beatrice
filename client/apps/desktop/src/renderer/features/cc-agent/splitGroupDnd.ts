@@ -8,6 +8,7 @@ import {
 } from '@/lib/sessionLinkDrop';
 
 export const SPLIT_GROUP_SESSION_MIME = 'application/x-cindy-session-id';
+export const SOLO_PROJECT_MOVE_MIME = 'application/x-beatrice-solo-project-move';
 /** Backward-compatible feature-local name for the shared composer payload. */
 export { SESSION_LINK_DROP_MIME as SPLIT_GROUP_SESSION_LINK_MIME };
 /** 输入框优先消费任务拖放，分屏 pane 不应在 capture 阶段抢走。 */
@@ -42,6 +43,12 @@ interface SessionDragEndEventLike {
 }
 
 let activeSessionDragCancelled = false;
+let activeProjectMove: { sessionId: string; workingDir: string } | null = null;
+
+export function draggedSoloProjectSession(data: Pick<DataTransfer, 'types'>) {
+  return data.types.includes(SOLO_PROJECT_MOVE_MIME) && !activeSessionDragCancelled
+    ? activeProjectMove : null;
+}
 let activeSessionDragCleanup: (() => void) | null = null;
 
 function resolveSessionDragPreviewPalette(): SessionDragPreviewPalette | undefined {
@@ -72,6 +79,7 @@ function resolveSessionDragPreviewPalette(): SessionDragPreviewPalette | undefin
 function stopTrackingSessionDrag(): boolean {
   const cancelled = activeSessionDragCancelled;
   activeSessionDragCancelled = false;
+  activeProjectMove = null;
   activeSessionDragCleanup?.();
   activeSessionDragCleanup = null;
   return cancelled;
@@ -192,6 +200,7 @@ export function startSessionDrag(
   options: {
     sessionId: string;
     deviceId?: string | null;
+    projectMoveSource?: string | null;
     enabled: boolean;
     needsDedicatedHandle: boolean;
     label?: string;
@@ -239,6 +248,10 @@ export function startSessionDrag(
       finishSessionDrag({ currentTarget }, options.sessionId, options.deviceId);
     },
   );
+  if (options.projectMoveSource && !options.deviceId) {
+    activeProjectMove = { sessionId: options.sessionId, workingDir: options.projectMoveSource };
+    event.dataTransfer.setData(SOLO_PROJECT_MOVE_MIME, options.sessionId);
+  }
   return true;
 }
 
