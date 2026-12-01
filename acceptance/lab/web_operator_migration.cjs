@@ -111,7 +111,10 @@ async function run() {
     await dialog.getByRole("button", { name: "刷新", exact: true }).click();
     await dialog.getByRole("row").filter({ hasText: first.username }).getByText(/^已完成/).waitFor();
     await dialog.getByRole("row").filter({ hasText: second.username }).getByText(/^已完成/).waitFor();
-    await dialog.getByRole("row").filter({ hasText: alreadyThere.username }).getByText("跳过", { exact: true }).waitFor();
+    const skippedStatus = dialog.getByRole("row").filter({ hasText: alreadyThere.username })
+      .getByRole("cell", { name: /^跳过/ });
+    await skippedStatus.waitFor();
+    assert.match(await skippedStatus.innerText(), /目标节点与当前节点相同/);
     await save("C-27-progress");
     for (const account of [first, second]) {
       const { node, node_token: token } = await login(account);
