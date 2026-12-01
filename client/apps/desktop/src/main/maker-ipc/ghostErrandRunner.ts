@@ -19,6 +19,7 @@
  *
  * 全部依赖注入(规则 14):register.ts 只做接线,本模块可单测。
  */
+// Modified by the Beatrice project.
 
 import {
   GHOST_ERRAND_PERMISSION_MODES,

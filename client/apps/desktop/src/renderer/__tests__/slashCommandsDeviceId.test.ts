@@ -4,6 +4,7 @@
  * (控制端 UI,见 D2),且**全量可用** —— /goal /learn /cmd 的业务体由 main 按
  * ctx.deviceId 隧道路由到被控端,不再有静态黑名单剔除。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadAllCommands } from '@/lib/slashCommands';
 

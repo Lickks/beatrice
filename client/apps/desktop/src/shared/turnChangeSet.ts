@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { DiffChangeKind, FileDiff } from './gitReviewWire';
 
 export const TURN_CHANGE_SET_MAX_DIFF_BYTES = 12 * 1024 * 1024;

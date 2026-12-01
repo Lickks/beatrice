@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * sessionRowRenderIsolation — 侧边栏会话行的性能不变量回归测试

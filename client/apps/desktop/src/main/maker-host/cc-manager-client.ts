@@ -23,6 +23,7 @@
  *   - ssh 启 daemon 时 ssh channel 可能 hang 等 stdio fd 关闭 → 用
  *     `host.exec({ timeoutMs })` + catch 接住, daemon setsid 不跟死
  */
+// Modified by the Beatrice project.
 
 import { Duplex } from 'node:stream';
 

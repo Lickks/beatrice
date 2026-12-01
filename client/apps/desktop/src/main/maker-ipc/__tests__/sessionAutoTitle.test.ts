@@ -4,6 +4,7 @@
  * 落库出口 persistTitle 是条件写(仅当当前标题等于 expectedTitle 才生效),这里用
  * deps 注入内存实现验证调用序列、期望值传递、归属表生命周期与失败重试语义。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const owner = vi.hoisted(() => ({ current: 'a', generation: 0 }));

@@ -4,6 +4,7 @@
  * The commit view compares a commit against its first parent. Root commits use
  * git's synthetic empty tree via `diff-tree --root`.
  */
+// Modified by the Beatrice project.
 
 import { runGit, GitRunError, isGitStdoutOverflowError } from './gitRunner.js';
 import { parseGitDiff, parseGitDiffs } from './diffParser.js';

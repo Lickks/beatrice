@@ -32,6 +32,7 @@
  *   下游 (useFileTree / useFileContent) 不区分 file vs dir, 所以 'addDir' /
  *   'unlinkDir' 这两个旧 type 保留在 union 里但不再发出。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import * as fs from 'node:fs';

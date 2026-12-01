@@ -3,6 +3,7 @@
  * 请求路由归因：Gateway 路由的 Pro 判断不属于用户的 Claude.ai 账号，而订阅
  * 直连路由则确实反映 Claude.ai 账号的套餐限制。
  */
+// Modified by the Beatrice project.
 
 export const CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON = 'claude-gateway-opus-plan-mismatch';
 export const CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON =

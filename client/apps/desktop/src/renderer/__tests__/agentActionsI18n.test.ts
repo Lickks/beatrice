@@ -9,6 +9,7 @@
  * 英文 — 本测试把这些 key 逐个钉死(参考 collaborationErrorI18n.test.ts
  * 范式)。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

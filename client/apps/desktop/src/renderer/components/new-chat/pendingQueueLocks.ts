@@ -7,6 +7,7 @@
  * leave the old session blocked forever. Capture the callback that acquired a
  * lock and always use that same callback to release it.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useLayoutEffect, useRef } from 'react';
 

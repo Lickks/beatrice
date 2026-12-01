@@ -10,6 +10,7 @@
  * 注册按 last-write-wins 覆盖, 但本 Phase 1.1 既无业务 consumer 也无 unregister API,
  * 实际上 register 一次即终生。
  */
+// Modified by the Beatrice project.
 
 export interface EmbeddingJobForProvider {
   /** embedding_jobs.rowid — Worker 用它做后续 UPDATE / INSERT 关联 */

@@ -6,6 +6,7 @@
  * as a URL authority.  This keeps credentials, alternate hosts, ports,
  * fragments and query smuggling away from the shell boundary.
  */
+// Modified by the Beatrice project.
 
 export class TelegramDeepLinkValidationError extends Error {
   constructor(message: string) {

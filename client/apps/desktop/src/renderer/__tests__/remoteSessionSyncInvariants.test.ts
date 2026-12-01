@@ -2,6 +2,7 @@
  * remoteSessionSyncInvariants.test.ts —— device-link 健壮化关键接线的源不变式。
  * 锁住:重 topic 随 WS 重连重建 + 多触发源对账 + banner 接线,防回退成"订一次就不管"。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

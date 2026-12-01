@@ -23,6 +23,7 @@
  * 收敛成一个函数后,「远程建会话之后该做什么」只有一个答案;将来第三条创建路径(例如侧边栏直建)
  * 直接调它就自动带齐这三条不变量。
  */
+// Modified by the Beatrice project.
 
 import { refreshRemoteDeviceSessions } from '@/features/device-link/refreshRemoteSessions';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';

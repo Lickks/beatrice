@@ -24,6 +24,7 @@
  * plugin lists. remarkSessionLinks emits beatrice:// deep links, which the
  * scheme check below skips regardless of order.
  */
+// Modified by the Beatrice project.
 
 import type { Image, Link, Root } from 'mdast';
 import type { Plugin } from 'unified';

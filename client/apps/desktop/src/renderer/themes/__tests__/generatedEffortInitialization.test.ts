@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 describe('generated effort inputs initialize without DOM or circular imports', () => {

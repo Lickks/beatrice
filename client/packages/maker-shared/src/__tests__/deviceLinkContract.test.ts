@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEVICE_LINK_MEDIA_FETCH_CHANNEL,

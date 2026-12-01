@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, type Rectangle } from 'electron';
 import { execFile, spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createHash } from 'node:crypto';

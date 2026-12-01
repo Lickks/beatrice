@@ -7,6 +7,7 @@
  * 配色严格灰度(DESIGN.md §2:非灰色需登记):open / closed / unknown 用实心点、
  * 空心点、虚线点区分,并且**同时**给出状态文字 —— 不靠形状或颜色单独承载语义。
  */
+// Modified by the Beatrice project.
 
 import { ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

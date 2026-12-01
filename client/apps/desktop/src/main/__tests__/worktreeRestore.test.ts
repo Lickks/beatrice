@@ -2,6 +2,7 @@
  * restore.ts 回归(P1):worktree 回收后的状态查询与一键恢复。
  * 路径存在性走真实 fs(tmp 目录),git/db/store 全 mock。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import fsSync from 'node:fs';

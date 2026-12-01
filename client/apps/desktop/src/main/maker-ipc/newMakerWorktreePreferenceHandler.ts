@@ -4,6 +4,7 @@
  * device-link 调用由主进程内的 invoke context + allowlist 证明来源；本机调用必须额外
  * 校验 Beatrice 自有顶层 Renderer，避免 WebView / Ghost 修改后续会话创建偏好。
  */
+// Modified by the Beatrice project.
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { MAKER_INVOKE, MAKER_PUSH } from './channels.js';
 import type { IpcHandlerRegistry } from './ipcHandlerRegistry.js';

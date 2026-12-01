@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * useTreeScrollRestore — 文件树滚动位置的保存与恢复。

@@ -1,6 +1,7 @@
 /**
  * mcp:custom:* IPC handlers —— 内存 db + IpcHarness 直接 invoke handler body。
  */
+// Modified by the Beatrice project.
 
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';

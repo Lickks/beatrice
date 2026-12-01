@@ -4,6 +4,7 @@
  * IPC 边界类型（main ↔ renderer 共识），renderer 侧 mirror 在
  * `apps/desktop/src/renderer/lib/worktree.types.ts`（前端方案 T1 文件）。
  */
+// Modified by the Beatrice project.
 
 /**
  * worktree 元信息，electron-store 中按 sessionId → meta 单条索引。

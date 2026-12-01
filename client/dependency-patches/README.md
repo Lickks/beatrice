@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 第三方依赖补丁
 
 本目录保存 Cindy 对第三方 npm 依赖的本地补丁。根目录 `package.json` 顶层的

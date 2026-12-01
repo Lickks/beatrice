@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isDialogueSession } from '@/lib/sessionKind';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';

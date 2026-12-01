@@ -43,6 +43,7 @@
  * 的那一套)。那是为「不能丢的用户配置」准备的;锚点是可再生的 UI 提示,两个窗口同时选收藏时
  * 后写者整表覆盖先写者的代价 = 另一个窗口的面板少打一个勾,与它引入的机制复杂度不成正比。
  */
+// Modified by the Beatrice project.
 
 import { useSyncExternalStore } from 'react';
 

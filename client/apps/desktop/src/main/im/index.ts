@@ -52,6 +52,7 @@
  * intentionally account-scoped because orchestration and persistence require
  * the logged-in user's DbClient; a later login reconnects saved credentials.
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

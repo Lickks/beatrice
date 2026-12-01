@@ -15,6 +15,7 @@
  * 代价是 doc-tools 依赖了 reviewer 目录下的模块。那个模块本质是「有界 PDF 读取
  * 设施」而非 reviewer 业务逻辑,协议里已按 kind 分成 extract / inspect 两种作业。
  */
+// Modified by the Beatrice project.
 
 import type { InspectPdfFn } from '@cindy/mcps';
 

@@ -10,6 +10,7 @@
  * 专属列。Maker 的 `createSession({ id })` 经 storage.get() 看到行已存在,
  * 只附加 SDK handle。
  */
+// Modified by the Beatrice project.
 
 import { eq } from 'drizzle-orm';
 import type { AgentKind, Effort, PermissionMode } from '@cindy/maker-core';

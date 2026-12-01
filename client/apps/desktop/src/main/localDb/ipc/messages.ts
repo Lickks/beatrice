@@ -5,6 +5,7 @@
  * - `create(sessionId, body)` —— `(sessionId, clientId)` 唯一索引保证幂等：已存在则返回已有记录
  * - `updateContent(sessionId, clientId, content)` —— 用于 ask_user 的 answered 状态等
  */
+// Modified by the Beatrice project.
 
 import { ipcMain, BrowserWindow } from 'electron';
 import {

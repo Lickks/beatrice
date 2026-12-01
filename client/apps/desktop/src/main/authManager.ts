@@ -12,6 +12,7 @@
  * The renderer never touches tokens directly — it calls IPC endpoints
  * exposed by this module and receives state updates via 'auth:state-change'.
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, net, safeStorage, app, shell } from 'electron';
 import crypto from 'node:crypto';

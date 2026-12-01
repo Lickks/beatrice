@@ -20,6 +20,7 @@
  * + the body's char range, so the modal doesn't need to know which file is
  * open or how to reach the editor — it just calls the callback on Save.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';

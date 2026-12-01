@@ -24,6 +24,7 @@
  * 不直接 import electron —— BrowserWindow 的创建 / 广播全部由 bootstrap-electron
  * 注入,单测用 mock deps 直接驱动状态机。
  */
+// Modified by the Beatrice project.
 
 import type { BrowserWindow, WebContents } from 'electron';
 

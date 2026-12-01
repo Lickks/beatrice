@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { toast } from '@/lib/toast';
 import { toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';
 import { importLocalProjectToAwb } from '@/lib/awbImportLocalProject';

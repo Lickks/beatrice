@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { Button } from '@/components/ui/button';
 /**

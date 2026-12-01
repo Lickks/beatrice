@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { buildSessionDeepLink, strictEncodeURIComponent } from '@/lib/deepLink';

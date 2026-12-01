@@ -15,6 +15,7 @@
  * commitChatImageUrls 统一挂 session-attachment 引用;落库前的零引用窗口受
  * recycler.ts 的「零引用≠无主」不变量保护。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';

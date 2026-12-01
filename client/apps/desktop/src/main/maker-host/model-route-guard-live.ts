@@ -10,6 +10,7 @@
  * (allowSideEffects 缺省 false)；scheduler 默认来源解析是可信主进程业务入口，
  * 会显式允许认领已有原生订阅凭证。
  */
+// Modified by the Beatrice project.
 
 import {
   getModel,

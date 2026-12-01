@@ -20,6 +20,7 @@
  * 拖拽:单列走 SortableList;多列走 DraggableCardColumns(每列一个 SortableJS 实例 +
  * 跨列 group,轮转双射回写同一份 1 维 manualPinnedOrder)。两条路都整卡可拖。
  */
+// Modified by the Beatrice project.
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';

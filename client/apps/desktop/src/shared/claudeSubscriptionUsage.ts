@@ -19,6 +19,7 @@
  * ⚠️ 这两个数据源都未文档化,解析必须 fail-safe:任何字段缺失 / 形状不符都跳过该字段
  * 而不是抛错;完全解析不出内容时返回 null,调用方按"无数据"处理(绝不从 token 用量反推)。
  */
+// Modified by the Beatrice project.
 
 /** 单个用量窗口(5h / 周 / 分模型周)。utilization 一律 0-100 已用百分比。 */
 export interface ClaudeUsageWindow {

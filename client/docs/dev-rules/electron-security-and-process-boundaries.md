@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Electron 进程边界与 Renderer 安全
 
 > **状态**：权威开发规则（authoritative）

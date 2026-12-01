@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { isDangerousAttachmentName } from '../../../shared/attachmentSafety';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';

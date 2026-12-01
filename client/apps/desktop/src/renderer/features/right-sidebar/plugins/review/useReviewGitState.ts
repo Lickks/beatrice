@@ -5,6 +5,7 @@
  * session leaving a running/streaming turn (debounced). Mid-turn chat
  * store ticks do not reload — each AWB git is a Server sandbox spawn.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 

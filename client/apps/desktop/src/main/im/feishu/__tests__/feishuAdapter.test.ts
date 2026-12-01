@@ -7,6 +7,7 @@
  *     MCP 注入, 见 lizi-mcps providers.ts isEnabled 门控)
  *   - 默认 title / ack emoji
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 import os from 'node:os';

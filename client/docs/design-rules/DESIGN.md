@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy Design System
 
 > Heritage note: this visual language was originally derived from an external

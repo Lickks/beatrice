@@ -4,6 +4,7 @@
  * 表头处理是刻意的:加粗 + 浅底 + 冻结首行 + 按内容估宽。用户拿到的第一屏就
  * 应该是能直接看的表,而不是一片等宽未冻结的裸数据。
  */
+// Modified by the Beatrice project.
 
 import ExcelJS from 'exceljs';
 import { z } from 'zod';

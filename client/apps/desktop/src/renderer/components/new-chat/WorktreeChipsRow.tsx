@@ -25,6 +25,7 @@
  *
  * worktree 名称 **自动生成**（不暴露 UI），由 useSuggestName 拉取后透传给上层。
  */
+// Modified by the Beatrice project.
 
 import {
   useEffect,

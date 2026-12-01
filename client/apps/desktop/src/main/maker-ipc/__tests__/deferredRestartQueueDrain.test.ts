@@ -19,6 +19,7 @@
  *  5. drain blocked 结果级诊断落日志(gate 枚举 + 脱敏字段;常规 gate 走
  *     debug,仅 queue-restore-failed 保留 info)。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentInputCoordinator } from '../agent-input-coordinator.js';
 import type {

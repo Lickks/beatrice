@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '@cindy/maker-core';
 import { beginQuietScheduledOutput, projectQuietScheduledOutput } from '../silent-output.js';

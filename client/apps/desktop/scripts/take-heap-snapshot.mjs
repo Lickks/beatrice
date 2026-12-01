@@ -17,6 +17,7 @@
 //
 // Why not just open DevTools manually: a 13 GB renderer often can't open DevTools
 // without OOM. CDP path keeps the renderer untouched and writes chunks straight to disk.
+// Modified by the Beatrice project.
 
 import http from 'node:http';
 import fs from 'node:fs';

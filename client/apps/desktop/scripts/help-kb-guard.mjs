@@ -2,6 +2,7 @@
 // help-knowledge/*.md (someone edited a doc but forgot `bun run gen:help-kb`, or
 // hand-edited the generated file). Regenerates in memory and compares — never
 // writes. Mirrors the scheduler-guard pattern (hard ERROR + exit 1).
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 

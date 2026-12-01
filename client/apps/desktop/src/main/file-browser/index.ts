@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { registerHtmlPreviewIpc } from './html-preview-ipc.js';
 import type { HtmlPreviewArgs } from './html-preview.js';
 import { parseEmployeeRemoteHostId } from '../../shared/awbProfile.js';

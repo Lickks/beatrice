@@ -21,6 +21,7 @@
  *  - settings 持久化 (renderer localStorage 模式)
  *  - flush before compaction (那是 flush-controller 的职责, 后续阶段)
  */
+// Modified by the Beatrice project.
 
 import * as path from 'node:path';
 import type Database from 'better-sqlite3';

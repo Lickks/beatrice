@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';

@@ -10,6 +10,7 @@
  * requestId 单调递增:同一 project 连续两次"搜索"也要各触发一次 —— 消费方据 requestId
  * 变化锁定该 project 并聚焦/打开搜索。
  */
+// Modified by the Beatrice project.
 
 import { useSyncExternalStore } from 'react';
 

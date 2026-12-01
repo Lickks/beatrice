@@ -7,6 +7,7 @@
  * - 单实例（重复 open = show + focus）
  * - 通过 `resourceUsageWindow=1` 进入独立轻量 renderer 模块图
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, app, nativeTheme } from 'electron';
 import path from 'node:path';

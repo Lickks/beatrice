@@ -13,6 +13,7 @@
  *
  * 流式呈现不按 DM / 群分叉: 两边共用同一份过程时间线 + 正文视图。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import type { TelegramIM } from '@cindy/im';

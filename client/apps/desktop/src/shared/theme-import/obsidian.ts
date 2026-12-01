@@ -17,6 +17,7 @@
  * 变量名以 Obsidian 官方 CSS variables 文档为准（`--background-primary` /
  * `--text-normal` / `--interactive-accent` / `--h1-color` 等长期稳定的公开 API）。
  */
+// Modified by the Beatrice project.
 
 import { isDarkBackground, parseCssColor, parseCssColorComposited, shade, type Rgb } from './color';
 import type { MarkdownPalette, ThemePalette, ThemeTypeName } from './palette';

@@ -15,6 +15,7 @@
  * If client.protocolVersion !== server.protocolVersion the server replies with
  * INVALID_PROTOCOL_VERSION and the client should toast "upgrade required".
  */
+// Modified by the Beatrice project.
 
 /**
  * Bump on any breaking change. Minor additive changes don't bump.

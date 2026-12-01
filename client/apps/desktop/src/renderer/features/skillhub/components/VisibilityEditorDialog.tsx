@@ -10,6 +10,7 @@
  *   1) PATCH metadata { visibility, teamSlug | null } —— 可见档位 + 归属
  *   2) set-visibility { visibility, visibleSlugs } —— 可见对象
  */
+// Modified by the Beatrice project.
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as Dialog from '@radix-ui/react-dialog';

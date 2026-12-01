@@ -2,6 +2,7 @@
  * Pure helpers for local skill import (zip / SKILL.md inspection).
  * No fs / Electron — unit-testable without I/O.
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

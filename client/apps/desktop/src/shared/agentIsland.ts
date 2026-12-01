@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { SessionActivitySnapshot } from '@cindy/maker-shared/session-activity';
 

@@ -2,6 +2,7 @@
  * chatHistorySearch.pure 单测 —— RRF 融合 + FTS query 构造的纯逻辑。
  * 不碰 sqlite / embedding / electron, 直接 import 纯模块。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

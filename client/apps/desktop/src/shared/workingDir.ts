@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { collapseWorktreeDirForGrouping } from '@cindy/maker-shared/worktree-paths';
 
 import { getManagedWorktreeBasePath } from './managedWorktreePaths';

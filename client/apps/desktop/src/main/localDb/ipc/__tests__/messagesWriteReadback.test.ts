@@ -8,6 +8,7 @@
  *   2. 写后的 SELECT 不再包含 content 列(updateMessageContent 窄回读),
  *      createMessage happy path 在 message.insert 事务之后没有任何 SELECT。
  */
+// Modified by the Beatrice project.
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

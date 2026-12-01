@@ -2,6 +2,7 @@
  * remote-codex-mcp-recovery 测试:bridge 重建后的恢复遍历 — host 过滤、
  * checker 未装配不触发、ensure 参数、失败记 warn。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { RemoteHost } from '@cindy/maker-remote-ssh';

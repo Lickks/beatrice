@@ -13,6 +13,7 @@
  *  - watchdog interrupt 后的残留 assistant 消息 → **不**触发补登记
  *    (否则 beginNewTurn 的 generation++ 会吞掉 interrupted result 的终态)
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

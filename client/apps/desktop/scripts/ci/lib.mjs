@@ -4,6 +4,7 @@
 // 这里只放纯辅助函数：哈希、压缩、OSS、CDN manifest、drizzle 校验、版本号写入等。
 // 主流程逻辑由 build-* / publish-* 各自负责。
 // =============================================================================
+// Modified by the Beatrice project.
 
 import { execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';

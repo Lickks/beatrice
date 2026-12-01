@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { X } from 'lucide-react';

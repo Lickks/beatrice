@@ -4,6 +4,7 @@
  * 防 O_EXCL 回退 / fsync 顺序 / 短写处理在后续编辑中无声回归)。
  * 决策纯逻辑(resolveDevKeychainDecision)的矩阵在 devKeychainName.test.ts。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import fs from 'node:fs';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, ipcMain, shell, systemPreferences } from 'electron';
 import fs from 'node:fs/promises';
 

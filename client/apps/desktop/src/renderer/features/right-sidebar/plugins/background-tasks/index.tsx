@@ -7,6 +7,7 @@
  *  - state 记录任务所属会话和一次性详情定位。
  *  - 注册:模块顶层 import-side-effect,由 plugins/index.ts 汇总。
  */
+// Modified by the Beatrice project.
 
 import { ListTodo } from 'lucide-react';
 import type { TFunction } from 'i18next';

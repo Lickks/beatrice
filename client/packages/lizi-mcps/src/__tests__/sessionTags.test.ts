@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, it, expect, vi } from 'vitest';
 import { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry';
 import { registerSessionTagTools } from '../xdt-helper/session_tags';

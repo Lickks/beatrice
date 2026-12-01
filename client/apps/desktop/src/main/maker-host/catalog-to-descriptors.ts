@@ -19,6 +19,7 @@
  * （cc = 旧 CLAUDE_MODELS 序 then XD 追加序；codex = 旧 CODEX_MODELS 序 then 折扣追加序）。
  * 由 maker-host 的 catalogDerivedModels.test.ts 守。
  */
+// Modified by the Beatrice project.
 
 import {
   isAgentSelectableModel,

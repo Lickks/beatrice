@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // vibrancyConfig 走 main 统一 logger(规则 12:禁止裸 console),测试对 logger.warn 断言。

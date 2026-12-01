@@ -7,6 +7,7 @@
  *    就绪握手、取指派、合并回侧边栏、收编新建页签只认弹出窗口自身;
  *  - payload 运行时校验(throwIpcError INVALID_PARAMS)。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain, type BrowserWindow } from 'electron';
 

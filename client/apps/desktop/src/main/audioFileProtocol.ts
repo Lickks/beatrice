@@ -44,6 +44,7 @@
  *      single registerSchemesAsPrivileged() call (before app.whenReady())
  *   2. registerAudioFileProtocolHandler() — after app.whenReady()
  */
+// Modified by the Beatrice project.
 
 import { protocol, type CustomScheme } from 'electron';
 import * as fs from 'node:fs/promises';

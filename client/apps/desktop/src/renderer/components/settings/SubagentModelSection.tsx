@@ -12,6 +12,7 @@
  *   「跟随 Server 原生」;
  * - 护栏四项经 thread/start 的 config 下发到 Server 端 app-server,仍然可用。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

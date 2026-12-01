@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';

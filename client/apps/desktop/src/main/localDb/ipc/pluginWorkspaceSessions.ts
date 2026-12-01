@@ -18,6 +18,7 @@
  * source='plugin' 的语义:projectGrouping 对零消息的 plugin 会话豁免草稿
  * 判定(否则空会话会掉「未分类」,插件"落到已有工作区分组"的目的不成立)。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

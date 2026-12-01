@@ -9,6 +9,7 @@
  * 数据经 maker.listCustomMcpServers() 拉取;CRUD 后 main 广播 MCP_CHANGED → 本页 refetch。
  * 颜色全走主题 token。
  */
+// Modified by the Beatrice project.
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';

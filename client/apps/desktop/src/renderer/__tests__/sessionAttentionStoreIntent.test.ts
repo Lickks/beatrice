@@ -3,6 +3,7 @@
  * sessionAttentionStore 的 intent 语义:被动清除(默认)不允许吞掉 'error' 红角标,
  * 显式清除(explicit)可清任何 kind,并把 intent 随 IPC 桥接给 main。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {

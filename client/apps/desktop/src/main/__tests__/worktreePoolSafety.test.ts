@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import path from 'node:path';
 import fsSync from 'node:fs';

@@ -27,6 +27,7 @@
  * NOTICE_* 同规 —— 渠道侧文案不进 renderer 的 locale 文件
  * (见 docs/dev-rules/engineering-conventions.md §5)。
  */
+// Modified by the Beatrice project.
 
 import {
   isAutoReviewConfirmUndeliveredNotice,

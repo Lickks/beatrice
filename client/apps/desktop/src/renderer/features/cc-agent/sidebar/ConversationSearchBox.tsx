@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { TaskTagDots } from '@/features/task-tags/TaskTagDots';
 import { getSearchDraft, setSearchDraft, subscribeSearchDraft } from './conversationSearchDraft';
 import { ErrorNotice } from '@/components/ui/error-notice';

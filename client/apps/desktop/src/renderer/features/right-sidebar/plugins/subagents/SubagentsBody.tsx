@@ -21,6 +21,7 @@
  * appends only what was written since. That keeps the 1s remote poll from
  * re-reading a record that may grow to the 50MB storage cap.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

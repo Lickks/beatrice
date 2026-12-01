@@ -30,6 +30,7 @@
  *
  * 这份规范连同组件会随 PR 进描述,供 reviewer / 其他人对齐。
  */
+// Modified by the Beatrice project.
 
 import { cn } from '@/lib/utils';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';

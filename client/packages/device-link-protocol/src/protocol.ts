@@ -15,6 +15,7 @@
  * 本包只承载类型与常量:relay 侧的帧校验由消费方按本定义实现,客户端包在
  * 本包基础上 extend 隧道层类型 —— PROTOCOL_VERSION 只此一处,两侧共同引用。
  */
+// Modified by the Beatrice project.
 
 /** 协议版本:整数,只升不降;不兼容改动 +1。 */
 export const PROTOCOL_VERSION = 1;

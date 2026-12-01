@@ -11,6 +11,7 @@
  * VENDOR_PRESENTATION 是 Record<SelectableVendor, …>,漏补名称 / mark 会**编译报错**,
  * 不会出现「列表里多了个没图标的引擎」。
  */
+// Modified by the Beatrice project.
 
 import type { ComponentType } from 'react';
 

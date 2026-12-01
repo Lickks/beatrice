@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { z } from 'zod';
 import { McpUiHostContextSchema } from '@modelcontextprotocol/ext-apps/app-bridge';
 import type { McpAppsHost } from './host.js';

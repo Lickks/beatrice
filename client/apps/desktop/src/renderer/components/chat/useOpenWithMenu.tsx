@@ -15,6 +15,7 @@
  * 视觉与交互复用 useFileChipContextMenu 的模式:Radix DropdownMenu + 光标处
  * 0×0 虚拟 trigger;menu 渲染一次挂在调用组件旁。
  */
+// Modified by the Beatrice project.
 
 import { useRef, useState, type ReactElement, type MouseEvent } from 'react';
 import { GitPullRequest, Globe, Link2, PanelRight } from 'lucide-react';

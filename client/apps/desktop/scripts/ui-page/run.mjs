@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';

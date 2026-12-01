@@ -13,6 +13,7 @@
  * 采样只在有订阅者(面板打开)时进行:subscribe 起 interval(unref,不拖
  * 退出),订阅清零即停,无需 onQuit 挂钩。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, app, ipcMain, webContents, type WebContents } from 'electron';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it } from "vitest";
 import defaultPolicy from "./native-auto-review-policy-0.145.0.md?raw";
 import currentPolicy from "./native-auto-review-policy-0.153.4.md?raw";

@@ -19,6 +19,7 @@
  * 只认严格形状 `<root>/<YYYY-MM-DD>/<单段id>`,绝不触碰用户自选的 project 目录。
  * 可测试性(规则 14):全部依赖注入,不 import electron。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fsp from 'node:fs/promises';

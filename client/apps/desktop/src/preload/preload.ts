@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { WINDOWS_TRAY_PANEL_ACTIVATE, WINDOWS_TRAY_PANEL_CLOSED, WINDOWS_TRAY_PANEL_OPEN, WINDOWS_TRAY_PANEL_READY } from '../shared/windowsTrayPanel';
 import type { SoloWebhookConnection, SoloWebhookStatus } from '../shared/soloWebhook.js';
 import type { InterruptedResumeCandidate } from '../shared/interruptedTurn';

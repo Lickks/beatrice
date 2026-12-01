@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { promises as fs, symlinkSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { Theme } from '../types';
 import cindyLogoLight from '../../assets/cindy-logo-light.png';
 import { CINDY_ACRYLIC_WINDOW_BACKING } from '../../../shared/windowBackdrop';

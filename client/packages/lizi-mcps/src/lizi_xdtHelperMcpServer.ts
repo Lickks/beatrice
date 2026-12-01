@@ -27,6 +27,7 @@
  *  - 走 list_tools/call_tool 入口后,真正的 get_capabilities 描述只在用户问到时
  *    才被拉取,前置成本低(只两条入口工具进系统提示)
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';

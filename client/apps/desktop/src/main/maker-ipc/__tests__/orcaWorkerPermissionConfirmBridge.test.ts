@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 import { projectInteractionRequestForRemote } from '../../beatrice-brain/ghostSetupInteractionBridge.js';

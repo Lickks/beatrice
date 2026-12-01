@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * sessionsStore 跨桶迁移（patch.status）不变量

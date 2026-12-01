@@ -7,6 +7,7 @@
  *
  * hint 必须写成「模型能照着自纠」或「能照着转告用户」的人话,不是内部术语。
  */
+// Modified by the Beatrice project.
 
 export interface DocsPayloadContentBlock {
   type: 'text';

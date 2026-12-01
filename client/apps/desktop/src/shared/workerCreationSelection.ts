@@ -1,4 +1,5 @@
 /** 面板最后提交的完整 Worker 选择；不从各引擎的编辑草稿拼装。 */
+// Modified by the Beatrice project.
 export interface WorkerCreationSelection {
   agent: 'claude-code' | 'codex' | 'pi';
   model: string;

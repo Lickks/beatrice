@@ -3,6 +3,7 @@
  * openai-web WHAM)各写各的槽, 不得互相覆盖窗口(2026-07-24 用户实报: WHAM 的
  * Spark 促销桶把 app-server 主配额顶成「8天 剩余 100%」)。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

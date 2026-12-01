@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # PI harness 集成规则与上线清单
 
 > 修改 `packages/maker-core/src/agents/pi/**`、`apps/desktop/src/main/maker-host/pi-host.ts`、

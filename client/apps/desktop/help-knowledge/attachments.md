@@ -3,6 +3,7 @@ id: attachments
 title: Attaching files and images, and referencing code
 summary: Paste / drag images and files onto the composer — they are uploaded into the session's workspace — and @-mention files already in it.
 ---
+<!-- Modified by the Beatrice project. -->
 You can give the agent more than plain text. Because the agent runs on Beatrice Server, anything you attach is **uploaded into the session's workspace** first (see the Workspaces topic).
 
 **Images:**

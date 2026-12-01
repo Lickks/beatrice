@@ -11,6 +11,7 @@
  * 之所以要抽出来,是因为原先它嵌在 bootstrap-electron.ts 里,测试一 import 就会拉起
  * 整个 Electron 主进程模块。
  */
+// Modified by the Beatrice project.
 import type { SupportedLocale } from '../shared/locale.js';
 
 export type ApplicationMenuLocale = SupportedLocale;

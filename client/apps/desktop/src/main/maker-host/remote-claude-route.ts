@@ -24,6 +24,7 @@
  * `chatgpt/` / `xai/` 订阅前缀模型(本地走 responses bridge 订阅直连)远端不可表达,
  * 会话会落到网关路径 —— 与升级前「远端恒网关」一致。
  */
+// Modified by the Beatrice project.
 
 import type { RemoteClaudeRoute } from '@cindy/maker-core';
 import type { RoutingDecision } from '@cindy/anthropic-compat-proxy';

@@ -8,6 +8,7 @@
  * 按页签送回。三方共用:main(controller / IPC)、preload(桥接签名)、renderer(主窗
  * 镜像 store + 弹出窗口根组件)。只放纯类型与 channel 常量,不放运行时代码。
  */
+// Modified by the Beatrice project.
 
 import type { RsbWindowTabSnapshot } from './rightSidebarWindow.js';
 

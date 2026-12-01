@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { startMacDesktopWidgets } from './mac-desktop-widgets';
 import { disposeMacRegionRecording, recordMacRegion, stopMacRegionRecording } from './mac-region-recording';
 import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../shared/macLocalNetwork';

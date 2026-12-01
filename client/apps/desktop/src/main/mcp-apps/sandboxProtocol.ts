@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, protocol, session, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';

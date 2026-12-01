@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { BrowserWindow } from 'electron';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';

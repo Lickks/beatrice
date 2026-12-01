@@ -16,6 +16,7 @@
  *      的值;没传时删除该 key。两个分支都不给恶意 preload 留活路。
  *   4) Renderer 端没指定 partition —— hardener 也要补成 BROWSER_PARTITION。
  */
+// Modified by the Beatrice project.
 
 import { EventEmitter } from 'node:events';
 

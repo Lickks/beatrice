@@ -17,6 +17,7 @@
  * The returned object covers the Query subset ClaudeCodeAgent actually calls,
  * including rewindFiles. supportedModels / mcpServerStatus stay unexposed.
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import { createAsyncQueue } from './async-queue.js';

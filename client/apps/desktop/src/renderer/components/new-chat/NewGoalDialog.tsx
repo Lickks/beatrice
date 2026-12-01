@@ -7,6 +7,7 @@
  *
  * 受控组件:open / onOpenChange 由父组件(ChatInput)持有,触发器在「+」菜单里。
  */
+// Modified by the Beatrice project.
 
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useEffect, useRef, useState } from 'react';

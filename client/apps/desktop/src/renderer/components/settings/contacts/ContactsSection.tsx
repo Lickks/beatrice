@@ -3,6 +3,7 @@
  *
  * 形态(有意保持极简, 不占顶级导航): 开关与手动管理在主卡片。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BookUser, RefreshCw, ShieldCheck } from 'lucide-react';

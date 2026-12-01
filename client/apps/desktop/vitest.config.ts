@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { defineConfig } from 'vitest/config';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ChatQuote } from '@/lib/chatQuotes';
 
 /** 辅助对话 tab 的持久化状态。 */

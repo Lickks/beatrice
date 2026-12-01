@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';

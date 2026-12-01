@@ -4,6 +4,7 @@ title: Custom instructions (personalization)
 summary: Standing instructions the agents follow across every session — in Settings > Personalization.
 tab: personalization
 ---
+<!-- Modified by the Beatrice project. -->
 Personalization is where you give the agents standing instructions that apply to **every** session — tone, language, conventions, things you want the agent to always keep in mind.
 
 **Setting it up:**

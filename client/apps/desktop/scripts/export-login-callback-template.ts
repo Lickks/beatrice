@@ -17,6 +17,7 @@
  *   bun run --filter desktop export:login-callback-template [-- --out <dir>]
  * 默认输出到 apps/desktop/dist/login-callback-template(dist 已 gitignore)。
  */
+// Modified by the Beatrice project.
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

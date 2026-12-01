@@ -6,6 +6,7 @@
  * getClientEndpoint 每次调用时惰性求值——端点清单在 app.ready 内解析,
  * 模块加载期不可读。
  */
+// Modified by the Beatrice project.
 import { serverApiFetch, type ApiFetchOptions } from '../serverApiClient';
 import { getClientEndpoint } from '../clientEndpointsService';
 import { requireAppCapability } from '../appCapabilities.js';

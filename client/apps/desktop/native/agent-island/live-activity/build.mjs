@@ -6,6 +6,7 @@
 //     <app>/Contents/PlugIns after packaging.
 // Both need the macOS 27.3 SDK and Apple silicon; otherwise every step is skipped
 // and the app ships without the feature. Set BEATRICE_LIVE_ACTIVITY=0 to skip on purpose.
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

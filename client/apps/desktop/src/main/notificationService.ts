@@ -15,6 +15,7 @@
  * `notifications.chibiMode` 轻量同步到 main。飞书仍只按调用方 channels 分发，
  * 且额外要求 ownerOpenId 存在（TOFU 绑定前不发，只 warn）。
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow, ipcMain } from 'electron';
 import type { FeishuIM } from '@cindy/im';

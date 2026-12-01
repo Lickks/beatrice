@@ -14,6 +14,7 @@
  *
  * 模块级内存值做跨实例 SoT;`storage` 事件做跨窗口同步(同 useNotificationSettings 模式)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useState } from 'react';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
 /** Static search metadata owned by this settings module; no component mounting or IPC. */

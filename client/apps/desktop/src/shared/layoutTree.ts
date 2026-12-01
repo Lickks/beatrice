@@ -9,6 +9,7 @@
  *   Layout = sidebar(树外全高独立柱,会话列表) + content(递归分割树) + float(v1 恒空)
  * 核心规则:谁在分割树的外层,谁就不被里层切割;chat-main 恰好存在一个、不可关闭、不可折叠。
  */
+// Modified by the Beatrice project.
 
 /** 当前布局存档的 schema 版本;持久化迁移时按此判断。 */
 export const LAYOUT_SCHEMA_VERSION = 1 as const;

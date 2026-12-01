@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Desktop 单测性能基准
 
 > **读取时机**：调整 Desktop Vitest worker、测试分池或根级单测资源配额前

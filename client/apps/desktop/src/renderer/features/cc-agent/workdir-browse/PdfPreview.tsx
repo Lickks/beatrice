@@ -28,6 +28,7 @@
  *   - canvas 的 backing-store DPR 有上限且受单页像素预算约束;CSS 纸张尺寸
  *     不变,因此高 DPI 与超大页面都不会把内存放大到不可控。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -12,6 +12,7 @@
  *  - 有 resolver → 一律走原 dispatchInteraction 逻辑(含只读工具也交给 resolver),
  *    resolver 的 allow / deny 决策被如实映射
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

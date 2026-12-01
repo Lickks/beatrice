@@ -13,6 +13,7 @@
  * Phase 1 ships protocol + server skeleton + client. Phase 2+ wires SDK
  * Query dispatch on top.
  */
+// Modified by the Beatrice project.
 
 export {
   CC_MGR_BUNDLE_VERSION,

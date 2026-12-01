@@ -22,6 +22,7 @@
  * 性能边界:grid-template-rows 是布局属性,只允许这种"用户触发、一次性、
  * 有明确终点"的瞬态动画(§14.4 红线);禁止用于常驻/循环动效。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 

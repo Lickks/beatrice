@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ThumbsDown } from 'lucide-react';

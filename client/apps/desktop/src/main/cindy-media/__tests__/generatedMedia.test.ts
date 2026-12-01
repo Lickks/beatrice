@@ -5,6 +5,7 @@
  * 空输入/缺 mime 的错误语义(与老 store 报错文案同族,模型可自纠)。
  * 文件落 os.tmpdir() 收尾清理(规则 23);账本内存 SQLite + 真实 migration。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';

@@ -3,6 +3,7 @@
  * ctx session 来源正确路由 —— 远程走 deviceLink.invoke(对齐 preload channel/args),本机走
  * window.electronAPI.localDb.orcaWorkflows。这是手机版(纯控制端)复用的同一套契约的回归保护。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/ccAgent.types';
 

@@ -20,6 +20,7 @@
  *
  * 纯逻辑 + 注入式 IO(readFile / resolveImageUrl), 单测不碰真盘(规则 14)。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';

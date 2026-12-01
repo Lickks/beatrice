@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ErrorNotice } from '@/components/ui/error-notice';
 /**
  * ScanResultDialog — hub 安全扫描完成后弹出的独立结果弹窗。

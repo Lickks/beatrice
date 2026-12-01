@@ -4,6 +4,7 @@
  * 覆盖:推送入库(ready + 活卡登记/换海报刷新)、ensureCard 幂等与
  * ready/missing/失败路径、推送与取件竞态(ready 不被回退)、订阅通知。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

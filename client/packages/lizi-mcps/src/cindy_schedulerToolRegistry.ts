@@ -9,6 +9,7 @@
  * for future families (e.g. 'scheduler_template') without changing registry
  * shape.
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

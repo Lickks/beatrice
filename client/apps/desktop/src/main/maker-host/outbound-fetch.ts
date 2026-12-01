@@ -28,6 +28,7 @@
  *     一致),所以「直连 URL 重定向到需要代理的 host」不会中途升级成走代理 —— 与改造前
  *     一致,不是本模块引入。
  */
+// Modified by the Beatrice project.
 
 import type { Agent as NodeHttpAgent } from 'node:http';
 

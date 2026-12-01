@@ -20,6 +20,7 @@
  * 这里 mock 掉 db client,create 相关断言走 insert().values() 捕获的浅层桩
  * (h.captured/h.updateSet/h.selectRows),CAS 相关断言走上面的真实行存储(h.rows)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SQL } from 'drizzle-orm';

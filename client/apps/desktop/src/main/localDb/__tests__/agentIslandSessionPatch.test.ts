@@ -5,6 +5,7 @@
  * 不能跟着断——侧栏卡片的实时活动、等待交互态与远端活动镜像都长在岛的状态机上。
  * 所以静音走的是「重发一次展示面」，而不是 archive/hidden 那样的 handleSessionClosed。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({

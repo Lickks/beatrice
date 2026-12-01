@@ -10,6 +10,7 @@
  * 渠道无关(原 im/feishu/slashCommands.ts 工厂化): 渠道差异经 adapter 注入,
  * detach source 标记为 `${channel}-slash`。
  */
+// Modified by the Beatrice project.
 
 import { getDesktopProviderService } from '../../maker-host/createDesktopProviderService';
 import { getModelVisibilityOverride } from '../../maker-host/model-visibility-mirror';

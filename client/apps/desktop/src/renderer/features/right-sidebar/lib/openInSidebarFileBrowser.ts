@@ -13,6 +13,7 @@
  * 远程会话零特判:file-browser plugin 自身已按 session 的 remoteHostId/deviceId
  * 路由到远端 file-service / device-link,目录定位只是树内导航。
  */
+// Modified by the Beatrice project.
 
 import { addTab, ensureHydrated, getBucket, patchTabState, setActiveTab } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';

@@ -9,6 +9,7 @@
  * (useAwbClaudeSubscriptionUsage,与本机订阅同一套卡片渲染,只多一行共享说明);
  * Codex 走哪种形态由节点 catalog 的 auth_mode 决定,不靠本机猜。
  */
+// Modified by the Beatrice project.
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';

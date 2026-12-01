@@ -12,6 +12,7 @@
  * with viewport coords (right of panel, flipped to left when no room) so
  * it survives ancestor `overflow-x-auto` clipping (doc-mode chat rail).
  */
+// Modified by the Beatrice project.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';

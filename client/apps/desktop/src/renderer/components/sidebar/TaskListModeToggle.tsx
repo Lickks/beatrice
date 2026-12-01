@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ListChecks } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 

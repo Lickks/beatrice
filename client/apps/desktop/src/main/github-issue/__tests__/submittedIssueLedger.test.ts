@@ -2,6 +2,7 @@
  * 提交账本的持久化清洗:形状校验、同号去重留最新、倒序、上限。
  * 只测纯函数,不碰 electron-store(存储层只是 get/set 一个数组)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

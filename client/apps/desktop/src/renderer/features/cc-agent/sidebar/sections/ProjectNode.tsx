@@ -15,6 +15,7 @@
  *   - 键盘可达：role=button, tabIndex=0, Enter/Space 触发 toggle
  *   - aria-expanded 反映 !isCollapsed
  */
+// Modified by the Beatrice project.
 
 import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ProjectAppearanceContext, ProjectAppearanceDialog, SoloProjectIcon } from '../../ProjectAppearance';

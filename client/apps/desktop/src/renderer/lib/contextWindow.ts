@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 interface ResolveDisplayContextWindowOptions {

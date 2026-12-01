@@ -12,6 +12,7 @@
  * paths never leave this module. Path traversal is blocked via
  * `assertInsideWorkdir` — renderer cannot ask for `../../etc/passwd`.
  */
+// Modified by the Beatrice project.
 
 import { promises as fs, type Stats, type Dirent } from 'node:fs';
 import path from 'node:path';

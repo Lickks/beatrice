@@ -6,6 +6,7 @@
  * 带 sqlite / embedding / electron 依赖的主引擎里剥离, 让单测不必 mock 整个环境。
  * 主引擎 chatHistorySearch.ts import 这里的函数。
  */
+// Modified by the Beatrice project.
 
 /** RRF 平滑常数(业界惯用 60); 越大越削弱头部排名优势。 */
 export const RRF_K = 60;

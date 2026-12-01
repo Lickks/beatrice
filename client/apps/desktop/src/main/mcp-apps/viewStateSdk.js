@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export { addToComposer, bindComposerAttachmentDrag } from './composer-attachment.js';
 import { McpUiResourceTeardownResultSchema } from '@modelcontextprotocol/ext-apps';
 

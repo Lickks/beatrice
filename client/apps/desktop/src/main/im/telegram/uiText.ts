@@ -5,6 +5,7 @@
  * 只提供共享编排层的非 thread 文案字段。与 Discord 包同一基调(IM 侧控制文案
  * 硬编码中文, 不进 renderer i18n — 与 hook-control/interactions.ts 同规)。
  */
+// Modified by the Beatrice project.
 
 import type { IMUnsupportedEntry } from '@cindy/im';
 

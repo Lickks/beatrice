@@ -12,6 +12,7 @@
  * 「查看用量」同时记已读:用户已经被带到计费页看过金额与有效期了,回到首屏再提醒一次
  * 是重复叙事(同 InheritedSubscriptionNotice 的 openProviders)。
  */
+// Modified by the Beatrice project.
 
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';

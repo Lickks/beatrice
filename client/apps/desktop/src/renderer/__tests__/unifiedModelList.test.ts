@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * UnifiedModelList 纯逻辑单测:并集构建、按 Agent 计数与分歧判定。

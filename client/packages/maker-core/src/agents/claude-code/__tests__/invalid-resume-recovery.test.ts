@@ -1,4 +1,5 @@
 /** Claude invalid-resume 的 preflight + 单次运行期 fresh fallback 回归。 */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

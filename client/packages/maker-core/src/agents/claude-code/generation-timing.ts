@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { CalibratedTokenSpeedMeter, CLAUDE_THINKING_SUMMARY_SCALE, CLAUDE_SUMMARY_LEAD_TOKENS } from '../shared/calibrated-token-speed.js';
 
 const CLAUDE_GENERATION_HEARTBEAT_MS = 5_000;

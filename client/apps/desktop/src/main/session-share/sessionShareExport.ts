@@ -21,6 +21,7 @@
  * 快照语义:导出不关闭活跃 handle、不加锁;流式输出中的会话可能差最后一轮。
  * 写盘用「同目录 .tmp + rename」保证目标文件原子出现。
  */
+// Modified by the Beatrice project.
 import { createHash, randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';

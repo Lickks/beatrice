@@ -9,6 +9,7 @@
 // maker-core 的 eslint.config.mjs 里 no-restricted-imports 落地）。
 //
 // 守门规则与解耦边界以本脚本、maker-scheduler 和 maker-core 的 ESLint 配置为准。
+// Modified by the Beatrice project.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

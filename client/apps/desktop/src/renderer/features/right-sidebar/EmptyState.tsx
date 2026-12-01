@@ -8,6 +8,7 @@
  * 插件面板不再出现在这里(面板收束,2026-08):页签形态的插件面板由
  * 插件页独占承载,入口只在 /plugins。
  */
+// Modified by the Beatrice project.
 
 import {
   Bot,

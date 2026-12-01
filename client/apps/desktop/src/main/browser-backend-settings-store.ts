@@ -63,6 +63,7 @@
  * system default vs. user override is preserved, "reset" clears the override
  * rather than overwriting with a frozen snapshot).
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import path from 'node:path';

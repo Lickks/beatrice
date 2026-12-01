@@ -1,4 +1,5 @@
 /** Cindy integration for the pinned upstream snapshot and recorded host patches. */
+// Modified by the Beatrice project.
 import expandedCatalog, { canonicalCatalog as manifest } from './catalog.js';
 import { getRegistry, type CliCommand, type Arg } from "../src/registry.js";
 import { executePipeline } from "../src/pipeline/index.js";

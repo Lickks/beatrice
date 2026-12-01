@@ -9,6 +9,7 @@
  * 锁住恢复形态 —— 若映射分支被删或字段漂移,失败记录又会静默退化成生 JSON 兜底行。
  * 纯 reducer,node env。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

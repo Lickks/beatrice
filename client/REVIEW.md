@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 自动 Code Review 审阅口径
 
 本文件供 `.github/workflows/pr-code-review.yml` 触发的自动 reviewer 读取。人工

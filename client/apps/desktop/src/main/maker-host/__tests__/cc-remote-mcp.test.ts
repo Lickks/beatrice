@@ -4,6 +4,7 @@
  * 并以 ?session=&instance= query + persistent token 下发;cleanup 注销 ctx;同 session
  * 重建直接覆盖注册不累积。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

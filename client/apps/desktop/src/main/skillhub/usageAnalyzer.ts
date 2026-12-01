@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { stripTrailingPathSeparators } from '../../shared/pathText';

@@ -7,6 +7,7 @@
  * the app language never reuses another language's rendered content or causes
  * another CDN request.
  */
+// Modified by the Beatrice project.
 
 import {
   hasRenderableContent,

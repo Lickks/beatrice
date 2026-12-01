@@ -38,6 +38,7 @@
  *   process.execPath 指向 Electron 解释器而不是 Beatrice.exe,即使写进去也无法
  *   正常启动 app。dev 模式直接跳过,只在 packaged 模式生效。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import { execFile } from 'node:child_process';

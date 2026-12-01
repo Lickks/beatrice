@@ -9,6 +9,7 @@
  * discardPrecreatedWorktree，它只回收「会话尚未落库」且 path 或 recoveryKey 与创建
  * 记录精确匹配的预创建 worktree，调用方还必须注入实时 ownership guard。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';

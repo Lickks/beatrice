@@ -14,6 +14,7 @@
  * (`beatrice_browser__evil` 胜过 `beatrice_browser`), 保证归属唯一。名字对不上任何已注册
  * server 时返回 null, 调用方按"不查策略"处理 —— 走原有权限链, 不放行。
  */
+// Modified by the Beatrice project.
 export function resolveMcpToolTarget(
   toolName: string,
   registeredServerNames: ReadonlySet<string>,

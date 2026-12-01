@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * 定时任务分组头 —— 收起态的未处理告警必须可见(行为回归,不是源码形状断言)。

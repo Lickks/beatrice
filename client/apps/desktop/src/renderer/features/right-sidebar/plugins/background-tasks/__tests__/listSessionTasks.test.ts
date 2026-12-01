@@ -4,6 +4,7 @@
  * 分区排序 / 未知 taskType。构造最小 Message / AgentTaskUpdate 字面量,
  * 不触碰 store / transport。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

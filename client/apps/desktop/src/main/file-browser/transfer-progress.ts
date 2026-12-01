@@ -2,6 +2,7 @@
  * 文件取回进度的统一出口:关联 id 与 ~10Hz 节流只在这里实现一份。
  * 换阶段、回退(重新开始)与最后一包不节流,直接发出。
  */
+// Modified by the Beatrice project.
 export type FileTransferPhase = 'upload' | 'download';
 
 /** renderer 传来的关联 id 原样回带前先限长,非法值当没传。 */

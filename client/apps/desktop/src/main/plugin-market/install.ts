@@ -8,6 +8,7 @@
  *   闸（cindy- 等官方 id）与服务端市场相反——按本地 .cindy 装入语义拒绝。
  * - 打包产物落系统临时目录（唯一文件名），装完即删，不污染市场克隆缓存。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

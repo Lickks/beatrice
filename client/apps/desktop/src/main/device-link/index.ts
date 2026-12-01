@@ -9,6 +9,7 @@
  *  - 被控端:接线入站隧道 dispatch(link-open / invoke / push 转发)
  *  - 控制端:remoteInvoke / openLink / closeLink + push 帧 re-broadcast 给 renderer
  */
+// Modified by the Beatrice project.
 
 import os from 'node:os';
 import { app, BrowserWindow } from 'electron';

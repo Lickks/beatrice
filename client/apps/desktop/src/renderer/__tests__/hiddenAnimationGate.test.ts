@@ -4,6 +4,7 @@
  * 隐藏期装饰动画闸门的行为测试:通过注入面用假 visibilityState 驱动,并对
  * globals.css 的冻结规则做一次静态回归 —— 一次性动画不得被纳入冻结清单。
  */
+// Modified by the Beatrice project.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';

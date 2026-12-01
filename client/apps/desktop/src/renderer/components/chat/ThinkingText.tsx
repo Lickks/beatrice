@@ -15,6 +15,7 @@
  *
  * Lists, headings, links, images, and HTML are never interpreted here.
  */
+// Modified by the Beatrice project.
 
 import { Fragment, memo, useMemo } from 'react';
 import { THINKING_PARAGRAPH_BREAK, tokenizeThinkingText } from '@cindy/maker-shared/thinking-text';

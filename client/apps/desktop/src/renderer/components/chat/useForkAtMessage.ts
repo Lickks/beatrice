@@ -12,6 +12,7 @@
  * 语义差异（复制边界）由 main 侧 forkSessionAtMessage 按 target role 决定，
  * renderer 只负责传 clientId；draftText 由调用方按各自语义传入。
  */
+// Modified by the Beatrice project.
 
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';

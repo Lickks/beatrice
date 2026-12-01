@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';

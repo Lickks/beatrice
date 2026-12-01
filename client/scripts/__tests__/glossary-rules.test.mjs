@@ -4,6 +4,7 @@
  * 这里每一条断言都对应一个真实踩过的坑或一条有数据依据的裁决,不是为覆盖率凑数:
  * 误报会让门禁被绕过或被关掉,漏报会让门禁形同虚设,两边都要钉住。
  */
+// Modified by the Beatrice project.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

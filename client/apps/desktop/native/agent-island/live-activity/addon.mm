@@ -1,4 +1,5 @@
 // N-API shim for BeatriceAgentActivityController.swift: `apply(json) -> json`.
+// Modified by the Beatrice project.
 #include <node_api.h>
 #include <stdlib.h>
 #include <string.h>

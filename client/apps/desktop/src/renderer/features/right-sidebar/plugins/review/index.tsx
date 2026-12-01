@@ -11,6 +11,7 @@
  *
  * 注册:模块顶层 import-side-effect。plugins/index.ts 把它 import 进来。
  */
+// Modified by the Beatrice project.
 
 import { FileDiff } from 'lucide-react';
 import type { TFunction } from 'i18next';

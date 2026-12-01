@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 

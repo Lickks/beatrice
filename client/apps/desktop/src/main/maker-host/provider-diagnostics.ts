@@ -13,6 +13,7 @@
  *   - fetch 可注入（单测不联网）；key 读取器可注入（不直接 import safeStorage，模式同
  *     provider-route.setCustomProviderKeyReader，host 在 register 时接通）。
  */
+// Modified by the Beatrice project.
 
 import {
   appendProviderRequestPath,

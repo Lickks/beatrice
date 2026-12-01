@@ -16,6 +16,7 @@
  *   - 自定义供应商: CRUD IPC + safeStorage 密钥;「刷新模型」= 读回密钥后走
  *     fetchProviderModels,additions-only 合并进配置(与 OAuth 动态发现同语义)。
  */
+// Modified by the Beatrice project.
 
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';

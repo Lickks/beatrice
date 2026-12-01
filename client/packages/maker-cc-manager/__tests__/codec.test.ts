@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 import { NDJSONDecoder, encodeMessage } from '../src/codec.js';

@@ -9,6 +9,7 @@
  *  - 文本字段(名称/简介/叙事/agent 指令)走 draft + 底部粘性保存条; 身份/事件/
  *    关系/分组即时提交
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowRight, Building2, Check, GitMerge, Plus, Trash2, User, X } from 'lucide-react';

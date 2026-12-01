@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+// Modified by the Beatrice project.
 
 interface ImportMetaEnv {
   readonly VITE_CINDY_AUTH_REGION: 'cn' | 'global' | 'dev';

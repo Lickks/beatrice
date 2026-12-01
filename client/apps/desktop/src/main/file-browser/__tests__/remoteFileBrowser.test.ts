@@ -7,6 +7,7 @@
  *   4. node 缺失 → NODE_MISSING 错误
  *   5. 断链 → 自动重建一次
  */
+// Modified by the Beatrice project.
 
 import { PassThrough } from 'node:stream';
 import { mkdtemp, rm, writeFile as fsWriteFile } from 'node:fs/promises';

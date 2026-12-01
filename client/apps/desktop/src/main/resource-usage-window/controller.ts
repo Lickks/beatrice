@@ -4,6 +4,7 @@
  * 窗口在主界面稳定后提前创建。renderer 在隐藏阶段挂载；Windows 的首份采样延迟到用户
  * 主动打开，其他平台保留隐藏快照预热。普通关闭仅隐藏，主窗口真正销毁或退出时才销毁。
  */
+// Modified by the Beatrice project.
 
 import type { BrowserWindow, WebContents } from 'electron';
 import type { SupportedLocale } from '../../shared/locale.js';

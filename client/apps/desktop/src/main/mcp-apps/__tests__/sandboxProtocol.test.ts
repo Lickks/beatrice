@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { app, protocol, session, type WebContents } from 'electron';
 import { EventEmitter } from 'node:events';

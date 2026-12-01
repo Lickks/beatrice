@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isComposerTypingRecently } from './composerTypingActivity';
 import { asyncQuestionNeedsSupplement, displayStoredAsyncQuestionReply, formatAsyncQuestionReplyDisplay, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, type AskQuestion } from '@cindy/maker-shared/interaction';
 /**

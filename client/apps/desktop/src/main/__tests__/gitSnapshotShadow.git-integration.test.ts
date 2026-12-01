@@ -5,6 +5,7 @@
  * refs/cindy/savepoints/<sessionId> 隐藏链,HEAD、当前分支、用户 index、
  * 工作区在保存点前后必须逐字节不变。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

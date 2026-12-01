@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind } from '@cindy/maker-core';
 import { createWorkerWorktree, getWorkerOwnedWorktree, resolveWorkerWorktreeSourceSelection, type WorkerWorktreeSourceSelection } from './orcaWorkerProject.js';
 import type { WorkerCreationSelection } from '../../shared/workerCreationSelection.js';

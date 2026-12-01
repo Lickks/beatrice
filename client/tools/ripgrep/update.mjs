@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 
 /**
  * Download official ripgrep release binaries from BurntSushi/ripgrep.

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, ipcMain } from 'electron';
 
 import { LOGIN_ITEM_GET_CHANNEL, LOGIN_ITEM_SET_CHANNEL } from '../shared/loginItem.js';

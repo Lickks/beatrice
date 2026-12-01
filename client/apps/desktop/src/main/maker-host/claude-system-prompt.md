@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 ## Platform Claude subscription
 
 The Claude login, OAuth access, refresh token, and subscription quota used by this session belong to the **platform**, not to you or the operator.

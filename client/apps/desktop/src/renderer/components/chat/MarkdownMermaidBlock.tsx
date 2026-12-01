@@ -19,6 +19,7 @@
  *
  * Theme: re-renders when <html class="dark"> toggles, via MutationObserver.
  */
+// Modified by the Beatrice project.
 
 import { memo, useEffect, useId, useRef, useState } from 'react';
 import { Check, Code2, Copy, Expand, Eye, Pen } from 'lucide-react';

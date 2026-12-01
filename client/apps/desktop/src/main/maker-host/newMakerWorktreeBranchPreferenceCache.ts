@@ -6,6 +6,7 @@
  * device-link controllers share one value across renderer and host restarts
  * without leaking a branch from repository A into repository B.
  */
+// Modified by the Beatrice project.
 import path from 'node:path';
 import Store from 'electron-store';
 

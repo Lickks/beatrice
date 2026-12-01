@@ -18,6 +18,7 @@
  * 仓库工作时由遥测解析出真实分支;PR 引用来自消息里的 GitHub 链接,与本地仓库无关。
  * SSH 与 device-link 远程会话则把查询发往真实执行端。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 

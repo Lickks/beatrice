@@ -5,6 +5,7 @@
  * 底层挖洞必须引用同一组数值，不能在 Sidebar / ContentHeader / RightSidebar 中
  * 各自维护魔法数。
  */
+// Modified by the Beatrice project.
 export const CHROME_ACTIONS_GEOMETRY = {
   /** Windows 与 macOS 全屏时，按钮簇距离窗口左边缘的距离。 */
   defaultLeft: 8,

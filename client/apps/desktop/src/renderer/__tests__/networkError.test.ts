@@ -6,6 +6,7 @@
  * 那边有同款用例);此处锁 renderer 消费场景:Anthropic SDK 超时/连接错误原文
  * 必须命中(2026-07-13 "Request timed out" 裸英文横幅实锤),普通业务报错不误伤。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

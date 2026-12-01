@@ -5,6 +5,7 @@
  * renderer 状态。登录进度、持久失效原因和初始快照通过确定性状态机合并，避免异步
  * 事件到达顺序改变最终 UI。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -22,6 +22,7 @@
  * 例外见文件末尾「远程协同交接的可恢复副本」:device-link 开协同那条路径在 consume
  * 之后还要等被控端起 Worker,等待期间正文另存一份到 localStorage,重启后回填输入框。
  */
+// Modified by the Beatrice project.
 
 import type { AttachedFile, MentionedResource } from '@/lib/fileTypes';
 import type { PastedTextRange, SlashCommandRange } from '@/lib/imageRef';

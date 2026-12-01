@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import type { TFunction } from 'i18next';

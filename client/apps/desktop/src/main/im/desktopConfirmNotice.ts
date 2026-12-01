@@ -13,6 +13,7 @@
  * 本文件只放纯逻辑(零 electron / db 依赖,单测直接引);生产接线在
  * desktopConfirmNoticeWiring.ts(按 architecture-invariants §2 顶层静态 import)。
  */
+// Modified by the Beatrice project.
 
 export interface DesktopConfirmNoticeDeps {
   /** 会话绑定的飞书 openId;非飞书会话返回 null(桌面本来就是唯一交互面)。 */

@@ -4,6 +4,7 @@
  * 只能修改 lead 自己发出的排队条目(send_to_worker / initial_task 排队产生);
  * 整条正文替换,host 会按原派发格式重建消息体,消息在队列中的位置与身份不变。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

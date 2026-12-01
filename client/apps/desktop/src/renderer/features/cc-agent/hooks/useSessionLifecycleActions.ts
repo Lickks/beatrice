@@ -19,6 +19,7 @@
  * 桶，已删行会在当前列表残留（Codex review P2）。header 始终展示 active
  * 会话语境，用默认值即可。
  */
+// Modified by the Beatrice project.
 
 import { useCallback } from 'react';
 import { flushSync } from 'react-dom';

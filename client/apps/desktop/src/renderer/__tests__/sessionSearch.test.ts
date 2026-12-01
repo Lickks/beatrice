@@ -10,6 +10,7 @@
  *   - 本文件             → 两者拼接成 search view 的 pipeline 行为
  *   - hook 副作用        → useSessionSearch.ts 表面只剩 useState glue,可视审查保证
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

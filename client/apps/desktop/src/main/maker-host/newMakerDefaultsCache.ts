@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { normalizeWorkerCreationSelection, type WorkerCreationSelection } from '../../shared/workerCreationSelection.js';
 import {
   DEFAULT_ORCA_WORKER_PERMISSION_MODE,

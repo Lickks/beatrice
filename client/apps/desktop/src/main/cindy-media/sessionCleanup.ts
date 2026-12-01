@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { and, eq, sql } from 'drizzle-orm';
 
 import { sessions } from '../localDb/schema.js';

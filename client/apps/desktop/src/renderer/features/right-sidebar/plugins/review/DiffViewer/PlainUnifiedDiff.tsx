@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useVirtualizer } from '@tanstack/react-virtual';

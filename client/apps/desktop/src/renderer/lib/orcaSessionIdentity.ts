@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { OrcaRole, Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
 import { orcaWorkflowsFor } from '@/lib/makerTransport';

@@ -4,6 +4,7 @@
  * 共享 dev-mode 本地二进制查找。约定路径：apps/<vendorBinDir>/<platform>/<binaryName>
  * dev 模式跳过 SHA256/解压/manifest，直接用 bundled binary；prod 永远不读这里。
  */
+// Modified by the Beatrice project.
 import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';

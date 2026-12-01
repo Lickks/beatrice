@@ -18,6 +18,7 @@
  * 并发:同 identity 的取回去重(inflight map),进度分发给所有等待者(后到的先补上
  * 最近一次);节流到 ~10Hz 由 caller 侧完成(这里每片/每 chunk 都回调)。
  */
+// Modified by the Beatrice project.
 
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';

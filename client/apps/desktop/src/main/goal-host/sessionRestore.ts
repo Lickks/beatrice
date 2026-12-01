@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind, Session, SessionMeta } from '@cindy/maker-core';
 
 import { claudeResumeSessionId, isAwbBackedSession } from '../../shared/awbProfile.js';

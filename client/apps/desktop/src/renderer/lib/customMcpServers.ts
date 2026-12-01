@@ -11,6 +11,7 @@
  *       clearToken=false → 字段为空但尚未加载完成，或用户未动字段 → 保留已存 token（留空不改）。
  *   - delete：先删配置，再清 token（幂等）。
  */
+// Modified by the Beatrice project.
 
 import { customMcpSecretStorageKey } from '@/../shared/providerSecrets';
 

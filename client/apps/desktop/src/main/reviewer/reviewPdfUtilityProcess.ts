@@ -6,6 +6,7 @@
  *  - 'inspect' : beatrice_docs 的 inspect_pdf,回读刚生成的 PDF 做产出自检。
  * 正式包关闭 RunAsNode,PDF.js 一律在这个一次性进程里跑,超时直接 kill。
  */
+// Modified by the Beatrice project.
 
 // Electron utility processes have `process.type="utility"`, so PDF.js does not
 // run its own Node bootstrap. This import must stay before both PDF.js bundles.

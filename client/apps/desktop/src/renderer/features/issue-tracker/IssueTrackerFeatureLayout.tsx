@@ -21,6 +21,7 @@
  * 左侧 app 侧栏沿用 cc-agent 项目/对话列表(显式注册,避免冷启动直接进 /issues
  * 时左栏空白,详见 useRegisterCCAgentSidebar)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bug, ExternalLink, RefreshCw } from 'lucide-react';

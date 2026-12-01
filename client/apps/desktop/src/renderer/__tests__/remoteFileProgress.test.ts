@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchChatFileWithToasts } from '../lib/remoteFileOpen';
 import { getToastSnapshot, toast } from '../lib/toast';

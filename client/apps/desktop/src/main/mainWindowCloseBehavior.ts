@@ -1,4 +1,5 @@
 /** BrowserWindow surface needed to reveal the renderer-owned close behavior dialog. */
+// Modified by the Beatrice project.
 export interface MainWindowClosePromptWindow {
   focus(): void;
   isDestroyed(): boolean;

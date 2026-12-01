@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export {
   createOrcaWorkerBridgeMcpProvider,
   formatAgentMessage,

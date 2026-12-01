@@ -6,6 +6,7 @@
  * 入口 — 收进弹层, 设置页只留开关小节(不占顶级导航)。
  * 数据加载全部在本组件内(打开才拉, 关闭即弃), 订阅 changed 广播实时刷新。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as Dialog from '@radix-ui/react-dialog';

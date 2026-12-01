@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { MCP_APPS_INVOKE, isMcpAppLinkAuthorizationCurrent, type McpAppOpenResult, type McpAppHostEvent } from './mcpApps.js';
 
 export type AppRpc = {

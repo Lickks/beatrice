@@ -7,6 +7,7 @@
  *  3. toClaudeSdkConfig 把 ctx 的 workingDir / sessionId / getSessionContext
  *     真的绑进 server —— 路径边界完全建立在这上面,绑错等于边界失效。
  */
+// Modified by the Beatrice project.
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';

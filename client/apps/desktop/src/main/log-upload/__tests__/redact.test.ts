@@ -4,6 +4,7 @@
  * 每条用例的断言方式统一为「原始敏感串在输出里**一个字都找不到**」——不是「输出里出现了
  * <redacted>」。后者会让一个只抹掉前半段的坏规则照样通过。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { __testing, homeUserName, redact } from '../redact';

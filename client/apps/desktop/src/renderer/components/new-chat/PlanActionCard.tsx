@@ -20,6 +20,7 @@
  *   (same node across all 8 state frames; identical styling in both themes
  *   apart from the --plan-action-* tokens).
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

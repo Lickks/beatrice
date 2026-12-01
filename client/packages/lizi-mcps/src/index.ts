@@ -5,6 +5,7 @@
  * auth, storage, media, and transport adapters instead of this package reaching
  * back into a concrete desktop app.
  */
+// Modified by the Beatrice project.
 
 export const VERSION = '0.0.0';
 

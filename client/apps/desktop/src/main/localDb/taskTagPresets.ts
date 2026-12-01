@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type Database from 'better-sqlite3';
 import { TASK_TAG_PRESETS } from '@cindy/maker-shared/task-tags';
 

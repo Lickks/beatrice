@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { shouldShowOpenPathError } from '../../shared/openPathResult';
 import { isDangerousAttachmentName } from '../../shared/attachmentSafety';
 /**

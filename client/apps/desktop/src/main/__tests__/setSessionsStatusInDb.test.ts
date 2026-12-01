@@ -5,6 +5,7 @@
  * sessions:patched + 通知 agent-island;事务抛错(任一 id 不存在)时整批回滚,
  * 不能广播任何部分成功的 patch。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import fs from 'node:fs';

@@ -22,6 +22,7 @@
  *
  * Neutrality: upstream project name appears only here + in upstream/ metadata.
  */
+// Modified by the Beatrice project.
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

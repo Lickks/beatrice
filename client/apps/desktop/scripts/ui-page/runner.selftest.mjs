@@ -1,5 +1,6 @@
 // Runner self-test: `bun run ui:check:selftest`. It drives the real CLI against throwaway
 // entries, so it is node:test (not vitest) and opens Electron; it is not part of test:unit.
+// Modified by the Beatrice project.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';

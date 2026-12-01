@@ -14,6 +14,7 @@
  * renderer 的 isFinal 语义是"整条消息全文 overwrite"——因此流式期间只发 delta,
  * message_end 时把该消息全部 text block 拼接发一次 isFinal:true 校准。
  */
+// Modified by the Beatrice project.
 
 import type { Logger } from '../../interfaces/logger.js';
 import { PI_SUBAGENT_TOOL_NAME } from '@cindy/maker-shared/agent-task';

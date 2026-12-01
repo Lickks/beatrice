@@ -58,6 +58,7 @@
  *      模式浮起的 clone 是 pointer-events:none，光标实际由其下方元素决定，给 clone
  *      设 cursor 不生效，只有 body 级全局规则能覆盖整个拖拽过程。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useRef, type AriaRole, type ReactNode } from 'react';
 import Sortable, { type SortableEvent } from 'sortablejs';

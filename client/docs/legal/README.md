@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 法律与合规资料
 
 `docs/legal/` 是本仓库法务资料的统一入口。人工维护的隐私、条款、SDK 合规、

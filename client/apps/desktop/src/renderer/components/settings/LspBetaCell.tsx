@@ -14,6 +14,7 @@
  * 注意: 仅对**新 session** 生效, 已存在 session 的 mcp providers 在 session.start
  * 时已 evaluate, 工具列表已固化, 不会动态变化 — toast 文案明示。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';

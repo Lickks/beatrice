@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isAwbRemoteHostId, parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
 
 /** 远程项目在 UI 中显示的机器身份,统一供项目树、搜索与筛选使用。 */

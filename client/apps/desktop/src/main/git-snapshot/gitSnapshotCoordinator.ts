@@ -4,6 +4,7 @@
  * This module is pure main-process logic with all side effects injected, so it
  * can be tested without Electron, maker, or a real Git repository.
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind } from '@cindy/maker-core';
 

@@ -11,6 +11,7 @@
  * 两处条件漂移(ImBotSection 已 import ImDefaultSettingsSection,把条件放
  * 组件文件里会成环)。
  */
+// Modified by the Beatrice project.
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 

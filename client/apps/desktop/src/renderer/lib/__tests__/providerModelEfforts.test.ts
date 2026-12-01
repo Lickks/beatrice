@@ -3,6 +3,7 @@
  * picker 的模型清单是跨来源 first-wins；同 id 的内置 Pi 与 BYOM 能力不同时，不能把
  * 内置档位误当成 BYOM 可发送档位。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

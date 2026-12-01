@@ -4,6 +4,7 @@ title: Where models come from
 summary: Models are served by Beatrice Server — Settings > Model Providers is a read-only catalog; there is no key to paste and nothing to connect.
 tab: providers
 ---
+<!-- Modified by the Beatrice project. -->
 Beatrice does not use per-machine model providers. Every session's model is served by **Beatrice Server** using the shared subscription tied to your account.
 
 **Settings > Model Providers:**

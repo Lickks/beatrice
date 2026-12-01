@@ -12,6 +12,7 @@
  *
  * 样式与 SessionLinkChip / @file chip 同一套 token(--chat-input-chip-*)。
  */
+// Modified by the Beatrice project.
 
 import { useMemo } from 'react';
 import { FolderOpen } from 'lucide-react';

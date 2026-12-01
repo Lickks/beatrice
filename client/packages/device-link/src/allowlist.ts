@@ -18,6 +18,7 @@
  * 双层校验:控制端发送前(快速失败)+ 被控端执行前(权威)。
  * 新增 channel 不进表即天然不可远程调用(代码保证确定性)。
  */
+// Modified by the Beatrice project.
 import { SESSION_ACTIVITY_CHANNEL } from './topics.js';
 
 /**

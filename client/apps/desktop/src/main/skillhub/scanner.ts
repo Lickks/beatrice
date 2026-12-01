@@ -13,6 +13,7 @@
  *
  * Read-only for scan; write helpers gated by SKILL_PATH_WHITELIST.
  */
+// Modified by the Beatrice project.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

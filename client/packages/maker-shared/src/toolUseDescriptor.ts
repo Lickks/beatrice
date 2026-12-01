@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { basenameRemotePath } from './filePreview.js';
 import { normalizeDisplayCommand } from './commandDisplay.js';
 import {

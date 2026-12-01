@@ -4,6 +4,7 @@
  * 只有 checkout 存在待迁移 schema 时才能建议切换为 primary 执行 migration；
  * 历史记录或运行时身份不一致必须改用兼容 checkout 或隔离数据库。
  */
+// Modified by the Beatrice project.
 
 import type { MigrationCompatibilityIssue, MigrationCompatibilityReport } from './migrationRunner';
 

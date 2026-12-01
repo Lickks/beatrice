@@ -8,6 +8,7 @@
  * - 给开发者一个最小入口验证 maker:* IPC 链路通畅
  * - 显示原始 AgentEvent JSON，方便诊断
  */
+// Modified by the Beatrice project.
 
 import { useState, useEffect, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';

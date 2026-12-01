@@ -6,6 +6,7 @@
  * → 重拉列表),不广播的话 IM 进来的新会话要等用户手动刷新才出现。
  * 创建通知统一走 emitSessionCreated。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow } from 'electron';
 

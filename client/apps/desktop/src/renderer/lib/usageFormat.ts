@@ -3,6 +3,7 @@
  * TodaySpendChip (右下角 chip) 与 HomeUsageDashboard (首页仪表盘) 共用,
  * 保证两处金额口径 / 文案形态一致。
  */
+// Modified by the Beatrice project.
 
 import { formatCompactTokens } from '@cindy/maker-shared/usage-format';
 

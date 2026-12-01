@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { FeedbackUpdatesProvider } from '@/features/issue-tracker/FeedbackUpdatesProvider';
 import { RouterProvider } from 'react-router-dom';
 

@@ -14,6 +14,7 @@
  * 句柄一致)且 realpath 落在根内"——两个条件同时成立时,句柄对应的就是根内
  * 文件;换链接(realpath 出根)与换回去(inode 不再一致)都会被拒。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 

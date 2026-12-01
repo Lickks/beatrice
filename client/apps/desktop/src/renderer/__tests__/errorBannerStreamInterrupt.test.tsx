@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * ErrorBanner — LiteLLM / Responses 流中断展示不变量：

@@ -8,6 +8,7 @@
  *   - setProjectEnabled 拒绝 essential plugin
  *   - listPlugins 只返回非 essential plugin
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';

@@ -6,6 +6,7 @@
  * 消费源码与 EAS profile 不重新烘焙业务端点；飞书登录相关构建变量继续列入退役
  * 键，防止旧登录链复活。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

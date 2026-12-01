@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { fork, type ChildProcess } from 'node:child_process';
 import fs, { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

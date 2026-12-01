@@ -10,6 +10,7 @@
  *   - 进程内按 binaryPath 缓存结果, 同一 binary 只 spawn 一次。
  *   - 5s 超时, 失败时返回 { error }。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain } from 'electron';
 import { execFile } from 'node:child_process';

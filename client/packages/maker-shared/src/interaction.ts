@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { presentationText, type PresentationLocalizer } from './presentationLocalization.js';
 export { splitQuestionReferences } from './questionReferences.js';
 

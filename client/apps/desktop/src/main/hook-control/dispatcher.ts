@@ -32,6 +32,7 @@
  * 权威, options 不覆盖。非 bypass 档下 agent 的权限请求经 interaction.request
  * 以 Slack 卡片呈现(允许一次/本对话总是允许/拒绝), 超时安全默认拒绝。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';

@@ -11,6 +11,7 @@
  * 注意：loadExtension 在 better-sqlite3 v12.x 中默认已启用（构造器内调用了
  * sqlite3_db_config(SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 1)），无需额外操作。
  */
+// Modified by the Beatrice project.
 
 import type Database from 'better-sqlite3';
 import path from 'node:path';

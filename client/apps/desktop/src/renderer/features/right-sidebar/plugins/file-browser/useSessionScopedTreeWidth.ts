@@ -21,6 +21,7 @@
  * 读取(可能读到的还是之前 tab 写的值),后续无 live-sync,但镜像写 `:last` 都到同一个 key,
  * 关闭/重开行为一致。和当前全局 key 体验一致,只是边界从"全局"缩到"session"。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef } from 'react';
 

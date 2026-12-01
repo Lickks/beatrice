@@ -10,6 +10,7 @@
  * Claude / Ghost 活动态 —— 带 preload 的窗口被导航到不可信内容、WebView、子 frame 都能发
  * IPC,不校验就等于把「本机现在在跑什么」这类信息暴露给它们。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain } from 'electron';
 

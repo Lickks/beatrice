@@ -14,6 +14,7 @@
  * 忘了另一边)。统一用同一份 NAVIGATION_KEYS 是单一信息源；MessageStream 的
  * isScrollNavigationKey 直接读这里。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef } from 'react';
 

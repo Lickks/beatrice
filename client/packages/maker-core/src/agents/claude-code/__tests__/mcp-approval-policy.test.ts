@@ -14,6 +14,7 @@
  *  - fail-closed 闸绑定的是「resolver 在不在」而非「有没有界面」: 裸 handle 下(含 auto 档)
  *    连可信 MCP 也 deny, 而有 resolver 的无界面会话照旧静默放行
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

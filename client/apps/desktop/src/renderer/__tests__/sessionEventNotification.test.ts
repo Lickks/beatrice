@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ leadId: 'lead' as string | null }));

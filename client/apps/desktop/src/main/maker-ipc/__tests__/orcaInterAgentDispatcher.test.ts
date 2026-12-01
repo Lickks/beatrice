@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SessionSendOptions, SessionSendResult, UserMessage } from '@cindy/maker-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

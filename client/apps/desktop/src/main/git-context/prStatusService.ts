@@ -12,6 +12,7 @@
  *     不显示状态点(不要拿匿名额度 60 req/h 去碰运气,很快会 403 连号都查不了)。
  *   - 依赖(token 读取 / PR 查询)构造时注入,单测不碰网络与 Electron。
  */
+// Modified by the Beatrice project.
 
 import { createLogger } from '../logger.js';
 

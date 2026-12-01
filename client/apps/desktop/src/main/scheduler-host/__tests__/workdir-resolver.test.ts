@@ -3,6 +3,7 @@
  * worktree 模块全 mock:验证 freshBase 解析结果(sourceBranch + fetched)如实传入
  * WorktreePool.acquireWorktree——fetched 状态用于池复用路径跳过二次 fetch。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

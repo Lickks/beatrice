@@ -31,6 +31,7 @@
  * "dev" is keyed off the Vite dev-server URL being present, which is exactly
  * the condition under which the renderer is served by Vite.
  */
+// Modified by the Beatrice project.
 
 import type { Session, OnHeadersReceivedListenerDetails } from 'electron';
 

@@ -8,6 +8,7 @@
  * (shadow savepoint 隐藏引用链)。parse 结果必带 source 区分代际,
  * 两种前缀同现时 X-Beatrice 优先。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

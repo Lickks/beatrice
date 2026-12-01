@@ -5,6 +5,7 @@
  * Outputs: the back button and, on macOS, the page's own window-drag region.
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useState, type UIEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';

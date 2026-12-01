@@ -26,6 +26,7 @@
  * 若 electron-rebuild 临时回写 root，脚本会立即恢复 root Node ABI，避免
  * 启动/构建守护脚本和 Node 测试互相踩 ABI。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

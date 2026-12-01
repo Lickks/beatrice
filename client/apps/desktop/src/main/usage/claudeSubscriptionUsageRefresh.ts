@@ -10,6 +10,7 @@
  *
  * 另暴露 triggerRefresh() 给 turn-done 钩子做 fire-and-forget 触发(同样吃节流 / 退避)。
  */
+// Modified by the Beatrice project.
 
 import type { ClaudeSubscriptionUsageSnapshot } from '../../shared/claudeSubscriptionUsage.js';
 import { createSubscriptionUsageRefreshPolicy } from './subscriptionUsageRefreshPolicy.js';

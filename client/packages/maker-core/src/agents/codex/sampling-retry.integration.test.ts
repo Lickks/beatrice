@@ -4,6 +4,7 @@
  * followed by EOF without response.completed; this opt-in integration tier
  * covers the native process/socket boundary through CodexAgent.startSession.
  */
+// Modified by the Beatrice project.
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

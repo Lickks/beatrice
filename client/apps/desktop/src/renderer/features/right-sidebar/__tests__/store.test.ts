@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * store 单测 —— 覆盖 RSB tab store 的乐观更新 + 回滚 + dedupe + 多 session 隔离 +

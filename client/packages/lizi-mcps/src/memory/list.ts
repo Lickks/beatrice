@@ -5,6 +5,7 @@
  * 跟看 MEMORY.md 索引功能重叠 — 但 MEMORY.md 是已经拼好的 markdown 字符串,
  * memory_list 返结构化 JSON, LLM 处理大量条目时更精准。
  */
+// Modified by the Beatrice project.
 
 import { withStore } from './_shared.js';
 import type { MemoryMcpDeps } from '../types.js';

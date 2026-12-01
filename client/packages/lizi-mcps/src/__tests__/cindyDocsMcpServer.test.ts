@@ -14,6 +14,7 @@
  *  - 无 workingDir 时 fail closed
  *  - render_pdf 的空产物 / 超时归类 / fontsReady 透传
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

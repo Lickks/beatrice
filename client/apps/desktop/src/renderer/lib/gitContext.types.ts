@@ -3,6 +3,7 @@
  * 与 main 的 src/main/git-context/* 输出形状 1:1(IPC 边界手写镜像,
  * 与 worktree.types.ts 的做法一致:renderer 不直接 import main 模块)。
  */
+// Modified by the Beatrice project.
 
 /** 当前 HEAD 指向(main/git-context/headReader.ts 的 GitHeadInfo 镜像)。 */
 export interface GitHeadInfo {

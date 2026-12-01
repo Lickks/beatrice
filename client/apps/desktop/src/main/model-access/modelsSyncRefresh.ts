@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   MODEL_ACCESS_CATALOG_SCHEMA_VERSION,
   parseListModelsResponse,

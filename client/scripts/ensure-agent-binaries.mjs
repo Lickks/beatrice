@@ -15,6 +15,7 @@
  *   CLI:    node scripts/ensure-agent-binaries.mjs --kinds=claude,codex,ripgrep,pi --platform=current
  *   import: import { ensureBinary } from './ensure-agent-binaries.mjs'
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';

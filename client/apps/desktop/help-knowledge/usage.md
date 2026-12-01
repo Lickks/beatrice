@@ -3,6 +3,7 @@ id: usage
 title: Checking your usage
 summary: Settings > Usage & billing shows your own token usage on Beatrice Server — totals, an activity heatmap, a daily trend, and a per-model breakdown.
 ---
+<!-- Modified by the Beatrice project. -->
 **Settings > Usage & billing** shows how much you have used the shared Beatrice Server subscription. The figures are **your own** operator usage, recorded on Server, so they are the same on every machine you sign in from.
 
 **What's on the page:**

@@ -17,6 +17,7 @@
  *                                      2026-07 的重验风暴事故)
  *   ③ 把确定态也改成 TTL           → 「确定态永久缓存」失败
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

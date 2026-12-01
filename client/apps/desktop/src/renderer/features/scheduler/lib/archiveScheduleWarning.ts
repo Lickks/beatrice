@@ -3,6 +3,7 @@
  * 升级到确认弹窗,让用户先知道。读本机
  * schedulesStore(调度器跑在桌面,AWB / SSH 任务的绑定也在这里);读取失败按「无绑定」处理。
  */
+// Modified by the Beatrice project.
 import type { Schedule } from '@cindy/maker-scheduler';
 import type { TFunction } from 'i18next';
 

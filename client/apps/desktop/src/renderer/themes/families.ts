@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { atomOneLight } from './builtin/atom-one-light';
 import { defaultDark } from './builtin/default-dark';
 import { defaultLight } from './builtin/default-light';

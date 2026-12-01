@@ -18,6 +18,7 @@
  *  - JSON.parse 单行有 maxLineBytes 守卫, 超限只处置这一条消息 (见 handleOversizedLine)
  *  - 主线程不被任何同步操作卡 — handler 全是 async fn
  */
+// Modified by the Beatrice project.
 
 import type { Logger } from '../../../interfaces/logger.js';
 import {

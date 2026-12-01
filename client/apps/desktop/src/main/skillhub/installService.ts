@@ -21,6 +21,7 @@
  *
  * v0.6 重构：废弃 xdt-manifest.json 目录内 manifest，改用集中 registry。
  */
+// Modified by the Beatrice project.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';

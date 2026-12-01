@@ -5,6 +5,7 @@
  * `--mode rpc` 在隔离 `PI_CODING_AGENT_DIR` 下实际返回什么。不要把这里的
  * `--approve` 当作生产策略；它只是与 `--no-approve` 组成可重复的 trust 观测对照。
  */
+// Modified by the Beatrice project.
 
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';

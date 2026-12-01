@@ -14,6 +14,7 @@
  *   closed GitPullRequestClosed  --error-fg(语义红)
  *   未知(no-token / 查询失败)    GitPullRequest + --text-tertiary,tooltip 给提示
  */
+// Modified by the Beatrice project.
 
 import { isDialogueSession } from '@/lib/sessionKind';
 import { useEffect, useRef, useState } from 'react';

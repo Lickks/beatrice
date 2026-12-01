@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { toMillis } from '@cindy/maker-shared/schedule-model';
 
 /** 与数据库最新失败查询一致的快照顺序；已读状态不参与比较。 */

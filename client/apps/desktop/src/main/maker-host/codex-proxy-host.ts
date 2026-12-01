@@ -12,6 +12,7 @@
  *
  * maker-core AgentDeps 接线、spawn 时记录 per-host active、session close cleanup 都在后续层做。
  */
+// Modified by the Beatrice project.
 
 import {
   createAnthropicCompatProxy,

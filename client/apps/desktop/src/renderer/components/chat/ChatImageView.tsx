@@ -22,6 +22,7 @@
  * lightbox state——和这里的 self-owned lightbox 共存(两者不会同时弹,因为都
  * 走 ImageLightbox 的全局 scroll lock)。
  */
+// Modified by the Beatrice project.
 
 import { DownloadImageMenuItem } from '@/components/chat/DownloadImageMenuItem';
 import { CHAT_FOCUS_CLASS } from './chatChrome';

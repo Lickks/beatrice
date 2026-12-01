@@ -4,6 +4,7 @@ title: App updates, version and logs
 summary: How auto-updates apply; where to find the app and agent versions, the debug-log toggle, and the logs folder.
 tab: about
 ---
+<!-- Modified by the Beatrice project. -->
 Beatrice checks for updates automatically and downloads them in the background. When an update is ready, you're prompted to **relaunch** the app to apply it.
 
 **Settings > About:**

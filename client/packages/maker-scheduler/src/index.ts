@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export * from './types.js';
 export * from './pre-run-hook-update.js';
 export * from './builtin-templates.js';

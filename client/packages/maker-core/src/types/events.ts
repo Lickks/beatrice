@@ -8,6 +8,7 @@
  *
  * 与现有 ccAgent.types StreamEvent 接近，但精简了未启用字段。
  */
+// Modified by the Beatrice project.
 
 import type { WorkflowProgressEntry } from '@cindy/maker-shared/agent-task';
 import type { SubagentObservation } from '@cindy/maker-shared/subagent-observation';

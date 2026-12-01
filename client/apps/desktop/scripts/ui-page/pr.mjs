@@ -1,4 +1,5 @@
 // `pr.md`: the run summarized for the hand-off report; the last line names the overview images.
+// Modified by the Beatrice project.
 import path from 'node:path';
 
 const PLATFORM = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };

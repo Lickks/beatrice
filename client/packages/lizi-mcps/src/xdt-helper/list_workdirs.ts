@@ -11,6 +11,7 @@
  *  - 已经被软删 (status='deleted') 的 session 不计入聚合。
  *  - 游标分页, 单次硬上限 500, 调用方多次串联拉全量。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

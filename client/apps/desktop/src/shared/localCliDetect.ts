@@ -15,6 +15,7 @@
  *     只 stat 文件会漏掉 Mac 上正常登录(且可能连 ~/.claude 目录都没有)的用户,
  *     故改用 host 侧现成的 `hasClaudeAiOAuth()`(只返 boolean,不暴露凭证内容)。
  */
+// Modified by the Beatrice project.
 
 /** 可检测的本机 CLI 标识。 */
 export type LocalCliId = 'claude-cli' | 'codex-cli';

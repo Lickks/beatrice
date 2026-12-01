@@ -17,6 +17,7 @@
  *     </Tooltip.Root>
  *   </Tooltip.Provider>
  */
+// Modified by the Beatrice project.
 
 import * as React from 'react';
 import type { ReactNode } from 'react';

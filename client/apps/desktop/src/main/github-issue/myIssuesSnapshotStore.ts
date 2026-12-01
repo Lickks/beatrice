@@ -20,6 +20,7 @@
  * 旧账号的 issue 标题与 GitHub 用户名(这是账号私有数据,不是可共享的缓存)。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import Store from 'electron-store';
 

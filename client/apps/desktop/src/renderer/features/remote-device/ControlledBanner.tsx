@@ -13,6 +13,7 @@
  * chip 文字不可选中(select-none) —— 它是状态指示而非可复制内容;hover 弹 Tip,展示
  * 完整设备名 + 远程控制逻辑说明。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';

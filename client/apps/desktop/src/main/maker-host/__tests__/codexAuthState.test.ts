@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

@@ -13,6 +13,7 @@
  * 重发时同一个动作天然拿到同一个 opId, 不需要额外记账 —— Telegram 没有发送端
  * 幂等键, opId 是服务端去重的唯一依据。
  */
+// Modified by the Beatrice project.
 
 import {
   DEFAULT_TELEGRAM_BEHAVIOR,

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { BackendKind, BackendRequest, BackendResult, BrowserBackend } from './types.js';
 import { BackendRouter } from './router.js';
 

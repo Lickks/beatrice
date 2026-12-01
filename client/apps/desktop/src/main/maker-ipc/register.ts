@@ -9,6 +9,7 @@
  *
  * 老的 cc-agent:* / codex:* IPC handler 完全不动，新链路与老链路并行。
  */
+// Modified by the Beatrice project.
 
 import { isSessionHiddenSync } from '../localDb/sessionFlagRegistry.js';
 

@@ -32,6 +32,7 @@
  * 加载失败 / Renderer 崩溃都只让这一次渲染失败并销毁窗口,绝不升级成整应用退出,
  * 也不会形成无限重建循环(本模块从不自动重试,重试与否由模型决定)。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';

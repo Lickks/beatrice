@@ -1,6 +1,7 @@
 /**
  * xdt-helper/create_worker.ts —— 在 active workflow 内创建新 worker session。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

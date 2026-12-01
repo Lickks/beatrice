@@ -20,6 +20,7 @@
  * ⚠️ 顺序契约:BUILTIN_PROVIDERS 的数组序(anthropic → openai → xai → xd)决定
  * 选择器分段顺序与 deriveAvailableModels 的 first-wins 去重优先级,不要改动。
  */
+// Modified by the Beatrice project.
 
 import catalogJson from '../catalog/providers.json' with { type: 'json' };
 import modelRegistryJson from '../catalog/model-registry.json' with { type: 'json' };

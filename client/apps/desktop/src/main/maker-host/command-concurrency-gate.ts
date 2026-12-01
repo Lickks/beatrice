@@ -16,6 +16,7 @@
  * 释放语义: release 按 toolUseId 幂等,多事件重复释放(PostToolUse 与
  * PermissionDenied 先后到达等)只生效一次。
  */
+// Modified by the Beatrice project.
 
 export interface CommandGateLogger {
   info(message: string, meta?: Record<string, unknown>): void;

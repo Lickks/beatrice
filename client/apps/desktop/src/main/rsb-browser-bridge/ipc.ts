@@ -12,6 +12,7 @@
  *
  * All `invoke` handlers validate inputs and throw via `throwIpcError` (rule 13).
  */
+// Modified by the Beatrice project.
 
 import {
   app,

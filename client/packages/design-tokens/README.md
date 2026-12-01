@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # @cindy/design-tokens
 
 Desktop 已接管设计数值的 DTCG 编辑源。Terrazzo **2.7.1** 在构建期校验并生成；产品运行时只读取生成的本地子集，**不 import 此包或生成器**。Mobile 保持原实现与原生输入，尚未接管。

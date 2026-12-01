@@ -18,6 +18,7 @@
  *
  * 所有函数接受可注入 db(规则 14),生产默认走 DbClient 的 drizzle 代理。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

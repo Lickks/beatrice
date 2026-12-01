@@ -8,6 +8,7 @@
  *   5. CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1 锁定 provider 路由
  *      （阻止 workdir/.claude/settings.json env 字段覆盖 app 注入的 key/baseUrl）
  */
+// Modified by the Beatrice project.
 
 import type { AgentCredentialMode, AuthAdapter } from '../../interfaces/auth-adapter.js';
 import type { AgentRuntimeConfig } from '../../interfaces/runtime-config.js';

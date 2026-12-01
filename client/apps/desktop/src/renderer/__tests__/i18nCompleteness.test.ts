@@ -13,6 +13,7 @@
  *  - 复数感知:i18next 用 `key_one`/`key_other` 等;`a.b` 视为命中当 `a.b` 或 `a.b_<复数后缀>` 存在。
  *  - KNOWN_MISSING:**与 device-link 无关的既有遗漏**,记录在案不阻断本轮;修一条删一条。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';

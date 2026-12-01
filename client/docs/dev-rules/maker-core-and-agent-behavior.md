@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # maker-core 与 Agent 行为可控性
 
 > **状态**：权威开发规则（authoritative）

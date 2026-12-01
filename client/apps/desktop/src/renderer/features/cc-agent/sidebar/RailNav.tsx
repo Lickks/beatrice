@@ -13,6 +13,7 @@
  * AttentionDot(红 error > 蓝 awaiting > 绿 done,组入口取聚合最高,
  * 6px right-1.5 top-1.5 与 SidebarIconButton showDot 同位)。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueSession } from '@/lib/sessionKind';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';

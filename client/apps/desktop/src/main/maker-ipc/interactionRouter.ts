@@ -6,6 +6,7 @@
  * later "restore" the previous surface. The router owns the listener for the
  * lifetime of a Session instance; turn producers only register an active route.
  */
+// Modified by the Beatrice project.
 
 import type {
   InteractionDecision,

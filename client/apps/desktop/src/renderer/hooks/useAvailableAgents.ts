@@ -9,6 +9,7 @@
  * 加载语义:未加载完成时 `loaded=false` 且 `availableVendors` 为空;消费方必须把
  * "未加载" 当作 "先别隐藏任何入口"(避免异步 fetch 期间误隐藏合法 agent)。
  */
+// Modified by the Beatrice project.
 import { useEffect, useState } from 'react';
 
 import type { MakerVendor } from '@/lib/ccAgent.types';

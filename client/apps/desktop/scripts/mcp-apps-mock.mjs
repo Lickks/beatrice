@@ -1,4 +1,5 @@
 /** Offline MCP Apps fixture. No account, production API or real message delivery. */
+// Modified by the Beatrice project.
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';

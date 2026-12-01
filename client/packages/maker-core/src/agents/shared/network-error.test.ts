@@ -6,6 +6,7 @@
  * 一致(两处同步,那边有同款用例)。锁:Anthropic SDK 超时/连接错误原文命中,
  * 普通业务报错不误伤。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

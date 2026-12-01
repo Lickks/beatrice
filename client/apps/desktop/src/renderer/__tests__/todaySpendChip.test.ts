@@ -4,6 +4,7 @@
  * The component itself depends on Electron globals and renderer hooks, so this
  * pins the small routing contract in the Node vitest environment.
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';

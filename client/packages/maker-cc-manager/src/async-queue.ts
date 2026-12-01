@@ -5,6 +5,7 @@
  * package stays zero-internal-deps (manager binary is esbuild-bundled and
  * shipped to remote SSH machines, can't pull in maker-core).
  */
+// Modified by the Beatrice project.
 
 export interface AsyncQueue<T> extends AsyncIterable<T> {
   /** Returns false when the queue is already ended and did not accept input. */

@@ -5,6 +5,7 @@
  * must flow through the same project/dialogue grouping, redirect, tabs, and
  * notification paths as user-created sessions, with only a small source marker.
  */
+// Modified by the Beatrice project.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';

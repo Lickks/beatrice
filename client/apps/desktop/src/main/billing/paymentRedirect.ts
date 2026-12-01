@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 const MAX_BILLING_REDIRECT_URL_LENGTH = 2_048;
 
 // Public provider-owned checkout hosts only. Merchant and Beatrice-owned hosts do

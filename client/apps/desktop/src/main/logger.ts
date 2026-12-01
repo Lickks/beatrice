@@ -42,6 +42,7 @@
  * (30 天没活动的 session 目录整个删)。例外: cc-debug.raw.log (cc 外部进程写的中转文件,
  * 没法按天) 启动期砍头保尾 (keepRecentSync)。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import path from 'node:path';

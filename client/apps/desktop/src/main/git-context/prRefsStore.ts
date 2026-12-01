@@ -8,6 +8,7 @@
  * 读路径:git-context IPC 的 listPrRefs(sessionId),按 lastSeenAt 降序——
  * "最近提到的 PR" 排最前,renderer 徽标按此顺序展示。
  */
+// Modified by the Beatrice project.
 
 import { createId } from '@paralleldrive/cuid2';
 import { and, asc, desc, eq, gt, inArray, isNull, like, or, sql } from 'drizzle-orm';

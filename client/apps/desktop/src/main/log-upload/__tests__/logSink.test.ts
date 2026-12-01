@@ -8,6 +8,7 @@
  *    剩下的记录永远补不上。
  *  - **单批超时**：RPC 通道自己不带超时，挂死的连接必须被这一层判失败，不能把上报卡住。
  */
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BATCH_TIMEOUT_MS, MAX_BATCH_BYTES, MAX_LOGS_PER_BATCH } from '../limits';

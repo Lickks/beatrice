@@ -6,6 +6,7 @@
  * session, so a late message from an earlier account/session cannot be
  * applied to a newly mounted renderer slice with the same session id.
  */
+// Modified by the Beatrice project.
 export interface DataOwnerPushStamp {
   readonly dataOwnerId: string | null;
   readonly ownerGeneration: number;

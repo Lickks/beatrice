@@ -7,6 +7,7 @@
  *   - normalizeTurnUsageDetails: perModelCost 往返 / 清洗 / 缺字段降级 (shared 模块经
  *     renderer 入口测, 覆盖 vitest include 未含的 src/shared 路径)
  */
+// Modified by the Beatrice project.
 
 import type { TFunction } from 'i18next';
 import { describe, expect, it, vi } from 'vitest';

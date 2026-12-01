@@ -5,6 +5,7 @@
  *
  * 用 in-memory better-sqlite3 + drizzle 驱动真 SQL,避免 mock 整套 drizzle 链路。
  */
+// Modified by the Beatrice project.
 
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';

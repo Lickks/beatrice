@@ -6,6 +6,7 @@
  * 已经填好。新增 plugin 只在这里加一行 import,Shell / TabBar / 持久层全不动。
  *
  */
+// Modified by the Beatrice project.
 
 import './file-browser';
 import './web-browser';

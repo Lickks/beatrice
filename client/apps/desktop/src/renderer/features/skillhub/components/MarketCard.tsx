@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, Clock3, Download, Eye, Pencil, Trash2, type LucideIcon } from 'lucide-react';
 

@@ -14,6 +14,7 @@
  * reduced-motion:扫光停(sheen 隐藏),wordmark 静态显示,延迟淡入退化为
  * 直接显示(见 globals.css 的 reduce 块)。
  */
+// Modified by the Beatrice project.
 import { useTranslation } from 'react-i18next';
 import { useBrandLogo } from '@/hooks/useBrandLogo';
 

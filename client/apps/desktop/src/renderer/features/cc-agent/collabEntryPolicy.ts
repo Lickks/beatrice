@@ -10,6 +10,7 @@
  * `assertCollabProjectEnabled`(apps/desktop/src/main/maker-ipc/collabProjectPolicy.ts)——
  * renderer 这一层只是体验层,不构成权限边界。
  */
+// Modified by the Beatrice project.
 
 export interface CollabEntryTarget {
   /**

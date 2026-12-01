@@ -22,6 +22,7 @@
  * 等），Claude Code 再包 `API Error:`；只认这句短语，不裸匹配 `terminated`，
  * 避免误伤 `app_session_terminated`。
  */
+// Modified by the Beatrice project.
 export interface ReconnectAttempt {
   attempt: number;
   maxAttempts: number;

@@ -16,6 +16,7 @@
  * level store for shared state instead of React Context. See useSkillhub.ts
  * for the rationale.
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useRef } from 'react';
 import { Outlet } from 'react-router-dom';

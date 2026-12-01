@@ -1,4 +1,5 @@
 /** deepLink: argv / URL 解析、main-window 导航、pending handoff 与 OS 协议注册边界单测。 */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { app, type BrowserWindow } from 'electron';

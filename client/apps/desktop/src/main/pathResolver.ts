@@ -21,6 +21,7 @@
  * directory tree. The host (main/index.ts) injects `isPathAllowed` as
  * defence-in-depth, and may inject `homeDir` (defaults to os.homedir()).
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import os from 'node:os';

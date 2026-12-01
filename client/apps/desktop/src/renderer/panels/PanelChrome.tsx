@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import type { CSSProperties, ReactNode } from 'react';
 import { Maximize2, Minimize2, Minus, PictureInPicture2, X } from 'lucide-react';

@@ -18,6 +18,7 @@
  *  FTS5 同步失败不阻塞主流程 (调用方 storage.write 已经成功落盘) — 调用方 catch 后只 log,
  *  下次 rebuild 时检测到不一致重建。文件是 source of truth, FTS5 是派生索引。
  */
+// Modified by the Beatrice project.
 
 import type Database from 'better-sqlite3';
 

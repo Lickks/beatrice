@@ -26,6 +26,7 @@
  * into `ps` / timeout / error / log paths. See oneShotCommand for the
  * stdin-wrapper protocol.
  */
+// Modified by the Beatrice project.
 
 import { readClaudeApiKey } from '../maker-host/auth-adapters.js';
 import { claudeUpstreamEndpoint } from '../maker-host/runtime-configs.js';

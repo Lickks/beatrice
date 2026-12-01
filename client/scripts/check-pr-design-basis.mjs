@@ -11,6 +11,7 @@
 // 本地调试（不访问网络）：
 //   node scripts/check-pr-design-basis.mjs --body <body.md> --files <files.txt>
 //   files.txt 为每行一个变更文件路径的文本文件。
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

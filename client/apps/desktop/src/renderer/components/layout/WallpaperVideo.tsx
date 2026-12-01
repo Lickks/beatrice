@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { WallpaperId, WallpaperMotion } from '@/../shared/appearanceSettings';

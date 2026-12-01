@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 凭证与本地存储安全
 
 > **状态**：权威开发规则（authoritative）

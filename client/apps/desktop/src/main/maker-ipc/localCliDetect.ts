@@ -6,6 +6,7 @@
  * 见 memory: 存在性探测用 stat 而非 access),**绝不读取凭证内容**(规则 23)。
  * 任一条目探测失败按「未安装」处理(fail-quiet:检测建议是增强,不是功能依赖)。
  */
+// Modified by the Beatrice project.
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';

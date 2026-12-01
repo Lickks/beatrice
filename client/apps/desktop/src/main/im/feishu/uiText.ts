@@ -10,6 +10,7 @@
  * 该清楚的地方仍然清楚 (按钮 / 错误信息), 但语气放松, 偶尔带点游戏味的隐喻
  * (上号、存档、副本、AFK 之类), 让用户感觉跟队友对话, 而不是跟 dialog box。
  */
+// Modified by the Beatrice project.
 
 import type { IMUnsupportedEntry } from '@cindy/im';
 

@@ -5,6 +5,7 @@
 // XDT_BROWSER_RUNTIME_DIR before the runtime import below reads it into its eager
 // CONFIG_DIR const (see browser-runtime-env.ts). No import-order autofix is
 // configured, so this position is stable.
+// Modified by the Beatrice project.
 import './browser-runtime-env.js';
 import fs from 'node:fs';
 import nodePath from 'node:path';

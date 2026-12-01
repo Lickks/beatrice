@@ -13,6 +13,7 @@
  * 注意:被控端 handler 抛的 throwIpcError `[CODE] message` 经隧道原样透传为 reject,
  * 上层既有的 extractIpcError / decodeRemoteErrorMessage 继续解码,IPC 错误协议免改。
  */
+// Modified by the Beatrice project.
 
 import {
   getSessionDeviceId,

@@ -5,6 +5,7 @@
  * camel↔row 双向映射、嵌套 notify 拆解/合成、patch 的"undefined 写 NULL vs
  * key 不存在则跳过"双语义。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi } from 'vitest';
 

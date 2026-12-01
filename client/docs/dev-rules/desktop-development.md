@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Desktop 开发、启动与验证
 
 > **读取时机**：安装、启动、重启、调试或验证 `apps/desktop` 及其共享 packages 时

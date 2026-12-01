@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 import type { McpAppRecord } from '../../../shared/mcpApps.js';
 import { appMessageInput } from '../message.js';

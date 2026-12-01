@@ -4,6 +4,7 @@
  * 单测只覆盖同步 reaper 的识别 / 容错语义。真实 taskkill / pgrep / kill 由
  * 平台集成验证兜底，避免测试环境误碰本机进程树。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

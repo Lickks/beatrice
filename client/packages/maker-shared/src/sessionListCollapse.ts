@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const SESSION_LIST_COLLAPSE_MIN_VISIBLE_COUNT = 5;
 
 export interface SessionListCollapseViewInput<T> {

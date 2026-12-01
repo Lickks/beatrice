@@ -9,6 +9,7 @@
  * 与 Hermes 的关键差异:本地会话证据不让模型自己翻(不可复现),由 evidence.ts
  * 代码化检索后作为 evidenceBlock 注入(规则 9)。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 

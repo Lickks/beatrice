@@ -13,6 +13,7 @@
  *
  * 只覆盖本机 Lead:远程控制另一台电脑的 Lead 不在范围内,投影里的远程 Lead 直接跳过。
  */
+// Modified by the Beatrice project.
 
 import { useSyncExternalStore } from 'react';
 import { makerChatStore, type SessionStatusInfo } from '@/lib/makerChatStore';

@@ -5,6 +5,7 @@
  * 变化下的 key 稳定性、render candidate 提交、inline-code 原子淡入、
  * pre/KaTeX 跳过,以及 CSS 侧动画本体的静态回归。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

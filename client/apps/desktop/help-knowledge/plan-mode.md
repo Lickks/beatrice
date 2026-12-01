@@ -3,6 +3,7 @@ id: plan-mode
 title: Reviewing and approving plans
 summary: When the agent proposes a plan, approve it, edit it, or send feedback before it proceeds.
 ---
+<!-- Modified by the Beatrice project. -->
 For larger tasks the agent may first propose a **plan**, shown as a card in the chat. You decide whether to approve, edit, or send feedback before any code runs.
 
 **Card controls:**

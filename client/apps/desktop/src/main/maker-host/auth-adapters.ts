@@ -12,6 +12,7 @@
  *   - endpoint / behavior flag (ANTHROPIC_BASE_URL 等)
  *     由 maker-host/runtime-configs.ts 通过 AgentRuntimeConfig 注入
  */
+// Modified by the Beatrice project.
 
 import { app, safeStorage } from 'electron';
 import { createHash } from 'node:crypto';

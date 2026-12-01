@@ -4,6 +4,7 @@
  * 抽取的目的：避免重复代码（CLAUDE.md §5），同时保证 session 生命周期相关逻辑
  * 在所有 runner 间一致（permission_mode/effort backfill、等待 turn 完成 + 超时 abort）。
  */
+// Modified by the Beatrice project.
 
 import { eq } from 'drizzle-orm';
 

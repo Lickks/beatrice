@@ -32,6 +32,7 @@
  *     created (`reapClaudeOrphansAtStartup`, async scan): on Windows the scan
  *     spawns powershell.exe (2-3s cold) and must not delay window creation.
  */
+// Modified by the Beatrice project.
 
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { allUserDataDirNames } from '@cindy/maker-shared/brand-identity';

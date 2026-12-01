@@ -6,6 +6,7 @@
  * 该 helper 由 DateGroupedSessionsSection 与 PinnedSection 共用,提取自两处
  * 原本逐字节重复的 useMemo(PR #533 follow-up)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

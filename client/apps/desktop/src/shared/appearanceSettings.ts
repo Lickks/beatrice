@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { DEFAULT_FONT_SIZES } from './generated/appearance-tokens';
 
 /**

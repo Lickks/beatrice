@@ -2,6 +2,7 @@
  * device-link(跨设备远程控制)的 IPC channel 常量。
  * main / preload / renderer 共用,禁止 hardcode 字符串。
  */
+// Modified by the Beatrice project.
 
 /** renderer → main invoke */
 export const DEVICE_LINK_INVOKE = {

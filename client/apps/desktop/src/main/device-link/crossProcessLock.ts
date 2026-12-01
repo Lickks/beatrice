@@ -16,6 +16,7 @@
  *    经过这些临界区,卡住比降级更糟);
  *  - 释放时先确认锁里还是自己的 pid,再删。
  */
+// Modified by the Beatrice project.
 
 import fsp from 'node:fs/promises';
 

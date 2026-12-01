@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { MakerAgentKindWire } from './agentKindConversion.js';
 
 /** Only model preferences; native checkpoints and permission settings keep their own lifecycle. */

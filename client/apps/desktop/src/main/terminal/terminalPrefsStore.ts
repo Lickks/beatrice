@@ -7,6 +7,7 @@
  * 设计取舍：不走 Drizzle 表，因为这是单值偏好，不值得跑 migration；电池容量小、
  * 启动开销也小。如果未来加更多终端偏好（per-tab 设置等）再统一迁过去。
  */
+// Modified by the Beatrice project.
 
 import Store from 'electron-store';
 

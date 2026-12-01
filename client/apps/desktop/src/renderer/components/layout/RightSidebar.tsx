@@ -11,6 +11,7 @@
  *
  * 视觉走主题 token(规则 16)。
  */
+// Modified by the Beatrice project.
 
 import {
   type CSSProperties,

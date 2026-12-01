@@ -4,6 +4,7 @@
 //  - ensureOpenForAutomation:非 detached no-op、开窗等 ready、超时、窗口先关
 //  - getHostWebContents 三态(detached+open → 子窗;否则主窗)
 //  - setContext 缓存 + 仅窗口开着时转发;routeCommand 原子裁决宿主并处理 deferred intent
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';

@@ -8,6 +8,7 @@
  *  - 不命中礼让(用户很久没动 / session 空闲)→ 正常 send。
  *  - deferred FireResult 带 deferRetryMs(engine 据此短延重排)。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 beforeEach(() => {

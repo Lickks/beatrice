@@ -7,6 +7,7 @@
  * renderer owns the thread and sends the full message history with each ask;
  * main turns that history into a prompt and returns one assistant answer.
  */
+// Modified by the Beatrice project.
 
 export type HelpLocale = 'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko';
 

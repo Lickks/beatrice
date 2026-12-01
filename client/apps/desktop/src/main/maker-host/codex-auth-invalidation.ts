@@ -16,6 +16,7 @@
  *   下一次 getState/getAuthEnv 的 reconcile 把 ~/.codex 里未变的坏 token 硬链回来,
  *   覆盖刚拿到的新 token → 服务端再次 invalidate → 授权界面「成功 → 几秒后失败」死循环。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';

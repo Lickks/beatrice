@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { expect, it } from 'vitest';
 import type { Session } from '@/lib/ccAgent.types';
 import { sidebarPriorityContext } from '../features/cc-agent/lib/sidebarPriorityContext';

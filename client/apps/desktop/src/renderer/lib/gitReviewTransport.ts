@@ -20,6 +20,7 @@
  * DEVICE_LINK_CHANNEL_NOT_ALLOWED —— 复用 fileBrowserTransport 的
  * isDeviceTooOldError 给上层渲染"对方设备版本过旧"占位。
  */
+// Modified by the Beatrice project.
 
 import { gunzipBase64ToText } from './gzipBase64';
 

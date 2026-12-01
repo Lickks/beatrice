@@ -7,6 +7,7 @@
  * 需求与设计见 `docs/client-log-upload-requirements.md`、
  * `docs/client-log-upload-implementation-plan.md`。
  */
+// Modified by the Beatrice project.
 
 /**
  * 一次上报的触发原因。后台按它区分「例行自动」「用户报障」「崩溃现场」。

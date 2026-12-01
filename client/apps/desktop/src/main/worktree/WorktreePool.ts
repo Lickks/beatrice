@@ -8,6 +8,7 @@
  * 核心原则：pool 只持有 clean worktree，dirty worktree 永远不自动删除。
  * 淘汰策略：不使用 idle timeout，改为全局数量上限（MAX_WORKTREES）按 createdAt 淘汰 clean 条目。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs/promises';

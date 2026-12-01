@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 开发环境与依赖准备
 
 > **读取时机**：首次克隆、创建新 worktree、缺少依赖或安装命令失败时

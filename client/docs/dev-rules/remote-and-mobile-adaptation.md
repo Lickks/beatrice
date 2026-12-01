@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 远程连接适配
 
 > **状态**：权威开发规则（authoritative）

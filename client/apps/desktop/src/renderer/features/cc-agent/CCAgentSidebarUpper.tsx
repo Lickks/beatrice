@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useContext } from 'react';
 import { isDialogueSession } from '@/lib/sessionKind';
 import { useInboxFilter } from './hooks/useInboxFilter';

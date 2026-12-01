@@ -18,6 +18,7 @@
  * 纯内存状态(app 重启即复位),无 IO;kill switch 由调用方注入(见
  * maker-host/silent-stop-auto-resume-store.ts)。全部依赖可注入,便于单测(规则 14)。
  */
+// Modified by the Beatrice project.
 
 /** 每条真实用户消息背书的自动续跑额度(连续第 3 次中断等人)。 */
 export const SILENT_STOP_RESUME_BUDGET = 2;

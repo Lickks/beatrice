@@ -10,6 +10,7 @@
  * pattern 覆盖 Anthropic / OpenAI 原生错误形状与常见兼容网关（litellm / OpenRouter / 各家
  * Anthropic 兼容端点）的措辞。新增 pattern 需要真实错误体为证，不凭推测加。
  */
+// Modified by the Beatrice project.
 
 import { isContextOverflowErrorMessage } from '@cindy/maker-shared/context-overflow-error';
 import {

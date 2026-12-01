@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* global console, process */
+// Modified by the Beatrice project.
 
 /**
  * validate-migrations.mjs — drizzle migration 完整性校验（release 前置护栏）。

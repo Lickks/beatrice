@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Computer Use observations
 
 Discover only the schemas needed for the next operation, for example

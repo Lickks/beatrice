@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { DiffLine, Hunk } from '@/lib/gitReview.types';
 
 export type DiffViewMode = 'unified' | 'split';

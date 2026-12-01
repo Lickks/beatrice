@@ -7,6 +7,7 @@
  * 由外层分片组件保留解析结果和 DOM。消息结束后切回普通 Markdown，一次性移除
  * 所有流式包装。pre 代码块与 KaTeX 子树不进入逐词处理。
  */
+// Modified by the Beatrice project.
 
 import type { Plugin } from 'unified';
 import type { Element, ElementContent, Root } from 'hast';

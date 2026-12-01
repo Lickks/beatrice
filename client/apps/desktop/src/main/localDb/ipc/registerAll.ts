@@ -6,6 +6,7 @@
  * 退出钩子：本文件**不**再注册——干净退出快照与 `closeDb` 由 main/index.ts 通过
  * lifecycle 统一编排（避免与 feishuBot.dispose 等其它清理 race）。
  */
+// Modified by the Beatrice project.
 
 import { app, ipcMain } from 'electron';
 import path from 'node:path';

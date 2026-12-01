@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as staticReview from './auto-review.js';
 import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT } from '../base-agent.js';

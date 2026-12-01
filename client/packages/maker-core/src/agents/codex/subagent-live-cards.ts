@@ -29,6 +29,7 @@
  * - **有界**:跟踪条目与缓冲都封顶,长会话大量 spawn 不无界增长。
  * - **不猜**:认不出的 method / item 一律忽略并返回 null,不合成任何状态。
  */
+// Modified by the Beatrice project.
 
 import { readCodexSubagentSpawnRegistration } from './translator.js';
 

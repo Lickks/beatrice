@@ -8,6 +8,7 @@
  * 全部走纯函数 + 用户本地时区（与 toLocaleString 一致）。
  * `now` 参数显式传入，便于单元测试时注入固定值，不依赖 Date.now()。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import type { AgentKind } from '@cindy/maker-scheduler';

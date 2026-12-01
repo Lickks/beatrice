@@ -18,6 +18,7 @@
  *   - 修改流:currentCommand 能解析出我们生成过的脚本路径且文件存在 →
  *     读入现有内容随 prompt 提交,并**覆写同一路径**(命令不变,复用无感)。
  */
+// Modified by the Beatrice project.
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';

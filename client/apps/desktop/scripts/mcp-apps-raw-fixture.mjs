@@ -1,4 +1,5 @@
 /** A second, unrelated MCP App. Its View uses only standard JSON-RPC, with no SDK or Beatrice APIs. */
+// Modified by the Beatrice project.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Buffer } from 'node:buffer';
 import { setTimeout, clearTimeout } from 'node:timers';

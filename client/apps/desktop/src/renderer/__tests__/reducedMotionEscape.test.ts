@@ -15,6 +15,7 @@
  *     (否则元素停在 0% 帧的 opacity:0 直接消失)。本仓通过 motion token 归零
  *     实现(reduce 块把 --motion-* 全档置 0ms),测试同时钉住这条路径。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

@@ -5,6 +5,7 @@
  * If this changes shape, the chat bubble rendering of tool-output media
  * silently breaks (no test → no signal).
  */
+// Modified by the Beatrice project.
 
 import { withToolProcessMedia } from '@cindy/maker-shared/tool-process-media';
 import { describe, it, expect } from 'vitest';

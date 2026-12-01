@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { getAppCapabilities } from '../appCapabilities.js';
 import { createLogger } from '../logger.js';
 import { effectiveXdGatewayBaseUrl } from '../model-access/effectiveEndpoint.js';

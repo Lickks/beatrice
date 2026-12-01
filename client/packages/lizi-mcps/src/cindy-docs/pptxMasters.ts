@@ -13,6 +13,7 @@
  * 调用方按本文件给出的槽位往 slide 上写 —— 占位符在 pptxgenjs 里不好测,也容易
  * 让文字落到母版层导致解包断言扑空。
  */
+// Modified by the Beatrice project.
 
 import type pptxgen from 'pptxgenjs';
 

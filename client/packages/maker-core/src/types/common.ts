@@ -4,6 +4,7 @@
  * 命名 / 字段语义对齐现有 apps/desktop/src/main/vendor/types.ts (v1.0 frozen)，
  * 故意保持兼容以便 desktop adapter 层零代码翻译。
  */
+// Modified by the Beatrice project.
 
 export type AgentKind = 'claude-code' | 'codex' | 'pi';
 

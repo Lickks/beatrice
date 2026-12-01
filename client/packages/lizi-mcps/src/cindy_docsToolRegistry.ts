@@ -14,6 +14,7 @@
  * 「我有文件要转格式」、「我要读表格里的数」。工具描述直接进入模型上下文，
  * 因此每个工具的 description 必须把选型与排版工序说完整。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

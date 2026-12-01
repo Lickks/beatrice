@@ -5,6 +5,7 @@
  *   - serveSshRemoteMedia:400(无路径语义)/ 403(workdir 外)/ 415(非媒体扩展名)
  *     / 404(目录)/ 200 全量 / 206 range / 416 / 502(上游失败)
  */
+// Modified by the Beatrice project.
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

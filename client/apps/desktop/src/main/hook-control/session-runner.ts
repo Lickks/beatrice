@@ -26,6 +26,7 @@
  * 不动 —— hook 任务本质就是无人值守自动 turn, IM 转播/UI 按自动任务显示语义
  * 正确。后续要精确区分时再与 maker-core 一起演进。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';

@@ -22,6 +22,7 @@
  *   - 游标分页: 融合分非稳定 DB 排序, 走"物化候选池 + offset 游标", 串联 nextCursor
  *     拿后续页; pool_capped=true 表示候选池触达硬上限, 更靠后的相关结果可能未进池。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

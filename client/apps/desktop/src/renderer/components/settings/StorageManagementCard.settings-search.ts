@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
 /** 关于页「存储空间」卡片（媒体与缓存清理）；静态元数据，不挂载组件、不走 IPC。 */

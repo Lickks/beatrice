@@ -15,6 +15,7 @@
  *     没有缓存的话每次徽标刷新都会 spawn 一次 gh。
  *   - 依赖注入(execFile / exists / platform / now),单测零子进程。
  */
+// Modified by the Beatrice project.
 
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';

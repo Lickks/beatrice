@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { createElement, type ReactNode } from 'react';
 import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';

@@ -17,6 +17,7 @@
  * 没有 Cindy 分栏(深链/兜底一律落「个人」);国区个人账号的个人分栏进一步
  * 隐藏 Discord / Telegram 机器人，保留中国大陆可用的个人连接。
  */
+// Modified by the Beatrice project.
 
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { Lightbulb } from 'lucide-react';

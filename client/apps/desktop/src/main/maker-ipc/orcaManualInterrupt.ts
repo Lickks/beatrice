@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export type OrcaManualInterruptReason = 'input_stop' | 'abort_session';
 
 export interface OrcaManualInterruptMark {

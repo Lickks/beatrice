@@ -5,6 +5,7 @@
  * yields whatever the consumer pushes via inputQueue. Control methods record
  * invocations so we can assert they were called.
  */
+// Modified by the Beatrice project.
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -10,6 +10,7 @@
  * messages and pushes them through the client's socket. On client disconnect
  * (socket close) we detach the callback from any session it had attached to.
  */
+// Modified by the Beatrice project.
 
 
 import {

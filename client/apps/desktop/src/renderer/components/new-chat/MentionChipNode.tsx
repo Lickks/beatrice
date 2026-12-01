@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
  * Atomic Tiptap node for file, directory, Agent, command, conversation and

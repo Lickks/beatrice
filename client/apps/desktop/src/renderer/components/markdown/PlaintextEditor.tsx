@@ -31,6 +31,7 @@
  *      色高亮上。
  *   `handle.search.clear()` — 丢弃缓存,清空 decoration。
  */
+// Modified by the Beatrice project.
 
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';

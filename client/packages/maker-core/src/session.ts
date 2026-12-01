@@ -9,6 +9,7 @@
  *
  * 不持有 LLM client、不做决策、不存任何业务记忆 —— 这些是未来 MetaAgent 的事。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import { AsyncUserQuestions } from './agents/shared/async-user-questions.js';

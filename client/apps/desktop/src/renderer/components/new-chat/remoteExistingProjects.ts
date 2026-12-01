@@ -12,6 +12,7 @@
  * 显示名一律用 projectGrouping.extractDisplayName 跨全集消歧(与 useProjectPickerOptions
  * 同款),保证与侧边栏/本地项目下拉的命名风格一致。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { extractDisplayName } from '@/features/cc-agent/lib/projectGrouping';

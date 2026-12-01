@@ -19,6 +19,7 @@
  *   - main 侧为了不阻塞首帧, 冷启动可能在价格表就绪前返回 (Codex 行 estimatedCostUsd
  *     缺失) — 检测到这种情况时安排一次延迟重拉补齐估算金额 (每次加载至多一次)。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 import {

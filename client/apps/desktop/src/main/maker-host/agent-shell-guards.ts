@@ -7,6 +7,7 @@
  * real macOS binaries are reached. Absolute paths are covered by the item-start
  * fallback and the Claude PreToolUse hook.
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

@@ -12,6 +12,7 @@
  *    且居中走布局而非 transform —— app-region 命中区不跟随 transform,挖洞
  *    必须与弹窗视觉位置重合;关闭后遮罩随 Radix Presence 卸载,不留常驻拖拽区。
  */
+// Modified by the Beatrice project.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

@@ -4,6 +4,7 @@
  * Trigger pill: ● {role} ({agent} · {model} · {effort}) ▾
  * Popover: WORKERS header + worker rows + Create new worker 行。
  */
+// Modified by the Beatrice project.
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode, type WheelEvent } from 'react';
 import { useTranslation } from 'react-i18next';

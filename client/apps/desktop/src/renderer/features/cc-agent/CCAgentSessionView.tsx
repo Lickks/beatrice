@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isDialogueSession } from '@/lib/sessionKind';
 import { findErrorTailMessage } from '@/lib/errorTailMessage';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';

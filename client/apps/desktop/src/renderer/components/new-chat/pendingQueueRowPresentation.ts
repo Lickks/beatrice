@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ASYNC_QUESTION_REPLY_PREFIX, displayStoredAsyncQuestionReply, isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction';
 import { UI_ACTION_TRIGGER_PREFIX, type QueuedMessage } from '@/lib/makerChatStore';
 import { stripChatQuoteMarkerLines } from '@/lib/chatQuotes';

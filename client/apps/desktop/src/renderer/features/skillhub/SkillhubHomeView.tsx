@@ -8,6 +8,7 @@
  *   - 本地技能         → 已安装/本地的 skill/command/agent,点 → 详情页
  * 三块都是整页内容卡片/列表;首页是栈底,自身无返回。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';

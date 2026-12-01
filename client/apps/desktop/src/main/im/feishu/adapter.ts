@@ -8,6 +8,7 @@
  *     MCP (send_file_to_user)
  *   - ack emoji: REACTION_PROCESSING
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs';

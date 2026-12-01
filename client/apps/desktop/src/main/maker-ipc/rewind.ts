@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { broadcastMessageDeleted } from '../localDb/ipc/messages.js';
 /**
  * registerMakerRewindIpc — maker:rewind:preview / maker:rewind:commit

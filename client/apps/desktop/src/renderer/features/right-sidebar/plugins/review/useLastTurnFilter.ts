@@ -8,6 +8,7 @@
  * streaming tokens must not rebuild the review tree. Snapshot identity stays
  * stable while the path set is unchanged.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useSyncExternalStore } from 'react';
 

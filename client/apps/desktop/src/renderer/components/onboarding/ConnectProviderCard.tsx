@@ -12,6 +12,7 @@
  * 视觉:Card 抬起层 + 12px 容器 + chevron 动作行(参照 right-sidebar/EmptyState),
  * 全语义 token,light/dark 同步交付。
  */
+// Modified by the Beatrice project.
 
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';

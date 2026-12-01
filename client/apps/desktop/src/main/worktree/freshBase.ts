@@ -18,6 +18,7 @@
  *      提交祖先关系,该 ref 已落后于 fallback(本地分支领先,如有未推送提交)则保留
  *      fallback,保证回退基底永远不比旧行为更旧;无该 ref 时回退 fallback。
  */
+// Modified by the Beatrice project.
 import { gitExec, KILL_CLEANUP_BUDGET_MS, type GitExecOpts } from './gitExec';
 import { createLogger } from '../logger';
 

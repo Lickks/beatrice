@@ -4,6 +4,7 @@
  * 三方共用:main(controller / IPC handler)、preload(桥接签名)、renderer
  * (主窗镜像 store + 子窗口根组件)。只放纯类型,不放运行时代码。
  */
+// Modified by the Beatrice project.
 
 import type { SubagentProvider } from '@cindy/maker-shared/subagent-workspace';
 import type { ChatQuote } from '@cindy/maker-shared/chat-quotes';

@@ -7,6 +7,7 @@
  * 只有一份;register 侧只剩传 deps,测试另以源码断言锁住 register 确实经由
  * 本工厂接线。
  */
+// Modified by the Beatrice project.
 
 import { isCodexSessionOnSwitchingHost } from '../maker-host/codex-credential-switch.js';
 

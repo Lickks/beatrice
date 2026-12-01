@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Computer Use regression smoke
 
 Run from a task worktree on macOS with an installed, OS-authorized cua-driver and an unlocked desktop:

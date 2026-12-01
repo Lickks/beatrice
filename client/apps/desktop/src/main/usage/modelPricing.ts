@@ -6,6 +6,7 @@
  * Gateway per-token 数值在这里转换为 per-Mtok；新版服务端下发的原生币种优先，
  * 旧版服务端缺失时才回退构建区域。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs, statSync } from 'node:fs';
 import path from 'node:path';

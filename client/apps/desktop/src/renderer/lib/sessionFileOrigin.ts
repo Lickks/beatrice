@@ -17,6 +17,7 @@
  * 本模块是纯类型 + 纯函数,不依赖 React / store,可直接单测。渲染侧取值入口见
  * components/chat/ChatSessionFileContext.tsx。
  */
+// Modified by the Beatrice project.
 
 import type { RemoteMediaOrigin } from '../../shared/remoteMediaUrl';
 import { isAwbRemoteHostId } from '../../shared/awbProfile';

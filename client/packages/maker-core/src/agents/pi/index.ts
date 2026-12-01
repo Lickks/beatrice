@@ -18,6 +18,7 @@
  * resume(switch_session)、usage/cost 快照。
  * SSH remote host 尚未支持；跨设备控制走 device-link，在目标设备本地启动 Pi。
  */
+// Modified by the Beatrice project.
 
 import os from 'node:os';
 import path from 'node:path';

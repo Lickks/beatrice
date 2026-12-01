@@ -27,6 +27,7 @@
  * pending ?? sending ?? lastSent, 只判完全相等, 绝无前缀判据)。**均不含 replyQuote**
  * —— 那三档由各车道 TelegramBehaviorConfig 直接供给, L1 不带默认(replyQuote 勘误)。
  */
+// Modified by the Beatrice project.
 
 import {
   TELEGRAM_PERSONAL_CAPABILITIES,

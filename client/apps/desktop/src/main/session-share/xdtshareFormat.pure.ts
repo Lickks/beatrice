@@ -28,6 +28,7 @@
  * - manifest.formatVersion / minReaderVersion 管内层语义,additive 字段不 bump,
  *   破坏性变更同时 bump 两者,导入端按 minReaderVersion 门禁拒读。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 

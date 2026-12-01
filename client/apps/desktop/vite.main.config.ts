@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';

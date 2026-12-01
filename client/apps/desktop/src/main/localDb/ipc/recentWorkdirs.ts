@@ -16,6 +16,7 @@
  *    都不影响这张表。
  *  - upsert 失败仅日志,不抛 —— 这是"用户体验增强"数据,不该挡住 session 创建主流程。
  */
+// Modified by the Beatrice project.
 
 import { stat } from 'node:fs/promises';
 

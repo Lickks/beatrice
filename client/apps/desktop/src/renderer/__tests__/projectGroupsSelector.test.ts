@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@/lib/ccAgent.types';
 import { groupSessions, type GroupSessionsOptions } from '@/features/cc-agent/lib/projectGrouping';

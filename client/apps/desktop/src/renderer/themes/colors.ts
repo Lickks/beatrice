@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { registerColor } from './color-registry';
 // BEGIN GENERATED DS-8: defaults
 const GENERATED_DEFAULTS = {

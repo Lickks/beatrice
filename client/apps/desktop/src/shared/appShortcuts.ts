@@ -14,6 +14,7 @@
  * 用户 override 只存差异 (见 main/app-shortcuts/AppShortcutStore), 默认值由
  * 本 registry 随版本演进; getEffectiveAppShortcuts 负责合并。
  */
+// Modified by the Beatrice project.
 
 /** 规范化组合键: code 为 W3C KeyboardEvent.code, key 仅供显示兜底不参与匹配。 */
 export interface AppShortcutCombo {

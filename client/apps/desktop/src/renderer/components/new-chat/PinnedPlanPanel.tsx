@@ -18,6 +18,7 @@
  * `inlinePlanVisibility` 后，进行中的计划由卡片可见性控制；完成后流内卡片
  * 继续留在聊天记录里，但胶囊立即永久退场。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {

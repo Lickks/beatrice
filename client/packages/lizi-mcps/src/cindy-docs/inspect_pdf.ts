@@ -13,6 +13,7 @@
  * 把 PDF 栅格成 PNG 在 Node 侧需要引入原生 canvas 绑定(打包链路改造 + 每平台
  * 二进制),代价与收益不匹配。空白/串页/尺寸错这几类真实翻车,结构证据已经能定死。
  */
+// Modified by the Beatrice project.
 
 import { createHash } from 'node:crypto';
 import path from 'node:path';

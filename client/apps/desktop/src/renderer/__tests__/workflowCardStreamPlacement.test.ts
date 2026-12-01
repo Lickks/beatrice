@@ -11,6 +11,7 @@
  *
  * Node 环境(buildRenderItems / groupWorkRuns 均为纯函数)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { buildRenderItems, groupWorkRuns } from '../components/chat/MessageStream';

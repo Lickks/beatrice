@@ -13,6 +13,7 @@
  *    把他自己 GitHub 账号名下的 issue 也并进来。**它只是加成,绝不是前提**,
  *    没有它列表照常工作。
  */
+// Modified by the Beatrice project.
 
 /** 反馈仓 —— 与 githubUserIssueSubmitter 的 FEEDBACK_REPOSITORY 同一个仓。 */
 export const MY_ISSUES_REPOSITORY = { owner: 'makecindy', repo: 'cindy' } as const;

@@ -4,6 +4,7 @@ title: Memory across conversations
 summary: The Beatrice master switch turns on shared cross-agent memory (default on); when off, each agent (Claude Code, Codex, Pi) uses its own native memory — all in Settings > Personalization > Memory.
 tab: personalization
 ---
+<!-- Modified by the Beatrice project. -->
 Memory lets the agents carry context across your conversations — facts about you, your projects, and how you like to work. There are two kinds, and one master switch chooses between them.
 
 **Where it lives:**

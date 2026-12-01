@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind } from '../types/common.js';
 
 export type McpCallerKind = 'root' | 'descendant' | 'unknown';

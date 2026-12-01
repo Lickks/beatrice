@@ -5,6 +5,7 @@
  * submitGithubIssueForSession 给 beatrice_helper 注入 githubIssue 回调
  * (deferred-lookup:holder 未就绪时返回 HOST_NOT_READY,模式同 OrcaCollabService)。
  */
+// Modified by the Beatrice project.
 
 import { getIssueOsInfo } from './issueOsInfo.js';
 

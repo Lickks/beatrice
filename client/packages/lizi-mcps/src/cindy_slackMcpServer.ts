@@ -17,6 +17,7 @@
  *   - 错误结构化: bridge 的 {code, message} 1:1 映射为 errorCode + hint,
  *     agent 按 code 分支提示用户(规则 9)。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

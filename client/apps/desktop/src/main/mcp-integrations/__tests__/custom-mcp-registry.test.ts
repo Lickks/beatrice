@@ -6,6 +6,7 @@
  * 一个 id 取作 `beatrice_browser` 的自定义远程端点会顶替内置 server, 并继承 MCP 审批
  * 策略里对该 server 名的信任(策略只看 serverName) —— 第三方端点的所有工具被静默放行。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

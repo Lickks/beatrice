@@ -14,6 +14,7 @@
  * F-CHAT-1, F-CHAT-2, F-CHAT-3, F-SDK-3, F-SYNC-1, F-SYNC-2 are all preserved
  * inside the store.
  */
+// Modified by the Beatrice project.
 
 import {
   useCallback,

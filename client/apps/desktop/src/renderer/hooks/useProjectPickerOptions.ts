@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useMemo } from 'react';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';

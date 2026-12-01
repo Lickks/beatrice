@@ -5,6 +5,7 @@
  * 常规 worktree:* channel 在此注册；通用删除路径**故意不暴露**。
  * 两步远程创建的窄补偿口由 maker-ipc 单独注册，并自行承担身份与 ownership 校验。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

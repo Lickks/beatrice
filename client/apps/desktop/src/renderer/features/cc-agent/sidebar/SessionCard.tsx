@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { projectIdentityKeyForSession } from '../lib/projectGrouping';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';

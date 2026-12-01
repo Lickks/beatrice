@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Browser Control Runtime — Vendoring Build Plan
 
 > **历史文档(仅供溯源)。** vendoring 已交付,日常维护看 `MAINTAINING.md`,现状看 `STATUS.md`。

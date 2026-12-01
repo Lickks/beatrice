@@ -37,6 +37,7 @@
  * 这与 `CLAUDE_CODE_ATTRIBUTION_HEADER` 不是同一件事:后者是打给 Anthropic API
  * 的计费头(issue #758),订阅直连时必须保留。这里只关 git / GitHub 可见署名。
  */
+// Modified by the Beatrice project.
 
 import type { Settings } from '@anthropic-ai/claude-agent-sdk';
 import type { CapabilityRoutingPolicy } from '../../types/capability-routing.js';

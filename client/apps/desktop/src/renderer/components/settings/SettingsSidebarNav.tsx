@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LucideProps } from 'lucide-react';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { McpAppsHost, appServerRevision } from '../host.js';
 import type { AppConnection } from '../connection.js';

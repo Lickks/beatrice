@@ -8,6 +8,7 @@
  *   - 永久错误(被控开关关 / channel 不允许)立即放弃,不空转;
  *   - 重试耗尽后放弃,不抛。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@/lib/ccAgent.types';

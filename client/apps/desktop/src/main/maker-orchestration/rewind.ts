@@ -21,6 +21,7 @@
  *   - Codex 没有 message uuid / file checkpoint，preview 永远是 Empty，commit 用
  *     tailTurnsToDrop + 原生边界交给 maker-core。
  */
+// Modified by the Beatrice project.
 
 import { and, asc, desc, eq, gt, gte, isNull, lt, or, sql } from 'drizzle-orm';
 

@@ -36,6 +36,7 @@
  *     无 argv 形态属残口,缓解在"是否信任该 checkout 的 git 配置"的会话/OS 层。
  *   - **DNS 重绑定 / 符号链接**:见 isInternalFetchTarget / isInsideWorkspace 各自注释;属网络出口过滤 / fs.realpath 层。
  */
+// Modified by the Beatrice project.
 
 import {
   isDotenvCredentialPath,

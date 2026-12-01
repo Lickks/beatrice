@@ -16,6 +16,7 @@
  * 卡片样式沿用 NotificationSection 的规格(rounded 12 / Card bg / 1px Board /
  * padding 20)以保持视觉一致。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';

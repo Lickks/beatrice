@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';

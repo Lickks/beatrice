@@ -8,6 +8,7 @@
  *
  * 灵动岛不展示 rest;它自己的短暂置顶 / 展开钉住顺序叠在这把尺子外面。
  */
+// Modified by the Beatrice project.
 
 export const LIVE_TASK_PRIORITY = {
   waiting: 0,

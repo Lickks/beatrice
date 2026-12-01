@@ -2,6 +2,7 @@
  * git-context/ghCliTokenSource 单测 — gh 二进制探测、token 读取、
  * 正/负缓存与 in-flight 去重。execFile / exists 全 mock,零子进程。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi } from 'vitest';
 

@@ -13,6 +13,7 @@
  *    'open-settings' 命令、侧栏用户卡片同一行为)。
  * 3. 全部支持语言都提供 `titleBar.menuItems.settings` 文案。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 ### 给站点写配方(recipe authoring)
 
 当某个站点会被反复操作、值得沉淀成确定性流程时,用下面的流程给它写一份**配方**(declarative recipe),之后 `action: "recipe"` 一步跑完、几乎不让模型对着 DOM 盲探。配方包含可执行步骤;写完用 `action: "saveRecipe"` 存进你的本地层(L2),内置同名配方会被你的版本覆盖,删掉本地文件即恢复内置。

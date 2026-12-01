@@ -6,6 +6,7 @@
  * manifest or parallel approval state is retained here.
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import { i18n } from '@/i18n';
 import { toast } from '@/lib/toast';

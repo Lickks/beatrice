@@ -8,6 +8,7 @@
  *
  * 单次读取启动 URL 即可,值在窗口生命周期内不变。
  */
+// Modified by the Beatrice project.
 export function isSecondaryWindow(): boolean {
   try {
     return new URLSearchParams(window.location.search).get('secondaryWindow') === '1';

@@ -7,6 +7,7 @@
  *
  * 防呆: 不允许把 target 写到正要被删的 source (会自删) — store 层已处理。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

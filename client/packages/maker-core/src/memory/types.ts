@@ -10,6 +10,7 @@
  *  - WriteResult.warning 是软警告 (size 超软上限), 调用方按 prompt 引导 consolidate;
  *    硬错误 (schema / 撞名 / 路径非法) 走 throw MemoryError。
  */
+// Modified by the Beatrice project.
 
 /**
  * Curated 类型:LLM 可写(memory_write 工具)+ 进 MEMORY.md 索引 + 进 system prompt。

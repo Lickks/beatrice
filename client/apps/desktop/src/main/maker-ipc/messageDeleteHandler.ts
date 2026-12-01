@@ -9,6 +9,7 @@
  * AWB / SSH 项目的原生会话 id 存在 Server `sessions.resume_id`，本地清空后续接会回退
  * 到它，所以还要一并清掉，否则下一轮接回含被删消息的旧 transcript。
  */
+// Modified by the Beatrice project.
 
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { buildHandoffText, type HandoffSourceMessage } from './agentHandoff.js';

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * MyIssueList —— 行内元信息拼装、来源标记、状态点形态、点击外链。

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ImUiTextPack } from '../shared/types';
 import { ui as telegramUi } from '../telegram/uiText';
 

@@ -20,6 +20,7 @@
  *     the `cwd` (session.workingDir) and the `href`. The decision uses the
  *     cwd's separator style.
  */
+// Modified by the Beatrice project.
 
 import { stripTrailingPathSeparators } from '../../shared/pathText';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { App, LoginItemSettings, Settings } from 'electron';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';

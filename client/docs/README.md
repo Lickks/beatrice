@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Docs 规范索引
 
 本索引用于发现 `docs/` 下仍保留的产品规则、设计规则、开发规则、运维与合规文档。

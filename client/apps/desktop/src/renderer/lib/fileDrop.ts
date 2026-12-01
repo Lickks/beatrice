@@ -3,6 +3,7 @@
  * DataTransfer. Electron associates the native filesystem path with the
  * original File object; rebuilding it can drop that metadata on Windows.
  */
+// Modified by the Beatrice project.
 export interface DroppedFileItems {
   files: File[];
   directories: File[];

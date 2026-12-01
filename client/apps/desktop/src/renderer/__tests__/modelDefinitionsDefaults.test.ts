@@ -8,6 +8,7 @@
  * 注意这只是**种子**：真正的落点由 calibrateDraftModel 按「可用的里面选，供应商优先订阅」
  * 决定（见 draftModelCalibration.test.ts），这里拿不到连接态与来源。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelRegistry } from '@cindy/model-providers';
 

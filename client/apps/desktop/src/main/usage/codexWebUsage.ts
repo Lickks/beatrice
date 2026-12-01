@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createLogger } from '../logger.js';
 import type { CreditsSnapshot, RateLimitSnapshot, RateLimitWindow } from '../usageBroadcaster.js';
 

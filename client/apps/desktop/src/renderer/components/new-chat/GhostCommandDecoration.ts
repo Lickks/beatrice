@@ -19,6 +19,7 @@
  * 意识清单不在 plugin 里查(listSync 是同步 IPC,不进 keystroke 热路径):
  * ChatInput 经 useInstalledGhosts 订阅,变更时用 setGhostCommandRoster 推进来。
  */
+// Modified by the Beatrice project.
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';

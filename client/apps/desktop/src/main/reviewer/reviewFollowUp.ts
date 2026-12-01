@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { t } from '../i18n.js';
 import {
   followUpReplyLanguageInstruction,

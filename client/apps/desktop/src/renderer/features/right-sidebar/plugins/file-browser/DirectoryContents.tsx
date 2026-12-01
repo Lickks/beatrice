@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Folder, LayoutGrid, List } from 'lucide-react';

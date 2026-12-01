@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { startSoloWebhookWorker } from './soloWebhook.js';
 import type { Effort } from '@cindy/maker-core';
 import { ensureAwbModelCatalogSnapshot } from '../awb/serverAgentModels.js';

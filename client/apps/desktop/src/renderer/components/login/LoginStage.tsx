@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { panelPlacement } from './loginScale';

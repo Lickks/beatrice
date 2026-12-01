@@ -10,6 +10,7 @@
  *
  * 用法:node scripts/dev-remote-env.mjs <command> [args...]
  */
+// Modified by the Beatrice project.
 import { spawn } from 'node:child_process';
 
 import {

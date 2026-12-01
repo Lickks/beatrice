@@ -1,5 +1,6 @@
 // User-requested process previews: native extraction + persisted refs used by both UIs.
 // Unit coverage missing from delivered-media tests; image-only and mixed video are minimal inputs.
+// Modified by the Beatrice project.
 import { describe, it, expect } from "vitest";
 import {
   collectNativeToolMedia,

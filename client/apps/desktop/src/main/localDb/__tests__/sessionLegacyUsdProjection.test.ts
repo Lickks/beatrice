@@ -4,6 +4,7 @@
  * 否则(CNY 无法表达进 USD 字段)保持冻结历史值。守住 device-link v1 /
  * 手机端等只消费 totalCostUsd 的读方在全量 reseed 后不丢新增 USD 花费。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

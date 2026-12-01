@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { execFile } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { promisify } from 'node:util';

@@ -16,6 +16,7 @@
  * needs to operate. Anything richer (tab title, url, etc.) is already in the
  * renderer's `rightSidebarTabs` store + DB persistence.
  */
+// Modified by the Beatrice project.
 
 /** Channel name for renderer → main "I have just attached webContents X to RSB tab Y". */
 export const RSB_BROWSER_BRIDGE_REPORT_CHANNEL = 'rsb-browser-bridge:report';

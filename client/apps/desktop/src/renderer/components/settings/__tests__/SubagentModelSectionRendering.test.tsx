@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * Subagent 设置必须开满标准模型选择面板(2026-07 用户定稿基准:全软件一个模型

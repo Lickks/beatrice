@@ -14,6 +14,7 @@
  * 序列化 / 标题解析在 sessionLinkPaste.ts(PR #970),本文件只做编排与
  * project / path 的纯函数部分。
  */
+// Modified by the Beatrice project.
 import {
   parseSessionDeepLinkHref,
   parseProjectDeepLinkHref,

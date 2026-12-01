@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { canConfigureSoloWebhook, readSoloWebhookStatus } from '../scheduler-host/soloWebhook.js';
 import { getPersonalUsageHistory, getPersonalUsageTaskRanking } from '../awb/controlPlane.js';
 import { getDeviceId } from '../authManager.js';

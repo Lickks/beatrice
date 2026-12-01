@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 

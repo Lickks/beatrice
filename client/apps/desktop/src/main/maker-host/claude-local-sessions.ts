@@ -6,6 +6,7 @@
  * files into normal xdt-maker Claude sessions (agent_kind='cc'); renderer code
  * continues to consume the existing Session/Message contracts.
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import { promises as fsp } from 'node:fs';

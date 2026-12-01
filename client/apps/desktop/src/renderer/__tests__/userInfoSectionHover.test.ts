@@ -13,6 +13,7 @@
  * 2. 内部主按钮不再有 hover:bg-sidebar-item-hover (避免双层叠色)
  * 3. Flame button className 列表带有 'flame-btn' 标识符 (供 :has() 选择器钩取)
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

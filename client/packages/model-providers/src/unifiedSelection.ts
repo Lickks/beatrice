@@ -49,6 +49,7 @@
  *   仍是 `efforts[0]`(那是全仓共享的历史语义,不在本次改动范围)—— 不传就会出现
  *   「面板显示 medium、实际落 low」的分裂。
  */
+// Modified by the Beatrice project.
 
 import {
   actualSourceIdForModel,

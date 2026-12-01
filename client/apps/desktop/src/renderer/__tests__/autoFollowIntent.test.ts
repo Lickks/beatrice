@@ -6,6 +6,7 @@
  * 才能停止自动滚动。修复后解除跟随走事件意图(wheel / touch / 键盘),恢复
  * 跟随走「距离 + 向下方向」。三个纯函数的规则见 autoFollowIntent.ts 模块注释。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';

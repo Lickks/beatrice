@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ExternalLink, Menu } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';

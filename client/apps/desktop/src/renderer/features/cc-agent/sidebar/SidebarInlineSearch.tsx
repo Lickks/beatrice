@@ -13,6 +13,7 @@
  * 在其下方区域绘制。外层 wrapper 常驻挂载 → hover 进出状态稳定,不因 input 挂载/卸载抖动。
  * Ctrl/⌘K 在任意处展开并聚焦本行(终端里不抢,留给 shell),静息态行尾标着这个键,与 Team 的搜索行一致。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';

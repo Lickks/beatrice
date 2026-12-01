@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 import { BRAND_NAME } from '../branding.js';
 import {

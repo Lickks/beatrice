@@ -10,6 +10,7 @@
  *   5. 送审阅器的 model 与 Pi 当前运行模型同源:启动取 `--model`,热切换取成功的
  *      `set_model` id(都是用户选中的目录 id)。
  */
+// Modified by the Beatrice project.
 
 import {
   mkdirSync,

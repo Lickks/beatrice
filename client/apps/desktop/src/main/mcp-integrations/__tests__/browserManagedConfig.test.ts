@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import nodePath from 'node:path';
 import { describe, expect, it } from 'vitest';
 

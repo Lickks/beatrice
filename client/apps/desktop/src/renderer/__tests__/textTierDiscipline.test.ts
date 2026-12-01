@@ -10,6 +10,7 @@
  * 判定按真实主题解析:某个颜色 token 在 CINDY 下解析为墨水(浅色黑 / 深色白 + 透明度)
  * 就算中性文字档,不维护手写名单。
  */
+// Modified by the Beatrice project.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 

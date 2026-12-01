@@ -27,6 +27,7 @@
  * Concurrency: same-host concurrent installs deduplicated via in-flight Map,
  * matching the pattern in `ensureRemoteAgentInstalledOrInstall` (index.ts).
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import path from 'node:path';

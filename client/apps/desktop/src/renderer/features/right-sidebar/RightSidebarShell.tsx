@@ -18,6 +18,7 @@
  *   - sessionId 为 null = 不在 cc-agent 路由,Shell 渲染空状态,store 不工作;
  *   - workdir 为空串 = remote session 或还没解析,plugin 自行降级渲染占位。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';

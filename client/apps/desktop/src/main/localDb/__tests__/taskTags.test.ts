@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createBetterSqliteDatabase } from '../betterSqliteFactory';

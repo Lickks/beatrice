@@ -9,6 +9,7 @@
  * register.ts 是超大 handler 注册文件、没有可注入的测试入口,repo 里既有的做法
  * 就是对源码断言(见 interruptedContinuationContract.test.ts)。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

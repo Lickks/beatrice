@@ -12,6 +12,7 @@
  * Node's `StringDecoder` which holds incomplete multi-byte sequences until
  * the continuation bytes arrive on the next push.
  */
+// Modified by the Beatrice project.
 
 import { StringDecoder } from 'node:string_decoder';
 

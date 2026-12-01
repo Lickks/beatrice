@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ipcMain } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';

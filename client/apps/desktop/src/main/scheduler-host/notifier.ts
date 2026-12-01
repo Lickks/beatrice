@@ -9,6 +9,7 @@
  *
  * **硬规则**：notify() 不能 throw —— 通知失败不能中断 run。所有 try/catch 包好。
  */
+// Modified by the Beatrice project.
 
 import type { BrowserWindow } from 'electron';
 import type { Notifier, Schedule, ScheduleRun } from '@cindy/maker-scheduler';

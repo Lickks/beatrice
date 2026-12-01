@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { extractMediaPathQuery, parseRemoteMediaUrl } from '../../../shared/remoteMediaUrl';
 
 // xdt-file:// 是作者在回复里引用的工作区 / 本机文件(`![](video/a.mp4)` 归一后的形态)。

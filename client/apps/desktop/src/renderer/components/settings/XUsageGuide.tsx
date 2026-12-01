@@ -36,6 +36,7 @@
  *   - **`/删除` 只在 zh-CN 里提。** 服务端两个命令词都收, 但中文命令词对非中文用户
  *     是噪音, 少宣传一个不影响功能(Dash 2026-08-02)。
  */
+// Modified by the Beatrice project.
 
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

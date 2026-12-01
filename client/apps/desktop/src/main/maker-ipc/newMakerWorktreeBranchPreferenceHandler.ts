@@ -5,6 +5,7 @@
  * GET/APPLY handlers. APPLY updates the host cache before broadcasting the
  * accepted snapshot to local renderers and subscribed controllers.
  */
+// Modified by the Beatrice project.
 import path from 'node:path';
 
 import type { NewMakerWorktreeBranchPreferenceSnapshot } from '../maker-host/newMakerWorktreeBranchPreferenceCache.js';

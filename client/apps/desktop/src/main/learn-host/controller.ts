@@ -14,6 +14,7 @@
  *   - prompt 是 per-call user message,经 session.send 注入,绝不碰 system prompt
  *     (规则 10/11,不破坏缓存前缀)。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';

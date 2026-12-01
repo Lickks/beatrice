@@ -6,6 +6,7 @@
  * 这条判定是 beatrice_docs 产出自检的地基:整页空白的 PDF 字节数完全正常,
  * 除了回读结构没有别的办法发现。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

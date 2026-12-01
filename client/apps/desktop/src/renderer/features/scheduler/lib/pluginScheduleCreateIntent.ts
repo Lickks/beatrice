@@ -12,6 +12,7 @@
  * 去调用的目标(靠已有的 tool 槽 + ghost_call)。所以这里不碰 executionMode,也
  * 没有任何插件专属的执行配置。
  */
+// Modified by the Beatrice project.
 
 import type { ScheduleFormState } from './scheduleFormLogic';
 

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 通用工程规范（Desktop / 客户端）
 
 > **状态**：权威开发规则（authoritative）

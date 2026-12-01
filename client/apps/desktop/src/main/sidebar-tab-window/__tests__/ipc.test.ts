@@ -8,6 +8,7 @@
 // - 最小失败输入:副窗 sender 调 open;缺 tabId 的 payload;无关 sender 调 close-for-tab。
 // - tier:unit(electron ipcMain 以内存 map 桩替)。
 // - 实测耗时:< 1s。
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

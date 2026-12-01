@@ -4,6 +4,7 @@
  * 的隔离。harness 与 hook-control/groupWindow.test.ts 同款: 内存 better-sqlite3
  * 执行 0083 / 0086 / 0087 / 0088 migration, drizzle 同步 driver 假装 DbClient。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

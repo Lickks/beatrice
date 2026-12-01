@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { extractIpcError } from '../shared/ipcError.js';
 

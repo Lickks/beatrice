@@ -6,6 +6,7 @@
  * transient 失败(如跨睡眠 db RPC 假超时)重试 2 次后成功 → 正常放行;
  * 持续失败耗尽重试 → 才落 fatal 阻断渲染。
  */
+// Modified by the Beatrice project.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';

@@ -18,6 +18,7 @@
  *  - Beatrice 特有的运行形态(工作区在 Server、桌面能力透传、operator 隔离)各自独立
  *    bucket —— 这几条最容易被模型按上游常识猜错,值得单列让它一眼能查到。
  */
+// Modified by the Beatrice project.
 
 import { RICH_ANSWER_GUIDE } from '@cindy/maker-shared/rich-answer-guide';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';

@@ -10,6 +10,7 @@
  *   - 审阅器不可用(而非模型判定危险)时,会话里出现一条一次性提示
  *   - default 档 → 内置工具不走 auto-review 策略(照旧弹窗),证明只作用于 auto
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

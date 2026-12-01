@@ -16,6 +16,7 @@
  *   - ui 是完整的文案包契约 —— 新渠道必须逐字段提供, 缺字段编译期报错,
  *     不存在静默回退
  */
+// Modified by the Beatrice project.
 
 import type {
   AgentKind,

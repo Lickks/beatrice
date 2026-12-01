@@ -17,6 +17,7 @@
  *
  * **默认 true** — Maker Memory 已是正式功能；已有用户的明确设置仍以 main 端为准。
  */
+// Modified by the Beatrice project.
 
 const STORAGE_KEY_PREFIX = 'memorySettings.makerEnabled';
 const LEGACY_MIGRATION_KEY_PREFIX = 'memorySettings.makerLegacyMigrationV1';

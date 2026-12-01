@@ -5,6 +5,7 @@
  * 文件落 os.tmpdir() 临时目录并收尾清理(规则 23);账本用内存 SQLite +
  * 真实 migration 建表(与 ledger.test.ts 同源做法,不手写建表语句)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';

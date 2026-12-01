@@ -7,6 +7,7 @@
  * 截断口径:超出 maxRows 时**明确标注** truncated / totalRows,不静默截断。
  * 模型据此决定是分批再读还是换个思路(例如让 Excel 自己算而不是把全表读进上下文)。
  */
+// Modified by the Beatrice project.
 
 import { createRequire } from 'node:module';
 import path from 'node:path';

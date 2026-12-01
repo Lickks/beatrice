@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { stripTrailingPathSeparators } from './pathText.js';
 
 export type RemoteFilePreviewKind = 'text' | 'pdf' | 'drawio' | 'office' | 'binary' | 'unknown';

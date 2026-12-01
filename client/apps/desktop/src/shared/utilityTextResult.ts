@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { UtilityModelTransport } from './utilityModelProfiles';
 
 /** A credential-safe explanation for why one utility-model candidate was not usable. */

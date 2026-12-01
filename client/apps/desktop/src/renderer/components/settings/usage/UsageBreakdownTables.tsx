@@ -8,6 +8,7 @@
  * 但**不着色**: DESIGN.md §2 的 --warning-accent 是 sanctioned-consumers-only, 用量页的
  * 效率指标不在名单内。要给"偏低"一个视觉信号, 得先在规范里登记这个消费者。
  */
+// Modified by the Beatrice project.
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';

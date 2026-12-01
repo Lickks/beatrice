@@ -6,6 +6,7 @@
  * 位于什么位置、是否正在投递。修改 / 撤回 / 转插话 / 重排由 session_control 的
  * *_session_queued_message 工具承担。
  */
+// Modified by the Beatrice project.
 
 import { z } from "zod";
 

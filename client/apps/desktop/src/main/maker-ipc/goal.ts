@@ -11,6 +11,7 @@
  *   - 设目标的主入口是 desktop 命令 /goal(commands/builtins.ts → 直接调
  *     controller.setGoal);GOAL_SET IPC 是给 renderer 主动设目标的备用入口。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain, BrowserWindow } from 'electron';
 

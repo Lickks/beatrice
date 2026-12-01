@@ -7,6 +7,7 @@
  * Note: renderer cannot use `node:os` or `node:path` so we test with literal
  * paths that cover both POSIX and Windows patterns.
  */
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 
 import { deriveScope, deriveProjectWorkingDir } from '../pathDerivations';

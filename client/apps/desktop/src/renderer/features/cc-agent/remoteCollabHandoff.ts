@@ -27,6 +27,7 @@
  * 测试信号**。顺带满足 newMakerProjectPicker 那条守卫:组件不再自己 import 回流函数,
  * 回流只经共享 helper 使用。
  */
+// Modified by the Beatrice project.
 import {
   isTransientRemoteError,
   refreshRemoteDeviceSessions,

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # DS-6 真实设置表单与普通确认验证
 
 > 本仓接入范围说明：本仓只接了 FormField / Button loading / Input 与 McpServerDialog（保留本仓 stdio 传输）和普通确认的 standard 分支；CustomProviderDialog 的表单改造未接入。下文为上游采集记录，涉及 CustomProviderDialog 的条目不描述本仓现状。

@@ -23,6 +23,7 @@
  * (与 spawn 期 auth gate 的既有读取同级,非 per-request 路径)。本模块保持零依赖,
  * 便于单测。
  */
+// Modified by the Beatrice project.
 
 const STATIC_CLAUDE_BEHAVIOR_FLAGS: Readonly<Record<string, string>> = {
   CLAUDE_CODE_SKIP_FAST_MODE_NETWORK_ERRORS: '1',

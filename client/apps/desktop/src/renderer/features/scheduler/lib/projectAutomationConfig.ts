@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { Schedule } from '@cindy/maker-scheduler';
 import { parseScheduleDeadline } from '@cindy/maker-shared/schedule-form';
 

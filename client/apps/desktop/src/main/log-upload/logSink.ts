@@ -12,6 +12,7 @@
  *
  * 纯逻辑：`sendBatch` 注入，单测用内存 fake 断言批次切分与失败语义。
  */
+// Modified by the Beatrice project.
 
 import { BATCH_TIMEOUT_MS, MAX_BATCH_BYTES, MAX_LOGS_PER_BATCH } from './limits';
 import type { LogUploadMeta, LogUploadTarget, UploadRecord } from './types';

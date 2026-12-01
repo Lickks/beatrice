@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 /**
  * RemoteHostDetail — Phase B per-host expandable detail.

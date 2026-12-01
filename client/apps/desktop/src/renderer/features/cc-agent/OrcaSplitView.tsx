@@ -4,6 +4,7 @@
  * 当前唯一 consumer 是 WorkdirBrowseRoute。普通协同工作区已经收敛为 Lead 主视图
  * + 右侧栏「协同」tab,这里不再承载宽屏 split / resize / maximize 逻辑。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';

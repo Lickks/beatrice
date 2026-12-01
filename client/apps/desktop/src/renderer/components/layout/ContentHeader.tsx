@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * ContentHeader（右侧内容区顶栏 Shell）

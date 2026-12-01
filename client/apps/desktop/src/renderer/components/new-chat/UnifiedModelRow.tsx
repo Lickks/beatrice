@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SlidersHorizontal, Star, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type {

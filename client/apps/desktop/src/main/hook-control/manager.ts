@@ -13,6 +13,7 @@
  * 依赖全部注入(store / transport 工厂 / token 源 / 设备信息 / 状态回调),
  * 测试用内存 harness 直接驱动(规则 14); Electron 绑定在 ipc.ts 组装。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

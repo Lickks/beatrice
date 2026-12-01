@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { GenerationTrace, TokenSpeedRequestMark, TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 
 /**

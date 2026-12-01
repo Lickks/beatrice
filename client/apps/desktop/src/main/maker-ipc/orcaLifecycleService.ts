@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { OrcaWorkerCreateRequest } from './orcaWorkerDefaults.js';
 import type { AgentKind } from '@cindy/maker-core';
 

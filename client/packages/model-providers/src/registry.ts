@@ -11,6 +11,7 @@
  *   - 某 (model, agent) 由哪些供应商提供（source 选择）
  *   - 解析 (provider, model, agent) → 路由素材（供 host 通用路由器落地）
  */
+// Modified by the Beatrice project.
 
 import type { Catalog, Provider, CatalogModel, AgentKind, RoutingDescriptor } from './types.js';
 import {

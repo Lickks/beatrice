@@ -4,6 +4,7 @@
  * input dispatch 移到 main 后 renderer 仍需负责的契约：
  * text delta 合并、可恢复错误展示，以及基于 main projection 的队列保留。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GHOST_SETUP_MAX_INTERACTION_STEPS, GHOST_SETUP_MAX_STEPS } from '../../shared/ghost';

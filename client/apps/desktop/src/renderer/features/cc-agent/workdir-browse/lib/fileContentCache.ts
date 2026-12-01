@@ -16,6 +16,7 @@
  *   就没了; 模块级才能跨实例 / 跨重渲染保活。同一 workdir 的不同 hook 实例
  *   也共享同一份, 切 sidebar/route 视图时无重复 IPC。
  */
+// Modified by the Beatrice project.
 import type { FileContent } from '../hooks/useFileContent';
 
 interface CachedText {

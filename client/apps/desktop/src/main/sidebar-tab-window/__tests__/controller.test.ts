@@ -11,6 +11,7 @@
 // - 最小失败输入:见各用例(单页签 open → 握手 → 关闭)。
 // - tier:unit(mock deps 驱动状态机,fake timers 走超时)。
 // - 实测耗时:< 1s。
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow, WebContents } from 'electron';

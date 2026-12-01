@@ -16,6 +16,7 @@
  *
  * variant 的尺寸 / 边框沿用与 image 同款,以后调样式只用动一处。
  */
+// Modified by the Beatrice project.
 
 import { CHAT_FOCUS_CLASS } from './chatChrome';
 import { useRef, useState } from 'react';

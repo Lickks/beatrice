@@ -17,6 +17,7 @@
  *   - extraDirs → 丢失(2026-07-25 用户定稿:引用目录是单次草稿的临时授权范围,
  *     不是偏好记忆;静默还原会让旧目录无感知地带进新会话)
  */
+// Modified by the Beatrice project.
 
 import { useSyncExternalStore } from 'react';
 

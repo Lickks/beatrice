@@ -1,3 +1,4 @@
+; Modified by the Beatrice project.
 ; NSIS runs before Electron/i18next. Keep the five client languages here, with
 ; English fallback for other installer languages. Windows styles the dialogs.
 !macro cindyDirectoryMessage KEY

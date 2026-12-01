@@ -11,6 +11,7 @@
  *     rewriteToRemoteMedia(url, deviceId) 逐条一致,否则 ImageLightbox 的
  *     `sessionImages.includes(src)` 匹配失效(计数错 / 翻图退化)。
  */
+// Modified by the Beatrice project.
 import React, { memo } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';

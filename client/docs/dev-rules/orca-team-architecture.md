@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Orca 协同架构与执行单元规划
 
 > 这是 Orca 的唯一权威文档，覆盖当前实现、设计约束与未来规划。

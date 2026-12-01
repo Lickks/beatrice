@@ -22,6 +22,7 @@
  *   - notification 路由 O(1) (Map lookup + 函数调用)
  *   - notification buffer 防 thread/start response 与 thread/started 通知的固有竞争
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

@@ -9,6 +9,7 @@
  *   - close() ends iteration cleanly
  *   - SESSION_CLOSED notification ends iteration too (manager-side close)
  */
+// Modified by the Beatrice project.
 
 import * as net from 'node:net';
 import * as os from 'node:os';

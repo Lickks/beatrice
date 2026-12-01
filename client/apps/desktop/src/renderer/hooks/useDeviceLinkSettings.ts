@@ -10,6 +10,7 @@
  * - controlledBy 来自 getState() 初值 + onControlledState push(谁在控制本机)
  * - 开关 / 重命名 / 删除 写 main,失败 toast,成功后 refresh
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

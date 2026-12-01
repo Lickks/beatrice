@@ -10,6 +10,7 @@
  *    保持 blocked 更合适。
  *  - Codex:error 事件只有 `data.message` 文本,限流靠文本匹配(无结构化 tag)。
  */
+// Modified by the Beatrice project.
 
 import { isClaudeUsageLimitMessage } from '@cindy/maker-shared/error-redaction';
 

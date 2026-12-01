@@ -10,6 +10,7 @@
  * 不在这里做 errorClassifier — 那是上层 createWorktree/removeWorktree 的职责,
  * 这里只把 raw stderr/code/cause 暴露出去。
  */
+// Modified by the Beatrice project.
 
 import { execFile, type ChildProcess, type ExecFileOptions } from 'node:child_process';
 import { existsSync } from 'node:fs';

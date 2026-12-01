@@ -1,6 +1,7 @@
 /**
  * worktree-parallel-sessions: nameGenerator 冲突避让 + 后缀生成单测。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

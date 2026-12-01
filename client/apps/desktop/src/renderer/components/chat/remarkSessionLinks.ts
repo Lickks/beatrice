@@ -18,6 +18,7 @@
  * 注意:本插件只应注册在受信任内容的插件链上(allowPrivilegedLinks),
  * Market 等外部内容不启用——与 trustedUrlTransform 的门控口径一致。
  */
+// Modified by the Beatrice project.
 
 import type { Plugin } from 'unified';
 import type { Root, Text, Link, PhrasingContent } from 'mdast';

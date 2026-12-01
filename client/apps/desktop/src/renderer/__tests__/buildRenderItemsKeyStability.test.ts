@@ -14,6 +14,7 @@
  *
  * 滚动键用例需要 DOM 焦点目标，其余用例直接验证纯函数。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';

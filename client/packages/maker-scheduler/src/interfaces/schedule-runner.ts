@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { PreRunHookRunResult, RunStatus, Schedule } from '../types.js';
 
 export interface ChildRunInput {

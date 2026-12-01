@@ -5,6 +5,7 @@
  * renderer only sees normal xdt-maker sessions, while maker-core only gets a
  * "prepare this thread before resume" hook.
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import type Database from 'better-sqlite3';

@@ -6,6 +6,7 @@
  * owner 永远拿不到 —— 设置页与聊天门禁于是各说各话。anthropic 还多一层:清单唯一
  * 来源是动态发现,绑定建立后不补拉一次就会停在「已连接 + 零模型」。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

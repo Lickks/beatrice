@@ -26,6 +26,7 @@
  * fs 假体直接驱动;electron 依赖只出现在默认实现的静态 import 里(main 禁运行时
  * 动态 import)。
  */
+// Modified by the Beatrice project.
 
 import originalFs from 'original-fs';
 import path from 'node:path';

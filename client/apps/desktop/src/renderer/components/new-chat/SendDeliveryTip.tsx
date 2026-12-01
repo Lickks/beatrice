@@ -12,6 +12,7 @@
  * 内容可点，所以底层是 Popover 而不是纯文本的 Tip；打开和点击都不移动焦点，
  * 光标始终留在输入框里。规则登记在 DESIGN.md §14.6。
  */
+// Modified by the Beatrice project.
 import { ArrowUpDown } from 'lucide-react';
 import {
   useCallback,

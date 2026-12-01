@@ -5,6 +5,7 @@
  * renderer 走类型走这里。channel 字符串常量本身保留在 `main/maker-ipc/channels.ts`，
  * preload 内联字面量；这里只定义 payload / 入参 shape。
  */
+// Modified by the Beatrice project.
 
 export type ShellId =
   | 'auto'

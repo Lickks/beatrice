@@ -36,6 +36,7 @@
  *     navigate 卸载时 ChatInput 兜底 effect 会把残留文本写回,下次回到
  *     /cc-agent/new 还会看到上一次的草稿
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';

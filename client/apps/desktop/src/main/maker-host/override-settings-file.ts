@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 
 import { withCrossProcessLock } from '../device-link/crossProcessLock.js';
