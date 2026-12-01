@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 /**
  * DialogueStatusMenu — 对话区可见的状态筛选入口。
  *
