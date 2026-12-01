@@ -37,6 +37,22 @@ const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/is
 // 1×1 PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
+// 64×36 VP9 WebM, three frames of a solid color (generated with FFmpeg).
+const WEBM = Buffer.from(
+  'GkXfowEAAAAAAAAfQoaBAUL3gQFC8oEEQvOBCEKChHdlYm1Ch4ECQoWBAhhTgGcBAAAAAAACvxFNm3RAO027i1OrhBVJqWZTrIHl' +
+  'TbuMU6uEFlSua1OsggEjTbuMU6uEElTDZ1OsggFqTbuMU6uEHFO7a1OsggKi7AEAAAAAAACbAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmAQAAAAAAADIq17GD' +
+  'D0JATYCNTGF2ZjU4LjI0LjEwMFdBjUxhdmY1OC4yNC4xMDBEiYhAcsAAAAAAABZUrmsBAAAAAAAAO64BAAAAAAAAMteBAXPFgQGc' +
+  'gQAitZyDdW5khoVWX1ZQOYOBASPjg4QF9eEA4AEAAAAAAAAGsIFAuoEkElTDZwEAAAAAAADDc3MBAAAAAAAALmPAAQAAAAAAAABn' +
+  'yAEAAAAAAAAaRaOHRU5DT0RFUkSHjUxhdmY1OC4yNC4xMDBzcwEAAAAAAAA9Y8ABAAAAAAAABGPFgQFnyAEAAAAAAAAlRaOHRU5D' +
+  'T0RFUkSHmExhdmM1OC40Mi4xMDAgbGlidnB4LXZwOXNzAQAAAAAAADpjwAEAAAAAAAAEY8WBAWfIAQAAAAAAACJFo4hEVVJBVElP' +
+  'TkSHlDAwOjAwOjAwLjMwMDAwMDAwMAAAH0O2dQEAAAAAAABd54EAo66BAACAgkmDQgAD8AI2ADgkHBhCAAAwYAAAE7//8NfgAEf/' +
+  '//8m2f////4a2QAAo5OBAGQAhgBAkpwASUAAAyAAAFRwo5OBAMgAhgBAkpwASsAAAyAAAFRwHFO7awEAAAAAAAARu4+zgQC3iveB' +
+  'AfGCAjnwgQM=',
+  'base64',
+);
+
 async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(name)) {
   const res = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
     method: 'POST',
@@ -189,10 +205,20 @@ test(acc.case('D-2030', '侧栏只显示最近交付物，全窗口总览可查�
   for (let offset = 0; offset < ids.length; offset += 2) {
     await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `acc 交付 ${offset}`, attachment_ids: ids.slice(offset, offset + 2) } });
   }
+  const imageName = 'acc-overview-long-image-filename.png';
+  const videoName = 'acc-overview-long-video-filename.webm';
+  const mixedAttachments = await Promise.all([
+    uploadBlob(space, 'acc-overview-long-file-filename.csv', 'text/csv'),
+    uploadBlob(space, imageName, 'image/png', PNG),
+    uploadBlob(space, videoName, 'video/webm', WEBM),
+  ]);
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, {
+    body: { content: 'acc 混排', attachment_ids: mixedAttachments },
+  });
   await openIssue(space, issue);
   const outputs = page.getByRole('region', { name: '交付物', exact: true });
-  await outputs.getByRole('button', { name: /acc-out-39\.txt/ }).waitFor();
-  assert.equal(await outputs.getByRole('button', { name: /acc-out-\d+\.txt/ }).count(), 4);
+  await outputs.getByRole('button', { name: imageName, exact: true }).waitFor();
+  assert.equal(await outputs.getByRole('button', { name: /acc-(out-|overview-long-(file|video))/ }).count(), 4);
   assert.equal(await outputs.getByRole('button', { name: /acc-out-00\.txt/ }).count(), 0);
   const viewAll = outputs.getByRole('button', { name: /查看全部/ });
   await viewAll.click();
@@ -202,6 +228,29 @@ test(acc.case('D-2030', '侧栏只显示最近交付物，全窗口总览可查�
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   assert.ok(dialogBox && dialogBox.width >= viewport.width - 1 && dialogBox.height >= viewport.height - 1);
   assert.equal(await overview.getByRole('button', { name: /acc-out-\d+\.txt/ }).count(), 40);
+  const image = overview.getByRole('button', { name: imageName, exact: true });
+  const video = overview.getByRole('button', { name: videoName, exact: true });
+  const csv = overview.getByRole('button', { name: 'acc-overview-long-file-filename.csv', exact: true });
+  await video.scrollIntoViewIfNeeded();
+  const poster = video.locator('[data-deliverable-video-frame]');
+  await poster.waitFor();
+  await until(() => poster.evaluate((element) => element.naturalWidth === 64), '视频首帧没有成功解码');
+  assert.ok(await image.getByText('PNG', { exact: true }).isVisible());
+  assert.ok(await video.getByText('WEBM', { exact: true }).isVisible());
+  assert.ok(await csv.getByText('CSV', { exact: true }).isVisible());
+  const faces = await Promise.all([image, video, csv].map((card) => card.locator('[data-deliverable-face]').boundingBox()));
+  assert.ok(faces.every((face) => face && Math.abs(face.height - faces[0].height) < 1 && Math.abs(face.width / face.height - 1.6) < 0.02));
+
+  await overview.getByRole('button', { name: /^视频/ }).click();
+  await video.click();
+  const player = overview.locator('[data-team-preview] video');
+  await player.waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-team-preview] video')?.readyState >= 2);
+  assert.ok(await player.evaluate((element) => element.controls));
+  await page.keyboard.press('Escape');
+  await player.waitFor({ state: 'hidden' });
+  await until(() => video.evaluate((el) => el === document.activeElement), '关闭视频预览后焦点没有回到视频卡片');
+
   const documents = overview.getByRole('button', { name: /^文档/ });
   await documents.click();
   const list = overview.locator('[data-deliverables-scroll]');
