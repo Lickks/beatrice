@@ -46,7 +46,7 @@ def test_wakeup_summaries_and_resolved_event(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-81")
-def test_skill_labels_delivery_replay_and_rule_versions(cp: Cp, me: Node) -> None:
+def test_skill_labels_delivery_replay_and_autopilot_detail(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")["id"]
         # Skill 标签和任务标签分开
@@ -83,12 +83,11 @@ def test_skill_labels_delivery_replay_and_rule_versions(cp: Cp, me: Node) -> Non
             assert rejected.status == 401
             r = team("POST", f"/autopilots/{ap['id']}/runs/{rejected.body['delivery_id']}/replay", me)
             assert r.body.get("code") == "team_autopilot_replay_rejected", r.body
-            # 规则版本照 Multica：建、加触发器、暂停、启用、改 Runbook 各一条，换签名密钥不算；摘要不存 Runbook
+            # 详情展示当前 Runbook，规则版本留档由服务端测试核对。
             must(team("PATCH", f"/autopilots/{ap['id']}", me, {"description": "acc：新的 Runbook。"}), "改 Runbook")
-            versions = must(team("GET", f"/autopilots/{ap['id']}", me), "读自动化")["rule_versions"]
-            assert [v["changed"] for v in versions][:4] == [["description"], ["status"], ["status"], ["triggers"]]
-            assert len(versions) == 5, versions
-            assert set(versions[0]["config_summary"]) == {"assignee_type", "assignee_id", "status", "execution_mode"}
+            detail = must(team("GET", f"/autopilots/{ap['id']}", me), "读自动化")
+            assert detail["description"] == "acc：新的 Runbook。"
+            assert "rule_versions" not in detail
         finally:
             stop_runs(me, ap["id"])
 

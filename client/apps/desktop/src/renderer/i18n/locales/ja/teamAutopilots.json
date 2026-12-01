@@ -318,18 +318,8 @@
     "delete": "オートパイロットを削除",
     "replay": "再実行",
     "replayed": "配信を再実行しました",
-    "versions": "ルールのバージョン",
-    "ruleStatus": "ステータス",
-    "systemActor": "システム",
     "statusSwitch": "オートパイロットを有効にする",
-    "versionCreated": "作成",
     "createdVia": "{{employee}}（{{creator}} の代理で作成）",
-    "onBehalf": "{{employee}}（{{creator}} の代理）",
-    "versionStatus": {
-      "active": "再開",
-      "paused": "一時停止",
-      "archived": "削除"
-    },
     "lastRunFailed": "前回の実行に失敗",
     "retried": "再試行を開始しました",
     "retrying": "実行中…",

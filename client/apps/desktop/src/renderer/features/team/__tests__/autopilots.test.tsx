@@ -426,27 +426,20 @@ describe('AutopilotDetailPage', () => {
     expect((screen.getByRole('button', { name: 'webhook.copy' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('shows the employee who created it, pause / resume versions, a crumb back and a greyed paused trigger', async () => {
+  it('shows the creator and paused trigger without a rule-version section', async () => {
     serve({
-      '/team/v1/autopilots/a1': autopilot({
-        status: 'paused', created_via_employee_id: 'e1', created_via_employee_name: 'Bot',
+      '/team/v1/autopilots/a1': {
+        ...autopilot({ status: 'paused', created_via_employee_id: 'e1', created_via_employee_name: 'Bot' }),
         rule_versions: [
-          { id: 'v3', created_at: '2026-10-03T00:00:00Z', actor_type: 'member', actor_name: 'BOB', changed: ['status'],
+          { id: 'v1', created_at: '2026-10-01T00:00:00Z', actor_type: 'member', actor_name: 'BOB', changed: ['status'],
             config_summary: { status: 'paused' } },
-          { id: 'v2', created_at: '2026-10-02T00:00:00Z', actor_type: 'member', actor_name: 'BOB', changed: ['status'],
-            config_summary: { status: 'active' } },
-          { id: 'v1', created_at: '2026-10-01T00:00:00Z', actor_type: 'employee', actor_name: 'Bot', on_behalf_of_name: 'BOB',
-            changed: ['assignee_type', 'assignee_id', 'status', 'execution_mode', 'description', 'issue_title_template'] },
         ],
-      }),
+      },
       '/team/v1/autopilots/a1/runs': [],
     });
     renderDetail();
     expect(await screen.findByText('detail.createdVia')).toBeTruthy();
-    const versions = screen.getByRole('region', { name: 'detail.versions' });
-    expect(within(versions).getByText('detail.versionStatus.paused')).toBeTruthy();
-    expect(within(versions).getByText('detail.versionStatus.active')).toBeTruthy();
-    expect(within(versions).getByText('detail.onBehalf')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'detail.versions' })).toBeNull();
     const triggers = screen.getByRole('region', { name: 'detail.triggers' });
     expect(within(triggers).getByText('triggers.autopilotPaused')).toBeTruthy();
     expect(within(triggers).queryByText(/triggers\.next/)).toBeNull();
