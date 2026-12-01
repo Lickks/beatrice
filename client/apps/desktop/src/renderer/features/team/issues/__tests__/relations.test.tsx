@@ -197,7 +197,7 @@ describe('DeliverablesSection', () => {
     imageDecode();
     const load = vi.fn();
     const createElement = document.createElement.bind(document);
-    const creation = vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
+    const creation = vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: ElementCreationOptions) => {
       const element = createElement(tag, options);
       if (tag !== 'video') return element;
       Object.defineProperties(element, {
@@ -229,8 +229,8 @@ describe('DeliverablesSection', () => {
       wrap(<DeliverablesSection issueId="i1" />);
       fireEvent.click(await screen.findByRole('button', { name: 'deliverables.viewAll|4' }));
       const overview = await screen.findByRole('dialog');
-      const card = within(overview).getByRole('button', { name: video, exact: true });
-      const file = within(overview).getByRole('button', { name: note, exact: true });
+      const card = within(overview).getByRole('button', { name: video });
+      const file = within(overview).getByRole('button', { name: note });
       expect(within(card).getByText('WEBM')).toBeTruthy();
       expect(within(file).getByText('TXT')).toBeTruthy();
       expect(within(file).getByText('4.0 KB')).toBeTruthy();
