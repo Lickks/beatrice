@@ -90,7 +90,7 @@ import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
 import { toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
 import { rewriteToRemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
 import { useInstalledGhosts } from '@/beatrice-brain/useInstalledGhosts';
-import { useChatSessionFile } from './ChatSessionFileContext';
+import { ChatMessageFileProvider, useChatSessionFile } from './ChatSessionFileContext';
 import {
   ACTIVITY_ROW_CHEVRON_SLOT_CLASS,
   ACTIVITY_ROW_COLOR_TRANSITION_CLASS,
@@ -774,7 +774,15 @@ function isImagePath(filePath: string): boolean {
   return ext !== '' && SUPPORTED_IMAGE_EXTS.has(ext);
 }
 
-export function AgentActionRow({
+export function AgentActionRow(props: AgentActionRowProps) {
+  return (
+    <ChatMessageFileProvider createdAt={props.message.createdAt}>
+      <AgentActionRowContent {...props} />
+    </ChatMessageFileProvider>
+  );
+}
+
+function AgentActionRowContent({
   message,
   toolResult,
   showRawCommand = false,

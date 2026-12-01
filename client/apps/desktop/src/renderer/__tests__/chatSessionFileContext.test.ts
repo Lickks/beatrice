@@ -45,6 +45,7 @@ import {
   toRemoteMediaOrigin,
 } from '@/lib/sessionFileOrigin';
 import {
+  ChatMessageFileProvider,
   ChatSessionFileProvider,
   useChatSessionFile,
   useChatSessionFileValue,
@@ -154,6 +155,29 @@ describe('ChatSessionFileContext', () => {
     storeMock.deviceMap.set('s3', 'dev-7');
     render(React.createElement(Harness, { sessionId: 's3', workingDir: '/wd', remoteHostId: 'host-1' }));
     expect(screen.getByTestId('probe').textContent).toBe('device:dev-7|s3|/wd');
+  });
+
+  it('旧工具行的相对文件引用使用源项目，移动后的消息使用当前项目', () => {
+    const through = Date.parse('2026-12-01T00:00:00.000Z');
+    render(
+      <ChatSessionFileProvider value={{
+        sessionId: 'moved',
+        workingDir: 'ssh://target/project',
+        origin: { kind: 'ssh', remoteHostId: 'target' },
+        projectFileHistory: [{ through, workingDir: 'ssh://source/project', remoteHostId: 'source' }],
+      }}>
+        <ChatMessageFileProvider createdAt={new Date(through).toISOString()}>
+          <OriginProbe />
+        </ChatMessageFileProvider>
+        <ChatMessageFileProvider createdAt={new Date(through + 1).toISOString()}>
+          <OriginProbe />
+        </ChatMessageFileProvider>
+      </ChatSessionFileProvider>,
+    );
+    expect(screen.getAllByTestId('probe').map(node => node.textContent)).toEqual([
+      'ssh:source|moved|ssh://source/project',
+      'ssh:target|moved|ssh://target/project',
+    ]);
   });
 });
 

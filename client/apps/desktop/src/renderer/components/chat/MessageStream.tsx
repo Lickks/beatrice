@@ -351,8 +351,7 @@ import { ChatImageView } from './ChatImageView';
 import { ImageGalleryContext, type GalleryImage } from './ImageGalleryContext';
 import { GhostFulfillmentContext } from './GhostSummonCard';
 import { historicalProjectFileBoundary, type SessionProjectFileBoundary } from '../../../shared/sessionProjectFileHistory';
-import { resolveSessionFileOrigin } from '@/lib/sessionFileOrigin';
-import { ChatSessionFileProvider, useChatSessionFile, useChatSessionFileValue } from './ChatSessionFileContext';
+import { ChatMessageFileProvider, ChatSessionFileProvider, useChatSessionFileValue } from './ChatSessionFileContext';
 import { toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
 import { rewriteToRemoteMediaOrigin, type RemoteMediaOrigin } from '@/../shared/remoteMediaUrl';
 import { isGhostCallToolName } from '@/../shared/ghost';
@@ -2624,7 +2623,6 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
 });
 
 export interface MessageStreamItemContext extends WorkGroupRenderContext {
-  projectFileHistory?: readonly SessionProjectFileBoundary[] | null;
   conversation?: ConversationStreamContract;
   shareSelectionActive?: boolean;
   highlightMessageClientId?: string | null;
@@ -2647,7 +2645,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
     subagentModelByToolUseId, userTurnUsageDetailsByAssistantId, conversation,
     shareSelectionActive = false, highlightMessageClientId,
     latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey, onOpenForkOrigin,
-    ghostCardSnapshot, activeErrorClientId, enterMessage, projectFileHistory,
+    ghostCardSnapshot, activeErrorClientId, enterMessage,
   } = context;
                     if (item.type === 'fork_origin') {
                       return (
@@ -2694,7 +2692,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                     if (item.type === 'generated_files') {
                       const recordedAt = item.turnStartMs === null ? undefined : new Date(item.turnStartMs).toISOString();
                       return (
-                        <MessageFileOrigin key={item.key} boundary={historicalProjectFileBoundary(projectFileHistory, recordedAt)}>
+                        <ChatMessageFileProvider key={item.key} createdAt={recordedAt}>
                           <GeneratedFilesCard
                             renderItemKey={item.key}
                             files={item.files}
@@ -2702,7 +2700,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                             turnEndMs={item.turnEndMs}
                             turnSealed={item.turnSealed === true}
                           />
-                        </MessageFileOrigin>
+                        </ChatMessageFileProvider>
                       );
                     }
 
@@ -2858,7 +2856,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                         {shareable && shareSelectionActive ? (
                           <ShareMessageCheckbox clientId={msg.clientId} />
                         ) : null}
-                        <MessageFileOrigin boundary={historicalProjectFileBoundary(projectFileHistory, msg.createdAt)}>
+                        <ChatMessageFileProvider createdAt={msg.createdAt}>
                           <MessageItem
                             message={msg}
                             toolResult={singleResultMap.get(msg.clientId)}
@@ -2886,22 +2884,9 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                             conversation={conversation}
                             localFileRefs={localFileRefs}
                           />
-                        </MessageFileOrigin>
+                        </ChatMessageFileProvider>
                       </div>
                     );
-}
-
-function MessageFileOrigin({ boundary, children }: { boundary?: SessionProjectFileBoundary; children: ReactNode }) {
-  const current = useChatSessionFile();
-  const context = useMemo(() => boundary && current.origin.kind !== 'device'
-    ? {
-      ...current,
-      workingDir: boundary.workingDir,
-      origin: resolveSessionFileOrigin(undefined, boundary.remoteHostId),
-      fromPreviousProject: boundary.workingDir !== current.workingDir,
-    }
-    : current, [boundary, current]);
-  return <ChatSessionFileProvider value={context}>{children}</ChatSessionFileProvider>;
 }
 
 function deriveMessageStreamMetadata(messages: ChatMessage[], hasMoreMessages = false) {
@@ -2932,7 +2917,9 @@ export function MessageStream(props: MessageStreamProps & { conversation?: Conve
 }
 
 function SoloMessageStreamAdapter(props: MessageStreamProps) {
-  const sessionFileValue = useChatSessionFileValue(props.sessionId, props.workingDir, props.remoteHostId);
+  const sessionFileValue = useChatSessionFileValue(
+    props.sessionId, props.workingDir, props.remoteHostId, props.projectFileHistory,
+  );
   const turnChangeSets = useTurnChangeSets(props.sessionId, props.workingDir, props.remoteHostId);
   useEffect(() => props.sessionId ? retainSessionCards(props.sessionId) : undefined, [props.sessionId]);
   useEffect(() => {
@@ -6028,7 +6015,6 @@ function CompleteMessageStream({
   const workGroupRenderContext = useMemo<MessageStreamItemContext>(
     () => ({
       workingDir,
-      projectFileHistory,
       sessionId,
       sessionTitle,
       agentKind,
@@ -6049,7 +6035,6 @@ function CompleteMessageStream({
     }),
     [
       workingDir,
-      projectFileHistory,
       sessionId,
       sessionTitle,
       agentKind,
