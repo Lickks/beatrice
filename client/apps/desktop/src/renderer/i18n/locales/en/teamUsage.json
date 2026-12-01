@@ -165,5 +165,20 @@
     "agent_error_provider_quota_limit": "Model quota exhausted",
     "agent_error_provider_server_error": "Provider server error",
     "quota_window_exhausted": "Beatrice 5-hour quota used up"
+  },
+  "nodeSubscription": {
+    "title": "Node subscription quota",
+    "refresh": "Refresh",
+    "no_node": "This employee has no assigned execution node.",
+    "node_unavailable": "The execution node is unavailable.",
+    "assignment_changed": "The employee moved to another node. Refresh to check the current quota.",
+    "gateway": "Gateway authentication has no subscription quota.",
+    "not_configured": "The subscription is not configured.",
+    "no_data": "No subscription usage data yet.",
+    "stale": "The latest snapshot is out of date.",
+    "unavailable": "Subscription usage is temporarily unavailable.",
+    "window": "Usage window",
+    "resetUnknown": "Reset time unknown",
+    "collected": "Collected {{time}}"
   }
 }

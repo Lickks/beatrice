@@ -52,6 +52,7 @@ import { teamPath, useTeamSpaceId } from '../nav';
 import { rememberRecent } from '../search/recent';
 import { CopyToSpaceDialog } from '../spaces/CopyToSpaceDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
+import { EmployeeSubscriptionUsageCard } from '../usage/EmployeeSubscriptionUsageCard';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 import { TabIndicator } from '../components/motion';
 
@@ -346,6 +347,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
               <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setAllRuns(true)} />
               <StartersCard employee={employee} />
               <EmployeeUsageCard employeeId={employee.id} />
+              {manage && <EmployeeSubscriptionUsageCard employeeId={employee.id} />}
             </>
           )}
           {current === 'overview' && allRuns && (

@@ -2613,6 +2613,23 @@ def employee_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args
     return {"id": user_id, "deleted": True}
 
 
+@_tool("employee_subscription_usage", "employee",
+       "Read Claude Code and Codex shared subscription quota windows available to a digital employee on its current "
+       "execution node. Only signed-in people who manage that employee. Reports usage percentages, reset and collection "
+       "times when available. This does not expose credentials, account identifiers, or personal token quotas.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",), visible=_person)
+def employee_subscription_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import subscription_usage_for_employee
+
+    _person_only(ident, "view node subscription usage")
+    target, viewer_id = _manageable(session, ctx, ident, args["employee_id"])
+    viewer = session.get(cm.User, viewer_id)
+    epoch = int(viewer.session_epoch or 1) if viewer is not None else None
+    employee_id = target.user_id
+    session.commit()
+    return subscription_usage_for_employee(ctx, employee_id, viewer_id, session_epoch=epoch)
+
+
 @_tool("employee_disk_usage", "employee", "How much disk a digital employee's workspace and home take on its node "
        "(what deleting it would free); bytes is null when the node cannot tell. Same permission as employee_update.",
        {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
