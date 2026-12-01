@@ -1102,7 +1102,8 @@ class NodeOperations:
     def user_subscription_usage(self, params: dict[str, Any]) -> dict[str, Any]:
         if set(params) != {"user_id"} or not isinstance(params["user_id"], str) or not params["user_id"]:
             raise NodeOpsError("user_subscription_usage requires user_id", "bad_params")
-        operator = self.store.get_operator(params["user_id"])
+        # The control-plane user ID is stored as the name of the local projection.
+        operator = self.store.get_operator_by_name(params["user_id"])
         if operator is None:
             raise NodeOpsError("user not found", "not_found")
 

@@ -4,12 +4,13 @@ import pytest
 
 from awb_common.engine import codex_auth, engine_auth, subscription_pool
 from awb_common.engine import subscription_usage
-from awb_common.node_ops import NodeOperations
+from awb_common.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from awb_cp.team import models as tm
+from test_mysql_util import store_for_test
 from test_team_solo_tools import SoloEnv
 
 
-def test_windows_are_read_from_the_selected_accounts(monkeypatch):
+def test_windows_are_read_from_the_selected_accounts(monkeypatch, tmp_path):
     now = 1_800_000_000
     monkeypatch.setattr(subscription_usage.time, "time", lambda: now)
     monkeypatch.setattr(engine_auth, "get_mode", lambda engine: engine_auth.MODE_SUBSCRIPTION)
@@ -41,10 +42,18 @@ def test_windows_are_read_from_the_selected_accounts(monkeypatch):
     monkeypatch.setattr(codex_auth, "read_login", lambda account: object())
     monkeypatch.setattr(codex_auth, "usage_snapshot", codex)
     ops = object.__new__(NodeOperations)
-    ops.store = SimpleNamespace(get_operator=lambda user_id: SimpleNamespace(id=user_id))
+    ops.store = store_for_test(tmp_path / "operators")
+    projections = UserProjectionStore(ops.store, tmp_path / "projections.json")
+    employee = projections.upsert({
+        "user_id": "user_employee", "username": "employee", "kind": "ai",
+        "assignment_revision": 1, "session_epoch": 1,
+    })
+    assert employee.id != employee.name
 
-    result = ops.user_subscription_usage({"user_id": "employee-1"})
-    assert set(selected) == {("claude", "employee-1"), ("codex", "employee-1")}
+    result = ops.user_subscription_usage({"user_id": "user_employee"})
+    assert set(selected) == {("claude", employee.id), ("codex", employee.id)}
+    with pytest.raises(NodeOpsError, match="user not found"):
+        ops.user_subscription_usage({"user_id": employee.id})
     assert result == {
         "claude": {
             "status": "stale", "collected_at": now,
@@ -63,7 +72,7 @@ def test_node_subscription_handles_gateway_missing_login_and_provider_failure(mo
     monkeypatch.setattr(subscription_pool, "current", lambda engine, user: "default")
     monkeypatch.setattr(codex_auth, "read_login", lambda account: None)
     ops = object.__new__(NodeOperations)
-    ops.store = SimpleNamespace(get_operator=lambda user_id: SimpleNamespace(id=user_id))
+    ops.store = SimpleNamespace(get_operator_by_name=lambda user_id: SimpleNamespace(id=user_id))
     assert ops.user_subscription_usage({"user_id": "employee"}) == {
         "claude": {"status": "gateway"}, "codex": {"status": "not_configured"},
     }
