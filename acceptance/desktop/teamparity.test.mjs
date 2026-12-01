@@ -92,7 +92,7 @@ async function fixture(mode, engine, kind) {
   const project = kind === 'awb' ? await ensureFixtureProject(page) : await ensureFixtureSshProject(page);
   await openNewDraftForProject(page, project, kind === 'ssh' ? { worktree: null } : {});
   await chooseEngine(page, engine === 'claude' ? 'Claude' : 'Codex');
-  await chooseModel(page, process.env.ACC_PARITY_MODEL ?? (engine === 'claude' ? TEAM_MODEL : 'glm-5.3-flash'));
+  await chooseModel(page, TEAM_MODEL);
   return { mode, engine, kind, project, id: null, paths: [] };
 }
 

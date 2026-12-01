@@ -3,7 +3,7 @@
 // Worker 经 send_to_lead 回报一个只有它知道的口令；Lead 收到后用 list_workers 读出 Worker 的引擎，两行一起交回。
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, currentEngine, deleteSession, detach,
+  WEEKLY, acc, accName, after, app, before, chooseCodexTestModel, chooseEngine, currentEngine, deleteSession, detach,
   ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -34,7 +34,7 @@ const stream = () => page.locator('.msg-stream-items');
 // Codex Worker 也点名 gpt-6：不点名会落到目录第一个，lab 网关上那个常 500。
 const LEADS = [
   { lead: 'Claude', worker: 'codex', pick: async () => {}, workerModel: '先调用 list_available_models，model 填 codex 下 id 以 gpt-6 开头的那个' },
-  { lead: 'Codex', worker: 'claude-code', pick: (p) => chooseCodexGpt6Model(p), workerModel: 'model 不填' },
+  { lead: 'Codex', worker: 'claude-code', pick: (p) => chooseCodexTestModel(p), workerModel: 'model 不填' },
 ];
 
 for (const project of ['AWB', 'SSH']) {
@@ -92,7 +92,7 @@ async function rawToolResults() {
 
 const PLAIN_LEADS = [
   { lead: 'Claude', pick: async () => {} },
-  { lead: 'Codex', pick: (p) => chooseCodexGpt6Model(p) },
+  { lead: 'Codex', pick: (p) => chooseCodexTestModel(p) },
 ];
 
 for (const project of ['AWB', 'SSH']) {

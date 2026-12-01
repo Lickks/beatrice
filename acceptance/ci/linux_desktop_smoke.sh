@@ -294,7 +294,6 @@ args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 if [[ "$mode" != --cases ]]; then set --; fi
 if (( batch_cases )); then
-  export ACC_TEAM_MODEL=gpt-6-sol
   args+=(-e ACC_LINUX_BATCH_CASES=1)
 fi
 # 内外层使用同一份启动脚本，产品代码和用例从批次检出读取。

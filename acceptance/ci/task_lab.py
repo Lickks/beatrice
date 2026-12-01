@@ -28,6 +28,7 @@ SHARED_CP = "beatrice-control-plane"
 SHARED_MODEL = "beatrice-fake-model"
 SHARED_MODEL_URL = "http://fake-model:3000"
 TASK_MODEL_URL = "http://model-gateway:3000"
+TEST_MODEL = "glm-5.3-flash"
 MODEL_RELAY_IMAGE = "python:3.11-slim-bookworm"
 RESOURCE_LABEL = "beatrice.task-lab.run"
 SLOT_COUNT = 6
@@ -189,7 +190,11 @@ def shared_model_config(source):
         return upstream, {
             "gateway_base_url": TASK_MODEL_URL, "gateway_api_key": key,
             "auth_mode": "gateway", "codex_auth_mode": "gateway",
-            "model_overrides": settings["model_overrides"],
+            "model_overrides": {
+                engine: {model: override for model, override in settings["model_overrides"][engine].items()
+                         if model == TEST_MODEL}
+                for engine in ("claude", "codex")
+            },
         }
     except (OSError, ValueError, KeyError, TypeError):
         raise RuntimeError("227 共享 lab 的模型配置缺失或格式无效") from None
@@ -305,19 +310,19 @@ class Lab:
            "--security-opt", "apparmor=unconfined", "-v", f"{signing}:/keys:ro")
         self.ready("node", "http://127.0.0.1:8788/ready")
 
-    def account(self, desktop):
-        env = dict(os.environ, ACC_ADMIN_TOKEN=self.admin)
-        result = self.exec("node", "node", "-", options=("-i", "-e", "ACC_ADMIN_TOKEN"),
+    def account(self):
+        env = dict(os.environ, ACC_ADMIN_TOKEN=self.admin, ACC_TEAM_MODEL=TEST_MODEL)
+        result = self.exec("node", "node", "-", options=("-i", "-e", "ACC_ADMIN_TOKEN", "-e", "ACC_TEAM_MODEL"),
                            input=CREATE_ACCOUNT, env=env, capture=True, check=False, timeout=270)
         if result.returncode:
-            message = "临时账号的双引擎模型目录未就绪" if result.returncode == 2 else "临时账号或节点验权失败"
+            message = {
+                2: f"临时账号的双引擎目录未提供 {TEST_MODEL}",
+                3: f"临时账号的 {TEST_MODEL} 双引擎短请求未通过",
+            }.get(result.returncode, "临时账号或节点验权失败")
             raise RuntimeError(message)
         account = json.loads(result.stdout)
-        desktop_model = (os.environ.get("ACC_TEAM_MODEL") if desktop else None) or account["claude_models"][0]
-        if desktop_model not in account["claude_models"]:
-            raise RuntimeError("ACC_TEAM_MODEL 不在临时账号的 Claude 模型目录中")
         return dict(os.environ, ACC_USER=account["username"], ACC_PASSWORD=account["password"],
-                    ACC_TEAM_MODEL=desktop_model,
+                    ACC_TEAM_MODEL=TEST_MODEL,
                     ACC_ADMIN_TOKEN=self.admin, ACC_CP_URL=CP_URL,
                     ACC_TASK_LAB_NETWORK=self.name, ACC_TASK_LAB_ID=self.task_id)
 
@@ -442,11 +447,11 @@ ThreadingHTTPServer((socket.gethostbyname("model-gateway"), 3000), ModelRelay).s
 CREATE_ACCOUNT = r"""
 const { setTimeout: pause } = require('node:timers/promises');
 (async () => {
-  async function req(url, body, bearer) {
+  async function req(url, body, bearer, timeout = 5000) {
     const res = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json',
         ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}) },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
@@ -471,25 +476,37 @@ const { setTimeout: pause } = require('node:timers/promises');
       await pause(2000);
     }
   }
-  const catalog = async (agent) => {
+  const model = process.env.ACC_TEAM_MODEL;
+  const agents = ['claude-code', 'codex'];
+  const inCatalog = async (agent) => {
     for (let attempt = 0; attempt < 14; attempt++) {
       try {
         const result = await req('http://node:8788/rpc', {
           jsonrpc:'2.0', id:1, method:'agent_capabilities', params:{agent},
         }, session.node_token);
-        const ids = result.availableModels.map(model => model.id);
-        if (result.source === 'gateway' && !result.error && ids.length) {
-          const preferred = result.defaultModel ?? 'gpt-6-sol';
-          return ids.includes(preferred) ? [preferred, ...ids.filter(id => id !== preferred)] : ids;
+        if (result.source === 'gateway' && !result.error &&
+            result.availableModels.some(item => item.id === model)) {
+          return true;
         }
       } catch {}
       await pause(2000);
     }
-    return [];
+    return false;
   };
-  const [claude, codex] = await Promise.all(['claude-code','codex'].map(catalog));
-  if (!claude.length || !codex.length) process.exitCode = 2;
-  else console.log(JSON.stringify({username,password,claude_models:claude}));
+  if (!(await Promise.all(agents.map(inCatalog))).every(Boolean)) {
+    process.exitCode = 2;
+    return;
+  }
+  const replies = await Promise.allSettled(agents.map(agent => req('http://node:8788/rpc', {
+    jsonrpc:'2.0', id:1, method:'model_oneshot',
+    params:{agent, model, prompt:'只回复 OK', max_tokens:128},
+  }, session.node_token, 45000)));
+  if (!replies.every(reply => reply.status === 'fulfilled' &&
+      reply.value.model === model && typeof reply.value.text === 'string' && reply.value.text.trim())) {
+    process.exitCode = 3;
+    return;
+  }
+  console.log(JSON.stringify({username,password}));
 })().catch(() => { console.error('task lab account or node authentication failed'); process.exitCode=1; });
 """
 
@@ -591,8 +608,8 @@ def main(argv=None):
                 try:
                     print(f"准备任务 lab {lab.name}，提交 {args.sha}", flush=True)
                     lab.up(repo, cp_image, node_image, model_config)
-                    env = lab.account(desktop)
-                    print(f"任务 lab 已就绪，登录、节点验权和双引擎模型目录通过，任务 {args.task_id}", flush=True)
+                    env = lab.account()
+                    print(f"任务 lab 已就绪，登录、节点验权和 {TEST_MODEL} 双引擎目录及短请求通过，任务 {args.task_id}", flush=True)
                     if args.desktop_session:
                         desktop_session(capacity, args.sha, env)
                     elif desktop:

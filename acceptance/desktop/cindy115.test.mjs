@@ -5,7 +5,7 @@
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
 import {
-  USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseCodexGpt6Model, chooseEngine, chooseModel,
+  USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseCodexTestModel, chooseEngine, chooseModel,
   choosePermission, closeMenus,
   currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, go, newSession, node,
   openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test, waitSessionIdle,
@@ -316,7 +316,7 @@ test(acc.case('D-110', 'AskUserQuestion 问一个两行问题带工作区文件�
 
 const ASYNC = [
   { engine: 'Claude', tool: 'beatrice_helper 的 ask_user_question_async 工具' },
-  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', pickModel: chooseCodexGpt6Model },
+  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', pickModel: chooseCodexTestModel },
 ];
 
 for (const { engine, tool, pickModel } of ASYNC) {

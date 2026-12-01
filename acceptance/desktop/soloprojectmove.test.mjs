@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  WEEKLY, SSH_BASE, SSH_HOST, acc, accName, after, app, chooseEngine, choosePermission,
+  WEEKLY, SSH_BASE, SSH_HOST, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
   openNewDraftForProject, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
   test, waitProjectInSidebar, waitSessionIdle,
@@ -34,6 +34,7 @@ for (const engine of ['Claude Code', 'Codex']) {
           await openNewDraftForProject(page, origin, { worktree: null });
           originalEngine = await currentEngine(page);
           await chooseEngine(page, engine === 'Claude Code' ? 'Claude' : engine);
+          await chooseTestModel(page, engine === 'Claude Code' ? 'claude-code' : 'codex');
           await choosePermission(page, '完全访问');
           const attachmentName = 'move-source-file.txt';
           const attachmentText = `File from ${origin}`;
