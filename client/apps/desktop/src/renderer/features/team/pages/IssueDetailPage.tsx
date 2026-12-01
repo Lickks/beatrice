@@ -377,6 +377,7 @@ export function IssueDetailBody({
   const hasNavigationTarget = detail.entries.some((e) => e.id === navigationTarget);
   useEffect(() => {
     if (!navigationTarget || !hasNavigationTarget || !scroller) return;
+    let cancelMount: (() => void) | void;
     let frame = requestAnimationFrame(() => {
       const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')]
         .some((node) => node.dataset.commentId === navigationTarget);
@@ -385,9 +386,14 @@ export function IssueDetailBody({
       const view = scroller.getBoundingClientRect();
       // 长描述把列表整个推到视口外时，先滚进列表，Virtuoso 得到可测量的那一行再定位。
       if (timelineBox && timelineBox.top >= view.bottom) scroller.scrollTop += timelineBox.top - view.top;
-      frame = requestAnimationFrame(() => jumpToTimelineComment(issueId, navigationTarget));
+      frame = requestAnimationFrame(() => {
+        cancelMount = jumpToTimelineComment(issueId, navigationTarget, scroller, true);
+      });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelMount?.();
+    };
   }, [issueId, navigationTarget, hasNavigationTarget, scroller, landingAttempt]);
   const landingRun = !hasLandingComment && detail.runs.some((run) => run.id === requestedRun) ? requestedRun : null;
   useEffect(() => {

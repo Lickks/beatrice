@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 
-import { jumpToTimelineComment } from './timelineNav';
+import { cancelTimelineCommentJump, jumpToTimelineComment } from './timelineNav';
 import type { TimelineEntry } from '../types';
 
 export function JumpToLatest({ issueId, viewerId, scroller, entries, anchored, focusAfterJump }: {
@@ -75,9 +75,10 @@ export function JumpToLatest({ issueId, viewerId, scroller, entries, anchored, f
         }
         if (unseen.length) {
           followingEnd.current = null;
-          jumpToTimelineComment(issueId, unseen[0].id);
+          jumpToTimelineComment(issueId, unseen[0].id, scroller);
           setSeen(last);
         } else {
+          cancelTimelineCommentJump(scroller);
           scroller.scrollTop = scroller.scrollHeight;
           followingEnd.current = scroller.scrollTop;
           setSeen(last);

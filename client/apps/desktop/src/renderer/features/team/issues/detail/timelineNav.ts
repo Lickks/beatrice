@@ -5,24 +5,37 @@
 import { LOCATE_FLASH_MS, motionEase, teamScrollBehavior } from '../../components/motion';
 
 interface TimelineNav {
-  comment: (commentId: string) => void;
+  comment: (commentId: string, mountOnly?: boolean) => (() => void) | void;
+  cancelComment?: () => void;
   /** 跳到这次运行在时间线里的运行块；这次运行不显示在时间线时回 false。 */
   run: (runId: string, flash?: boolean) => boolean;
 }
 
-const navs = new Map<string, TimelineNav>();
+const navs = new Map<string, Set<TimelineNav>>();
+const byScroller = new WeakMap<HTMLElement, { issueId: string; nav: TimelineNav }>();
 
-export function registerTimelineNav(issueId: string, nav: TimelineNav): () => void {
-  navs.set(issueId, nav);
+export function registerTimelineNav(issueId: string, nav: TimelineNav, scroller?: HTMLElement): () => void {
+  const entries = navs.get(issueId) ?? new Set<TimelineNav>();
+  entries.add(nav);
+  navs.set(issueId, entries);
+  if (scroller) byScroller.set(scroller, { issueId, nav });
   return () => {
-    if (navs.get(issueId) === nav) navs.delete(issueId);
+    entries.delete(nav);
+    if (!entries.size) navs.delete(issueId);
+    if (scroller && byScroller.get(scroller)?.nav === nav) byScroller.delete(scroller);
   };
 }
 
-export const jumpToTimelineComment = (issueId: string, commentId: string) => navs.get(issueId)?.comment(commentId);
+export function jumpToTimelineComment(issueId: string, commentId: string, scroller?: HTMLElement, mountOnly = false) {
+  if (!scroller) return [...(navs.get(issueId) ?? [])].at(-1)?.comment(commentId);
+  const bound = byScroller.get(scroller);
+  if (bound?.issueId === issueId) return bound.nav.comment(commentId, mountOnly);
+}
+
+export const cancelTimelineCommentJump = (scroller: HTMLElement) => byScroller.get(scroller)?.nav.cancelComment?.();
 
 export const jumpToTimelineRun = (issueId: string, runId: string, flash = true): boolean =>
-  navs.get(issueId)?.run(runId, flash) ?? false;
+  [...(navs.get(issueId) ?? [])].at(-1)?.run(runId, flash) ?? false;
 
 /** 落到一个运行块：滚到视口中间，描边闪一下（照 Multica jumpToRun 的高亮） */
 export function landOnRun(el: HTMLElement): void {
