@@ -1752,7 +1752,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             chunks = transfer.manifest_chunks(operator)
         except (NodeOpsError, TransferError) as error:
             return _transfer_error(error, user_id)
-        return StreamingResponse(chunks, media_type="application/x-ndjson")
+        def guarded_chunks() -> Any:
+            with node_ops.migration_write_guard(operator):
+                yield from chunks
+
+        return StreamingResponse(guarded_chunks(), media_type="application/x-ndjson")
 
     @app.get("/internal/admin/transfer/log")
     def transfer_log(
@@ -1835,7 +1839,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         def chunks() -> Any:
             try:
-                yield from transfer.export_chunks(operator, need, rows=rows)
+                with node_ops.migration_write_guard(operator):
+                    yield from transfer.export_chunks(operator, need, rows=rows)
             finally:
                 need.close()
 

@@ -1087,4 +1087,6 @@ def test_delayed_duplicate_rollback_never_cleans_new_target_files(tmp_path: Path
     fresh = home / "new.txt"
     fresh.write_text("new", encoding="utf-8")
     assert ops.user_data_cleanup(params)["ok"] is True
+    with pytest.raises(NodeOpsError, match="already rolled back"):
+        ops.user_data_commit({"user_id": operator.id, "migration_id": "mig_once"})
     assert fresh.read_text(encoding="utf-8") == "new"

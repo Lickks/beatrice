@@ -152,6 +152,10 @@ class SpaceOps:
         if params.get("scope") == "node":
             return self._clean_node(params)
         operator = self._operator(params)
+        with self.node_ops.migration_write_guard(operator):
+            return self._clean_operator(operator, params)
+
+    def _clean_operator(self, operator: Operator, params: dict[str, Any]) -> dict[str, Any]:
         order_id = self._order_id(params)
         root = Path(operator.personal_root)
         skipped: list[dict[str, str]] = []

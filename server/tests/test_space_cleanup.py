@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -60,6 +61,7 @@ def env(tmp_path: Path):
         settings=SimpleNamespace(data_dir=tmp_path),
         store=SimpleNamespace(list_operators=lambda: [op]),
         _operator=lambda params: op,
+        migration_write_guard=lambda _operator: nullcontext(),
     )
     ops = SpaceOps(node_ops, spawn_for=lambda _op: _spawn, proc_root=str(proc), now=lambda: NOW)
     return SimpleNamespace(root=root, op=op, ops=ops, proc=proc, tmp=tmp_path)

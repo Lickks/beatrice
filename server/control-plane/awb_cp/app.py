@@ -1003,9 +1003,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     )
             return {"plan": plan, "stage": stage}
 
-        def commit(self, node_id: str, user_id: str) -> dict[str, Any]:
+        def commit(self, node_id: str, user_id: str, migration_id: str) -> dict[str, Any]:
             return _node_admin_call(
-                node_id, "user_data_commit", {"user_id": user_id}, timeout=COMMIT_TIMEOUT
+                node_id, "user_data_commit", {"user_id": user_id, "migration_id": migration_id}, timeout=COMMIT_TIMEOUT
             )
 
         def clear_staging(self, node_id: str, user_id: str) -> Any:
@@ -1261,7 +1261,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 team_admin.refuse_ai(_tctx(), current)
             elif method == "user_runtime_stop":
                 team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
-            result = _node_admin_call(node_id, method, node_params)
+            result = _node_admin_call(node_id, method, node_params, timeout=COMMIT_TIMEOUT) if cleanup else (
+                _node_admin_call(node_id, method, node_params)
+            )
             if method == "user_quota_set":
                 _quota_changed([current["id"]], {node_id})
             return result

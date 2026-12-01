@@ -396,7 +396,7 @@ class NodeOperations:
         #: 角色专属的管理操作（如执行节点的 team_*），由节点启动时挂进来
         self._migration_locks = WeakValueDictionary()
         self._migration_locks_guard = Lock()
-        self._finished_rollbacks: set[tuple[str, str]] = set()
+        self._migration_rollbacks: dict[tuple[str, str], bool] = {}
         self.extra_handlers: dict[str, Any] = {}
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -1296,13 +1296,14 @@ class NodeOperations:
             if rollback_id is None:
                 return self._cleanup_user_data(operator, scopes)
             key = (operator.name, rollback_id)
-            if key in self._finished_rollbacks:
+            if self._migration_rollbacks.get(key):
                 return {"ok": True}
+            self._migration_rollbacks[key] = False
             result = self._cleanup_user_data(operator, scopes)
             self._transfer_call(lambda transfer: transfer.clear_staging(operator))
             # A delayed duplicate from the same CP rollback must not clean a newer move.
             # Process lifetime is sufficient: node restart also kills all older requests.
-            self._finished_rollbacks.add(key)
+            self._migration_rollbacks[key] = True
             return result
 
     def _cleanup_user_data(self, operator: Operator, scopes: set[str]) -> dict[str, Any]:
@@ -1391,8 +1392,13 @@ class NodeOperations:
         目标 operator 由控制面投影先建好（拿到本节点的 uid/gid）；暂存树由
         ``/internal/admin/transfer/{plan,stage}`` 逐轮同步好，最后一轮在冻结之后。
         """
+        migration_id = params.get("migration_id")
+        if not isinstance(migration_id, str) or not migration_id.startswith("mig_") or len(migration_id) > 64:
+            raise NodeOpsError("migration_id required", "bad_params")
         operator = self._operator(params)
         with self.migration_write_guard(operator):
+            if (operator.name, migration_id) in self._migration_rollbacks:
+                raise NodeOpsError("this migration already rolled back", "migration_rolled_back")
             return self._transfer_call(lambda transfer: transfer.commit(operator))
 
     def user_data_staging_clear(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1416,15 +1422,16 @@ class NodeOperations:
         迁移 flip 之后控制面靠它驱逐源节点，不必等下一次心跳对账。
         """
         operator = self._operator(params)
-        stopped = self.admin._stop_operator_runtime(operator)
-        removed = self.projections.remove(operator.name)
-        return {
-            "ok": True,
-            "user_id": operator.name,
-            "operator_id": operator.id,
-            "projection_removed": removed,
-            "stopped": stopped,
-        }
+        with self.migration_write_guard(operator):
+            stopped = self.admin._stop_operator_runtime(operator)
+            removed = self.projections.remove(operator.name)
+            return {
+                "ok": True,
+                "user_id": operator.name,
+                "operator_id": operator.id,
+                "projection_removed": removed,
+                "stopped": stopped,
+            }
 
     def user_lifecycle_set(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

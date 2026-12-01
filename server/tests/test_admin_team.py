@@ -456,3 +456,51 @@ def test_running_migration_stops_employee_dispatch_and_admin_cleanup(cp: Cp) -> 
     cp.store.update_migration(job["id"], state="failed")
     assert cp.ok("admin_operator_node_data_cleanup", user_id=employee, scopes=["workspaces"])["ok"]
     assert cp.node_methods() == ["user_data_cleanup"]
+
+
+def test_node_browser_cleanup_skips_migrating_account_paths(cp: Cp) -> None:
+    from awb_cp.space_cleanup import SpaceCleanup
+
+    account = cp.user("alice")
+    target = cp.service.create_node(name="node-b", public_url="https://node-b.example")["node"]["id"]
+    cp.store.create_migration(account["id"], cp.node_id, target)
+    dispatched = []
+
+    def clean_node(node_id, method, params, **_kwargs):
+        assert node_id == cp.node_id and method == "space_clean"
+        dispatched.extend(params["paths"])
+        return {"cleaned": params["paths"], "skipped": [], "failed": [], "freed_bytes": 1}
+
+    space = SpaceCleanup(store=cp.store, service=cp.service, node_call=clean_node, run_async=lambda run: run())
+    paths = [f"operators/{account['id']}/workspaces/p/file.txt", "operators/alice/home/tmp/x", "tmp/lab.log"]
+    order = space.clean({"targets": [{"node_id": cp.node_id, "paths": paths}]})
+    result = space.order_get({"order_id": order["id"]})["results"][0]
+    assert dispatched == ["tmp/lab.log"]
+    assert result["skipped"] == [
+        {"path": path, "reason": "space_account_migrating"} for path in paths[:2]
+    ]
+
+
+def test_employee_migration_and_chat_workspace_commands_are_mutually_exclusive(cp: Cp) -> None:
+    alice = cp.user("alice")
+    space = cp.space(alice)
+    employee = cp.employee(alice, space)
+    target = cp.service.create_node(name="node-b", public_url="https://node-b.example")["node"]["id"]
+    with cp.ctx.session() as session:
+        session.add(tm.TeamChat(id="tchat_mutation", space_id=space, employee_id=employee, user_id=alice["id"],
+                                title="test", created_at=iso(), updated_at=iso(), raw_migrated=True))
+    completed_run = cp.run(space, employee, "completed", chat_id="tchat_mutation")
+    with cp.ctx.session() as session:
+        session.add(tm.TeamChatCommand(id="tcc_busy", chat_id="tchat_mutation", run_id=completed_run,
+            node_id=cp.node_id, request_id="req_old", generation="test", revision=1, type="turn_change",
+            status="pending", body_json={}, created_at=iso()))
+
+    assert cp.code("admin_operator_migrate", user_id=employee, node_id=target) == "team_employee_busy"
+
+    with cp.ctx.session() as session:
+        session.get(tm.TeamChatCommand, "tcc_busy").status = "completed"
+    cp.store.create_migration(employee, cp.node_id, target)
+    response = cp.client.post("/team/v1/chats/tchat_mutation/commands",
+        json={"request_id": "req_new", "type": "turn_change", "expected_revision": 1}, headers=alice["headers"])
+    assert response.status_code == 409
+    assert "team_employee_migrating" in response.text

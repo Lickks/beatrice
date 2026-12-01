@@ -209,8 +209,11 @@ def refuse_while_busy(ctx: TeamContext, view: dict[str, Any]) -> None:
         active = session.scalar(select(tm.TeamRun.id).where(
             tm.TeamRun.employee_id == view["id"], tm.TeamRun.status.in_(LIVE_RUN),
         ).limit(1))
-    if active is not None:
-        raise TeamConflict("this digital employee still has queued or running runs, stop them in the team first",
+        pending_command = session.scalar(select(tm.TeamChatCommand.id)
+            .join(tm.TeamChat, tm.TeamChat.id == tm.TeamChatCommand.chat_id)
+            .where(tm.TeamChat.employee_id == view["id"], tm.TeamChatCommand.status == "pending").limit(1))
+    if active is not None or pending_command is not None:
+        raise TeamConflict("this digital employee still has queued or running runs or a pending chat command",
                            "team_employee_busy")
 
 

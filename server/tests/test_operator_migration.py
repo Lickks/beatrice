@@ -102,7 +102,7 @@ class FakeTransport:
         self._maybe_fail(kind)
         return {"plan": plan, "stage": {"ok": True, "files": 1, "rows": dict(self.rows) if with_rows else None}}
 
-    def commit(self, node_id: str, user_id: str) -> dict[str, Any]:
+    def commit(self, node_id: str, user_id: str, migration_id: str) -> dict[str, Any]:
         self.calls.append(f"commit:{node_id}")
         self._maybe_fail("commit")
         return {"ok": True, "rows": dict(self.rows), "files_total": self.committed_files}

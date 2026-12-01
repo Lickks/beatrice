@@ -111,7 +111,7 @@ class MigrationTransport(Protocol):
         """
         ...
 
-    def commit(self, node_id: str, user_id: str) -> dict[str, Any]: ...
+    def commit(self, node_id: str, user_id: str, migration_id: str) -> dict[str, Any]: ...
 
     def clear_staging(self, node_id: str, user_id: str) -> Any: ...
 
@@ -298,7 +298,7 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
 
         # 5) 目标节点落位（改名 + 导入账本行 + 隔离修复）。
         phase("commit")
-        committed = transport.commit(target_node_id, user_id)
+        committed = transport.commit(target_node_id, user_id, migration_id)
         if not committed.get("ok", True):
             raise MigrationError(str(committed.get("error") or "target commit failed"), "commit_failed")
 
