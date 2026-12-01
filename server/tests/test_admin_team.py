@@ -462,8 +462,10 @@ def test_node_browser_cleanup_skips_migrating_account_paths(cp: Cp) -> None:
     from awb_cp.space_cleanup import SpaceCleanup
 
     account = cp.user("alice")
+    # A username may legitimately look exactly like a different account's ID.
+    overlapping = cp.user(account["id"])
     target = cp.service.create_node(name="node-b", public_url="https://node-b.example")["node"]["id"]
-    cp.store.create_migration(account["id"], cp.node_id, target)
+    cp.store.create_migration(overlapping["id"], cp.node_id, target)
     dispatched = []
 
     def clean_node(node_id, method, params, **_kwargs):
@@ -472,10 +474,15 @@ def test_node_browser_cleanup_skips_migrating_account_paths(cp: Cp) -> None:
         return {"cleaned": params["paths"], "skipped": [], "failed": [], "freed_bytes": 1}
 
     space = SpaceCleanup(store=cp.store, service=cp.service, node_call=clean_node, run_async=lambda run: run())
-    paths = [f"operators/{account['id']}/workspaces/p/file.txt", "operators/alice/home/tmp/x", "tmp/lab.log"]
+    paths = [
+        f"operators/{account['id']}/workspaces/p/file.txt",
+        f"operators/{overlapping['id']}/home/tmp/y",
+        "operators/alice/home/tmp/x",
+        "tmp/lab.log",
+    ]
     order = space.clean({"targets": [{"node_id": cp.node_id, "paths": paths}]})
     result = space.order_get({"order_id": order["id"]})["results"][0]
-    assert dispatched == ["tmp/lab.log"]
+    assert dispatched == paths[2:]
     assert result["skipped"] == [
         {"path": path, "reason": "space_account_migrating"} for path in paths[:2]
     ]
@@ -498,7 +505,9 @@ def test_employee_migration_and_chat_workspace_commands_are_mutually_exclusive(c
     assert cp.code("admin_operator_migrate", user_id=employee, node_id=target) == "team_employee_busy"
 
     with cp.ctx.session() as session:
-        session.get(tm.TeamChatCommand, "tcc_busy").status = "completed"
+        session.get(tm.TeamChatCommand, "tcc_busy").node_id = "node_deleted"
+    preview = cp.ok("admin_operator_migration_batch_preview", user_id=employee, target_node_id=target)
+    assert not any("pending chat command" in reason for reason in preview["blockers"])
     cp.store.create_migration(employee, cp.node_id, target)
     response = cp.client.post("/team/v1/chats/tchat_mutation/commands",
         json={"request_id": "req_new", "type": "turn_change", "expected_revision": 1}, headers=alice["headers"])

@@ -15,7 +15,7 @@ from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_common import json_codec
-from awb_cp.models import OperatorMigration
+from awb_cp.models import Node, OperatorMigration
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.usage import TOKEN_FIELDS
 from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, after_commit,
@@ -745,7 +745,8 @@ class NativeChatService:
                 raise TeamError("anchor does not belong to this native session", "team_chat_invalid_anchor")
             run = anchor_run
             normalized_anchor = resolve_anchor(session, history, body)
-        if run is None or not run.node_id or not (run.context_json or {}).get("chat_dispatch"):
+        if (run is None or not run.node_id or not (run.context_json or {}).get("chat_dispatch")
+                or session.get(Node, run.node_id) is None):
             raise TeamConflict("chat runtime is not available", "team_chat_runtime_unavailable")
         dispatch = (run.context_json or {})["chat_dispatch"]
         if (run.chat_id != chat.id or run.employee_id != chat.employee_id

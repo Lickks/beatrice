@@ -246,7 +246,8 @@ class SpaceCleanup:
                 continue
             name = parts[1]
             if name not in accounts_by_dir:
-                accounts_by_dir[name] = self.store.get_user(name) or self.store.get_user_by_username(name)
+                # The directory basename is the projection's username, even if it looks like another account's ID.
+                accounts_by_dir[name] = self.store.get_user_by_username(name) or self.store.get_user(name)
             if user := accounts_by_dir[name]:
                 account_paths[path] = user["id"]
         with ExitStack() as guards:
