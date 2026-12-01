@@ -1004,6 +1004,7 @@ def test_rule_versions_follow_multica_publishes() -> None:
            json={"signing_secret": "s3cret-s3cret-s3cret"})  # 换密钥不算
     e.call("DELETE", f"/autopilots/{ap['id']}/triggers/{trig['id']}")
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "active"})
     e.call("DELETE", f"/autopilots/{ap['id']}")
     detail = e.call("GET", f"/autopilots/{ap['id']}")
     assert detail["description"] == "New runbook"
@@ -1011,11 +1012,12 @@ def test_rule_versions_follow_multica_publishes() -> None:
     assert "rule_versions" not in detail
     versions = _rule_version_activities(e, ap["id"])
     assert [v.details_json["changed"] for v in versions] == [
-        ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
+        ["status"], ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
         ["execution_mode", "description"],
         ["assignee_type", "assignee_id", "status", "execution_mode", "description", "issue_title_template"]]
     assert versions[0].details_json["config_summary"] == {
         "assignee_type": "employee", "assignee_id": e.emp, "status": "archived", "execution_mode": "run_only"}
+    assert [v.details_json["config_summary"]["status"] for v in versions[:3]] == ["archived", "active", "paused"]
     assert (versions[0].actor_type, versions[0].actor_id) == ("member", e.alice["id"])
 
 
