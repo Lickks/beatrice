@@ -1,7 +1,8 @@
 // Team · 性能 · 任务详情与对话（桌面）：D-1840 120 条评论只画可见的一段、滚到底看到最后一条；D-1841 评论链接定位到第 100 条；
-// D-1842 120 条评论下评论框打字不卡；D-1844 评论打完立刻发送内容完整。
+// D-1842 120 条评论下评论框打字不卡；D-1844 评论打完立刻发送内容完整；D-2812 同一讨论内回复优先显示。
 // D-1846 ~ D-1849 不写端到端（见用例清单）。团队空间、任务、评论经控制面对外接口准备，收尾删空间。
 import assert from 'node:assert/strict';
+import { dirname, join } from 'node:path';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, test, USER } from './desktop.mjs';
 
 let page;
@@ -157,4 +158,66 @@ test(acc.case('D-1844', '新评论框打完字不等停顿立刻点发送，发�
     const entries = (await api('GET', `/team/v1/issues/${issue.id}/timeline`)).entries ?? [];
     return entries.some((e) => e.type === 'comment' && String(e.content).trim() === 'acc-立刻发送完整内容');
   }, '服务端没有内容完整的那条评论');
+});
+
+test(acc.case('D-2812', '长讨论滚进视口的回复及时出现，短回复门槛与打字响应正常'), async () => {
+  const space = await createSpace();
+  const makeThread = async (count, long) => {
+    const issue = await createIssue(space, {});
+    const post = (body) => api('POST', `/team/v1/issues/${issue.id}/comments`, { body });
+    const root = await post({ content: 'acc-讨论首条' });
+    const ids = [];
+    for (let i = 0; i < count; i++) {
+      const report = i % 5 === 0 && long ? '\n\n' + 'acc-长报告：测试摘要和说明。\n'.repeat(80) : '短回复。'.repeat(99);
+      const reply = await post({ parent_id: root.id, content: `acc-回复 ${i} ${report}` });
+      ids.push(reply.id);
+    }
+    return { issue, ids };
+  };
+
+  const short = await makeThread(29, false);
+  await openIssue(space, short.issue);
+  await page.locator(`[data-comment-id="${short.ids.at(-1)}"]`).waitFor({ state: 'attached' });
+  const shortP90 = await typingP90(composer(), 'acc-short-replies');
+  assert.ok(shortP90 <= LATENCY_P90_MS, `29 条短回复输入 p90 = ${shortP90.toFixed(0)}ms`);
+
+  const long = await makeThread(30, true);
+  await openIssue(space, long.issue);
+  const scroller = page.locator('[data-team-page-body]').filter({ has: page.locator('[data-timeline-find]') });
+  await scroller.locator(`[data-reply-anchor="${long.ids[0]}"]`).waitFor({ state: 'attached' });
+  for (const [position, target] of [['middle', long.ids[14]], ['end', long.ids.at(-1)]]) {
+    const frames = await scroller.evaluate(async (el, targetId) => {
+      const rows = [...el.querySelectorAll('[data-reply-anchor]')];
+      const target = rows.find((row) => row.dataset.replyAnchor === targetId);
+      if (!target) throw new Error('回复锚点缺失');
+      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - 24;
+      const results = [];
+      for (let i = 0; i <= 2; i++) {
+        await new Promise(requestAnimationFrame);
+        const view = el.getBoundingClientRect();
+        const dock = document.querySelector('[data-comment-dock][data-sticky]');
+        const bottom = Math.min(view.bottom, dock?.getBoundingClientRect().top ?? view.bottom);
+        const visible = rows.filter((row) => {
+          const bounds = row.getBoundingClientRect();
+          return bounds.bottom > view.top && bounds.top < bottom;
+        });
+        results.push({
+          visible: visible.length,
+          blank: visible.filter((row) => !row.querySelector('[data-comment-preview], [data-comment-content]')).length,
+          mounted: rows.filter((row) => row.querySelector('[data-comment-id]')).length,
+        });
+      }
+      return results;
+    }, target);
+    console.log(`[D-2812] ${JSON.stringify(frames)}`);
+    const last = frames.at(-1);
+    assert.ok(last.visible > 0 && last.blank === 0, '两帧后视口仍有可见空回复');
+    assert.ok(last.mounted < long.ids.length, '屏外回复也全部挂载了');
+    if (process.env.ACC_REPORT_PATH) {
+      await scroller.screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), `D-2812-${position}.png`) });
+    }
+  }
+  const longP90 = await typingP90(composer(), 'acc-long-replies');
+  console.log(`[D-2812] 输入 p90 短串 ${shortP90.toFixed(1)}ms，长串 ${longP90.toFixed(1)}ms`);
+  assert.ok(longP90 <= LATENCY_P90_MS, `长讨论输入 p90 = ${longP90.toFixed(0)}ms`);
 });

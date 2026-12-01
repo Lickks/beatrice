@@ -18,7 +18,7 @@ import { ProgressRing } from '../../issue-views/display';
 import { useIssueCatalog } from '../catalog';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import type { TeamComment } from '../types';
-import { jumpToTimelineComment } from './timelineNav';
+import { cancelTimelineCommentJump, jumpToTimelineComment } from './timelineNav';
 
 export const MAX_RAIL_TICKS = 80;
 const OPEN_DELAY_MS = 150;
@@ -167,6 +167,7 @@ export function ThreadMinimap({
   };
   const jump = (item: Item) => {
     if (!scroller) return;
+    cancelTimelineCommentJump(scroller);
     if (item.kind === 'overview') {
       scroller.scrollTop = 0;
       return;
@@ -174,7 +175,7 @@ export function ThreadMinimap({
     if (item.kind === 'subIssues') return subIssues?.onJump();
     const el = anchor(scroller, item);
     // 时间线虚拟化：目标没挂在 DOM 里时让 Timeline 按索引滚过去
-    if (!el) return jumpToTimelineComment(item.comment.issue_id, item.comment.id);
+    if (!el) return jumpToTimelineComment(item.comment.issue_id, item.comment.id, scroller);
     scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
   };
   const name = (c: TeamComment) => catalog.actorName(c.author_type, c.author_id) || t('activity.someone');
