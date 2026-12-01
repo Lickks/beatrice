@@ -195,19 +195,12 @@ describe('DeliverablesSection', () => {
 
   it.each([true, false])('keeps mixed cards usable when video frame decoding succeeds=%s', async (decoded) => {
     imageDecode();
-    const load = vi.fn();
-    const createElement = document.createElement.bind(document);
-    const creation = vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: ElementCreationOptions) => {
-      const element = createElement(tag, options);
-      if (tag !== 'video') return element;
-      Object.defineProperties(element, {
-        load: { value: load },
-        videoWidth: { value: 640 },
-        videoHeight: { value: 360 },
-        src: { set: () => queueMicrotask(() => element.dispatchEvent(new Event(decoded ? 'loadeddata' : 'error'))) },
-      });
-      return element;
+    const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    const src = vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLMediaElement) {
+      queueMicrotask(() => this.dispatchEvent(new Event(decoded ? 'loadeddata' : 'error')));
     });
+    const width = vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(640);
+    const height = vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(360);
     const drawImage = vi.fn();
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
@@ -242,7 +235,10 @@ describe('DeliverablesSection', () => {
       expect(Boolean(card.querySelector('[data-deliverable-video-frame]'))).toBe(decoded);
       expect(drawImage).toHaveBeenCalledTimes(decoded ? 1 : 0);
     } finally {
-      creation.mockRestore();
+      load.mockRestore();
+      src.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
       context.mockRestore();
       encode.mockRestore();
     }
