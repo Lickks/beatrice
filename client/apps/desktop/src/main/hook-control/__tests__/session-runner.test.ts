@@ -17,6 +17,7 @@
  * mock 方式对齐 touchUserSendBroadcast.test.ts: 捕获数组放 vi.hoisted, 记录
  * 跨模块调用顺序。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AgentEvent, Effort, PermissionMode, PermissionModeState } from '@cindy/maker-core';

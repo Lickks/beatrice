@@ -15,6 +15,7 @@
  *  - DB 没就绪 (logout / 切账号 reset window) → 抛 Error, MCP server 翻成 INTERNAL
  *  - FTS5 query 语法错 → 静默返空, 让 LLM 改写 query 重试 (跟 memory_search 同策略)
  */
+// Modified by the Beatrice project.
 
 import type { SessionSearchOptions, SessionSearchHit, SessionSearchFn } from '@cindy/mcps';
 

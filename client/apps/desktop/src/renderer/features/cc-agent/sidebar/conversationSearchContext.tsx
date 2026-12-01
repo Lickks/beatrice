@@ -12,6 +12,7 @@
  * 会话、排除 Orca worker),供筛选面板列举项目与项目内搜索会话集解析。rail 态的搜索是
  * CollapsedView 里独立的 ConversationSearchBox 图标弹窗,不走本 context。
  */
+// Modified by the Beatrice project.
 
 import {
   createContext,

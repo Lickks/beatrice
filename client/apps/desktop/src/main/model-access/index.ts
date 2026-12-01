@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { BrowserWindow, ipcMain } from 'electron';
 
 import { createLogger } from '../logger.js';

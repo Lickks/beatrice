@@ -4,6 +4,7 @@
  * Patch 形态：UpdateScheduleInput = Partial<CreateScheduleInput>。
  * 改 cronExpr / timezone 时 scheduler 自动重算 nextFireAt。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 import { webhookTriggerSchema } from './webhook.js';

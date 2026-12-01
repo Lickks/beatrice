@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { i18n } from '@/i18n';
 import { formatBytes } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
 import {

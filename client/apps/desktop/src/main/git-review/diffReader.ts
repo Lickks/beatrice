@@ -4,6 +4,7 @@
  * M1 reads plain unified diffs and classifies files that should not be rendered
  * or partially selected by later M2 operations.
  */
+// Modified by the Beatrice project.
 
 import { runGit, GitRunError, isGitStdoutOverflowError } from './gitRunner.js';
 import { parseGitDiff, parseGitDiffs } from './diffParser.js';

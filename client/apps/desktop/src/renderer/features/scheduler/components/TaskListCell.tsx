@@ -12,6 +12,7 @@
  * 只负责渲染 + 把 click/Enter/Space 转成 onSelect。
  * 其他动作（pause/edit/delete）走右侧 pane header 的 ⋯ 菜单。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {

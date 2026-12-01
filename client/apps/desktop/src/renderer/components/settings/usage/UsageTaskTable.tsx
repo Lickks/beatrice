@@ -9,6 +9,7 @@
  * 标题 / 模型 / 上下文取任务当前值;供应商是该任务最后一轮记账时的通道(Server 记的认证模式),
  * 记这一项之前的老用量为 null,留空。
  */
+// Modified by the Beatrice project.
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';

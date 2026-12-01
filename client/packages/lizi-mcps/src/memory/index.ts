@@ -4,6 +4,7 @@
  * Bundle export for the memory tool family. beatrice_memoryMcpServer.ts imports
  * from here and registers everything in one go (mirrors scheduler/index.ts).
  */
+// Modified by the Beatrice project.
 
 export { registerMemoryReadTool } from './read.js';
 export { registerMemoryListTool } from './list.js';

@@ -4,6 +4,7 @@
  * 风格参考 docker container random naming(Linus Torvalds 等), 名字保留小写
  * 单词中划线连接(避免 windows 路径段大小写敏感问题)。
  */
+// Modified by the Beatrice project.
 
 import { MAX_RAW_NAME_LENGTH, validateWorktreeName } from '@cindy/maker-shared/worktree-name';
 

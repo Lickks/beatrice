@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AppSessionMode } from './appSessionState.js';
 
 interface MigrationAuthState {

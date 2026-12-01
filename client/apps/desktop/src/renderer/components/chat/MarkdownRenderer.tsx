@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { DownloadImageMenuItem } from './DownloadImageMenuItem';
 import { isSeparateLinkActivation } from './linkInteraction';
 /**

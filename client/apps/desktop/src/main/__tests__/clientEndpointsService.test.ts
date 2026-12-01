@@ -10,6 +10,7 @@
  * **用户显式确认的离线出口**(仅网络层失败给,配置事故绝不给)、
  * file 模式的 allowHttp 放行、init 前 getter 抛错(启动时序守卫)、sendSync IPC 形状。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

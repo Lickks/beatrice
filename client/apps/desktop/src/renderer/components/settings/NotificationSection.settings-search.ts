@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
 /** Search entries owned by NotificationSection. */

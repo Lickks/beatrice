@@ -13,6 +13,7 @@
  * SDK Query factory is injected so tests can pass a mock without touching the
  * real @anthropic-ai/claude-agent-sdk. Production binary wires the real SDK.
  */
+// Modified by the Beatrice project.
 
 import type {
   ContextUsageSnapshot,

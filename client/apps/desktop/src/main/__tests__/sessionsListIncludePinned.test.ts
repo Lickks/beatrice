@@ -5,6 +5,7 @@
  * 较旧的置顶会话可能落在窗口外。第三参数 `{ includePinned: true }` 必须把
  * active pinned 会话补进结果，并对已经在最近窗口内的 pinned 行去重。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

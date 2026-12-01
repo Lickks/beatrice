@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { saveImageAs } from './DownloadImageMenuItem';
 /**
  * ImageLightbox

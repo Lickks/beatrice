@@ -2,6 +2,7 @@
  * create_worker 工具单测 —— schema 校验 + host 透传。
  * label 是 switch_focus 的稳定定位键，工具层要和 desktop 创建边界共用同一组约束。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

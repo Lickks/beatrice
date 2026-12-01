@@ -2,6 +2,7 @@
  * device-link 被控端 dispatch 单测:runInvoke 的双层校验(被控开关 + allowlist)
  * 与 invoke-registry 的 dispatchLocalInvoke。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let remoteControlEnabled = true;

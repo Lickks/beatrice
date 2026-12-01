@@ -2,6 +2,7 @@
  * localCliDetect 单测 —— 纯函数 + 注入 deps,不碰真实 home / Keychain(规则 23:
  * 全内存 stub 零落盘)。claude 走跨平台 hasClaudeLogin,codex 走文件 stat。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export type OrcaWorkerResumeGuard = () => Promise<void>;
 
 export interface OrcaWorkerResumeSchedulerDeps<Target extends { sessionId: string }, Prepared, Runtime> {

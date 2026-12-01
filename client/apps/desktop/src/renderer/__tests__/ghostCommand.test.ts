@@ -3,6 +3,7 @@
  * 覆盖:$指令命中展开、大小写折叠、沉睡/未知指令不动原文、非开头 $ 不触发、
  * 语言提及不再追加软提示(2026-07-14 移除)、历史消息软提示段仍可解析渲染。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

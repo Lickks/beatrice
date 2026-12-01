@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind, Effort } from '@cindy/maker-core';
 
 import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';

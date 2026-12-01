@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * useTheme 跨窗口主题同步(D2-3,计划 §2 D2-3):

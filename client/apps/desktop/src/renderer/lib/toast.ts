@@ -12,6 +12,7 @@
  *
  * 不要把视觉组件混在这里 —— Toast.tsx / ToastContainer.tsx 另外放。
  */
+// Modified by the Beatrice project.
 
 export type ToastVariant = 'loading' | 'info' | 'success' | 'warning' | 'error';
 

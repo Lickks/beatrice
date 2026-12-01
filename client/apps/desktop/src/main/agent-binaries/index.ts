@@ -24,6 +24,7 @@
  *       other prod: createBinaryProvisioner.prepare() + ProgressNormalizer 节流 + 'binary-download-progress' IPC 广播
  *     opts.broadcastProgress=false 时不接 IPC (lazy 调用路径, 当前 desktop 全是 splash 路径所以默认 true)。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs';

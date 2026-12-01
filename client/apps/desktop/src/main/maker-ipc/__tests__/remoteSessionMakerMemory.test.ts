@@ -13,6 +13,7 @@
  *     与 contacts / 全局插件开关同机制), 否则旧 bridge 缺/多 beatrice_memory:
  *     远端 CC prompt 与工具面失配, codex 远端漂移判定永不收敛。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

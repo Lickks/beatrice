@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { hasRichAnswer } from './richAnswer';
 import { groupWorkRuns } from './workRunGrouping.js';
 import { isContinuationMessage } from './syntheticTrigger.js';

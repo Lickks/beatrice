@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * GhostSummonCard chip 形态(2026-07-29 改版)回归:

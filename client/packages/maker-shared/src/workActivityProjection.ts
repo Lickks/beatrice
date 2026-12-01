@@ -6,6 +6,7 @@
  * file reads in exploratory runs, and provides the same latest-N projection
  * for every client. It stays framework-agnostic and never executes commands.
  */
+// Modified by the Beatrice project.
 
 import {
   commandIntentsFromActions,

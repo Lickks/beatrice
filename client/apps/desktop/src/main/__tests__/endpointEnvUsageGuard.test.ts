@@ -12,6 +12,7 @@
  * (renderer),不要扩白名单。VITE_CINDY_AUTH_REGION 等
  * 非端点构建身份不在管控范围。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

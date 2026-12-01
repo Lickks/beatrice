@@ -3,6 +3,7 @@
  *
  * 组件只负责展示调用方给出的快照与本轮明细，不读取 store，也不主动获取数据。
  */
+// Modified by the Beatrice project.
 
 import React from 'react';
 import type { TFunction } from 'i18next';

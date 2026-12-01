@@ -29,6 +29,7 @@
  * 未改动的行保持原始字节(与 fork-jsonl-repair 同约定);改写整文件前先备份,
  * 写入走 tmp+rename 原子替换(见 normalizeClaudeSessionJsonlToolIds)。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 

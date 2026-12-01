@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy 客户端仓：Agent 工作入口
 
 > 本文件是 Codex 与 Claude Code 共用的项目指令正本。`CLAUDE.md` 只保留

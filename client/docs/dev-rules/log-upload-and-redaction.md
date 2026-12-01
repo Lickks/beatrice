@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 客户端日志上报：采集、脱敏与崩溃补传
 
 > **状态**：权威开发规则（authoritative）

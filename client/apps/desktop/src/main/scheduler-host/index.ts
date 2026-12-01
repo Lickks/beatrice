@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { startSoloWebhookWorker } from './soloWebhook.js';
 import type { Effort } from '@cindy/maker-core';
 import { ensureAwbModelCatalogSnapshot } from '../awb/serverAgentModels.js';
@@ -79,7 +80,7 @@ export interface StartSchedulerDeps {
   maker: Maker;
   getDb: () => SchedulerDrizzleDb;
   getMainWindow: () => BrowserWindow | null;
-  feishuIm: FeishuIM;
+  feishuIm: FeishuIM | null;
   logger: Logger;
   beforeDispatchUserTurn?: (sessionId: string) => void | Promise<void>;
   onUndispatchedUserTurn?: (sessionId: string) => void;

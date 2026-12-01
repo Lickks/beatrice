@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isAwbDataOwnerId } from '../../shared/awbProfile';
 
 const OWNER_CLAIM_KEY = 'cc-agent.sidebar.identityOwnerClaim.v1';

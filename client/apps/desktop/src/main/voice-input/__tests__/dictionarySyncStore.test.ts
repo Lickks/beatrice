@@ -7,6 +7,7 @@
  *  3. **运行期的物化回写绝不能被反向读成本地增量** —— 那会让合并进来的远端计数
  *     被重复记账,词典频次随同步次数膨胀。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VoiceDictionarySyncState } from '@cindy/voice-input-core';

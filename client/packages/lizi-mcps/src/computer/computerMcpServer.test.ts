@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
 import os from 'node:os';

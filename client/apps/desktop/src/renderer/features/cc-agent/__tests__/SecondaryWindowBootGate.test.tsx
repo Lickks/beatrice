@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';

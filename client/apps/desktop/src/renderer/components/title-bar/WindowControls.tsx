@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ScheduleWebhookTrigger } from '@cindy/maker-scheduler';
 /**
  * chat-data-localization F1：本地 SQLite schema 定义（drizzle-orm）。

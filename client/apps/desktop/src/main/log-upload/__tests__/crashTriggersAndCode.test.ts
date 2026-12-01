@@ -7,6 +7,7 @@
  *  - 尸检只认「无任何退出记录」两类；`crash-exit` / `shutdown-incomplete` 在崩溃当时已由
  *    lifecycle 写过标记，重复补会造成同一次崩溃上报两遍。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { isFatalShutdownReason } from '../../lifecycle';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { projectIdentityKeyForSession } from '../lib/projectGrouping';

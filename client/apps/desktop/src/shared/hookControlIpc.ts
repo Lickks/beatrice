@@ -10,6 +10,7 @@
  *   - 鉴权用登录 JWT(与 device-link 同模型), 没有密钥概念, 用户零输入;
  *   - 用户可操作面 = provider 独立开关 / 账号绑定 / 工作目录清单。
  */
+// Modified by the Beatrice project.
 
 // 内置服务器地址来自运行期端点清单(main 侧分别读取 slackHookWsUrl 与
 // telegramHookWsUrl；Slack 的本地 urlOverride 只覆盖 Slack);

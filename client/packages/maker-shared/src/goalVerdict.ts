@@ -11,6 +11,7 @@
  *   2. 没有围栏时,末尾裸的 {"goal_status"|"goal_setup":…} 对象。
  * (块内不含嵌套花括号时成立;note/reason 里若含 `{` `}` 会漏剥,与原 goal_status 行为一致。)
  */
+// Modified by the Beatrice project.
 
 const TRAILING_FENCED_BLOCK = /\n?\s*```(?:json|jsonc)?\s*\{[^{}]*"goal_(?:status|setup)"[^{}]*\}\s*```\s*$/i;
 const TRAILING_BARE_BLOCK = /\n?\s*\{[^{}]*"goal_(?:status|setup)"[^{}]*\}\s*$/i;

@@ -11,6 +11,7 @@
  * 的 SDK transcript，跳过 SDK fork——校验、复制边界、消息批量复制照常执行，
  * agent 侧分叉由首启 spawn 时的 sideChatForkOrigin 链路在 Server 上完成。
  */
+// Modified by the Beatrice project.
 
 import { eq, and, lt, gt, asc, isNull, or, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';

@@ -3,6 +3,7 @@
  * Internal TTY-preserving runner for restart-desktop-remote.mjs.
  * Electron writes the ready status; this runner records an early bun/Forge exit.
  */
+// Modified by the Beatrice project.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

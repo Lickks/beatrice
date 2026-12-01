@@ -2,6 +2,7 @@
  * messageNavRailModel 纯逻辑单测:条目派生过滤 / 当前提问判定 / 空间与截断规划。
  * 全部 node 环境,无 DOM(组件侧几何测量不在此覆盖,见 MessageNavRail.tsx 注释)。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import type { ChatMessage } from '@/hooks/useCCAgentChat';

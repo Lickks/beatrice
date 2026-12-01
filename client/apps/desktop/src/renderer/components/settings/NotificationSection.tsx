@@ -3,6 +3,7 @@
  *
  * 角落角色三档：始终弹出 / 仅失焦 / 关闭。飞书与企微在「IM 机器人」页。
  */
+// Modified by the Beatrice project.
 
 import { useTranslation } from 'react-i18next';
 

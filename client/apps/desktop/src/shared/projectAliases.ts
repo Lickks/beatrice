@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const PROJECT_ICONS = ['code', 'book', 'rocket', 'chart', 'database', 'briefcase'] as const;
 export type ProjectIcon = typeof PROJECT_ICONS[number];
 export const MAX_PROJECT_ALIAS_LENGTH = 80;

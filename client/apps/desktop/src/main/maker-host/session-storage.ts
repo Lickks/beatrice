@@ -9,6 +9,7 @@
  * 两边读同一张表，新链路默认 source='desktop'；host-owned Review 在同一 INSERT
  * 原子写 source='review'，自动化 runner 仍会在创建后 backfill 为 'scheduler'。
  */
+// Modified by the Beatrice project.
 
 import { and, eq, inArray } from 'drizzle-orm';
 

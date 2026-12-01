@@ -1,3 +1,4 @@
+/* Modified by the Beatrice project. */
 /* DESIGN §14.4 / usage-history-charts.md: bounded, owner-approved chart response. */
 /* 上游把这几个色登记在主题色表里；本仓的色表冻结在 fork 点，这里按上游同值在页内补上。
    挂在 :root 而不是页面容器上：柱图浮层 portal 到 body，容器作用域够不着。 */

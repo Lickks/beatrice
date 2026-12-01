@@ -7,6 +7,7 @@
  * 用真实组件断言键盘打开后焦点进入弹窗(FocusScope 挂载焦点)、Esc 延迟
  * 关闭后回到预览触发器。图片路径同时保留 gallery 定位标记的既有断言。
  */
+// Modified by the Beatrice project.
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';

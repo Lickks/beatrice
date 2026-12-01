@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 
 // =============================================================================
 // package-desktop.mjs — 桌面端统一打包入口(只打包,不发布)

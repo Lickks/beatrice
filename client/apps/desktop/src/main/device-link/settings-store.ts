@@ -20,6 +20,7 @@
  * 下一次 read 会检测到 mtime 变化并从盘上重载,保证被动实例改的授权(允许被控开关 /
  * 撤销控制端)能被持有 relay 连接的实例看到;持有者通过目录变更事件应用写入。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import fs from 'node:fs';

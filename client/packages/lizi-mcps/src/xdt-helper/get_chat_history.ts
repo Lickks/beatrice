@@ -11,6 +11,7 @@
  *    方便调用方区分跨 session 结果
  *  - 默认排除 rewindAt IS NOT NULL 的软删消息, includeRewound=true 时全量返
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

@@ -5,6 +5,7 @@
  * bridge runs in a standalone child process and embeds these specs into its
  * generated extension instead of maintaining a second handwritten regex list.
  */
+// Modified by the Beatrice project.
 export const DOTENV_CREDENTIAL_PATH_PATTERN_SPEC = {
   source: String.raw`(?:^|[\\/])\.env(?:\.[^\\/]+)?$`,
   flags: "i",

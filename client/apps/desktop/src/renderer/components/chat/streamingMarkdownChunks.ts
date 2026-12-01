@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export interface StreamingMarkdownChunk {
   /** 原文中的稳定起点，可直接作为 React key 与淡入状态分片 key。 */
   start: number;

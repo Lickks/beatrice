@@ -6,6 +6,7 @@
  * - 右侧折叠按钮(E 期):单层 = 收起所有分组 ↔ 展开;设备+项目双层 =
  *   循环 收项目层 → 收设备层 → 全部展开(foldState 状态机)。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

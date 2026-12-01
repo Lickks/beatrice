@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { useEffect, useRef, useState } from 'react';
 import {

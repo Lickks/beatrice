@@ -8,6 +8,7 @@
  * 默认尺寸、独立的位置记忆文件,以及展示时机交给 controller 的双阶段就绪握手;
  * 多扇同时打开时按序层叠,避免完全重叠。
  */
+// Modified by the Beatrice project.
 
 import type { BrowserWindow } from 'electron';
 

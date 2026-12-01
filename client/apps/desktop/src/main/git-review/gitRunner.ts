@@ -4,6 +4,7 @@
  * Unlike worktree/gitExec, this runner supports stdin, timeouts, allowed
  * non-zero exit codes, and explicit stdout guards for large diff reads.
  */
+// Modified by the Beatrice project.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';

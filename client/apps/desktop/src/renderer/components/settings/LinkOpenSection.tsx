@@ -12,6 +12,7 @@
  * 版式跟 AgentResourceSection 同一套多行卡:一张卡、两行、控件贴右,
  * 避免两张独立卡把分段控件单独占一整行。
  */
+// Modified by the Beatrice project.
 
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';

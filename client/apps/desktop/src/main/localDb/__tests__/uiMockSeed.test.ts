@@ -7,6 +7,7 @@
  * A second start must keep what the developer changed while testing, and finish a
  * start that was interrupted between writing a task and its messages.
  */
+// Modified by the Beatrice project.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

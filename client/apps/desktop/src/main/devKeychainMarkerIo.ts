@@ -9,6 +9,7 @@
  * fsOverrides 仅供集成测试注入:模拟不支持硬链接的文件系统(exFAT / 部分 SMB,
  * linkSync 抛非 EEXIST)与短写(writeSync 少写)。生产接线(index.ts)不传。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';

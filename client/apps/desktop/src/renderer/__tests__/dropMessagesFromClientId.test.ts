@@ -8,6 +8,7 @@
  * 不触发订阅方重渲)。harness 复用 pendingQueueDefer.test.ts 的桥接假件,
  * 消息经 localDb onCreated 广播喂入(与生产同路径)。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

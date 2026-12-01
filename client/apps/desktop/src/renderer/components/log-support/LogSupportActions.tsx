@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useTranslation } from 'react-i18next';
 import { FolderOpen, Upload } from 'lucide-react';
 

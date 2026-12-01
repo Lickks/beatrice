@@ -7,6 +7,7 @@
  *   3. best-effort 建 Claude 侧 symlink + 刷新共享 skill links
  * 被覆盖的旧版本移入 {ownerRoot}/learn/backups/ 持久保留(误覆盖可手动找回)。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import os from 'node:os';

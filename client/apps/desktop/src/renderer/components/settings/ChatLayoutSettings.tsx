@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 

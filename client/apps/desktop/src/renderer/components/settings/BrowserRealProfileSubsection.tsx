@@ -2,6 +2,7 @@
  * Consent switch for copying the user's Chromium logins into the agent browser.
  * Only meaningful for the standalone external backend.
  */
+// Modified by the Beatrice project.
 
 import { useTranslation } from 'react-i18next';
 

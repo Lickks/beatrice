@@ -10,6 +10,7 @@
  * 输入走 onUpdate 的 composition meta（两者之外的一切程序性写入——
  * 草稿恢复、发送后清空、按钮插入——都不开窗）。
  */
+// Modified by the Beatrice project.
 
 const TYPING_ACTIVITY_WINDOW_MS = 800;
 

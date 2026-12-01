@@ -487,7 +487,8 @@ def status() -> dict[str, Any]:
 def verify() -> dict[str, Any]:
     """Real probe: ask codex for the account and its rate limits (first usable pool account)."""
     pool_account = subscription_pool.first_usable(ENGINE_CODEX)
-    if read_login(pool_account) is None:
+    login_id = _usage_login_id(pool_account)
+    if login_id is None:
         return {"ok": False, "kind": "subscription", "detail": f"no login at {auth_json_path(pool_account)}"}
     try:
         account, limits = run_login_app_server(
@@ -497,7 +498,9 @@ def verify() -> dict[str, Any]:
         return {"ok": False, "kind": "subscription", "detail": e.message}
     acct = account.get("account") if isinstance(account, dict) else None
     plan = acct.get("planType") if isinstance(acct, dict) else None
-    _store_usage(limits, pool_account)
+    if _usage_login_id(pool_account) != login_id:
+        return {"ok": False, "kind": "subscription", "detail": "login changed while checking usage"}
+    _store_usage(limits, pool_account, login_id=login_id)
     return {
         "ok": isinstance(acct, dict) and acct.get("type") == "chatgpt",
         "kind": "subscription",
@@ -519,9 +522,14 @@ def clear() -> None:
 # ── Subscription usage (rate limits) ─────────────────────────────────────
 
 _usage_lock = threading.Lock()
-#: account → (存入时刻 monotonic, 余量)
-_usage_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_usage_fail_until: dict[str, float] = {}
+#: pool slot → (monotonic collection time, public windows, login account id).
+_usage_cache: dict[str, tuple[float, dict[str, Any], str | None]] = {}
+_usage_fail_until: dict[str, tuple[str, float]] = {}
+
+
+def _usage_login_id(account: str) -> str | None:
+    login = read_login(account)
+    return login["accountId"] if login else None
 
 
 def clear_usage_cache(account: str | None = None) -> None:
@@ -569,12 +577,12 @@ def usage_from_rate_limits(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def _store_usage(raw: Any, account: str = PRIMARY) -> None:
+def _store_usage(raw: Any, account: str = PRIMARY, *, login_id: str | None = None) -> None:
     usage = usage_from_rate_limits(raw)
     if usage is not None:
         with _usage_lock:
             usage["collected_at"] = int(time.time())
-            _usage_cache[account] = (time.monotonic(), usage)
+            _usage_cache[account] = (time.monotonic(), usage, login_id)
             _usage_fail_until.pop(account, None)
 
 
@@ -603,29 +611,39 @@ def cached_usage_snapshot(account: str = PRIMARY) -> dict[str, Any] | None:
 
 def usage_snapshot(account: str = PRIMARY, *, force: bool = False) -> dict[str, Any] | None:
     """Cached subscription usage (180 s, or until a window resets); None while unavailable."""
+    login_id = _usage_login_id(account)
+    if login_id is None:
+        return None
     with _usage_lock:
         entry = _usage_cache.get(account)
-        age = time.monotonic() - entry[0] if entry is not None else None
-        if not force and account not in _usage_fail_until and entry is not None and age is not None and age < USAGE_CACHE_TTL_SEC and (
-            age < USAGE_RESET_RECHECK_SEC or not _window_reset_passed(entry[1])
-        ):
-            return entry[1]
-        if not force and time.monotonic() < _usage_fail_until.get(account, 0.0):
+        if entry is not None and entry[2] != login_id:
+            entry = None
+        failed = _usage_fail_until.get(account)
+        failed_until = failed[1] if failed is not None and failed[0] == login_id else None
+        if not force and failed_until is not None and time.monotonic() < failed_until:
             return {**entry[1], "stale": True} if entry else None
-    if read_login(account) is None:
-        return None
+        if not force and failed_until is None and entry is not None:
+            age = time.monotonic() - entry[0]
+            if age < USAGE_CACHE_TTL_SEC and (age < USAGE_RESET_RECHECK_SEC or not _window_reset_passed(entry[1])):
+                return entry[1]
     try:
         (raw,) = run_login_app_server([("account/rateLimits/read", None)], account=account)
         if usage_from_rate_limits(raw) is None:
             raise CodexAuthError("invalid rate limits response")
     except CodexAuthError as e:
         log.warning("codex usage read failed (account=%s): %s", account, e)
+        if _usage_login_id(account) != login_id:
+            return None
         with _usage_lock:
-            _usage_fail_until[account] = time.monotonic() + USAGE_FAIL_BACKOFF_SEC
+            _usage_fail_until[account] = (login_id, time.monotonic() + USAGE_FAIL_BACKOFF_SEC)
             entry = _usage_cache.get(account)
-        return {**entry[1], "stale": True} if entry else None
-    _store_usage(raw, account)
-    return cached_usage_snapshot(account)
+        return {**entry[1], "stale": True} if entry and entry[2] == login_id else None
+    if _usage_login_id(account) != login_id:
+        return None
+    _store_usage(raw, account, login_id=login_id)
+    with _usage_lock:
+        entry = _usage_cache.get(account)
+        return entry[1] if entry and entry[2] == login_id else None
 
 
 def model_list() -> list[dict[str, Any]]:

@@ -4,6 +4,7 @@ title: Display language and notifications
 summary: Display language and desktop notifications — in Settings > General.
 tab: general
 ---
+<!-- Modified by the Beatrice project. -->
 
 Settings > General controls the display language and how the app notifies you. Theme, wallpaper, and fonts live in Settings > Appearance (see the appearance topic).
 

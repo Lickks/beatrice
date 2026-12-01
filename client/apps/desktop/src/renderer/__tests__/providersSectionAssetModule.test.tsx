@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * ProvidersSection — Beatrice AI 卡片的「账户资产模块」不变量：

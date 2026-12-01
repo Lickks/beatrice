@@ -3,6 +3,7 @@ id: getting-started
 title: Getting started with Beatrice
 summary: Create a session, pick a workspace, send your first prompt, and iterate. The agent runs on Beatrice Server, not on this desktop.
 ---
+<!-- Modified by the Beatrice project. -->
 Beatrice is a desktop app for working with AI coding agents (Claude Code and Codex). The agent does **not** run on this computer — it runs on **Beatrice Server**, on files that live in your Server workspace. This desktop app is the interface.
 
 **Your first session:**

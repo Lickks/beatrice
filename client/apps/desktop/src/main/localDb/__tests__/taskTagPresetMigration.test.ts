@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

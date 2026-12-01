@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../../shared/macLocalNetwork';
 import { requestUpdateBannerReveal } from '@/hooks/useUpdateBannerDismiss';
 import { toast } from '@/lib/toast';

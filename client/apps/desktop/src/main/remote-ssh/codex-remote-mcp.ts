@@ -24,6 +24,7 @@
  *     live in stdin: argv 与远端 `ps` 不可见, cmd 不进日志, 见
  *     RemoteHost.exec 的 label 约定),不落远端文件。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import { createHash } from 'node:crypto';

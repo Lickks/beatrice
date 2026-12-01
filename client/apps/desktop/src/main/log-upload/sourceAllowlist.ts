@@ -15,6 +15,7 @@
  * `r:lifecycle` 不会命中 `lifecycle`。同理 `maker*` / `cc-proxy*` / `codex-proxy*` 也不会
  * 命中（它们本就不写 main 流）。
  */
+// Modified by the Beatrice project.
 
 /**
  * 放行的根 scope。匹配规则见 `isAllowedScope`：精确相等，或以 `<root>/` / `<root>:` 开头

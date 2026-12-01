@@ -4,6 +4,7 @@
  * 抽成独立模块是为了可测:这里每一条边界都是踩过的坑(见各函数注释),回归代价很高,
  * 必须有单测钉住。check-i18n-glossary.mjs 只做编排与 IO。
  */
+// Modified by the Beatrice project.
 
 /**
  * ASCII 术语的词边界字符集。

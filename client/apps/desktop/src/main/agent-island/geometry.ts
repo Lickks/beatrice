@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   AGENT_ISLAND_CARRIER_COMPACT_INSET,
   AGENT_ISLAND_CARRIER_EXPANDED_INSET,

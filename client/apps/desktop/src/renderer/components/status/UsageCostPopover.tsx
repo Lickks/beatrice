@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 

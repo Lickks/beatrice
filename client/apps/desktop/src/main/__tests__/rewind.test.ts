@@ -16,6 +16,7 @@
  * maker-core ClaudeCodeAgent.handle 里, 本测试 mock maker session 即可,
  * 不必 mock SDK Query 或 agentManager 内部状态。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

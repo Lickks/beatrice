@@ -13,6 +13,7 @@
  * Working 阶段涵盖: reviewing → packing → init → uploading → commit → scanning,
  * 统一 spinner + "正在发布中"文案,不分步展示。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';

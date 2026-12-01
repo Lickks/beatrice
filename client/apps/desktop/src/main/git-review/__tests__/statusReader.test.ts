@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const runGitMock = vi.hoisted(() => vi.fn());

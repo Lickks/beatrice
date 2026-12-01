@@ -5,6 +5,7 @@
  * renderer 不持有 worktree 副作用，所有创建 / 探测均通过 IPC 委托给 main。
  * 这里只声明 IPC 跨进程的请求 / 响应类型，不引入任何运行时行为。
  */
+// Modified by the Beatrice project.
 
 export interface WorktreeMeta {
   sessionId: string;

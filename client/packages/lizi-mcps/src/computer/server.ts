@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';

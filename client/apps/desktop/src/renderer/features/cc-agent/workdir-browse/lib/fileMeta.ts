@@ -1,6 +1,7 @@
 /**
  * Shared file metadata helpers for workdir-browse preview surfaces.
  */
+// Modified by the Beatrice project.
 import { isAwbBackedSession, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
 import { isWindowsPathLike } from '@/../shared/workingDir';
 

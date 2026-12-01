@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 <p align="right">
   <strong>简体中文</strong> · <a href="CONTRIBUTING.en.md">English</a>
 </p>

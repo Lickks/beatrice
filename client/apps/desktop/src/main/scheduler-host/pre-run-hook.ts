@@ -19,6 +19,7 @@
  *     的孙子进程,走 `taskkill /pid <pid> /T /F` 树杀兜底;POSIX 用 SIGKILL。
  *   - stdout/stderr 各截断 8KB,防脚本刷屏撑爆 run 记录与日志。
  */
+// Modified by the Beatrice project.
 
 import { spawn } from 'node:child_process';
 import type { PreRunHookRunResult } from '@cindy/maker-scheduler';

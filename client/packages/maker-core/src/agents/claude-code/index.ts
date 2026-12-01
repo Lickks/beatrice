@@ -23,6 +23,7 @@
  *
  * 文件结构对标 codex/index.ts，方便对照阅读。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

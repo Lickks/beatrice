@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { performance } from 'node:perf_hooks';
 
 export type EnsureReadyReply =

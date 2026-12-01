@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import * as path from 'node:path';

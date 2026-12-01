@@ -4,6 +4,7 @@
  * sessionTaskSummary.ts;这里锁住档位选择 / sanitize 截断 / 定时识别 / 素材判定 /
  * 内容抽取这些后续最容易被改坏、而 typecheck·db-validate 覆盖不到的判定。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';

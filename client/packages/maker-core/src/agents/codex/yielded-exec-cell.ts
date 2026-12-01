@@ -8,6 +8,7 @@
  * 协议级 executionHandle 是跨仓长期项；在那之前，漏判会造成假完成，误判会
  * 等待不存在的 cell 并把已完成的工作误报为失败。结构化退出码优先于正文启发式。
  */
+// Modified by the Beatrice project.
 
 export interface YieldedExecCell {
   cellId: string;

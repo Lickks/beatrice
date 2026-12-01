@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

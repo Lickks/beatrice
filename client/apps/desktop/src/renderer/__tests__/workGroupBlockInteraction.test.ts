@@ -11,6 +11,7 @@
  * 测试环境维持仓库约定的 'node'(vitest.config.ts):不引 jsdom / testing-library,
  * 用静态源码扫描锁定「onToggle 只翻自身状态、不再 seed 子卡」的接线不被回退。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

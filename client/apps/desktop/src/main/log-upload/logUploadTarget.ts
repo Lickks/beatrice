@@ -12,6 +12,7 @@
  * 未登录 ⇒ 返回 null ⇒ 功能整体关闭（不产生任何字节，也不清待补传标记，见 uploadRunner
  * 对 `not-configured` 的处置：登录回来还能补传）。
  */
+// Modified by the Beatrice project.
 
 import { readAwbSessionCredentials } from '../awb/store';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { createHash, randomUUID, randomBytes, createHmac } from 'node:crypto';
 import { Buffer } from 'node:buffer';

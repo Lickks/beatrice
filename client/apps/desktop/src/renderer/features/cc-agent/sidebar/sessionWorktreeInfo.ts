@@ -8,6 +8,7 @@
  * 侧栏任务信息只读官方 store(共享快照,不每行扫 Git);打开中的任务才回溯遥测。
  * 不写 store、不改变回收。目录没了摘掉徽标。外部 observed 不可 reveal。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 

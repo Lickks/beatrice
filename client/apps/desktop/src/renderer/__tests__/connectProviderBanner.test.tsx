@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * ConnectProviderBanner — 会话内零可用模型引导条关键不变量:

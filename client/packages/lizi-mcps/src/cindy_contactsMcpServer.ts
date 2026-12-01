@@ -13,6 +13,7 @@
  * 功能开关经 deps.isEnabled(host 设置层)判定, withContacts 里代码级拦截。
  * 采集边界规则通过工具 rules 字段下发(list_tools 时可见), 不动 system prompt。
  */
+// Modified by the Beatrice project.
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';

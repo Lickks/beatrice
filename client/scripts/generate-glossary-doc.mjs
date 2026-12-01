@@ -10,6 +10,7 @@
  *   node scripts/generate-glossary-doc.mjs          # 生成(root: bun run i18n:glossary-doc)
  *   node scripts/generate-glossary-doc.mjs --check  # 只校验是否最新,不写盘
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

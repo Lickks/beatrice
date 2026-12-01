@@ -4,6 +4,7 @@
  * 全局布局树仍只有一个 `chat-main`；本组件在其内部渲染二叉分屏树。每个 pane
  * 都可再次向四边拆分，因此支持左一右二、左二右二及更深的混合布局。
  */
+// Modified by the Beatrice project.
 
 import {
   memo,

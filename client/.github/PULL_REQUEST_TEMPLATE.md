@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 <!--
 PR Title 不是下面的正文标题，而是 GitHub PR 页面最上方的标题。
 格式：<type>(<scope>): <简短描述>（scope 可省略）

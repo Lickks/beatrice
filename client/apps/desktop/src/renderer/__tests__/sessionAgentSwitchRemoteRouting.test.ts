@@ -8,6 +8,7 @@
  *   2. 意图镜像的归一化与幂等(权威态在会话所在端,控制端只做镜像);
  *   3. ChatInput 的入口门控不再排除 device-link,且切换走传输层。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

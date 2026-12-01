@@ -11,6 +11,7 @@
  *   - 项目筛选不得隐藏对话(散排对话不因 projects 多选被清空);
  *   - 固定 DialogueSection 段与按日期分组段不再渲染。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

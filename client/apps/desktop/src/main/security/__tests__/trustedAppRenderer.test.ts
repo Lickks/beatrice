@@ -1,4 +1,5 @@
 /** trustedAppRenderer.test — 高权限 IPC 只接受 Beatrice 自有顶层页面。 */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';

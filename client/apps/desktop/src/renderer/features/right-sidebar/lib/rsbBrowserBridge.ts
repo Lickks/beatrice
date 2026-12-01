@@ -17,6 +17,7 @@
  * multiple places (RSB shell mount, HMR, defensive re-init) without
  * double-binding listeners.
  */
+// Modified by the Beatrice project.
 
 import type {
   RsbBrowserBridgePinPayload,

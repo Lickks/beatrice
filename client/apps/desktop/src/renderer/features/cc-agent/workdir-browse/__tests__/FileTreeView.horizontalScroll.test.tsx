@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * FileTreeView 横向滚动契约（组件结构 + globals.css 规则两层）。

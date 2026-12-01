@@ -2,6 +2,7 @@
 // verbatim, status identifies the backend and its proxy route, the route is
 // launch state rather than a per-request option, and dispose stops the browser
 // through the same logs-and-swallows quit contract.
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

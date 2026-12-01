@@ -7,6 +7,7 @@
  * `@cindy/maker-shared/ui-mock`. Existing rows are never overwritten, so edits
  * made while testing survive restarts. See docs/dev-rules/ui-mock-data.md.
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { inArray } from 'drizzle-orm';

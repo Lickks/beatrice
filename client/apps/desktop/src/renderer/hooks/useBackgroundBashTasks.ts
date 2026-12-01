@@ -15,6 +15,7 @@
  * 注意:这里的折算是纯 UI 信号,不参与 makerChatStore 的 running 语义(local_bash
  * 不折算 running 的既有决策不变 —— dev server 不能把会话 spinner 永转)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 

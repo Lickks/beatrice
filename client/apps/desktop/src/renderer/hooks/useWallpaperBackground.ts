@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 // Raised in-page surfaces let at most this share of the artwork through, which

@@ -1,4 +1,5 @@
 // Entry: Electron startup → bootstrap-electron.ts (dynamic import).
+// Modified by the Beatrice project.
 import fixPath from 'fix-path';
 import { app } from 'electron';
 import { execFileSync } from 'node:child_process';

@@ -1,4 +1,5 @@
 /** Explicit model or gateway context-window errors shared by both agents and desktop diagnostics. */
+// Modified by the Beatrice project.
 export const CONTEXT_OVERFLOW_REASON = 'context-overflow';
 
 /**

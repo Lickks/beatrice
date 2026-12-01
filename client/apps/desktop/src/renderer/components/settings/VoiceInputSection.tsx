@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { Button } from '@/components/ui/button';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';

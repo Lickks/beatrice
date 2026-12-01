@@ -11,6 +11,7 @@
  *     <YourBody />
  *   </DiffPanelShell>
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type TransitionEvent } from 'react';
 import { createPortal } from 'react-dom';

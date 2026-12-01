@@ -5,6 +5,7 @@
  * dependencies: maker session metadata, repo detection, local message lookup,
  * and oneShot label generation.
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind, Maker } from '@cindy/maker-core';
 import { and, desc, eq, isNull } from 'drizzle-orm';

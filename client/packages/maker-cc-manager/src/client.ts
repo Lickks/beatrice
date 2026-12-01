@@ -14,6 +14,7 @@
  * On timeout the pending promise rejects but the underlying request id is
  * marked as orphaned — if the response arrives later it's silently dropped.
  */
+// Modified by the Beatrice project.
 
 import type { Duplex } from 'node:stream';
 

@@ -36,6 +36,7 @@
  *
  * 全部纯函数；输入为空 / 异常 → 静默返回合理默认。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueSession } from '@/lib/sessionKind';
 import type { DeviceLinkConnectionStatus, Session } from '@/lib/ccAgent.types';

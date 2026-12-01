@@ -15,6 +15,7 @@
  * 关于「恢复默认」:consent 是事实记录而非配置,不提供 UI 级 reset。resetAnalyticsSettings
  * 只用于测试与显式的账号数据清理,调用后用户会重新落回「未同意」。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import fs from 'node:fs';

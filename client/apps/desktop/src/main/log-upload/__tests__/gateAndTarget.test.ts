@@ -4,6 +4,7 @@
  * 现在的闸只有一条判据：登录着一台 Server。例行自动上报**没有开关**，所以这里不再有
  * 「用户偏好文件读不出来怎么办」那一类分支——那类性质随开关一起去掉了。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { evaluateGate, isManualUploadAvailable, type ConsentGateDeps } from '../consentGate';

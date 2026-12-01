@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isAnsweredAsyncQuestionClientId } from '@cindy/maker-shared/interaction';
 /**
  * PendingQueuePanel

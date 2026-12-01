@@ -13,6 +13,7 @@
  *
  * currentProviderId 刻意不进 deps:那正是「快照」与「跟随」的分界。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 

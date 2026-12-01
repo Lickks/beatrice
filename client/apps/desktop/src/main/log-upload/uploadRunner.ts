@@ -9,6 +9,7 @@
  *
  * 纯逻辑：采集能力、发送能力、闸、标记存储、游标、时钟、随机数全部注入。
  */
+// Modified by the Beatrice project.
 
 import type { LogUploadReason } from '../../shared/logUpload';
 import { AUTO_UPLOAD_MIN_INTERVAL_MS } from './limits';

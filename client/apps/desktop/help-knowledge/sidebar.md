@@ -3,6 +3,7 @@ id: sidebar
 title: Finding and organizing sessions
 summary: Browse, group, filter, sort, search, and pin sessions or projects in the left sidebar.
 ---
+<!-- Modified by the Beatrice project. -->
 
 The left sidebar lists your sessions. It's the main way to navigate and organize. The **Organize sidebar** menu holds grouping, sorting, filters, and display options — open it from the sliders icon on the **All sessions** header, or right-click any blank area of the sidebar.
 

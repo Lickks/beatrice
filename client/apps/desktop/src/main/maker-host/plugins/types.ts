@@ -11,6 +11,7 @@
  *   4. user default (userData/builtin-tools-settings.json)
  *   5. product default
  */
+// Modified by the Beatrice project.
 
 import type { LiziMcpProvider } from '@cindy/mcps';
 

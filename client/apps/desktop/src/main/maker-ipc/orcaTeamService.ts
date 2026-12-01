@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 import type { AgentKind } from '@cindy/maker-core';
 import type { OrcaTaskActionGuard } from './orcaTaskActionAuthority.js';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { stripChatQuoteMarkerLines } from './chatQuotes.js';
 import { allDeepLinkSchemes } from './brandIdentity.js';
 

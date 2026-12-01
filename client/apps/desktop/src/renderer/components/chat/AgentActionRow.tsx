@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isDeliveredToolMediaUrl, readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
 import { ChatVideoView } from './ChatVideoView';
 import { ChatImageView } from './ChatImageView';

@@ -8,6 +8,7 @@
  * boundary.  Deliberately not shared with telegramDeepLink: the accepted URL
  * shapes have nothing in common and a merged allowlist only widens both.
  */
+// Modified by the Beatrice project.
 
 export class XLinkValidationError extends Error {
   constructor(message: string) {

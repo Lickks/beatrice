@@ -12,6 +12,7 @@
  *  - content / agentMeta JSON 解析复用 mapper.ts 已有逻辑, 保证形态一致
  *  - 时间参数从工具层进来时已经是 unix ms (由 tool handler 把 ISO 转好); reader 不做时间转换
  */
+// Modified by the Beatrice project.
 
 import { and, asc, desc, eq, gt, gte, lt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 

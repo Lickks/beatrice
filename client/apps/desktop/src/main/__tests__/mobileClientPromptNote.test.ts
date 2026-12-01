@@ -3,6 +3,7 @@
  * device-link/invoke-context 的可信度说明)、wire 注入形态、以及「只进喂给 agent 的
  * 内容、不进落库原话」这条不变量的源码级守卫。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';

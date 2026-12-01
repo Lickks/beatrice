@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # project-context
 
 Agent-maintained project knowledge layer. Commit-driven, markdown + frontmatter, generic CLI.

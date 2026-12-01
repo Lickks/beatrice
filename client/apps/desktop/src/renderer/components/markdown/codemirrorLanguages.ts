@@ -19,6 +19,7 @@
  * the matching mode in legacy-modes and wrap with StreamLanguage.define().
  * Then add the alias case below.
  */
+// Modified by the Beatrice project.
 
 import { type Extension } from '@codemirror/state';
 import { tags } from '@lezer/highlight';

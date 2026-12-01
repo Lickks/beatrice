@@ -14,6 +14,7 @@
  *    rehypeKatex / normalizeMathDelimiters / katex CSS 四个接线点不被
  *    静默移除(任一缺失都是 silent regression:公式退回原文显示)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { createElement } from 'react';

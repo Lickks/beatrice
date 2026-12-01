@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { isTransientRemoteError, withTransientRemoteRetry } from '@cindy/maker-shared/device-link-contract';

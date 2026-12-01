@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { base64DecodedByteLength, parseDataUrl } from './dataUrl.js';
 

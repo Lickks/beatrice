@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createContext, useSyncExternalStore } from 'react';
 
 import { getDataOwnerGeneration, subscribeDataOwner } from '@/contexts/dataOwnerGeneration';

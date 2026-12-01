@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 

@@ -5,6 +5,7 @@
  * persisted owner；成功后才收口旧锚点并 prewire 新渠道。attach 失败时旧
  * binding / listener / 锚点都保持原状。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChannelIM, IMCardActionEvent } from '@cindy/im';

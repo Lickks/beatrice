@@ -12,6 +12,7 @@
  *   Ctrl+Enter  → Always allow for session
  *   Esc         → Deny
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';

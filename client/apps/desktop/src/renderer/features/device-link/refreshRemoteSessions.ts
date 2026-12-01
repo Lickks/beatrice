@@ -14,6 +14,7 @@
  * 现在对一组**瞬态**错误(DbClient 未就绪 / 本机链路未连 / 目标暂离线 / invoke 超时)做有限退避
  * 重试,覆盖被控端启动窗口;对**永久**错误(被控开关关 / channel 不允许)立即放弃,不空转。
  */
+// Modified by the Beatrice project.
 
 import type { Session } from '@/lib/ccAgent.types';
 import { createLogger } from '@/lib/logger';

@@ -7,6 +7,7 @@
  * process-lifetime cache would keep serving the bad document even after the
  * CDN is corrected), and the renderer uses them to filter topic entries.
  */
+// Modified by the Beatrice project.
 
 import type { SupportedLocale } from './locale';
 

@@ -10,6 +10,7 @@
  *  - INVALID_PARAMS         : schema / 路径 / size / frontmatter 等业务校验
  *  - INTERNAL               : 其他底层错
  */
+// Modified by the Beatrice project.
 
 export type MemoryToolErrorCode =
   | 'MAKER_MEMORY_NOT_READY'

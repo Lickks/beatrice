@@ -8,6 +8,7 @@
  *   已 settled 的卡不被活卡锚定重复认领;
  * - key 稳定性:`ghostcard-${clientId}`。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { buildRenderItems, type RenderItem } from '../components/chat/MessageStream';

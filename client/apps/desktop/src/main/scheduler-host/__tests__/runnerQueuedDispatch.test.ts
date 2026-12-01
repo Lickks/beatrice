@@ -15,6 +15,7 @@
  *  - pause/delete abort → removeQueuedPrompt 撤项
  *  - 会话空闲也走 coordinator，和普通聊天共享恢复生命周期
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 beforeEach(() => {

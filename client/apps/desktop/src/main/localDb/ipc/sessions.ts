@@ -4,6 +4,7 @@
  * 函数签名与原 `/api/sessions` 端点完全一致——上层 sessionService 切层后零改动。
  * 失败时 throw `Error("[CODE] message")`，service 层包装回 `ApiError`。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';

@@ -5,6 +5,7 @@
  *  - 'extract' : Reviewer 读 PDF 交付物的正文(有字符上限)。
  *  - 'inspect' : beatrice_docs 的 inspect_pdf —— 出完 PDF 后回读结构做产出自检。
  */
+// Modified by the Beatrice project.
 
 export interface ReviewPdfTextProcessResult {
   sections: string[];

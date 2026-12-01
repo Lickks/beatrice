@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useTranslation } from 'react-i18next';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import type { FilterStatus } from '../hooks/useSidebarFilter';

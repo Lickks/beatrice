@@ -11,6 +11,7 @@
  *   - Multi-select: JSON array string (e.g. '["Option A","Option C"]')
  *   - Skip: empty string ""
  */
+// Modified by the Beatrice project.
 
 import {
   useCallback,

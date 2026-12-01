@@ -3,6 +3,7 @@
  *
  * renderer 持有用户偏好并经由 Agent Island preload API 同步到 main。
  */
+// Modified by the Beatrice project.
 
 import { useTranslation } from 'react-i18next';
 import {

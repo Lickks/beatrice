@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT } from '@cindy/maker-core';
 import { describe, expect, it, vi } from 'vitest';
 

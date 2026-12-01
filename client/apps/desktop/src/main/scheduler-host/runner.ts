@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SCHEDULE_AUTO_RESUME_FAILURE } from '@cindy/maker-shared/schedule-model';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 /**

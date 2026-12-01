@@ -4,6 +4,7 @@
  * Source of truth for "按项目手动排序" lives on the controlled desktop so
  * phones and other desktops remoting into this machine share one order.
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';

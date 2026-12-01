@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isDefaultDraftSessionTitle, projectDraftSessionTitle } from '@cindy/maker-shared/session-title';
 import {
   findOrcaLeadSessionIdForWorker,

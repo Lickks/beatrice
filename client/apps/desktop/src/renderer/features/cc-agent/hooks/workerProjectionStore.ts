@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';

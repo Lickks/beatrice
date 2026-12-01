@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { MouseEventHandler } from 'react';
 import { forwardRef, useRef } from 'react';
 import { useTranslation } from 'react-i18next';

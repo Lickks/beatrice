@@ -16,6 +16,7 @@
  * 刷新结果写回本 store)—— cc >= 2.1.198 在 CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST 下不再
  * 自读本凭证库,凭证经 env 显式递入子进程,cc 侧无 refresh token 可用(见 auth-adapters)。
  */
+// Modified by the Beatrice project.
 
 import os from 'node:os';
 import path from 'node:path';

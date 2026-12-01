@@ -35,6 +35,7 @@
  *
  * 纯函数、零 Electron 依赖 — 可直接单测。
  */
+// Modified by the Beatrice project.
 
 /** SDK modelUsage 单模型条目里我们关心的字段 (其余忽略)。 */
 export interface ModelUsageCumulative {

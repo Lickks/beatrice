@@ -7,6 +7,7 @@
  * 自动化任务本身仍在 Automations 页集中管理；这里处理的是任务 fire 后创建的
  * 普通会话。它们在 sidebar 中按 project/dialogue 普通规则展示、排序、点击和红点。
  */
+// Modified by the Beatrice project.
 
 import type { Session, AgentKind } from '@/lib/ccAgent.types';
 

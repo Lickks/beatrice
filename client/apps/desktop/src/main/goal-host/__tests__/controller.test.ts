@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ScriptTarget, transpileModule } from 'typescript';

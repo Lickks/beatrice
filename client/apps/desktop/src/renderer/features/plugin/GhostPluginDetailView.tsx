@@ -6,6 +6,7 @@
  * top bar that carries the back affordance plus this page's macOS window-drag region.
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';

@@ -7,6 +7,7 @@
  * 而档位色按「第几档」相对取值(而不是按档位 key 绝对取值)是最容易犯、也最难目检出来的
  * 错误 —— 封顶 high 的模型会假装自己是顶档紫。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

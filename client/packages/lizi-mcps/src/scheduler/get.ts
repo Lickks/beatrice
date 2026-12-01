@@ -1,6 +1,7 @@
 /**
  * scheduler/get.ts — schedule_get tool
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

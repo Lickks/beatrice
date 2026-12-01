@@ -10,6 +10,7 @@
  * 纯 <Navigate> 与运行期 redirect 不算 surface。粒度是用户能一眼指认的一块界面,
  * 不是每个 React 组件。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

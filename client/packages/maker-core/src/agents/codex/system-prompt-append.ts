@@ -18,6 +18,7 @@
 // sandbox 行为等真正不可移植到其他 vendor 的内容）时，才往 .md 里加。任何
 // vendor-neutral / 依赖桌面端能力的规则一律放 host 层，避免再次出现两份 .md 字节级
 // 重复的局面。
+// Modified by the Beatrice project.
 import promptText from './system-prompt-append.md?raw';
 
 export const SYSTEM_PROMPT_APPEND = promptText.trim();

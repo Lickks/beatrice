@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 ## Skill source precedence
 
 Beatrice surfaces Skills from its own managed, user, and project sources. The downstream agent

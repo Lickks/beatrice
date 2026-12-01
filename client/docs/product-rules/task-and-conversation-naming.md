@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 任务、对话、消息：面向用户的命名
 
 > **状态**：权威产品规则（authoritative）。已随本次改名落地，机器口径见

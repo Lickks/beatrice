@@ -10,6 +10,7 @@
  * 放在 localDb 层而不是 sessionTaskSummary,是为避免 maker-ipc → sessionTaskSummary
  * → maker-host/index → maker-ipc 的静态模块环。
  */
+// Modified by the Beatrice project.
 
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 

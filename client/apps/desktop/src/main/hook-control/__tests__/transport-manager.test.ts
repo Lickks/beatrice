@@ -4,6 +4,7 @@
  * 别名、welcome 后状态 connected、ping 自动回 pong、dispatch 的 stub ack、
  * 未登录不发起连接、setEnabled(false) 停线。依赖全部注入, 不需要 Electron。
  */
+// Modified by the Beatrice project.
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';

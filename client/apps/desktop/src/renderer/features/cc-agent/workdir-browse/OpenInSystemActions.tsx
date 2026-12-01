@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 import { isDangerousAttachmentName } from '../../../../shared/attachmentSafety';
 import { shouldShowOpenPathError } from '../../../../shared/openPathResult';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { TaskTagRequest, TaskTagResult } from '@cindy/maker-shared/task-tags';
 import type { SaveMcpAppViewStateArgs } from '../../worker/opHandlers/mcpAppViewState.js';
 

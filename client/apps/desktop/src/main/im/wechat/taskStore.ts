@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { DbClient } from '../../localDb/client/DbClient.js';
 import type {
   WechatActivateBindingEpochResult,

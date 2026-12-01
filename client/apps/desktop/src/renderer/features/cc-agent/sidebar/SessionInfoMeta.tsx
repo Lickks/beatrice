@@ -33,6 +33,7 @@
  * (renderer in-flight 去重 + main 60s TTL),仅在徽标实际挂载时发起——天然
  * 等价于"只查可见行"(列表有 collapse 上限,数量有界)。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 import { Folders, GitPullRequest } from 'lucide-react';

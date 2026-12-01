@@ -10,6 +10,7 @@
  *  - 坏行不打断流:JSON.parse 失败走 onCorruptLine 回调(记日志),继续。
  *  - OOM guard:无换行的流最多累积 MAX_BUFFER_CHARS,超限清空并报告。
  */
+// Modified by the Beatrice project.
 
 import { StringDecoder } from 'node:string_decoder';
 

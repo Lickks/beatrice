@@ -7,6 +7,7 @@
  * drain wakeups. Keeping the serializable shape in shared code prevents the two
  * sides from quietly inventing different meanings for the same queued row.
  */
+// Modified by the Beatrice project.
 
 import { stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
 import { MENTION_TOKEN_SPLIT, parseMentionToken } from '@cindy/maker-shared/mention-ref';

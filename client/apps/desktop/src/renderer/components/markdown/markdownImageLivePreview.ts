@@ -61,6 +61,7 @@
  * markup never touches innerHTML, so no other attribute (onerror etc.) can
  * survive into the rendered widget.
  */
+// Modified by the Beatrice project.
 
 import {
   Facet,

@@ -13,6 +13,7 @@
  * BROWSER_PARTITION 里,不认识主 renderer 的 xdt-file:// 自定义协议,file://
  * 是 guest 能直接加载的唯一本地形式。
  */
+// Modified by the Beatrice project.
 
 import { addTab, ensureHydrated } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';

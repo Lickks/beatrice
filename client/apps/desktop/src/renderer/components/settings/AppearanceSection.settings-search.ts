@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
 export const appearanceChatSettings = {

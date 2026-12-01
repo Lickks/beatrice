@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';

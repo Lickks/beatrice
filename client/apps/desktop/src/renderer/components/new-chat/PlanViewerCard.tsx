@@ -15,6 +15,7 @@
  *   8uwcT / Nmmx1 (expanded), L2Fjs / YVYJZ (half),
  *   f74q2 / Dmac1 (minimized), MkFae / CB8j8 (edit)
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

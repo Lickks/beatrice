@@ -12,6 +12,7 @@
  * 项目 vitest env=node,无 window。与 newMakerDraft.test.ts 同款:
  * vi.stubGlobal 注入最小 localStorage,避免新增 jsdom 依赖。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 

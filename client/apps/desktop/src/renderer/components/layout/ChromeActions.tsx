@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * ChromeActions — 浮动 chrome 按钮簇（折叠/展开 Sidebar + 菜单）

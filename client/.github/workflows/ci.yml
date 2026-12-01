@@ -1,3 +1,4 @@
+# Modified by the Beatrice project.
 name: client-ci
 
 # 本 workflow 是客户端唯一的机器门禁，整条跑在 Windows 上（理由见各 job 头注释）。

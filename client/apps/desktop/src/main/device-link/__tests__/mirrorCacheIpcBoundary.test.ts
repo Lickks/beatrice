@@ -9,6 +9,7 @@
  * 另一条同样要钉住的:**clear 不能被 capability 拦**。登出清理恰好发生在 capability 掉下去
  * 之后,拦住就再也清不掉上一个账号的缓存。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({

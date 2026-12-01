@@ -7,6 +7,7 @@
  * 注意:per-session 的 `maker:session-in-turn` 查询**不**依赖本 tracker —— 它以 live
  * `session.isTurnRunning()` 为权威(规避 tracker 在 turn 异常死亡时 stale 为 in-turn),本测只锁 tracker 自身行为。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {

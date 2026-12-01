@@ -12,6 +12,7 @@
  * covered manually — same trade-off documented in
  * `markdownMermaidLivePreview.test.ts`.
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 import { Text } from '@codemirror/state';

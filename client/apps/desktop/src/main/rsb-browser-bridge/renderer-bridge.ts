@@ -14,6 +14,7 @@
  * renderer reload / crash happens mid-request the promise rejects via the
  * timeout; the backend turns that into an action-level error.
  */
+// Modified by the Beatrice project.
 
 import type { WebContents } from 'electron';
 import { ipcMain } from 'electron';

@@ -4,6 +4,7 @@
  * Radix 的 ItemText 会吞掉 className，截断要套在外层 span 上。
  * Radix 不允许选项值为空串：空串选项内部换成 EMPTY 占位值，对外仍是 ''；没有空串选项且 value 为 '' 时显示 placeholder。
  */
+// Modified by the Beatrice project.
 import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';

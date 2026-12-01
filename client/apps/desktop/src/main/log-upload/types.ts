@@ -2,6 +2,7 @@
  * 日志上报模块的内部类型。刻意与 `shared/logUpload.ts`（跨进程契约）分开：
  * 这里的形状只在 main 内部流转，改动不影响 preload / renderer。
  */
+// Modified by the Beatrice project.
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 

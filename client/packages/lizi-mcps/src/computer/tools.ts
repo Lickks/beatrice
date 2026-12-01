@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { z } from 'zod';
 import { COMPUTER_CONTROL_SETTINGS_LINK } from '@cindy/maker-shared/desktop-settings-links';
 import type { ComputerMcpCallContext, ComputerMcpDeps, ComputerMcpToolName } from '../types.js';

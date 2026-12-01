@@ -4,6 +4,7 @@
  * 会连带清掉同路径下"看起来是旧版本"的其它目录,只要另一个并发取回正在往
  * 那个目录写内容,就会被这次清理打断(接入 62cd2bfda)。
  */
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';

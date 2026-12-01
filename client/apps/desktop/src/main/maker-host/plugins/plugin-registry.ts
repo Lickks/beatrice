@@ -14,6 +14,7 @@
  * Essential plugins are hidden from listPlugins() — they are infrastructure
  * that cannot be toggled, so showing them adds no value.
  */
+// Modified by the Beatrice project.
 
 import type { Plugin, PluginId } from './types.js';
 import { DEFAULT_DISABLED_PLUGIN_IDS, ESSENTIAL_PLUGIN_IDS, GLOBAL_PLUGIN_IDS, HOSTED_ELSEWHERE_PLUGIN_IDS } from './types.js';

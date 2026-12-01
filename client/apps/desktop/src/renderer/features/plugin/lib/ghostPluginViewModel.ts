@@ -5,6 +5,7 @@
  * Outputs: renderer-safe list/detail facts without marketplace or runtime invention.
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import {
   ghostContentKeys,

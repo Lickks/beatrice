@@ -28,6 +28,7 @@
  * 另外维护一个递增 version + 订阅者集合,供 useSyncExternalStore 让消费组件在开关变更后
  * 实时重算(设置页与聊天页可能同时挂载:设置里改完、返回聊天,ModelSelector 不重挂也能刷新)。
  */
+// Modified by the Beatrice project.
 
 import { isAwbDataOwnerId } from '../../shared/awbProfile';
 import { useSyncExternalStore } from 'react';

@@ -12,6 +12,7 @@
  * 默认 deps(BrowserWindow / enqueueDurableWrite / patchMessageAgentMeta)走
  * 依赖注入替换,测试不触达 Electron / sqlite。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 

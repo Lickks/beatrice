@@ -13,6 +13,7 @@
  *   6. 全部 apply 完后调用 `pruneIsoBackupsToBudget` 清理 `.bak.{ISO}`——"份数 +
  *      总体积"双上限，大库自动少留份数（不触碰 `.bak.clean`，ADR-FE9）
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

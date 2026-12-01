@@ -12,6 +12,7 @@
  *    两种模式下都原子落定,并发启动不分叉。
  *  - packaged / 无目录覆写的 dev 一律默认名。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 

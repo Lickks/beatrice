@@ -11,6 +11,7 @@
  * (含动态供应商的 titleModel 豁免);(c) registry 的来源/fast 解析逻辑在
  * 「运行时注入后的目录」上行为正确(用注入 fixture 模拟生产形态)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

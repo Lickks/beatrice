@@ -11,6 +11,7 @@
  * providerErrors 分类为 QUOTA_EXCEEDED 感知;将来接入时在 `visible` 判定处
  * 叠加该信号即可,组件无需改动。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 

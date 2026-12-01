@@ -17,6 +17,7 @@
  * 不把候选当中断证据,只有 main 明确回答「不在 turn 中」才允许渲染横幅。
  * 真中断场景不受影响:重启后 main 无在飞 turn,回填返回 false,横幅照常出现。
  */
+// Modified by the Beatrice project.
 
 /** main 真值:null = 未确认(查询在途 / 失败 / 不适用),不是 false。 */
 export type SessionInterruptTruth = boolean | null;

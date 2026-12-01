@@ -18,6 +18,7 @@
  *   --msg-tool-card-text:    primary(icon、in_progress/pending 文本)
  *   --msg-tool-card-chevron: secondary(completed 置灰)
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useId, useRef, useState } from 'react';
 import {

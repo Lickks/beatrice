@@ -10,6 +10,7 @@
  * package.json 永远是我们自己的。本测试把真实 scripts 目录整体拷进一个
  * `"type": "module"` 祖先目录下，再用子进程逐个 require，验证钉子生效。
  */
+// Modified by the Beatrice project.
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

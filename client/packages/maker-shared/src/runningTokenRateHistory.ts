@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { normalizeGenerationTrace, type GenerationTrace } from './generationTrace.js';
 
 interface RateCounters {

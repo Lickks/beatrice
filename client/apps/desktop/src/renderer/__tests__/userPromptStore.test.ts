@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { afterEach, describe, expect, it } from 'vitest';
 

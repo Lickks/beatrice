@@ -26,6 +26,7 @@
  *    永远不可见，不计数——否则留下点对不掉的幻影未读（Codex review P1）。它仍是
  *    回合边界：定时唤醒后的结果是一条新回复。
  */
+// Modified by the Beatrice project.
 
 export interface UnreadCountMessage {
   clientId: string;

@@ -3,6 +3,7 @@
  * live stream. The renderer must treat a provider boundary id as idempotent so
  * the duplicate cannot finish work that started after the first boundary.
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

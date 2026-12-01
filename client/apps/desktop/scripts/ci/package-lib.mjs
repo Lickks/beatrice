@@ -5,6 +5,7 @@
 // 产物目录/文件命名、build-info 组装。所有 IO(forge / 签名 / 拷贝 / 网络)
 // 留在 package-desktop.mjs 编排层。
 // =============================================================================
+// Modified by the Beatrice project.
 
 /** 版本无关打包写入 package.json / APP_VERSION 的占位版本。
  *  必须保持纯数字段(NSIS / rcedit 的 PE FileVersion 只接受数字),且与

@@ -13,6 +13,7 @@
  * 说明行;不在向导里做运行时探测(探测能力在编辑表单的「测试连接」,后续迭代再
  * 上探测式灰态)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # device-link 自动化测试策略(本地可全量跑)
 
 > 跨设备远程控制(device-link)横跨三层:**relay 服务端(`apps/server`)→ 共享协议/客户端包(`@cindy/device-link`)→ 桌面端(`apps/desktop` main + renderer)**。本文件是这条链路的测试架构与覆盖契约,所有 device-link 改动都应据此补/改测,保持「本地一条命令全量绿」。

@@ -18,6 +18,7 @@
  *
  * 失败语义:取件/流式失败回 5xx,renderer 媒体占位 + 可重试,不阻断会话。
  */
+// Modified by the Beatrice project.
 import { protocol, type CustomScheme } from 'electron';
 import fs from 'node:fs/promises';
 

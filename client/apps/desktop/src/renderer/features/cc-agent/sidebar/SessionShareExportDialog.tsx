@@ -9,6 +9,7 @@
  *
  * 视觉复用 ConfirmDialog 的 --confirm-* token 组(同 CrossAgentConvertDialog)。
  */
+// Modified by the Beatrice project.
 
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { Eye, EyeOff } from 'lucide-react';

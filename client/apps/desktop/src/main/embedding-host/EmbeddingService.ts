@@ -15,6 +15,7 @@
  *   - 本类只编排, 不持有 SQLite / EmbeddingClient 的具体实现 — 通过 deps 注入
  *   - Worker 长生命周期细节 (tick / 重试) 全在 EmbeddingWorker, 本类不操心
  */
+// Modified by the Beatrice project.
 
 import type {
   EmbedDocumentsResponse,

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Method, type ThreadTurnsListParams, type ThreadTurnsListResponse } from './app-server/protocol.js';
 
 /** Resolve a timestamp-backed turn boundary without mutating a paginated thread. */

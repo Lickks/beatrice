@@ -25,6 +25,7 @@
  *
  * Node 环境(buildRenderItems 是纯函数,跟 prevMessageJumpChip 同款 pattern)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import {

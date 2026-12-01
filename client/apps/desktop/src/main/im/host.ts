@@ -9,6 +9,7 @@
  * between Electron APIs (safeStorage / ipcMain / BrowserWindow / app.getPath)
  * and the IMHost contract.
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, net, shell } from 'electron';

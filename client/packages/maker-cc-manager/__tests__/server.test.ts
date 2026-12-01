@@ -5,6 +5,7 @@
  * Unix socket in OS temp dir. Skipped if the platform can't create unix sockets
  * (rare; Windows since build 17063 supports them).
  */
+// Modified by the Beatrice project.
 
 import * as net from 'node:net';
 import * as path from 'node:path';

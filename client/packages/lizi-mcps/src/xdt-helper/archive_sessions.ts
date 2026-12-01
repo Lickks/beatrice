@@ -12,6 +12,7 @@
  *  - 不允许归档"当前正在运行的这个 session"(会把脚下的地毯抽走),需先切到别的会话;
  *  - 批量大小 1..MAX_BATCH;同批 id 去重。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

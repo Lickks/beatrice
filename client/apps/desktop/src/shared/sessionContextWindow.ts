@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind, Catalog, CatalogModel } from '@cindy/model-providers';
 import { dbToMakerAgentKind } from './agentKindConversion';
 

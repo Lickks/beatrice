@@ -2,6 +2,7 @@
 /**
  * ChatImageView.test.tsx — 聊天图片错误态恢复契约。
  */
+// Modified by the Beatrice project.
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

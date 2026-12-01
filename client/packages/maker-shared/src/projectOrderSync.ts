@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { collapseWorktreeDirForGrouping } from './worktreePaths.js';
 
 export type SyncedProjectOrderMode = 'activity' | 'custom';

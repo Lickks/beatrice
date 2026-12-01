@@ -3,6 +3,7 @@ id: skills
 title: Skills (reusable agent capabilities)
 summary: Skills are folders with a SKILL.md that become "/" slash commands; import them from the Skills page into your Beatrice Server account.
 ---
+<!-- Modified by the Beatrice project. -->
 Skills are reusable agent capabilities you package as a folder and load into your sessions. They're managed on the same page as Plugins — **Skills** and **Plugins** are two tabs of one management surface.
 
 **Where skills live:**

@@ -7,6 +7,7 @@
  * resolveInteraction. Both hops must preserve vendor permission suggestions;
  * otherwise the button behaves like "Allow once".
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

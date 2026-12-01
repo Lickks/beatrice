@@ -4,6 +4,7 @@
 //    全局空值,绑死会让 Codex agent 的浏览器请求退回 host 端 UI-焦点推断,
 //    tab 落进用户正在看的无关 session(跨会话串扰的主根因)。
 //  - 两条路径都解析不到 sessionId 时原样透传请求(host 端 fallback 生效)。
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

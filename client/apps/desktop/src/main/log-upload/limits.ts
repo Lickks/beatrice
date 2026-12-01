@@ -4,6 +4,7 @@
  *
  * 全部集中在这里，方便上线后按实际体量分布调整；改动时记得同步方案文档 §3.2。
  */
+// Modified by the Beatrice project.
 
 import { LOG_RETENTION_DAYS } from '../../shared/logRetention';
 

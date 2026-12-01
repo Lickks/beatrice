@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { askAnswerError } from '@cindy/maker-shared/interaction';
 import type { AskUserQuestionItem, InteractionDecision } from '../../types/events.js';
 

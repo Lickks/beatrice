@@ -40,6 +40,7 @@
  * 调用方(main 入口)必须**先显式 pin 住 userData** 再 `app.setName()`,并在收到
  * abort 决策时终止启动。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 

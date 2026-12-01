@@ -4,6 +4,7 @@ title: Importing existing CLI conversations
 summary: Scan Claude Code / Codex chat history on this computer and import it into Beatrice, mapping each project onto a Server workspace.
 tab: import
 ---
+<!-- Modified by the Beatrice project. -->
 If you already have Claude Code or Codex conversations on this computer (from the CLIs), **Settings > Session Import** brings them into Beatrice so they show up in the sidebar alongside your other sessions.
 
 **Importing:**

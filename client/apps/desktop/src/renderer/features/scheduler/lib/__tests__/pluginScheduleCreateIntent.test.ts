@@ -3,6 +3,7 @@
  *
  * pluginScheduleCreateIntent.test — 插件请求新建自动化的意图/预填纯函数层。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

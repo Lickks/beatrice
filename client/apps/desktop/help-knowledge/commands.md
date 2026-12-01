@@ -3,6 +3,7 @@ id: commands
 title: Slash commands
 summary: Type "/" in the composer to open a palette merging your skills, built-in app commands, and the agent's own commands.
 ---
+<!-- Modified by the Beatrice project. -->
 Type `/` at the start of the composer to open the command palette.
 
 **What's in the palette (priority order on collisions):**

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Cloud, Folder, MonitorOff, MonitorSmartphone } from 'lucide-react';
 
 import { cn } from '@/lib/utils';

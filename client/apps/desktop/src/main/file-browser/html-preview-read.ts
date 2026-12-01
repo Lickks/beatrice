@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createIpcError, type IpcErrorCode } from '../../shared/ipc-errors.js';
 import { toWorkdirRel } from '../../shared/workdirPath.js';
 import type { HtmlPreviewArgs } from './html-preview.js';

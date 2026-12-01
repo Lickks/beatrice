@@ -16,6 +16,7 @@
  * device-link 数据(开关 / 设备列表 / controlledBy)由 useDeviceLinkSettings 取一份;
  * SSH 主机摘要由本组件自取轻量快照(list + onStatusChanged),不侵入 RemoteSection。
  */
+// Modified by the Beatrice project.
 
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';

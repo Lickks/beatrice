@@ -8,6 +8,7 @@
  * 独立成文件而不是放在 index.ts 里:index.ts 需要在提交成功后调 myIssuesRuntime
  * 让列表缓存失效,而 myIssuesRuntime 又需要这份 deps,放一起会形成循环 import。
  */
+// Modified by the Beatrice project.
 
 import { getGhostManager, getGhostPipeDispatcher } from '../beatrice-brain';
 import { isGhostDisabledForWorkdir } from '../beatrice-brain/ghostWorkdirPrefs.js';

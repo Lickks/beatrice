@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
@@ -63,6 +64,16 @@ export default defineConfig(({ mode }) => {
       alias: [
         { find: '@beatrice/device-link-runtime', replacement: deviceLinkRuntime },
         { find: '@beatrice/device-link-bootstrap', replacement: deviceLinkBootstrap },
+        {
+          find: '@beatrice/desktop-im',
+          replacement: path.resolve(configDir, `src/main/product-runtime/desktopIm.${flavor}.ts`),
+        },
+        {
+          find: '@beatrice/local-claude-proxy',
+          replacement: path.resolve(configDir, flavor === 'awb'
+            ? 'src/main/product-runtime/localClaudeProxy.awb.ts'
+            : 'src/main/maker-host/anthropic-compat-proxy-host.ts'),
+        },
         ...(mode === 'production'
           ? [{ find: '@cindy/auth-client/fixtures', replacement: loginFixturesStub }]
           : []),

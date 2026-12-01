@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { UserContentBlock, UserMessage } from '@cindy/maker-core';
 import type { IMAttachment } from '@cindy/im';
 

@@ -5,6 +5,7 @@
  * broadcast to the account generation that initiated it. Renderer windows
  * only keep optimistic mirrors.
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';

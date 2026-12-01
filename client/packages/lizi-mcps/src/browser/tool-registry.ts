@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { z } from 'zod';
 
 export type BrowserToolCategory = 'browser';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { DEEP_LINK_URL_PREFIX } from './deepLinkSchemes';
 
 const NON_SESSION_CC_AGENT_ROUTES = new Set([

@@ -11,6 +11,7 @@
  *
  * 依赖全注入,不直接 import electron(engineering-conventions 规则 3)。
  */
+// Modified by the Beatrice project.
 
 /** app.getAppMetrics() 返回项里本模块用到的子集。memory.workingSetSize 单位是 KB。 */
 export interface MemoryLogMetric {

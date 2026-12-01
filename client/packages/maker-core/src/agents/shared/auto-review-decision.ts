@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind, UserMessage } from '../../types/common.js';
 import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type SendOptions } from '../base-agent.js';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SettingsTab } from '@/lib/tabLabels';
 import type { ImBotIdentity } from './imBotVisibility';
 

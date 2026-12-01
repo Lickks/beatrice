@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { normalizeWorkerCreationSelection, type WorkerCreationSelection } from '../../shared/workerCreationSelection';
 import type { Effort } from '@/lib/userPreferences.types';

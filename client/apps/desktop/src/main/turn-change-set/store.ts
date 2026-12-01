@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, BrowserWindow } from 'electron';
 import { createId } from '@paralleldrive/cuid2';
 import { createTwoFilesPatch, formatPatch, parsePatch, reversePatch } from 'diff';

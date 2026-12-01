@@ -1,4 +1,5 @@
 // Test-only single-page host. Never imports Cindy bootstrap, auth, stores or agent runtimes.
+// Modified by the Beatrice project.
 const { app, BrowserWindow, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');

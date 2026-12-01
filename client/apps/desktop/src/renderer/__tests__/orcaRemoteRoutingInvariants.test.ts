@@ -7,6 +7,7 @@
  * 唯一允许直连的是 makerTransport 自己(路由器本体,含本机分支 + onOrcaWorkerChanged 订阅),
  * 以及 workerProjectionStore 的本机批量只读入口；远程 Lead 仍必须经 orcaWorkflowsFor。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js';
 
 /** Re-checks the App card and View right before a `ui/message` is handed to the task. */

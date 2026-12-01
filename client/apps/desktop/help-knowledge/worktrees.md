@@ -3,6 +3,7 @@ id: worktrees
 title: Working in an isolated git worktree
 summary: Opt a session into an isolated git worktree so its changes stay on their own branch and folder.
 ---
+<!-- Modified by the Beatrice project. -->
 
 A session can run inside its own **git worktree** — a separate working copy of the same repository on its own branch — so the agent's edits don't mix with your main checkout.
 

@@ -3,6 +3,7 @@
  * 使用 content-visibility 的 intrinsic 占位。否则绝对定位的 20px 选择框会按缓存
  * 盒裁切成近乎不可见的高度。jsdom 不计算这组布局,所以这里锁住 DOM/CSS 契约。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

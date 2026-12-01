@@ -10,6 +10,7 @@
  *  4. 失败语义:stat 失败 → NOT_FOUND;取回失败 → stale 兜底命中回历史副本
  *     (stale:true),miss 回 FETCH_FAILED。
  */
+// Modified by the Beatrice project.
 import os from 'node:os';
 
 import { describe, expect, it, vi } from 'vitest';

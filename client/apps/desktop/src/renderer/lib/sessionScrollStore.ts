@@ -12,6 +12,7 @@
  *     而非绝对 scrollTop —— 绝对值在图片 / markdown 异步加载改变上方高度后会失真,
  *     按条目相对定位才稳。
  */
+// Modified by the Beatrice project.
 
 /** 一个会话的滚动位置快照。 */
 export interface SessionScrollSnapshot {

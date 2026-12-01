@@ -23,6 +23,7 @@
  * Cmd/Ctrl+L 焦点快捷键由 BrowserTabBody 顶层 keydown 处理,这里只暴露 imperative
  * focus 入口。
  */
+// Modified by the Beatrice project.
 
 import {
   forwardRef,

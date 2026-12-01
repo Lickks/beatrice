@@ -10,6 +10,7 @@
  * 创建 session；run_in_background 的 Bash 不调模型（点不亮 loopback 信号）也不折算 running。
  * 两者都只能单独查。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

@@ -6,6 +6,7 @@
  * 后者在实现改成「读了但过滤掉」时照样会通过，而那已经是隐私事故（内容进过进程内存、也可能
  * 被别的日志带出去）。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 

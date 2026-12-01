@@ -8,6 +8,7 @@
  * (text-lightbox-trigger-extension-frontend.md M1 table) plus a small set of
  * defensive edge cases (trailing-slash cwd, double-slash, unicode filenames).
  */
+// Modified by the Beatrice project.
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';

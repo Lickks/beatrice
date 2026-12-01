@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { useWideChatWidth } from './useChatLayoutPreference';

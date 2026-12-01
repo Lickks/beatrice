@@ -12,6 +12,7 @@
  *
  * 也覆盖 shellResolver 的真集成（不 mock）：要求 process.env.SHELL 兜底链能跑通。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';

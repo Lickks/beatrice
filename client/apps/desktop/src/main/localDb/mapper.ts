@@ -6,6 +6,7 @@
  *
  * 目的：让上层 sessionService/messageService 函数签名与原 HTTP 响应字段完全一致，hooks 零改动。
  */
+// Modified by the Beatrice project.
 
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';

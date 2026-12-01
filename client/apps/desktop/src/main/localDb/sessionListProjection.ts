@@ -2,6 +2,7 @@
  * sessions:list 的投影回填：写路径把 preview / count 落到 sessions 可空列。
  * SQL 片段见 sessionListProjection.sql.ts。
  */
+// Modified by the Beatrice project.
 import { and, eq, isNull, or, sql } from 'drizzle-orm';
 
 import { getDbClient } from './client/current.js';

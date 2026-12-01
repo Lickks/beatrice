@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import os from 'node:os';
 
 import { nodeWebstorageEnabled } from './shared/node-webstorage.mjs';

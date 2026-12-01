@@ -16,6 +16,7 @@
  * 注册:模块顶层(import-side-effect)调 `registerTabKind`,Shell 在自身顶层 import
  * `./plugins` 触发本文件执行。
  */
+// Modified by the Beatrice project.
 
 import { pickFileIcon } from '@/components/ui/file-type-icon';
 import { FolderTree } from 'lucide-react';

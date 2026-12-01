@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 beforeEach(() => {

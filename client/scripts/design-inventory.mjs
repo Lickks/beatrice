@@ -12,6 +12,7 @@
  *   CINDY_INVENTORY_DOC=<path> 覆盖台账写读路径（测试用：指向临时目录拷贝，
  *   不改真实 docs/design-rules/design-inventory.md）
  */
+// Modified by the Beatrice project.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

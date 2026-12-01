@@ -13,6 +13,7 @@
  * 视觉:覆盖 Radix 默认的 --tooltip-bg 深黑背景,改用主题 surface-elevated +
  * border-default + shadow-sm 的浅色胶囊,与侧栏融进同一套调色板(规则 16)。
  */
+// Modified by the Beatrice project.
 
 import { GitPullRequest, MessageSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

@@ -5,6 +5,7 @@
  * 只靠 live push 增长、从不补。reconcileRemoteMessages 重拉最近一页 + 合并去重把缺失补回。
  * 覆盖:远程会话补回缺失 + 去重 + hydrate 权威字段;本机会话 no-op;historyLoaded=false no-op。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import type { Message } from '@/lib/ccAgent.types';

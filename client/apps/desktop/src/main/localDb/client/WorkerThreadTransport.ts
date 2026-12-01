@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   compactToolCardResult, createToolResultTextCap,
   TOOL_RESULT_PERSIST_CONTENT_LIMIT, TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX,

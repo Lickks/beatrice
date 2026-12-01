@@ -16,6 +16,7 @@
  * DEVICE_LINK_CHANNEL_NOT_ALLOWED —— isDeviceTooOldError 给上层渲染
  * "对方设备版本过旧"占位用。
  */
+// Modified by the Beatrice project.
 
 import { createLogger } from '@/lib/logger';
 import { isDeviceLinkRemotePushCurrent } from '@/lib/remoteDataOwnerPushFence';

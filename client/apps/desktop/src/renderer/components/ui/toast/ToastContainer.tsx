@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 

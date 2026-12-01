@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SessionSendResult } from '@cindy/maker-core';
 import {
   assertSendDispatched,

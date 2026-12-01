@@ -1,6 +1,7 @@
 // Browser side of `bun run ui:check`. A page fixture calls `mountPage()` once; the harness
 // applies the product's own appearance bootstrap (main-entry.tsx), mounts the product
 // providers and reports readiness. It never imports auth, stores, agent runtimes or IPC.
+// Modified by the Beatrice project.
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import 'harmonyos-sans-sc-webfont-splitted';

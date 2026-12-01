@@ -16,6 +16,7 @@
 // build.mjs + package.json (the inputs that affect output). Cold clone runs
 // esbuild for both packages (~1-2s total); subsequent runs with no source
 // change are sub-100ms (just stat + copy if dest also needs refresh).
+// Modified by the Beatrice project.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';

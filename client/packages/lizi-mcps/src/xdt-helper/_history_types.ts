@@ -5,6 +5,7 @@
  * @cindy/mcps 不能反向 import desktop, 所以在这里独立定义 (host 注入时把 reader
  * 结果适配到这层类型即可)。
  */
+// Modified by the Beatrice project.
 
 import type { ControlResult } from '../types.js';
 

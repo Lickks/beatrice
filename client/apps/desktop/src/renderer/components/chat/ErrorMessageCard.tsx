@@ -14,6 +14,7 @@
  *
  * 视觉与实时错误共用 ErrorNotice，中性底色与正文，红色仅标识状态图标。
  */
+// Modified by the Beatrice project.
 
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { useTranslation } from 'react-i18next';

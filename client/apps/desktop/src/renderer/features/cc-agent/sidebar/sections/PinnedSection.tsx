@@ -20,6 +20,7 @@
  *
  * 受控组件——entries 为空时返回 null（不渲染段）。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {

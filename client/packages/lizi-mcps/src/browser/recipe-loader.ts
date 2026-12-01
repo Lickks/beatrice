@@ -16,6 +16,7 @@
  * `act` resolves directly — no hardcoded snapshot refs, so recipes survive
  * across sessions.
  */
+// Modified by the Beatrice project.
 import { z } from 'zod';
 import upstreamCatalog from '@jackwener/opencli/catalog';
 

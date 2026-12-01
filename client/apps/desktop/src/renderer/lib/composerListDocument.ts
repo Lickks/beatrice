@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { JSONContent } from '@tiptap/core';
 
 type ListKind = 'bullet' | 'ordered';

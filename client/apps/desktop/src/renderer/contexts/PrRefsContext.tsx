@@ -26,6 +26,7 @@
  * 注册、周期刷新、聚焦刷新共用 refreshConsumer。空结果记 TTL,失败可重试。
  * 全表 merge 必须保住已按会话补到的本机 / SSH 结果,不能只 keep 远程簿记。
  */
+// Modified by the Beatrice project.
 
 import {
   createContext,

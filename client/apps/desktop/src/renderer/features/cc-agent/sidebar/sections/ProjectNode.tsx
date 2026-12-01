@@ -15,6 +15,7 @@
  *   - 键盘可达：role=button, tabIndex=0, Enter/Space 触发 toggle
  *   - aria-expanded 反映 !isCollapsed
  */
+// Modified by the Beatrice project.
 
 import { draggedSoloProjectSession, SOLO_PROJECT_MOVE_MIME } from '../../splitGroupDnd';
 import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';

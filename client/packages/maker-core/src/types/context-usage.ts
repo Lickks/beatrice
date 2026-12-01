@@ -4,6 +4,7 @@
  * Mirrors `SDKControlGetContextUsageResponse` without importing SDK types into
  * desktop renderer contracts. Keep this JSON-serializable: it crosses IPC.
  */
+// Modified by the Beatrice project.
 export interface ContextUsageData {
   categories: Array<{
     name: string;

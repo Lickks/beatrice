@@ -3,6 +3,7 @@ id: integrations
 title: What Beatrice integrates with
 summary: Supported external services — GitHub, GitLab, Google, Jira / Confluence — and what's not supported.
 ---
+<!-- Modified by the Beatrice project. -->
 At a glance, Beatrice integrates with:
 
 - **GitHub / GitLab** — issues, PRs / MRs, reviews, CI, releases, via the matching plugin.

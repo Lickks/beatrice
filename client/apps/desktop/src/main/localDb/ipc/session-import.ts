@@ -4,6 +4,7 @@
  * Scanning is read-only. Local session rows are written only after the user
  * explicitly selects sessions and confirms import in Settings.
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs/promises';
 import os from 'node:os';

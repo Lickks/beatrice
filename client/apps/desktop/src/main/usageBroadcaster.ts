@@ -19,6 +19,7 @@
  *     Codex → recordCodexTurnUsage)
  *   - maker-ipc/usage.ts: maker:usage:today(agentKind) handler 读 readAgentTodayUsage
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow } from 'electron';
 

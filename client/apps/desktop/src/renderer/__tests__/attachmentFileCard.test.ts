@@ -11,6 +11,7 @@
  * ChatInput 的大量本地状态,单独挂载成本远高于收益,这里把关键契约钉在源码层,
  * 防止后续重构悄悄退回「只有扩展名」的形态。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

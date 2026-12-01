@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 
 import { CURRENT_CINDY_REGION } from './brandRegion.js';

@@ -25,6 +25,7 @@
  * 不立类型 import: maker-core 协议层类型不跨包导出, 这里 inline 定义 — 跟
  * useSessionSpend 同惯例 (它也 inline { sessionId, totalCostUsd })。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 

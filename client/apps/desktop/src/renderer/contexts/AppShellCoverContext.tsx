@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/contexts/AuthContext';

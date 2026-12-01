@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Script } from 'node:vm';
 import { App } from '@modelcontextprotocol/ext-apps';

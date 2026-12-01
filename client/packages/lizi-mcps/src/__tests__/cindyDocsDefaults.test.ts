@@ -2,6 +2,7 @@
  * beatrice_docs 美观默认值:PPT 母版版式、Word 封面/标题层级/表格、Excel 色带/
  * 斑马纹/数字格式、PDF 无样式 HTML 套模板。真文件往返,不起 Electron。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

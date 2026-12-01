@@ -49,6 +49,7 @@
  * 读清单的 cdnBaseUrl——本文件**不得** import manifestService(会成环);
  * isDev 语义在此内联为 !app.isPackaged。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

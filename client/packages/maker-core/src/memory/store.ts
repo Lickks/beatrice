@@ -16,6 +16,7 @@
  *  本类是 per-workdir 单例 (manager 实例池保证), 同一 workdir 内多 session 共享同一个 store,
  *  内存里没有缓存的脏状态; 文件系统级别多 session 写撞到 OS 锁是小概率, rebuild 兜底。
  */
+// Modified by the Beatrice project.
 
 import type Database from 'better-sqlite3';
 

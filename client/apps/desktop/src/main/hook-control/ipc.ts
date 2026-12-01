@@ -9,6 +9,7 @@
  * 现值缺失尝试 refresh 一次; 登录/登出经 onAuthStateChange 触发 manager.sync
  * 即连即断。没有密钥概念, 旧 safeStorage secret 文件由 store 迁移时清理。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs';

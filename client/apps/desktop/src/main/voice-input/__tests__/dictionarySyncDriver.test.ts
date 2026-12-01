@@ -7,6 +7,7 @@
  *  - 只发给桌面 —— 手机在后台收不到 push,给它发是纯浪费;
  *  - 认不出的帧结构直接忽略,坏帧不能污染本机词典。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {

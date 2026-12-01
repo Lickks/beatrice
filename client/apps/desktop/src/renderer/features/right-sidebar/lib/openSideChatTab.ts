@@ -8,6 +8,7 @@
  * id 落回 tab state。这样"开页签"和"建会话"各失败各的,不会留下一个指向不存在
  * 会话的空页签。
  */
+// Modified by the Beatrice project.
 
 import type { NavigateFunction } from 'react-router-dom';
 import type { ChatQuote } from '@/lib/chatQuotes';

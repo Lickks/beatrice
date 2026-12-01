@@ -12,6 +12,7 @@
  *     外 / `..` 逃逸一律不改写)
  *   - rewriteToRemoteMedia(Origin):本地会话 / 已远程 / http(s) 一律不改写
  */
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 import {
   toBase64Url,

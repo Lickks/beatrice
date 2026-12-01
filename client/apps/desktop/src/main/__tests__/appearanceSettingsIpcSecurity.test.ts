@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({

@@ -26,6 +26,7 @@
  * Body height (ADR-6):
  *   No max-height / no internal scroll. Content grows naturally.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useMemo } from 'react';
 import { Bot, ChevronRight } from 'lucide-react';

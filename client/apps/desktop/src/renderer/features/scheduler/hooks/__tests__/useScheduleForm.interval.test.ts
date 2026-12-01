@@ -3,6 +3,7 @@
  *
  * @vitest-environment jsdom
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 import type { Schedule } from '@cindy/maker-scheduler';

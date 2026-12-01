@@ -10,6 +10,7 @@
  * MANAGED_WORKTREE_DIR_NAMES，含改名前的旧目录），其它一律按 no-worktree
  * 处理——绝不对非托管路径做 git 写操作。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs/promises';

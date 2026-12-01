@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 import { formatAsyncQuestionReplyDisplay, formatAsyncQuestionSupplement } from '@cindy/maker-shared/interaction';
 import type { AskUserQuestionItem, InteractionDecision, InteractionRequest } from '../../types/events.js';

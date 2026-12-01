@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createServer, type Server } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { createReadStream, constants } from 'node:fs';

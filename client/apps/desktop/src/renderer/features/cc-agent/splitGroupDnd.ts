@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { DropSide } from './splitGroupStore';
 import type { SessionDragPreviewPalette } from '../../../shared/sessionDragPreview';
 import { buildSessionDeepLink } from '@/lib/deepLink';

@@ -13,6 +13,7 @@
  * 徽标。**新增消费链路时把它的 i18n 命名空间加进 CONSUMERS 即可**,不要另写一份平行
  * 断言——漏进表就等于那条链路不受约束(2026-07-29 review 即因此漏掉登录页徽标)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

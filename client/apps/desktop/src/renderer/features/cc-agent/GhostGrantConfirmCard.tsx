@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { FileTypeTile } from '@/components/ui/file-type-tile';
 /**
  * GhostGrantConfirmCard

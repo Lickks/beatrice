@@ -10,6 +10,7 @@
  *
  * 用法：node scripts/run-bash.mjs <script.sh> [args...]（cwd 即脚本所在包目录）
  */
+// Modified by the Beatrice project.
 import { spawnSync } from 'node:child_process';
 import { resolvePosixShell } from './lib/posix-shell.mjs';
 

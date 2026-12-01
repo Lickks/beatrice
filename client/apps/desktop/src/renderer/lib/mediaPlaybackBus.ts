@@ -23,6 +23,7 @@
  *   - 不调 onpause / onended 反向更新状态——pause() 会自然派发 pause
  *     事件,各组件已经各自监听了 pause/ended 来收敛 UI。
  */
+// Modified by the Beatrice project.
 
 const registered = new Set<HTMLMediaElement>();
 

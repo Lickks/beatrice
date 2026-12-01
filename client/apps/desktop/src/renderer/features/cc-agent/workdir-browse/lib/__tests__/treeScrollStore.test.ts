@@ -6,6 +6,7 @@
  *   - 锚点是「顶部行 key + 行内偏移」，换一批行（切开关 / 刷新）后落到同一行；
  *   - scope 数有上限（LRU 淘汰），长期不关的会话不会无限堆积。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it } from 'vitest';
 

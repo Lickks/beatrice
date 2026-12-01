@@ -7,6 +7,7 @@
  *   - 显示:文字版;任务信息显示时间
  * 显式设过的值、以及从旧 cardMode 的一次性迁移,优先级都高于默认。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

@@ -152,7 +152,13 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
                            data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
     # resolve() authenticated the complete token, including its optional device suffix.
     with desktop_host.restore_device(user_id, token.partition(".")[2]):
-        return spec.handler(session, ctx, ident, args)
+        result = spec.handler(session, ctx, ident, args)
+    if name == "employee_subscription_usage":
+        # This call releases its transaction before node I/O. Read the actual
+        # authentication token again before returning the node's response.
+        with ctx.session() as current:
+            resolve(current, token)
+    return result
 
 
 def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]]:

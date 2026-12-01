@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isAwbBackedSession } from '../../../shared/awbProfile';
 import {
   isProjectDraftRightSidebarSessionId,

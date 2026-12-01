@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * UpdateBanner「查看更新公告」文字链 —— 方案 A。

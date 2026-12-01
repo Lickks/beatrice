@@ -35,6 +35,7 @@
  *   Desktop 的方案是 streaming 期间完全不渲染, 视觉上看到全是 raw markdown
  *   直到 finally — 那个体验更差, 没有借鉴。
  */
+// Modified by the Beatrice project.
 
 import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { CHAT_BODY_CLASS } from './chatChrome';

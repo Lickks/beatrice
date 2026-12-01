@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { Session } from '@/lib/ccAgent.types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;

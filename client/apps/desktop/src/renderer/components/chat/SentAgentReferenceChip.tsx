@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { CornerDownRight, FolderOpen, Globe2, Monitor, Plug } from 'lucide-react';
 
 import { i18n } from '@/i18n';

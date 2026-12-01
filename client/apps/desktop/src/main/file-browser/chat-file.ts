@@ -27,6 +27,7 @@
  * 依赖全部注入(ChatFileDeps),单测不触 electron / SSH / relay;生产默认值由
  * index.ts 注册处组装。
  */
+// Modified by the Beatrice project.
 
 import { reconstructSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import { toWorkdirRel } from '../../shared/workdirPath.js';

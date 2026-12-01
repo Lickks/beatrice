@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useTranslation } from 'react-i18next';
 import type { TemplateParameter } from '@cindy/maker-scheduler';
 

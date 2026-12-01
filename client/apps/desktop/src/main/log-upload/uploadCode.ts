@@ -9,6 +9,7 @@
  *
  * 字符集去掉 0/1/I/L/O/U（字形或读音冲突），8 位分成 `XXXX-XXXX` 两组。
  */
+// Modified by the Beatrice project.
 
 import {
   formatUploadCode,

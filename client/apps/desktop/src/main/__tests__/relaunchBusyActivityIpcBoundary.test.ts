@@ -9,6 +9,7 @@
  * 另一条要钉的:**断言必须发生在读取任何跟踪器之前**。先读后拦仍然会碰全局状态(也可能被
  * 时序侧信道观察到),所以拒绝路径下的来源读取次数必须是 0。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({

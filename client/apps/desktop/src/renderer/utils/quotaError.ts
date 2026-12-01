@@ -12,6 +12,7 @@
  * 文案 pattern 直接复用 shared 那一份（`matchesQuotaExhaustedText`），不在这里重写，
  * 避免「什么算余额耗尽」两处漂移。
  */
+// Modified by the Beatrice project.
 
 import { matchesQuotaExhaustedText } from '../../shared/providerErrors';
 

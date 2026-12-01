@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind } from '@cindy/maker-core';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';

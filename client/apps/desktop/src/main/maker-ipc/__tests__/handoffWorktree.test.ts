@@ -2,6 +2,7 @@
  * handoffWorktree 单测 —— send_to_session create + use_worktree 的 worktree 准备逻辑。
  * 依赖全 mock(不碰真 git / Electron),覆盖 base repo 三种解析路径与失败分支。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';

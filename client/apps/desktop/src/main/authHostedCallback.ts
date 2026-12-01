@@ -16,6 +16,7 @@
  * 本文件只放纯逻辑以便单测,Electron / 网络依赖留在 authManager(与
  * `authLoopbackCallback.ts` 已确立的分层一致)。
  */
+// Modified by the Beatrice project.
 import crypto from 'node:crypto';
 
 import type { DesktopAuthorizationPoll } from '@cindy/auth-client';

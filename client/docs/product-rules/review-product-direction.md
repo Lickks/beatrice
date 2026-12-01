@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Beatrice Review 产品方向
 
 > **状态**：已裁决的产品方向（authoritative）；“待确认事项”除外

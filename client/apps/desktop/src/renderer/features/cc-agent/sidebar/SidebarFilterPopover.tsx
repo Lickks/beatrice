@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ChevronDown } from 'lucide-react';
 /**
  * SidebarFilterPopover — 侧边栏显示设置菜单

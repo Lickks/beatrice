@@ -14,6 +14,7 @@
  * 脱敏只做凭证(产品口径):复用 maker-shared 的 redactSensitiveText,逐 text node
  * 改写,不碰 DOM 结构。
  */
+// Modified by the Beatrice project.
 
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { diffChars } from 'diff';

@@ -15,6 +15,7 @@
 // 只有当某条规则**仅在 Claude Code 引擎层生效**（如 CC SDK 协议细节、ToolSearch 行为
 // 等真正不可移植到其他 vendor 的内容）时，才往 .md 里加。任何 vendor-neutral / 依赖
 // 桌面端能力的规则一律放 host 层，避免再次出现两份 .md 字节级重复的局面。
+// Modified by the Beatrice project.
 import promptText from './system-prompt-append.md?raw';
 
 export const SYSTEM_PROMPT_APPEND = promptText.trim();

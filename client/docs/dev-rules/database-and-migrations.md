@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Desktop 数据库与 Migration 安全
 
 > **状态**：权威开发规则（authoritative）

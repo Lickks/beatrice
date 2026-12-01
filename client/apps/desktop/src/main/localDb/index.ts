@@ -22,6 +22,7 @@
  * 老版本退出）仍作为 Step 1 兜底;新版本不再 refresh 它,只回落到 `.bak.{ISO}`
  * （schema migration 时生成,较陈旧）作为最后保障。
  */
+// Modified by the Beatrice project.
 
 import type Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';

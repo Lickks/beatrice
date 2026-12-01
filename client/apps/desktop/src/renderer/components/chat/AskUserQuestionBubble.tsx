@@ -19,6 +19,7 @@
  *
  * Design reference: AskUserQuestion answered card — compact Q/A prefix style.
  */
+// Modified by the Beatrice project.
 
 import { answerKey } from '@cindy/maker-shared/interaction';
 import { useTranslation } from 'react-i18next';

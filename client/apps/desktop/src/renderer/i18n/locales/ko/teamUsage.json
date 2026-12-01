@@ -165,5 +165,20 @@
     "agent_error_provider_quota_limit": "모델 할당량 부족",
     "agent_error_provider_server_error": "모델 서비스 오류",
     "quota_window_exhausted": "Beatrice 5시간 할당량 소진"
+  },
+  "nodeSubscription": {
+    "title": "노드 구독 할당량",
+    "refresh": "새로 고침",
+    "no_node": "이 디지털 직원에게 할당된 실행 노드가 없습니다.",
+    "node_unavailable": "실행 노드를 사용할 수 없습니다.",
+    "assignment_changed": "실행 노드가 변경되었습니다. 새로 고침하여 현재 할당량을 확인하세요.",
+    "gateway": "게이트웨이 인증에는 구독 할당량이 없습니다.",
+    "not_configured": "구독이 구성되지 않았습니다.",
+    "no_data": "아직 구독 사용량 데이터가 없습니다.",
+    "stale": "최신 스냅샷이 만료되었습니다.",
+    "unavailable": "일시적으로 구독 사용량을 가져올 수 없습니다.",
+    "window": "사용 기간",
+    "resetUnknown": "재설정 시간 알 수 없음",
+    "collected": "수집 시각 {{time}}"
   }
 }

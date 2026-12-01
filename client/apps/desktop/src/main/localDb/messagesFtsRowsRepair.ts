@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type Database from 'better-sqlite3';
 
 const FTS_ROLE_WHITELIST = "('user', 'assistant', 'ask_user', 'plan_review')";

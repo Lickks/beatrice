@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isReviewSensitiveCredentialPath } from '@cindy/maker-core';
 
 import type { TurnChangeSetDetail } from '../../shared/turnChangeSet.js';

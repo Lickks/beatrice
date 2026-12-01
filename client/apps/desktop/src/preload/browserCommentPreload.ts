@@ -22,6 +22,7 @@
  *
  * 采集的所有信息都来自不可信网页,host 序列化时负责加 untrusted 标记。
  */
+// Modified by the Beatrice project.
 
 import { ipcRenderer } from 'electron';
 import { installHtmlPreviewFit } from './fitHtmlPreview';

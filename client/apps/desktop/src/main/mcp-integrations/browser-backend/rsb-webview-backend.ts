@@ -18,6 +18,7 @@
  * main-only; the backend has no business in the renderer. The renderer owns
  * the store / pool / `<webview>` DOM and gets driven via the bridge.
  */
+// Modified by the Beatrice project.
 
 import type {
   BrowserActRequest,

@@ -5,6 +5,7 @@
  * and managed worktree store, then delegates telemetry/worktree fallback logic
  * to sessionDirResolver.
  */
+// Modified by the Beatrice project.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';

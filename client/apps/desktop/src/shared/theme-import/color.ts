@@ -8,6 +8,7 @@
  * 算法与 `renderer/themes/__tests__/cindyThemes.test.ts` 的 parseHex / hslToRgb
  * 同源（sRGB + WCAG 相对亮度），保证导入产物与既有主题的对比度口径一致。
  */
+// Modified by the Beatrice project.
 
 export interface Rgb {
   r: number;

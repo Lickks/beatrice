@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useSyncExternalStore } from 'react';
 
 export type ComposerFollowUpBehavior = 'queue' | 'steer';

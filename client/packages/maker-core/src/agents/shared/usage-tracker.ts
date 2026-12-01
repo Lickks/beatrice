@@ -21,6 +21,7 @@
  *   - isRunning 标志                         — translator 在 push status 时拼
  *     (它属于 session lifecycle 不属于 usage)
  */
+// Modified by the Beatrice project.
 
 import type { UsageSnapshot } from '../../types/events.js';
 

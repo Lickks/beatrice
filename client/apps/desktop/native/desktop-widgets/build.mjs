@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { compileBrandAssets } from '../agent-island/live-activity/build.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

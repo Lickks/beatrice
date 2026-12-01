@@ -7,6 +7,7 @@
  *  2. 组装规则——离线按钮只在「网络层失败 + 有可用缓存」时出现,choices 与 buttons
  *     一一对应(宿主按 index 取语义,错位就会把"退出"当成"重试")。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import {

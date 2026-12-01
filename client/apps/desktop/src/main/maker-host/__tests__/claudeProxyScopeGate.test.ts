@@ -15,6 +15,7 @@
  * (xai/ 前缀主请求由 ⓪ 段 bridge 接管,在 ①/② 之前,不受本改动影响 —— 该路径依赖
  *  bridge handler 注册,scope 门单测见 providerRoute.test.ts。)
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

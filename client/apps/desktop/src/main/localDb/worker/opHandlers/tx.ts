@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { fingerprintForkMessages } from '../../forkMessageFingerprint.js';
 import { extractToolResultDiagnostics } from '@cindy/maker-shared/tool-result-compaction';
 // inproc 回滚口：仅在 XDT_DB_INPROC=true 时使用。

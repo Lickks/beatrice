@@ -5,6 +5,7 @@
  * Records are sparse and keep the remote reference used when they were saved; if that
  * reference later changes, the local patch wins and the UI exposes a conflict/reset state.
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind, ModelRegistry } from '@cindy/model-providers';
 

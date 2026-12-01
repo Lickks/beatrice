@@ -7,6 +7,7 @@
  *   4. 嵌套:workdir 非本地目录 + 会话表带 remoteHostId → SSH 二跳透传
  *   5. watch 订阅生命周期:onFsWatchSubscribed → 真实 fs 变更 → push 出口收到事件
  */
+// Modified by the Beatrice project.
 
 import { mkdtemp, mkdir, rm, writeFile as fsWriteFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';

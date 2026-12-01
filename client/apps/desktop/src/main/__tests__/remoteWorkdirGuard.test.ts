@@ -8,6 +8,7 @@
  * 或远程 /cmd 共用的本地目录安全闸。这里锁住:目录放行、文件/不存在路径拒、空路径拒、
  * 断线探测不阻塞事件循环且在业务超时内收敛。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => {

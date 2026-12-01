@@ -9,6 +9,7 @@
  *
  * 本测试直接断言 VARIANT_MAP 颜色字面量,防漂移。Toast 豁免解除后纳入定稿合同。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 import { VARIANT_MAP } from '@/components/ui/toast/Toast';
 

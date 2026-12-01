@@ -8,6 +8,7 @@
  * - desktopConfirmNotice.ts 被单测直接引入,必须保持零 electron 依赖;
  *   host.ts 顶层 import electron,静态依赖只能落在这个不进单测图的接线文件里。
  */
+// Modified by the Beatrice project.
 
 import { eq } from 'drizzle-orm';
 

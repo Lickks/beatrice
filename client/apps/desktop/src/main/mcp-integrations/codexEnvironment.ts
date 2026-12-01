@@ -5,6 +5,7 @@
  * Lazy + cached：第一次 CodexAgent.getHost() 调用时启动 HTTP bridge，整个
  * main 进程共享一份。app.before-quit 调 shutdownCodexEnvironment 收 bridge。
  */
+// Modified by the Beatrice project.
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Logger, McpProvider, McpProviderContext } from '@cindy/maker-core';

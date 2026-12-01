@@ -24,6 +24,7 @@
  *   2. 无显式选 → nativeDefaultSourceId over 已连接来源列表(= 选择器里高亮的默认源)。
  *   3. 零已连接来源 → null → 回落「消息前 N 字」启发式。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

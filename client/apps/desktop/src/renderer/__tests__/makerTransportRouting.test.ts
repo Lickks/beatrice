@@ -4,6 +4,7 @@
  *   - 本机会话           → window.electronAPI.maker.<method>(args)
  * 这是手机版(纯控制端)将要复用的同一套 channel/args 契约的回归保护。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/ccAgent.types';
 

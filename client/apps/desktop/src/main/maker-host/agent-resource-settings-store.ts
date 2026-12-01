@@ -12,6 +12,7 @@
  * 读取入口调 invalidateIfChanged(),文件被进程外修改后下次读取即生效,不需要重启;
  * 后续 Settings UI 接入(IPC 写路径)复用同一 store。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import path from 'node:path';

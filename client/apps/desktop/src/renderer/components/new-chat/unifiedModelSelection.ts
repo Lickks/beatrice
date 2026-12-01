@@ -16,6 +16,7 @@
  *   3. **深度只存 canonical key**:`Effort` 全程是 `EFFORT_VALUES` 里的键,显示文案另查
  *      (i18n `effortLevels.*`),绝不把翻译过的文案回灌进配置。
  */
+// Modified by the Beatrice project.
 
 import type { UnifiedAgentCapability, UnifiedModelEntry } from '@cindy/model-providers';
 

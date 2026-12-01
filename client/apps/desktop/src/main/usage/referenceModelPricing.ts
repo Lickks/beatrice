@@ -4,6 +4,7 @@
  * 数据只来自公共 Model Registry 与用户覆盖，用于 BYOK / 订阅价值估算。Beatrice AI
  * Gateway 的模型与售价由 modelPricing.ts 独占维护，本模块显式拒绝 XD 数据。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow } from 'electron';
 

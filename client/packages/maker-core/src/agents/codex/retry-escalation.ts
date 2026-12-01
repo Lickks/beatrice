@@ -15,6 +15,7 @@
  * claude-code 侧有等价的 upstream_response_idle_timeout watchdog
  * (claude-code/index.ts), codex 此前没有任何对应物。
  */
+// Modified by the Beatrice project.
 
 /** 同 turn 重试次数达到该值即升级 (daemon 重试约 1 次/秒, ≈30s)。 */
 export const RETRY_ESCALATION_MAX_COUNT = 30;

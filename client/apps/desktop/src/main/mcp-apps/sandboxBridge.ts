@@ -1,4 +1,5 @@
 /** This document owns the App transport. The top Renderer only observes UI state. */
+// Modified by the Beatrice project.
 export function mcpAppDirectSandboxDocument(resourceUrl: string, bridgeUrl: string, scheme: 'light' | 'dark' = 'light'): string {
   const encode = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c');
   return `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${scheme === 'dark' ? 'dark' : 'light'}}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}</style></head><body><script>

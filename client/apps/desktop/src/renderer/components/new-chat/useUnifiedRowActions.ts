@@ -16,6 +16,7 @@
  *
  * 本 hook 持有写入锁；点亮反馈的计时器留在组件里，经 `onFavoriteFlash` 回调触发。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef, useState } from 'react';
 

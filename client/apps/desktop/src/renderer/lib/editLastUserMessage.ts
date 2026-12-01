@@ -24,6 +24,7 @@
  *     ChatInput 会收到通知立即回填),与 Rewind 按钮的"预填输入框"UX 收敛到
  *     同一条路。store 侧的 error banner 由 sendMessage 内部错误处理负责。
  */
+// Modified by the Beatrice project.
 
 import { ApiError } from '@/lib/httpClient';
 import { rewindCommit as rewindCommitService } from '@/lib/sessionService';

@@ -16,6 +16,7 @@
  *
  * 本模块只放可测的纯遍历逻辑;maker-host 负责装配 deps 并在重建点调用。
  */
+// Modified by the Beatrice project.
 
 import type { RemoteHost } from '@cindy/maker-remote-ssh';
 

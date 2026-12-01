@@ -12,6 +12,7 @@
  *     真正的 get_capabilities 描述藏在 list_tools 返回里
  *  3. 未来要加 get_shortcuts / get_changelog 这类同源工具时直接 register 即可
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 
 import type { InteractionDecision, InteractionRequest } from '@cindy/maker-core';

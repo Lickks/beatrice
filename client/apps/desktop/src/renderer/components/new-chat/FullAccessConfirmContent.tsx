@@ -6,6 +6,7 @@
  * 文字色阶改用 --text-primary / --text-secondary(原因见行内注释)。文案在
  * newChat.chatInput.fullAccessConfirmation.*,此处只负责排版。
  */
+// Modified by the Beatrice project.
 import { FolderOpen, Globe, Terminal, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 

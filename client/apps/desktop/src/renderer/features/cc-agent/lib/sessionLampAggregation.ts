@@ -17,6 +17,7 @@
  * 组件里调用聚合时必须把 useRemoteSessionActivityRevision() 纳入 memo/callback
  * 依赖,否则跟不上被控端 relay 推送(RailNav / CCAgentSidebarUpper 同款先例)。
  */
+// Modified by the Beatrice project.
 
 import { getRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { getStartingSessionIds } from '@/lib/sessionStartingStore';

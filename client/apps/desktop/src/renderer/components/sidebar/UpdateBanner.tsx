@@ -44,6 +44,7 @@
  * superseding 状态下 banner 顶部刻意不显示新版本号 —— 新版还在下,显示版本号等于撒谎;
  * 下载完成后主进程会把 status 切回 'ready' 且 version 升级到新版,banner 自动刷新。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';

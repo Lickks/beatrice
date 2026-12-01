@@ -5,6 +5,7 @@
  * not use this gate. Account services must check it at their main-process
  * boundary even when the renderer also hides their entry point.
  */
+// Modified by the Beatrice project.
 import {
   getActiveAppSession,
   isAppSessionBoundaryPending,

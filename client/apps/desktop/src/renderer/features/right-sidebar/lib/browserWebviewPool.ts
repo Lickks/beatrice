@@ -26,6 +26,7 @@
  * 范围内不处理(全量 reload 时 document.body 会被换,旧节点跟着被 GC)。线上
  * 不会触发。
  */
+// Modified by the Beatrice project.
 
 import type { WebviewTag } from 'electron';
 

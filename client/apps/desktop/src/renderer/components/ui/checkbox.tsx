@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { forwardRef, type InputHTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';

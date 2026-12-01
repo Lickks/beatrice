@@ -6,6 +6,8 @@ Beatrice 是一个面向团队的自托管 AI 工作台。在团队自己的 Lin
 
 [部署服务端](docs/ops/部署手册-生产总览.md) · [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [反馈问题](https://github.com/Lickks/beatrice/issues)
 
+![Beatrice Solo 桌面工作台](docs/assets/beatrice-solo.png)
+
 ## 设计理念
 
 团队共用的是执行节点上的 **Claude 订阅**。每个人独立使用的是 **Beatrice 账号和工作环境**。
@@ -13,6 +15,23 @@ Beatrice 是一个面向团队的自托管 AI 工作台。在团队自己的 Lin
 - **订阅和执行都留在服务器。** 管理员在执行节点上完成 Claude 订阅授权。分到同一份订阅的成员，由同一节点上的 Claude Code 使用这份登录并向 Anthropic 发起请求。成员换一台电脑登录 Beatrice，Claude Code 仍在服务器上运行。
 - **每个成员都有自己的隔离环境。** 执行节点给每个 Beatrice 账号分配独立的 Linux 用户、家目录和工作区。AI 以该用户身份在沙箱里运行，其他成员的目录不挂载到它的环境里。项目文件、会话历史和运行进程按账号隔离。
 - **用一个管理端管整个团队。** 成员增减、订阅配置和用量管理都在同一个网页管理端完成。
+
+## 系统架构
+
+![Beatrice 团队使用架构。桌面端登录控制面后直连执行节点。节点统一管理订阅，每个成员在独立的 Linux 环境里工作。](docs/assets/beatrice-architecture.png)
+
+一套部署由 **一个控制面和一台或多台 Linux 执行节点**组成。控制面负责登录、节点分配、团队协作和网页管理端。执行节点运行 Claude Code 与 Codex、维护共享订阅，并按成员记录用量。登录后，桌面端拿着短期凭证直连成员所属节点。
+
+| 链路 | 协议与用途 |
+| --- | --- |
+| 桌面端 → 控制面 | **HTTPS** 登录；通过 **SSE** 接收 Team 实时事件。管理浏览器也通过 HTTPS 访问控制面。 |
+| 控制面 ↔ 执行节点 | **HTTP(S)** 心跳、配置同步和节点管理请求。 |
+| 桌面端 ↔ 执行节点 | **HTTP(S)** RPC 和文件上传下载；**WebSocket** 传输对话、交互终端和文件变更通知，启用 TLS 后使用 **WSS**。 |
+| 执行节点 → 引擎 | 通过本地 **Unix Socket** 接入每个成员的引擎进程。Claude 的对话通道使用 cc-mgr 的 **NDJSON** 消息，Codex 使用 app-server 的 **JSON-RPC**。 |
+| 引擎 → 工具 | 通过 **MCP** 调用工具。本地 MCP 服务可走 **stdio**，远程服务可走 **HTTP / SSE**。图中左向虚线表示服务器上的 AI 发起工具调用，由在线的 Beatrice 桌面端在成员电脑上运行命令、读写文件。 |
+| 引擎 → 模型服务 | 订阅模式下，节点上的引擎通过 **HTTPS** 连接 Anthropic 或 OpenAI。 |
+
+控制面和执行节点使用 **MySQL** 保存服务端元数据。控制面使用 **MinIO** 保存附件、头像和安装包。工作区留在执行节点的数据卷上，桌面端使用本地 **SQLite** 保存客户端数据。[部署拓扑](docs/ops/部署手册-生产总览.md#1-拓扑)
 
 ## Solo · 团队里每个人的 AI 工作台
 
@@ -45,3 +64,7 @@ Team 的任务协作参考 [Multica](https://multica.ai/docs/zh)。团队可以�
 3. **打开项目，发出第一个任务。** 在 Solo 新建项目或导入代码，选择 Claude Code 或 Codex，告诉它要做什么、怎样算完成。[五分钟上手](server/control-plane/docs-site/guide/quickstart.md)
 
 桌面客户端基于 [Cindy](https://github.com/makecindy/cindy)。欢迎通过 [GitHub Issues](https://github.com/Lickks/beatrice/issues) 反馈问题，或 fork 后提交 Pull Request。
+
+## 许可证
+
+Beatrice 源代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。桌面端保留 Cindy 的[许可文本](client/LICENSE)和[署名说明](client/NOTICE)。第三方组件沿用各自的许可证。

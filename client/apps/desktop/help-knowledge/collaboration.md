@@ -3,6 +3,7 @@ id: collaboration
 title: Collaboration mode (lead + workers)
 summary: Turn on Collab to bring one or more worker agents in beside your session and delegate tasks to them.
 ---
+<!-- Modified by the Beatrice project. -->
 
 Collaboration ("协同" / Collab) lets one session — the **lead** — bring in one or more **worker** agents to run alongside it (a "team"). The lead delegates tasks to workers through a built-in MCP, and you can watch and steer each worker.
 

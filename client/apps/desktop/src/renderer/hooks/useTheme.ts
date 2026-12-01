@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState } from 'react';
 import { createElement, type ReactNode } from 'react';
 

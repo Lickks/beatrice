@@ -17,6 +17,7 @@
  *   F12 Other tools (Bash/Grep/...) toggle inline input/output details,
  *       not the payload Lightbox.
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

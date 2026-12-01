@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * OpenAI 向导必须以本次显式授权结果为完成边界。

@@ -22,6 +22,7 @@
  *   - 升级成功: main 推 available=null → useCcMgrUpgrade(hostId) 返 null → banner 自身消失
  *   - 升级失败: catch error → toast.error 弹错误, banner 回到 idle 让用户重试
  */
+// Modified by the Beatrice project.
 
 import { useSyncExternalStore, useCallback, useState } from 'react';
 import { ArrowUpCircle, X } from 'lucide-react';

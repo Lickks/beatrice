@@ -13,6 +13,7 @@
  *  2. `gh-cli` —— 本机 `gh auth token`(与 PR 状态徽标同一个来源)。
  * 两者都没有属于正常状态,不去碰 GitHub 匿名额度(60 req/h,很快 403)。
  */
+// Modified by the Beatrice project.
 
 import { GithubClient } from '@cindy/github-client';
 

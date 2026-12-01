@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '@cindy/maker-core';
 import { createGeneratedImageDelivery, stableImageIds } from '../generatedImageDelivery.js';

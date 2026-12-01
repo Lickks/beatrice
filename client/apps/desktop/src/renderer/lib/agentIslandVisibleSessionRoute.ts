@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { matchPath } from 'react-router-dom';
 
 const NON_SESSION_CC_AGENT_SEGMENTS = new Set([

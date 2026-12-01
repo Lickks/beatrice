@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SessionRowSnapshot } from '../localDb/ipc/sessions.js';
 
 /**

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';

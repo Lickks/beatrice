@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { observeHostTheme, readHostColorScheme } from '@/beatrice-brain/ghostPanelTheme';
 import { findMcpAppBackdropColor } from './mcpAppBackdrop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';

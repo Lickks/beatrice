@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { pickFileIcon } from '@/components/ui/file-type-icon';
 import { MENU_CURRENT_ROW_ATTR, MENU_ROW_ATTR, currentMarkedRow } from '@/components/ui/dropdown-menu-highlight';
 import {

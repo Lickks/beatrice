@@ -18,6 +18,7 @@
  * 安全:开关关闭时 server 已拒转发 link-open/invoke(第一道);此处执行前再查
  * 本地 settings(第二道),server 缓存陈旧 / 被绕过时兜底。
  */
+// Modified by the Beatrice project.
 
 import {
   computeAllowlistHash,

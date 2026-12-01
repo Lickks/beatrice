@@ -8,6 +8,7 @@
  * 视觉:复用统一 AutomationTimerIcon。全部绑定均 paused 时主图标弱化 +
  * 右下叠 Pause mini-badge，不替换 Timer、不改变占位。
  */
+// Modified by the Beatrice project.
 
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';

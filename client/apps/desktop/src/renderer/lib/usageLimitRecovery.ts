@@ -6,6 +6,7 @@
  * an HTTP status / codexErrorInfo / human-readable message. Keep this
  * deliberately conservative because this result exposes an Automation action.
  */
+// Modified by the Beatrice project.
 
 import { isAwbQuotaStopData } from '../../shared/awbQuotaError';
 import { isClaudeUsageLimitMessage } from '@cindy/maker-shared/error-redaction';

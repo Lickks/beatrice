@@ -4,6 +4,7 @@
  * usage 数据源是 host-level 副作用层，不属于 Maker；通过 deps 显式注入能让测试不
  * import Electron / runtime config。
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind } from '@cindy/maker-core';
 import type {

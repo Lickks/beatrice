@@ -6,6 +6,7 @@
  * - 不支持的能力默认抛 NotSupportedError，子类按 capabilities 覆盖
  * - 持有依赖注入的 deps，但具体使用由子类决定
  */
+// Modified by the Beatrice project.
 
 import type { AutoReviewUserIntent } from './shared/auto-review-decision.js';
 import type {

@@ -3,6 +3,7 @@
  * 红点派生语义的行为规格(2026-07 统一):红点是「未处理告警」集合的投影 ——
  * 横幅不被处置就不消失。这些用例正是用户反馈的割裂点的回归护栏。
  */
+// Modified by the Beatrice project.
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

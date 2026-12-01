@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { normalizeWebhookTrigger } from '../webhook-trigger.js';
 import { EventEmitter } from 'node:events';
 import type {

@@ -13,6 +13,7 @@
  * Without this, Electron fails much later with `spawn ENOEXEC` (missing CLI) or
  * `no such module: vec0` (pointer-only sqlite-vec).
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

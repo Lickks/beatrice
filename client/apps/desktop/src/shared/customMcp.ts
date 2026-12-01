@@ -12,6 +12,7 @@
  * providerSecrets 的 customMcpSecretStorageKey）；stdio 的 env 不含密钥语义，
  * 直接明文存在配置里（用户自己填的本机命令参数，不是远程鉴权凭证）。
  */
+// Modified by the Beatrice project.
 
 /** 支持的 transport 类型。 */
 export const MCP_TRANSPORTS = ['http', 'sse', 'stdio'] as const;

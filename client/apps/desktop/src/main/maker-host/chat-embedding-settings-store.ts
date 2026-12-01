@@ -10,6 +10,7 @@
  * enabled:false 能证明用户明确关闭过。升级时把这份 opt-out 归给第一个稳定云账号；
  * 本地模式过去不展示该开关，不参与认领。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import { randomUUID } from 'node:crypto';

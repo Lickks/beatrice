@@ -10,6 +10,7 @@
  *    import electron(否则 package 无法在非 Electron 宿主复用,也会污染依赖方向),
  *    所以这两个函数都由 desktop main 在 mcp-providers.ts 闭包注入。
  */
+// Modified by the Beatrice project.
 
 import type { LiziMcpLogger, LiziMcpSessionContext } from '../types.js';
 

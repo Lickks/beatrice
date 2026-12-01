@@ -5,6 +5,7 @@
  * allow-listing, hardened defaults) and the header injector
  * (mainFrame-only rewrite, pre-existing CSP stripping, subresource passthrough).
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

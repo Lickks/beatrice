@@ -10,6 +10,7 @@
  * 源文件没给的角色一律**推导**而非留空(VSCode 自己也是这么干的:主题只写一部分
  * workbench 色,其余由内建默认派生),并把推导过的角色名放进报告。
  */
+// Modified by the Beatrice project.
 
 import {
   isDarkBackground,

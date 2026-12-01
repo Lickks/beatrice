@@ -23,6 +23,7 @@
  * 与 SidebarWindowLayout 一样挂 useDeviceLinkRemoteProjects:device-link 远程会话镜像是
  * 每个 renderer 一份,store 靠它识别不可持久化会话。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -18,6 +18,7 @@
  *   4. 其余                —— 进入会话审批（第三方 server、cindy_ssh、插件 ghost_call…）
  * 风险分类不覆盖会话档位：Full access 免操作审批，Auto 走统一审阅，Ask 才交用户确认。
  */
+// Modified by the Beatrice project.
 
 import type {
   McpToolApprovalContext,

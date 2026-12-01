@@ -23,6 +23,7 @@
  * TOML 值形态与 mcp-integrations/codexEnvironment.ts 一致:字符串带双引号,
  * 数字/布尔裸写。
  */
+// Modified by the Beatrice project.
 
 import {
   effectiveSourceIdForModel,

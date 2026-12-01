@@ -5,6 +5,7 @@
  *  - payload 运行时校验(throwIpcError INVALID_PARAMS)
  *  - sender 归属校验:SET_CONTEXT / SEND_COMMAND 只信主窗、READY 只信子窗口
  */
+// Modified by the Beatrice project.
 
 import { ipcMain } from 'electron';
 import type { BrowserWindow } from 'electron';

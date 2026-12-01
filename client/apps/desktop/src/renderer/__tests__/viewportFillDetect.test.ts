@@ -11,6 +11,7 @@
  *  - 三种典型场景 (短 session DB 还能拉 / 长 session 已可滚 / 短 session DB 没历史)
  *    + 二段式 trace replay (回归锚点, 防止顺序写错)
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import {

@@ -1,4 +1,5 @@
-﻿import type { TFunction } from 'i18next';
+﻿// Modified by the Beatrice project.
+import type { TFunction } from 'i18next';
 
 import { TAB_LABEL_KEY, type SettingsTab } from '@/lib/tabLabels';
 

@@ -5,6 +5,7 @@
 //  - navigate / screenshot / pdf go straight to the guest WebContents
 //  - snapshot / non-evaluate act actions use the bounded CDP automation helper
 //  - advanced unsupported actions yield a structured error (no throw)
+// Modified by the Beatrice project.
 
 import fs from 'node:fs/promises';
 import { writeFileSync, realpathSync } from 'node:fs';

@@ -4,6 +4,7 @@
  * The concrete runtime can be backed by an upstream-synced implementation. This
  * file is the stable boundary consumed by MCP wrappers and desktop host code.
  */
+// Modified by the Beatrice project.
 
 export type BrowserControlAction =
   | 'recipeCommand'

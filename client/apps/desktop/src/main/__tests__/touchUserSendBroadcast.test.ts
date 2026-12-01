@@ -14,6 +14,7 @@
  * drizzle / electron / 副作用模块的 mock 方式对齐 patchMessageAgentMeta.test.ts。
  * 捕获用的 spy / 数组放进 vi.hoisted —— vi.mock 工厂被提升到文件顶,不能引用普通顶层变量。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 

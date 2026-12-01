@@ -2,6 +2,7 @@
  * Require the renderer's word key and an exact removal: other classes, text,
  * styles and batched layout changes must still invalidate row geometry.
  */
+// Modified by the Beatrice project.
 function isCompletedFade(record: MutationRecord): boolean {
   if (record.type !== 'attributes' || !(record.target instanceof HTMLElement)
     || !record.target.hasAttribute('data-wf-key')) return false;

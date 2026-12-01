@@ -4,6 +4,7 @@
  * 原始 Error.message 可能带 userData 绝对路径(electron-store 初始化失败)或上游响应
  * 片段,不得跨 Main/Renderer 边界(engineering-conventions §2)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

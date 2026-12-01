@@ -9,6 +9,7 @@
  * 取色的唯一入口——token 注册在 themes/colors.ts(wave4 组 PR0a;组件色组
  * PR1,token-decision-table §3)。
  */
+// Modified by the Beatrice project.
 
 /** 桌面画布(figma §5.1,1819×2098)。 */
 export const STAGE = { width: 1819, height: 2098 } as const;

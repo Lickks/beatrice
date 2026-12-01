@@ -12,6 +12,7 @@
  * The renderer never touches tokens directly — it calls IPC endpoints
  * exposed by this module and receives state updates via 'auth:state-change'.
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, net, safeStorage, app, shell } from 'electron';
 import crypto from 'node:crypto';
@@ -1251,13 +1252,8 @@ async function runAuthRefreshWithReplacementRetry(
 /**
  * 广播到所有未销毁的 BrowserWindow。
  *
- * 不能用 `BrowserWindow.getAllWindows()[0]` —— voice-input overlay
- * (`voice-input/global.ts:prewarmGlobalVoiceInputOverlay`) 启动期就 prewarm
- * 出一个 hidden + skipTaskbar + focusable:false 的 BrowserWindow,[0] 经常
- * 是它。这条踩坑在 `bootstrap-electron.ts:557-559` 已经为 `focusMainWindow`
- * 显式记录过;这里曾经用 [0] 发 'auth:state-change',结果是登出后真正的
- * 主窗 renderer 永远收不到 state-change,`isAuthenticated` 留在 true,
- * ProtectedRoute 不跳 /login —— 表现就是"settings 里点退出后界面没反应"。
+ * 窗口列表可能先返回语音浮窗等辅助窗口。广播给所有窗口才能保证主窗
+ * 收到 auth:state-change，在登出后由 ProtectedRoute 跳到登录页。
  *
  * 项目内 IM / spend / maker / mcp-integrations 等广播器都是 forEach 全部
  * 窗口,本函数沿用同样语义;overlay 等无 listener 的窗口会忽略该事件,无副作用。

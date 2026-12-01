@@ -10,6 +10,7 @@
  * errno，payload 自行 JSON 序列化，理由见调用处）——跳过是逐条发生的，逐条打会被
  * 反复调用的发现路径放大成日志洪水。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 

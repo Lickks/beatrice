@@ -16,6 +16,7 @@
  * 错误契约(与引擎 runLocalHandler 对齐):本 handler 内部把可预期错误写成 Anthropic 风格
  * error 响应;意外抛错交给引擎(未写头 → 502 fail-open)。
  */
+// Modified by the Beatrice project.
 
 import type { ServerResponse } from 'node:http';
 

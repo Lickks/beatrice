@@ -1,4 +1,5 @@
 /** Provider snapshots are adapted here; the card renders only this common presentation model. */
+// Modified by the Beatrice project.
 import type { TFunction } from 'i18next';
 import type { CodexRateLimitResetSummary } from '@cindy/maker-shared/session-controls';
 import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';

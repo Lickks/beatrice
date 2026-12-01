@@ -165,5 +165,20 @@
     "agent_error_provider_quota_limit": "模型額度不足",
     "agent_error_provider_server_error": "模型服務出錯",
     "quota_window_exhausted": "Beatrice 5 小時額度用完"
+  },
+  "nodeSubscription": {
+    "title": "節點訂閱配額",
+    "refresh": "重新整理",
+    "no_node": "此員工尚未指派執行節點。",
+    "node_unavailable": "執行節點暫時無法使用。",
+    "assignment_changed": "員工已移至其他節點，重新整理後可查看目前的配額。",
+    "gateway": "閘道驗證沒有訂閱配額。",
+    "not_configured": "尚未設定訂閱。",
+    "no_data": "目前沒有訂閱用量資料。",
+    "stale": "最近一次快照已過期。",
+    "unavailable": "暫時無法讀取訂閱用量。",
+    "window": "用量時段",
+    "resetUnknown": "重設時間未知",
+    "collected": "收集於 {{time}}"
   }
 }

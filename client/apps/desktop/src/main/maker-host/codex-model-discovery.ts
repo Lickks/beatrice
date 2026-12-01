@@ -10,6 +10,7 @@
  * mapper 与 fs 读分离:`mapCodexModelsToCatalog` 是纯函数(单测覆盖),`readCodexDiscoveredModels`
  * 只负责验证 Beatrice OAuth 边界并读自管 cache。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import fsp from 'node:fs/promises';

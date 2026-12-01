@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import type { SettingsSearchModule } from './settingsSearchTypes';
 

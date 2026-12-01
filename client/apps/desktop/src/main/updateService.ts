@@ -19,6 +19,7 @@
  * ProgressNormalizer so the renderer never sees out-of-range / non-monotonic
  * values — fixing the "progress bounces to 0" regression at the caller layer.
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
 import { buildMacOSUpdateScript } from './updateScriptMacOS';

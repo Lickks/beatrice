@@ -14,6 +14,7 @@
  *   - 基础配置到位后渲染;电脑权限与浏览器健康检测独立补齐,不阻塞整页。
  * 浏览器开关读写完全复用 builtin plugin IPC, 不新造持久化通道。
  */
+// Modified by the Beatrice project.
 
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';

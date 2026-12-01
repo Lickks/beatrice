@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 /**
  * SessionShareImportWizard — .cshare(含旧 .xdtshare)会话导入向导。

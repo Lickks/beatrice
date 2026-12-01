@@ -34,6 +34,7 @@
  *     设置触发; 若此刻 host 上有 live turn, 对账推迟 (turn-done 与下次
  *     session start 的 reconcile 都会补刀), 不 mid-turn 杀 daemon。
  */
+// Modified by the Beatrice project.
 
 import type { HostConfig, RemoteHost } from '@cindy/maker-remote-ssh';
 import { REMOTE_AGENT_PROXY_ENV_PATH, REMOTE_INSTALL_ROOT } from '@cindy/maker-remote-ssh';

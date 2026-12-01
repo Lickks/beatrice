@@ -4,6 +4,7 @@
  * 该入口只暴露 beatrice_helper 已有 history reader 的只读能力，不开放跨会话扫描。
  * 参数在被控端再次校验，避免 allowlist 只能校验 channel、不能校验 payload 的缺口。
  */
+// Modified by the Beatrice project.
 import { ipcMain } from 'electron';
 import { eq } from 'drizzle-orm';
 import { DL_HISTORY_MESSAGES_CHANNEL } from '@cindy/device-link';

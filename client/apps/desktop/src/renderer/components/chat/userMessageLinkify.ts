@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { TEAM_CHAT_LINK_SOURCE, teamChatLinkRoute } from './TeamChatLink';
 import {
   BARE_HTTP_URL_RE_SOURCE,

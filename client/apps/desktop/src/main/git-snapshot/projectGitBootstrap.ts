@@ -6,6 +6,7 @@
  * silently mutating default-off projects. Non-empty folders are left untouched
  * until a future explicit-confirmation flow exists.
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

@@ -4,6 +4,7 @@
  * Keeps index and worktree states separate so one path can appear in both the
  * staged and unstaged sources.
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

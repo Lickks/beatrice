@@ -35,6 +35,7 @@
  * 追上)或用户产生主动滚动意图(wheel / touch / 方向键)时回归几何真值;
  * 3s 安全兜底防"点完不动"卡住乐观态,与 CHIP_JUMP_SAFETY_MS 同源经验值。
  */
+// Modified by the Beatrice project.
 
 import {
   useCallback,

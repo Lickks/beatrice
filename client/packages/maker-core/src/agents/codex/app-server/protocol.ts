@@ -12,6 +12,7 @@
  *   - E:\AIWork\codex\codex-rs\app-server-protocol\src\protocol\v2.rs (Thread/Turn/Item)
  *   - E:\AIWork\codex\codex-rs\app-server-protocol\src\protocol\common.rs:1406-1487 (Notification 方法名表)
  */
+// Modified by the Beatrice project.
 
 import type {
   AccountCreditsSnapshot,

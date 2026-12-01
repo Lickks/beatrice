@@ -4,6 +4,7 @@
 // 发出安装包。打包目标跟随宿主（Windows/Linux x64，macOS arm64），不交叉打包。
 // 用 node 内置 test runner，不依赖 vitest。被测逻辑以纯函数为主，版本占位契约
 // 包含少量仓库内文件 IO。
+// Modified by the Beatrice project.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -17,6 +17,7 @@
  * 的灰字仅用于纯文字提示态——本期所有 unclassified 都是真实 Session（包括未起名
  * 草稿），照普通行渲染即可，标题由 `lib/sessionDisplayTitle` 兜底成「未命名任务」。
  */
+// Modified by the Beatrice project.
 
 import { SessionEntryList } from '../SessionEntryList';
 import type { SessionClickHandler } from '../SessionItem';

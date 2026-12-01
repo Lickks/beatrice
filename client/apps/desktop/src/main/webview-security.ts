@@ -21,6 +21,7 @@
  * 注入 preload + 改 partition),断言 hardener 输出全部锁死且 partition 强制成
  * BROWSER_PARTITION。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

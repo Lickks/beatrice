@@ -6,6 +6,7 @@
  * 186 个未关闭会话耗尽 V8 堆。修复:fire 的收尾包装在 run 终态后关闭 ephemeral 会话
  * (非 heartbeat、非持续会话),数据已落库不丢,UI 打开走 lazy resume。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 beforeEach(() => {

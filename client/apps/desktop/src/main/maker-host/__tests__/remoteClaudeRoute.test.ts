@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // remote-claude-route 只做纯路由 → cc env 翻译,带副作用的依赖全部 mock(其中

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const execute = vi.hoisted(() => {

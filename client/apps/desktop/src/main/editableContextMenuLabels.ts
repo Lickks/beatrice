@@ -8,6 +8,7 @@
  * 措辞取各平台系统级编辑命令的既有译法(macOS 菜单栏 / Chromium 右键菜单),不自造:
  * 用户对这几个词的预期由操作系统而非 Beatrice 建立。
  */
+// Modified by the Beatrice project.
 import type { SupportedLocale } from '../shared/locale.js';
 
 export interface EditableContextMenuLabels {

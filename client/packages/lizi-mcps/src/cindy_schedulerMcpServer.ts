@@ -19,6 +19,7 @@
  *    SCHEDULER_NOT_READY，与 IPC 嗅探规则同源（scheduler/errors.ts）
  *  - 读 tool（list/get/list_runs）payload 与 maker.schedule.list() 同形透传
  */
+// Modified by the Beatrice project.
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 

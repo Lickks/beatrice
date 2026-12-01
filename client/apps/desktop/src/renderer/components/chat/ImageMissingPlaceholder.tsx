@@ -10,6 +10,7 @@
  *   - ImageLightbox is the exception — it closes on error rather than swap to
  *     this card, since the lightbox is meant to magnify a known-good image.
  */
+// Modified by the Beatrice project.
 
 import { ImageOff, LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

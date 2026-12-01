@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { traceHasChart } from '@cindy/maker-shared/usage-format';
 import { TurnGenerationTrace } from '@/components/status/TurnGenerationTrace';
 import { UsageCostPopover } from '@/components/status/UsageCostPopover';

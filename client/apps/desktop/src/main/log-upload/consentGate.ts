@@ -11,6 +11,7 @@
  *
  * 纯逻辑：所有读取注入。
  */
+// Modified by the Beatrice project.
 
 /**
  * 闸的判定结果。只有两态——原来那个 `unknown`（开关记录读不出来）随开关一起去掉了：

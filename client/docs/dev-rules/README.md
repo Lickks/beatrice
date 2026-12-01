@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 开发规则
 
 这里存放 Cindy 客户端仓的工程约束、实现规则、开发流程和验证方法。

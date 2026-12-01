@@ -5,6 +5,7 @@
  * handler body 在 usageHandlers.ts；host-level usage 依赖在这里注入，避免测试 import
  * handler 时拉起 Electron / runtime config 副作用。
  */
+// Modified by the Beatrice project.
 
 import { scryptSync } from 'node:crypto';
 import path from 'node:path';

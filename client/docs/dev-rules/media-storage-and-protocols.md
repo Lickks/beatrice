@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Desktop 媒体存储与协议
 
 > **状态**：权威开发规则（authoritative）

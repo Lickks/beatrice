@@ -36,6 +36,7 @@
  * 就取消(是自动衔接的中间态),排空到真正 idle 才触发一次。error / side-task /
  * 静默完成不走去抖(见下方分支)。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';

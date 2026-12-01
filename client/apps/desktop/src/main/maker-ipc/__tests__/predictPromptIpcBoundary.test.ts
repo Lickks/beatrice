@@ -5,6 +5,7 @@
  * 按 docs/dev-rules/electron-security-and-process-boundaries.md §5,执行副作用前
  * 必须做 sender 断言 + 运行期结构/长度/枚举校验(TS 类型不等于运行期校验)。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({

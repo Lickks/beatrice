@@ -16,6 +16,7 @@
  * 的最小 localStorage stub。node 的 globalThis.navigator 没有 locks,所以除并发那一组外
  * 全部走「锁不可用 → 跳过重放」的退化路径 —— 整份用例同时也是那条退化路径的回归。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 

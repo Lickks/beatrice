@@ -8,6 +8,7 @@
  * 用 `notifications.chibiMode` 持久化。旧键 `notifications.chibiEnabled=false`
  * 映射为 `off`，其余视为默认 `always`。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useState } from 'react';
 

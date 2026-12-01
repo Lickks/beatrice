@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentEvent, SessionSendOptions, UserMessage } from '@cindy/maker-core';
 import { describe, expect, it, vi } from 'vitest';
 

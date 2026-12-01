@@ -10,6 +10,7 @@
  * (loader 的 update input 不含 targetSessionId key,解绑无法落库,提供按钮只会
  * 制造静默失败)。
  */
+// Modified by the Beatrice project.
 
 import { ExternalLink, Unlink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

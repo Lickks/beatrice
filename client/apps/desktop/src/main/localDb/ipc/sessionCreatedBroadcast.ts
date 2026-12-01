@@ -5,6 +5,7 @@
  * Maker / scheduler / plugin / IM / fork / hook / learn 必须走这里，
  * 不要再复制 tapWindowBroadcast + webContents.send 循环。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow } from 'electron';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const MACOS_UPDATE_RELAUNCH_ARG = '--beatrice-update-relaunch';
 
 export type UpdateSystemIdleState = 'active' | 'idle' | 'locked' | 'unknown';

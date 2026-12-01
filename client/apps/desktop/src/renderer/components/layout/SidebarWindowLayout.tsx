@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
  * SidebarWindowLayout —— 右侧栏独立子窗口的根组件(路由 `/sidebar-window`)。

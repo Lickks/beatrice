@@ -14,6 +14,7 @@
  * hooks/__tests__/useSessionGitContext.remote.test.ts);断线判定本身是纯 store
  * 读取,直接行为测试。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

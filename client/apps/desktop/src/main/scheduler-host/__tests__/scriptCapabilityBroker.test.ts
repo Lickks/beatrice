@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import * as fs from 'node:fs';

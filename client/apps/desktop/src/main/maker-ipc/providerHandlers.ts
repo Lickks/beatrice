@@ -13,6 +13,7 @@
  * 副作用（CRUD 成功后刷新 active-catalog + 广播 PROVIDER_CHANGED）经 deps 注入，
  * handler body 可脱 Electron 用 IpcHarness + 内存 db 直接 invoke 单测（规则 14）。
  */
+// Modified by the Beatrice project.
 
 import {
   isLoopbackProviderUrl,

@@ -6,6 +6,7 @@
  * kept behind it so renderer effects are never clipped while System Settings
  * remains fully interactive.
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

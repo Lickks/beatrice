@@ -1,6 +1,7 @@
 /**
  * session-title-rename/index.ts —— rename_sessions 确认桥 holder。
  */
+// Modified by the Beatrice project.
 
 import type {
   RenameSessionsConfirmBridge,

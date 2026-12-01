@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { getAppCapabilities } from '../appCapabilities.js';
 import { getProviderSecretStore } from '../secrets/providerSecretStore.js';
 

@@ -16,6 +16,7 @@
  *     同步给运行时（覆盖 maker.createSession 复用 active session 忽略 opts.model 的路径）
  *     + backfillSessionMeta 落库；schedule.model 留空才沿用 meta.model，且不触发 setModel。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 beforeEach(() => {

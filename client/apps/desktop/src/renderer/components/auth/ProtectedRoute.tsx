@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Fragment } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 

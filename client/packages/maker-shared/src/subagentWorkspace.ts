@@ -7,6 +7,7 @@
  * different native identities. Renderer code must use `id`; harness adapters
  * may add opaque `providerRunIds` without changing the product model.
  */
+// Modified by the Beatrice project.
 
 export type SubagentProvider = 'claude-code' | 'codex' | 'pi';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Settings } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';

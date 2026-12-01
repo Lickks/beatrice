@@ -2,6 +2,7 @@
  * 导出编排集成测试:mock DB / bridge / 媒体 store,用 temp projectsRoot 放真实
  * jsonl,走完整 exportSessionShare → openPayload → JSZip 解包验证内容。
  */
+// Modified by the Beatrice project.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';

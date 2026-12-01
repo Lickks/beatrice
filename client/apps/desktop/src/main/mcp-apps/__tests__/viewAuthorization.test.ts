@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppBridge } from '@modelcontextprotocol/ext-apps/app-bridge';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';

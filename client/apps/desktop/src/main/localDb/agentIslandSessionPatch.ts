@@ -1,4 +1,5 @@
 /** localDb session patch 中 Agent Island 关心的最小字段集合。 */
+// Modified by the Beatrice project.
 export interface AgentIslandSessionPatch {
   status?: unknown;
   title?: unknown;

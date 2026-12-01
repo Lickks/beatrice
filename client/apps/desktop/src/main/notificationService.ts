@@ -15,6 +15,7 @@
  * `notifications.chibiMode` 轻量同步到 main。飞书仍只按调用方 channels 分发，
  * 且额外要求 ownerOpenId 存在（TOFU 绑定前不发，只 warn）。
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow, ipcMain } from 'electron';
 import type { FeishuIM } from '@cindy/im';
@@ -278,7 +279,7 @@ export interface NotificationServiceDeps {
    * 飞书 IM 实例,用于飞书通道发消息。来源与 scheduler-host/notifier.ts 相同
    * (main/im 模块单例),保证 owner openId 与卡片回执等行为一致。
    */
-  feishuIm: FeishuIM;
+  feishuIm: FeishuIM | null;
 }
 
 export function initNotificationService(deps: NotificationServiceDeps): void {
@@ -364,7 +365,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
         });
       }
 
-      if (wantFeishu) {
+      if (wantFeishu && feishuIm) {
         await sendFeishuMessage(feishuIm, safeTitle, kind);
       }
     },

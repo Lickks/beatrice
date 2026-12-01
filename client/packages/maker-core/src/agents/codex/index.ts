@@ -19,6 +19,7 @@
  *  - 事件流只 emit 已存在的 AgentEvent type union 成员
  *  - renderer 不感知 thread_id / app-server 任何概念
  */
+// Modified by the Beatrice project.
 
 import os from 'node:os';
 import path from 'node:path';

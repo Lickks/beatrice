@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { piEditReplacements } from './toolUseDescriptor.js';
 import { presentationText, type PresentationLocalizer } from './presentationLocalization.js';
 

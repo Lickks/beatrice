@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { z } from 'zod';
 import { MAX_WEBHOOK_EVENTS, WEBHOOK_EVENT_PATTERN } from '@cindy/maker-scheduler/webhook-trigger';
 

@@ -4,6 +4,7 @@
  * Capped mode mirrors Codex desktop: large source diffs load file summaries
  * first and defer patch parsing to one file at a time.
  */
+// Modified by the Beatrice project.
 
 import type {
   FileDiff,

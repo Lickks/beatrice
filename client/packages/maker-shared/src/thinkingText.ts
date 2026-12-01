@@ -1,4 +1,5 @@
 /** Narrow inline tokenizer for compact model reasoning text. */
+// Modified by the Beatrice project.
 export type ThinkingTextToken =
   | { kind: 'text'; value: string }
   | { kind: 'strong'; value: string }

@@ -26,6 +26,7 @@
  *   - **encoding**：onData 拿到的已是 string。本机 PTY 由 node-pty 的 utf8 模式处理字符边界，
  *     AWB / SSH 终端由 termBridge 按连接用 StringDecoder 拼跨帧的字。
  */
+// Modified by the Beatrice project.
 
 import type { IPty, IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty';
 import type { WebContents } from 'electron';

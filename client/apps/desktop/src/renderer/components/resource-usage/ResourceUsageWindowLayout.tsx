@@ -9,6 +9,7 @@
  * - 内容区直接用 ResourceUsageBody(永远以本机身份渲染)
  * - ⌘W / Ctrl+W:关本窗
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

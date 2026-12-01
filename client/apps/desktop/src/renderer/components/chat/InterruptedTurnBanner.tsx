@@ -28,6 +28,7 @@
  *
  * 错误横幅统一复用 ErrorNotice 的中性表面与操作布局。
  */
+// Modified by the Beatrice project.
 
 import { useMemo, useState } from 'react';
 import { CirclePause, Play } from 'lucide-react';

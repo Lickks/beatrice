@@ -29,6 +29,7 @@
  *
  * 纯逻辑(瘦身 / 裁剪 / key 生成 / 校验)与 IO 分离,root 可注入 → node 环境可单测。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fsp from 'node:fs/promises';

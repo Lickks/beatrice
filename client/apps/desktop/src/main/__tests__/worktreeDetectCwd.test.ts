@@ -7,6 +7,7 @@
  *   1) Beatrice 自己创建的 worktree (路径含 .cindy-worktrees；兼容历史目录)
  *   2) 外部工具 (CC Desktop / 手工 git worktree add) 创建的 worktree (路径不含)
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';

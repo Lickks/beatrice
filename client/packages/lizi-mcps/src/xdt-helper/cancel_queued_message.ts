@@ -4,6 +4,7 @@
  * 只能撤回 lead 自己发出的排队条目;撤回后消息不会送达 worker,host 侧会同步
  * 结清该消息暂存的 accepted 副作用回调(与 Stop 清队列同一条 settle 路径)。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

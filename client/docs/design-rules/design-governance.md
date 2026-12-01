@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy UI 设计系统治理合同
 
 > 状态：治理正本（2026-08-29 起生效）

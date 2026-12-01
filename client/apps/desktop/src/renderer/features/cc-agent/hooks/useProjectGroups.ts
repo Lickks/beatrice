@@ -5,6 +5,7 @@
  * 只改了标题 / 预览 / 花费这类行内字段时复用上一次分组，只替换受影响的会话引用；
  * 未变的项目节点保持同一引用，ProjectNode 的 memo 不必重建整组会话列表。
  */
+// Modified by the Beatrice project.
 
 import { useMemo } from 'react';
 

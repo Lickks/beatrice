@@ -1,3 +1,4 @@
+; Modified by the Beatrice project.
 ; 区域身份参数化:本文件不再硬编码 Cindy 字面量,
 ; 一律走 electron-builder 在 common.nsh 里注入的宏——
 ;   ${APP_EXECUTABLE_FILENAME} = <productName>.exe(cn/global Cindy.exe / dev CindyDev.exe)

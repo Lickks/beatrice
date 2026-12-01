@@ -4,6 +4,7 @@
  * `name` / `serviceName` 可能带 webContents 标题或插件服务名,一旦被格式化进来就会
  * 随上报离开本机。单独成文件:sampler.test.ts 测的是资源用量面板的合并逻辑,与这里不同模块。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 import { formatMemorySample, startMemoryLog } from '../memory-log.js';

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 
 /**
  * smoke-packaged.mjs — 打包产物的端到端 smoke 测试（release 后置验收）。

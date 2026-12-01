@@ -1,3 +1,4 @@
+# Modified by the Beatrice project.
 name: pr-design-basis
 
 # 轻校验：PR 变更命中 UI 路径时，正文「引用的设计规范」必须已按模板填写。

@@ -10,6 +10,7 @@
  *  - 交接全文持久化在 agent_switch 边界或隐藏的 context_rebuild 行中，重启后
  *    pending 状态可从 DB 确定性重建(无额外状态列)。
  */
+// Modified by the Beatrice project.
 
 import { projectPersistedAgentFacingUserText } from '@cindy/maker-shared/agent-input-projection';
 import { isWorkspaceRelativeAttachmentPath } from '../../shared/attachmentNaming.js';

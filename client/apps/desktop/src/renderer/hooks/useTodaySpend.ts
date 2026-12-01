@@ -13,6 +13,7 @@
  * 历史: 老版本走 electronAPI.getTodaySpend / onUsageTodaySpendChanged + electronAPI.codex.usage.*,
  * codex 元 IPC 升级到 maker.* 后这两条管道都收口在 maker.usage.*。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 import {

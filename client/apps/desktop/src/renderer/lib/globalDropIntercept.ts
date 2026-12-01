@@ -13,6 +13,7 @@
  * (dev / 旧版升级前)悬停阶段识别不到文件类型,内层遮罩已经亮起,若 drop
  * 被静默吞掉,内层的 dragCounter 永不归零、遮罩卡死。
  */
+// Modified by the Beatrice project.
 import { CINDY_FILE_EXT, SHARE_FILE_EXTS } from '../../shared/fileTypes';
 
 export type GlobalDropKind = 'cindy' | 'share';

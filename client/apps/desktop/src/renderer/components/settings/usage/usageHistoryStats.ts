@@ -9,6 +9,7 @@
  *   - `days[]` 使用调用方提供的历史窗口 → 热力图、连续活跃天数
  *   - `models[]` / `modelDaily` 是 30 天 → 按模型、按 agent、每日柱图
  */
+// Modified by the Beatrice project.
 
 import type { UsageHistoryModel, UsageHistoryPayload } from '@/hooks/useUsageHistory';
 

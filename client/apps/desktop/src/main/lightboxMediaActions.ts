@@ -15,6 +15,7 @@
  * handler body。Electron 依赖(dialog / shell / imageCacheStore / net)全部由
  * bootstrap-electron.ts 注入,单测用内存 fake 直接 invoke handler body。
  */
+// Modified by the Beatrice project.
 
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';

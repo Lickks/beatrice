@@ -5,6 +5,7 @@
  * merge-base. It deliberately ignores uncommitted index/worktree changes so the
  * result matches PR-style committed branch diffs.
  */
+// Modified by the Beatrice project.
 
 import { isSafeBranchBaseRef } from '../../shared/reviewBranchRef.js';
 import { runGit, GitRunError, isGitStdoutOverflowError } from './gitRunner.js';

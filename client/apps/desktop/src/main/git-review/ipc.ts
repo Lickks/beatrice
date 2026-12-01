@@ -4,6 +4,7 @@
  * M1 exposes read-only status/diff data. Future write operations must enter
  * gitRepoWriteQueue before mutating index/HEAD/refs.
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 

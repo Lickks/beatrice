@@ -9,6 +9,7 @@
  *  - 30s 超时;
  *  - 加载失败 / 渲染进程崩溃只让这次渲染失败,不升级、不自动重建。
  */
+// Modified by the Beatrice project.
 
 import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';

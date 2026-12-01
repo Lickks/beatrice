@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Smart Contacts (optional feature, currently off)
 
 Beatrice has an optional Smart Contacts feature, currently disabled: a local people & organization directory the agent maintains for the user — cross-platform identity resolution, relationship context, dated interaction events. Data is stored on this device only and lookups run through the user's own model.

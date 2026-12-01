@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { pickFileIcon } from '@/components/ui/file-type-icon';
 /**
  * SkillhubDetailView — route for /skillhub/{kind}/{global|project}/[hash]/:name.

@@ -12,6 +12,7 @@
  *   2. 路径在 worktreeStore 已记录的 known paths 列表里(双向校验, 抗 store 与文件系统不一致)
  *   3. 路径不能是 symbolic link(软链可能指向 baseRepo 之外, fs.rm 会跟着删源)
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs';

@@ -8,6 +8,7 @@
  * 下架别名而忘改常量时在这里炸,不许静默漂移;首项必须与注册序首别名一致
  * (首项 = 出厂默认)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

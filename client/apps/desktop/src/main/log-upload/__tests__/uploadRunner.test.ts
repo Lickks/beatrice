@@ -10,6 +10,7 @@
  * 例行自动上报（`auto-daily`）另有一套语义，单独一组用例：游标只在成功/空结果时推进、
  * 「今天传过了」直接跳过、编号由调用方给定而不是现场随机。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AUTO_UPLOAD_MIN_INTERVAL_MS } from '../limits';

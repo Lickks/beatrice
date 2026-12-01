@@ -12,6 +12,7 @@
  *   - endpoint / behavior flag (ANTHROPIC_BASE_URL 等)
  *     由 maker-host/runtime-configs.ts 通过 AgentRuntimeConfig 注入
  */
+// Modified by the Beatrice project.
 
 import { app, safeStorage } from 'electron';
 import { createHash } from 'node:crypto';
@@ -74,7 +75,7 @@ import {
   invalidateClaudeOAuthRefresh,
   setClaudeOAuthInvalidGrantHandler,
 } from './claude-oauth-refresh.js';
-import { isAnthropicCompatProxyHandleReady } from './anthropic-compat-proxy-host.js';
+import { isAnthropicCompatProxyHandleReady } from '@beatrice/local-claude-proxy';
 import { claudeUpstreamEndpoint } from './runtime-configs.js';
 import { getProviderSecretStore } from '../secrets/providerSecretStore.js';
 import { getAppCapabilities } from '../appCapabilities.js';

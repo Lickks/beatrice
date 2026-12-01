@@ -5,6 +5,7 @@
  * 刷新、移除操作。刷新与移除失败时在列表上方内联展示本地化引导 +
  * （git 类错误的）消毒后原始输出。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { RefreshCw, Trash2, X } from 'lucide-react';

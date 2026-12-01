@@ -25,6 +25,7 @@
  * 工作区的 CC 进程与 proxy 都在远端,本模块观察不到;codex 无子 agent 概念,
  * 不在本期范围。
  */
+// Modified by the Beatrice project.
 
 import type { ResponseObserver } from '@cindy/anthropic-compat-proxy';
 import { createLogger } from '../logger.js';

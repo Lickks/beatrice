@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ReviewArtifactConfirmationItem } from './reviewArtifactAuthorization.js';
 
 type Translate = (key: string) => string;

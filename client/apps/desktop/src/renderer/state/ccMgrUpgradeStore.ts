@@ -18,6 +18,7 @@
  * 拉 main 端当前 snapshot — 防止 main 在 renderer listener 挂载前已经 push 了
  * 一条事件 (race window 很小但理论存在)。
  */
+// Modified by the Beatrice project.
 
 interface PendingUpgrade {
   currentVersion: string;

@@ -6,6 +6,7 @@
  *   3. 只有提权 / 系统控制 / 凭证 / 系统级破坏 / 任意代码执行等极高风险边界才
  *      prompt-each-time；可证明受限于工作区子目录的清理进入灰区，避免 Auto 无意义打扰。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import {

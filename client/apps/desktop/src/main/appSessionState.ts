@@ -5,6 +5,7 @@
  * verified a real membership. In product mode, local storage belongs to the
  * verified Beatrice Server account. Account-free mode uses the reserved owner.
  */
+// Modified by the Beatrice project.
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -14,6 +14,7 @@
  *    不挂的话子窗里"点开看大图"没有承接端。无 sessionId,「发送到对话」隐藏。
  *  - ⌘W / Ctrl+W:本窗口没有 tab 语义,直接关窗(= 合并回主窗的同一条 main 收口)。
  */
+// Modified by the Beatrice project.
 
 import { useTranslation } from 'react-i18next';
 import { PictureInPicture2, Puzzle } from 'lucide-react';

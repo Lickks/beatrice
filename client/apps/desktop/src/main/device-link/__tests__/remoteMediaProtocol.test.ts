@@ -8,6 +8,7 @@
  *   - media:fetch 失败 → 502
  *   - 同 key 并发首取去重 → media:fetch 只一次
  */
+// Modified by the Beatrice project.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('electron', () => ({

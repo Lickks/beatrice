@@ -9,6 +9,7 @@
  *
  * 老的 cc-agent:* / codex:* IPC handler 完全不动，新链路与老链路并行。
  */
+// Modified by the Beatrice project.
 
 import { isSessionHiddenSync } from '../localDb/sessionFlagRegistry.js';
 
@@ -102,7 +103,7 @@ import {
   initGhostGrantConfirmBridge,
   type GhostGrantConfirmInteractionSnapshot,
 } from '../beatrice-brain/ghostGrantConfirmBridge.js';
-import { createFeishuDesktopConfirmNotifier } from '../im/desktopConfirmNoticeWiring.js';
+import { createFeishuDesktopConfirmNotifier } from '@beatrice/desktop-im';
 import {
   initGhostSetupInteractionBridge,
   parseGhostSetupInteractionCommand,
@@ -893,7 +894,7 @@ import {
   resolveScheduledModelSelectionLive,
   verdictForModelRoute,
 } from '../maker-host/model-route-guard-live.js';
-import { setClaudeProxySessionIdResolver } from '../maker-host/anthropic-compat-proxy-host.js';
+import { setClaudeProxySessionIdResolver } from '@beatrice/local-claude-proxy';
 import {
   clearClaudeSessionBackgroundActivity,
   getClaudeSessionBackgroundActivity,

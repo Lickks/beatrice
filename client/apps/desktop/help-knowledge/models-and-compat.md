@@ -4,6 +4,7 @@ title: Choosing a model
 summary: Pick a session's model from the composer dropdown; the list comes from the Beatrice Server catalog and there is nothing to configure.
 tab: providers
 ---
+<!-- Modified by the Beatrice project. -->
 You pick the model a session uses from the **model dropdown in the composer toolbar**. The list comes from the **Beatrice Server catalog** — the same models shown in Settings > Model Providers.
 
 **Switching mid-session:**

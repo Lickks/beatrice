@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 仓库地图（Repo Map）
 
 > **读取时机**：首次接触本仓、需要定位某个功能的代码位置、或新增代码／依赖前判断

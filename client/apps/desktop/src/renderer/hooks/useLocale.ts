@@ -9,6 +9,7 @@
  *
  * 不做 OS 语言运行时监听。用户改了系统语言后需要重启应用，这是 Electron 通用行为。
  */
+// Modified by the Beatrice project.
 
 import {
   createContext,

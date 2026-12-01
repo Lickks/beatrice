@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
 import type { ControlSteerOutcome } from './agent-input-coordinator.js';
 

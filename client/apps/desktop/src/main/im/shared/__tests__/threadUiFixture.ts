@@ -6,6 +6,7 @@
  * controlFlow)保留给未来渠道。本 fixture 保存原 slack uiText 的完整
  * ImUiTextPack,供 thread 路由类测试当自洽样本断言,不进产品包。
  */
+// Modified by the Beatrice project.
 
 import type { IMUnsupportedEntry } from '@cindy/im';
 

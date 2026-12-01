@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { McpAppController, type AppRpc } from '../mcpAppController.js';
 const document = {

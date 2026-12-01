@@ -7,6 +7,7 @@
  *
  * 在 callback / 同步逻辑里使用; render 路径请直接用 useAgentCapabilities。
  */
+// Modified by the Beatrice project.
 
 import { getCachedCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
 import type { Effort } from '@/lib/userPreferences.types';

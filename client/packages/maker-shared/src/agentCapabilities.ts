@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export interface MobileModelOption {
   id: string;
   label: string;

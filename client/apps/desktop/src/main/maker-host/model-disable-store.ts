@@ -14,6 +14,7 @@
  * - 与「显示 / 隐藏」(modelVisibilityPrefs)是两根正交的轴,语义见
  *   @cindy/model-providers 的 disableOverrides.ts 头注。
  */
+// Modified by the Beatrice project.
 
 import { modelDisableKey, type ModelDisableOverrides } from '@cindy/model-providers';
 

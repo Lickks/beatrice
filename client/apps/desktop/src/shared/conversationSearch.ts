@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { TaskTag } from '@cindy/maker-shared/task-tags';
 import { projectDraftSessionTitle } from '@cindy/maker-shared/session-title';
 

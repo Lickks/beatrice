@@ -5,6 +5,7 @@
  * fake SDK factory, then drives query/start → query/send → query/event flow
  * through the on-the-wire NDJSON RPC client.
  */
+// Modified by the Beatrice project.
 
 import * as net from 'node:net';
 import * as os from 'node:os';

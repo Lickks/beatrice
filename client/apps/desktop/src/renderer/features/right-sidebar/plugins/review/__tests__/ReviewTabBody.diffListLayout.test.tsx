@@ -13,6 +13,7 @@
 // 断言行 wrapper 的 translateY 必须等于前面各卡片真实高度之和(即不重叠)。
 // MarkdownDiffPreview 被替换为「落地后触发一次 onPreviewSettled」的最小替身,只保留
 // 本回归关心的契约;真实组件在 loaded 分支用 rAF 触发同一个回调。
+// Modified by the Beatrice project.
 
 import { createElement, useEffect } from 'react';
 import { act, render } from '@testing-library/react';

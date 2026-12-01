@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   AT_MENTION_SEARCH_RESULT_LIMIT,
   scoreAtResourceItem,

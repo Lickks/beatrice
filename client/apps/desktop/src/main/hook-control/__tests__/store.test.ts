@@ -3,6 +3,7 @@
  * 测试路径一律走系统临时目录, 收尾清理)。覆盖默认态 / 持久化 / 校验 /
  * urlOverride / 旧多连接文件一次性迁移。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import os from 'node:os';

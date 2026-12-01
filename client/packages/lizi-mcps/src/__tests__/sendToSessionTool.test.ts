@@ -4,6 +4,7 @@
  * 透传、ok/错误码透传。jump/create 由 host 按 targetSessionId 有无判定,工具层不短路
  * sessionId(无 dispatcher ctx 时仍调 host,由 host 返 LEAD_NOT_SUPPORTED)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import * as Dialog from '@radix-ui/react-dialog';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

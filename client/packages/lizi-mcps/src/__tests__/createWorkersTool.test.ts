@@ -1,4 +1,5 @@
 /** create_workers 批量编排回归：真实汇总、hard-limit 短路与连续失败。 */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

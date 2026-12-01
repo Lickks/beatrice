@@ -1,6 +1,7 @@
 /** Opt-in native wiring check: fake models and MCP, no credentials or external requests.
  * CINDY_CODEX_TEST_BINARY=<binary> vitest run src/agents/codex/native-auto-review-policy.native.test.ts
  */
+// Modified by the Beatrice project.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 插件 Setup Runtime 技术设计
 
 > 状态：Desktop 已实现并通过自动化与 Electron 真机视觉验收；外部授权完成回流待联调；Mobile 独立后续  

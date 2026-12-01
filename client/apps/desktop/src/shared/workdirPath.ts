@@ -12,6 +12,7 @@
  * (`ssh://<host>/<dir>`),而工具输出里是那台机器上的裸绝对路径。chat 文件卡 /
  * 预览需要把两者都换回 workdir 相对路径再走远端 stat/download,本文件一并覆盖。
  */
+// Modified by the Beatrice project.
 
 const WIN_ABS_RE = /^[A-Za-z]:[\\/]/;
 

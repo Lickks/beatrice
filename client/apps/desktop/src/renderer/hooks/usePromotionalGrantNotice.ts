@@ -18,6 +18,7 @@
  * 「生效中」有多笔时取有效期最晚的那笔:新用户只有一笔,而多笔时最晚到期的那笔才是用户接下来
  * 真正会花到的钱;并列时按 grantId 定序,免得同一份数据在两次渲染里挑出不同的 grant。
  */
+// Modified by the Beatrice project.
 
 import { useMemo, useSyncExternalStore } from 'react';
 

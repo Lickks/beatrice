@@ -18,6 +18,7 @@
  * 模块本身 UI-agnostic, 不依赖 React; SlashCommandPalette / ChatInput / CCAgentSessionView
  * 各自消费这里的纯函数, 方便单测。
  */
+// Modified by the Beatrice project.
 
 import type { UnifiedCommand, AgentKind } from '@cindy/maker-core';
 

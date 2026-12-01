@@ -11,6 +11,7 @@
  *    先 cancel 掉再启新 search(避免抖动期累积僵尸 rg)。
  *  - window 关闭时 cancelAll() 清干净所有 rg 子进程。
  */
+// Modified by the Beatrice project.
 
 import { withEmployeeScopeArgs } from '../../awb/nodeScope.js';
 import { randomUUID } from 'node:crypto';

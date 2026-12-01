@@ -19,6 +19,7 @@
  * 本模块**只做簿记**，不做判定、不碰额度上限（那些在 interruptedTurnAutoResume.ts），
  * 副作用全部经注入的 deps，因此可以在没有 electron / DB 的环境里整体驱动。
  */
+// Modified by the Beatrice project.
 
 export type AutoResumeOutcome = 'succeeded' | 'failed';
 

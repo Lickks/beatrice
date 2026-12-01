@@ -12,6 +12,7 @@
  *   Ctrl/Cmd+Enter → 提交
  *   Esc            → 取消
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';

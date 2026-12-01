@@ -7,6 +7,7 @@
  *
  * 组件侧(MessageNavRail.tsx)只负责测量与渲染:把 DOM 几何量喂进来,拿结果画。
  */
+// Modified by the Beatrice project.
 
 import type { ChatMessage } from '@/hooks/useCCAgentChat';
 import { stripChatQuoteMarkerLines } from '@/lib/chatQuotes';

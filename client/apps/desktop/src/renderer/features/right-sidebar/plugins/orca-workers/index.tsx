@@ -5,6 +5,7 @@
  * 关闭 tab 等价于结束协同,由 TabBody 注册 close interceptor 弹确认并执行
  * disableOrca；body 未挂载时 onBeforeClose fail-closed,拒绝误关协同。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { UsersRound } from 'lucide-react';

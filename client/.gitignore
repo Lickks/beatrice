@@ -1,3 +1,4 @@
+# Modified by the Beatrice project.
 # ── 构建 / 依赖 / 缓存 ──────────────────────────────────────
 node_modules/
 dist/

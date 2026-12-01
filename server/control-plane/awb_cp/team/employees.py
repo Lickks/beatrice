@@ -14,6 +14,7 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 - ``GET    /team/v1/employees/{id}``                           详情
 - ``PATCH  /team/v1/employees/{id}``                           改配置（所有者 / 空间 owner/admin；Access 只有所有者）
 - ``POST   /team/v1/employees/{id}/archive`` | ``/restore``     归档 / 恢复
+- ``GET    /team/v1/employees/{id}/subscription-usage``        归属节点共享订阅窗口（可管理员工的真人）
 - ``GET    /team/v1/employees/{id}/disk-usage``                节点上它的个人目录占多少字节 ``{bytes}``（节点连不上为 null）
 - ``DELETE /team/v1/employees/{id}``                           删除：清掉节点上的 Linux 用户和个人目录，不可恢复
 - ``POST   /team/v1/employees/{id}/transfer``                  转交所有者 ``{owner_id}``（ADR-0006）
@@ -48,6 +49,7 @@ from awb_common import json_codec
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
 from awb_common.employee_draft import MAX_DRAFT_PROMPT_CHARS
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.store.types import is_team_chat_workspace
 from awb_cp import avatar_store, models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
@@ -423,6 +425,48 @@ def purge_ai_users(ctx: TeamContext, user_ids: list[str]) -> None:
                 ctx.service.delete_operator(user_id)
         except Exception:  # noqa: BLE001 - 清不掉的留在管理端「遗留员工」里
             log.warning("cleanup of digital employee %s after space deletion failed", user_id, exc_info=True)
+
+
+def subscription_usage_for_employee(
+    ctx: TeamContext, employee_id: str, viewer_id: str, *, session_epoch: int | None = None,
+) -> dict[str, Any]:
+    def authorize() -> int:
+        with ctx.session() as session:
+            viewer = session.get(cm.User, viewer_id)
+            if viewer is None or viewer.kind != USER_KIND_HUMAN or not viewer.active:
+                raise TeamForbidden("a signed-in person is required", "team_employee_person_only")
+            epoch = int(viewer.session_epoch or 1)
+            if session_epoch is not None and epoch != session_epoch:
+                raise TeamForbidden("session was revoked", "auth_session_revoked")
+            _managed(session, employee_id, viewer_id)
+            return epoch
+
+    session_epoch = authorize()
+    assignment = ctx.store.get_user_assignment(employee_id)
+    if assignment is None:
+        return {"status": "no_node"}
+    node_id = assignment["node_id"]
+    node = ctx.store.get_node(node_id)
+    engines = None
+    if node is not None:
+        try:
+            engines = ctx.node_call(node_id, "user_subscription_usage", {"user_id": employee_id}, timeout=55)
+        except Exception:  # noqa: BLE001 — do not expose management transport errors
+            log.warning("could not read subscription usage from node %s", node_id)
+    authorize()
+    current = ctx.store.get_user_assignment(employee_id)
+    if current is None or (current["node_id"], current["revision"]) != (node_id, assignment["revision"]):
+        return {"status": "assignment_changed"}
+    if node is None or not isinstance(engines, dict):
+        return {"status": "node_unavailable"}
+    return {
+        "status": "available",
+        "node_name": node["name"],
+        "engines": {
+            engine: engines[engine] if isinstance(engines.get(engine), dict) else {"status": "unavailable"}
+            for engine in (ENGINE_CLAUDE, ENGINE_CODEX)
+        },
+    }
 
 
 def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], timeout: float = 30) -> Any:
@@ -1531,6 +1575,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = _managed(session, employee_id, user["id"])
             restore_row(session, row, user["id"])
             return ok(employee_view(session, row, user["id"]))
+
+    @router.get("/v1/employees/{employee_id}/subscription-usage")
+    def employee_subscription_usage(employee_id: str, user: dict = Depends(current_user)):
+        return ok(subscription_usage_for_employee(
+            ctx, employee_id, user["id"], session_epoch=int(user.get("session_epoch") or 1),
+        ))
 
     @router.get("/v1/employees/{employee_id}/disk-usage")
     def employee_disk_usage(employee_id: str, user: dict = Depends(current_user)):

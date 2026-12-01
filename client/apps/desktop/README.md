@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy Desktop
 
 Electron + React + TypeScript desktop client for Cindy.

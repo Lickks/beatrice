@@ -4,6 +4,7 @@
  * maker-core has chosen the initial mode, so the host must finalize the mode
  * before opening the remote query.
  */
+// Modified by the Beatrice project.
 export function routeInjectedRemoteMcpApprovalsThroughCindy(
   startParams: Record<string, unknown>,
   injectedServerCount: number,

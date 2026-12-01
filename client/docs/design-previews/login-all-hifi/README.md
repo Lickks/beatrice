@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # login-all-hifi — 登录链路「全端」高保真可交互 QA demo
 
 桌面 / 手机 phone / 平板 pad 三端 × 全状态的单文件可交互 demo，本轮**追平当前产品**后随 PR #908 入库。

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { RichNode } from "./richAnswer";
 
 /** Cross-client visual values. Only declarative values; no CSS URLs, handlers or code. */

@@ -25,6 +25,7 @@
  * 边界:远程会话(remoteHostId)与 Orca 协同会话不支持切换(UNSUPPORTED_CAPABILITY);
  * turn 进行中登记 pending 推迟到下一条消息发送时刻执行。
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind } from '@cindy/maker-core';
 

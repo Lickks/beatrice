@@ -14,6 +14,7 @@
 //  - 品牌位图:产品 PNG 逐字节拷贝进 demo assets/(byte-identical),truth 记录
 //    sha256 + IHDR 尺寸;asset-sha 门 D 绑定按 sha 比对。
 // stdout 输出 truth JSON。
+// Modified by the Beatrice project.
 
 import { createHash } from 'node:crypto';
 import {

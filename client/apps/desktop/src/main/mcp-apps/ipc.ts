@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { awbAttachmentWorkdir } from '../../shared/awbProfile.js';
 import { awbUploadSourceWithContext, captureBoundAwbFsContext, getAwbUploadMaxBytes } from '../awb/fsBridge.js';
 import { ipcMain, shell, webContents } from 'electron';

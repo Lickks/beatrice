@@ -8,6 +8,7 @@
  *   - createSession 的 INSERT 带 onConflictDoUpdate 兜并发竞态,冲突时只翻
  *     status 不碰上下文列。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { SessionRouteLock } from '../../../localDb/sessionRouteLock';
 

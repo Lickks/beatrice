@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # drawio viewer (vendored)
 
 用于在工作区文件浏览里预览 `.drawio` 文件的官方 viewer 脚本,直接 vendor 进仓库以避免运行时从外网拉取。

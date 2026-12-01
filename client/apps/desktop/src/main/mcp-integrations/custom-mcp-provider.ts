@@ -28,6 +28,7 @@
  *     (不是 safeStorage 里的密钥),直接明文返回,codexEnvironment 原样写进
  *     TOML,无需 getExtraEnv 那层 env-var 引用间接。
  */
+// Modified by the Beatrice project.
 
 import type {
   CodexMcpServerConfig,

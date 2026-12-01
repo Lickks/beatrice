@@ -5,6 +5,7 @@
  * 模型只选命名主题和结构化版式,不喂色号、不喂自由坐标、不捆图片字体。页脚页码
  * 登记在母版上,由 PowerPoint 自己递增。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

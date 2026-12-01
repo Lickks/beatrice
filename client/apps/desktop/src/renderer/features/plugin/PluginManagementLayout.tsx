@@ -5,6 +5,7 @@
  * Outputs: one width, focus-order-aligned adaptive toolbar, scrolling frame, and transitions.
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';

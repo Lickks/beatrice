@@ -14,6 +14,7 @@
  *
  * 不依赖外部 glob 库——用 node:fs.readdirSync 递归 + 自实现简单 glob match。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs';
