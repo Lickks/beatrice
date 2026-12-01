@@ -250,7 +250,6 @@ function StepDetail({ item }: { item: TranscriptItem }) {
       {input && input !== '{}' && <pre className={codeBlock}>{input}</pre>}
       {item.output != null && item.team && <p>{summarizeTeamResult(item.output, t)}</p>}
       {item.output != null && <pre className={codeBlock}>{pretty(item.output)}</pre>}
-      {item.outputTruncated && <p className="text-[var(--text-tertiary)]">{t('outputTruncated')}</p>}
     </div>
   );
 }

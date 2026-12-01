@@ -106,13 +106,19 @@ describe('transcript item reuse', () => {
     expect(second).toHaveLength(3);
   });
 
-  it('carries output_truncated from the result onto the tool row', () => {
+  it('keeps saved output for paired and standalone tool results', () => {
     const items = buildTranscript(
-      [msg(1, { type: 'tool_use', tool: 'Bash', call_id: 'c1' }), msg(2, { type: 'tool_result', call_id: 'c1', output: 'head', output_truncated: true })],
+      [
+        msg(1, { type: 'tool_use', tool: 'Bash', call_id: 'c1' }),
+        msg(2, { type: 'tool_result', call_id: 'c1', output: 'saved prefix', output_truncated: true }),
+        msg(3, { type: 'tool_result', tool: 'Bash', output: 'standalone' }),
+      ],
       null,
       t,
     );
-    expect(items).toHaveLength(1);
-    expect(items[0].outputTruncated).toBe(true);
+    expect(items.map(({ seq, output }) => ({ seq, output }))).toEqual([
+      { seq: 1, output: 'saved prefix' },
+      { seq: 3, output: 'standalone' },
+    ]);
   });
 });

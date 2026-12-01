@@ -36,7 +36,6 @@
   "oldestFirst": "古い順",
   "close": "閉じる",
   "noMessages": "まだメッセージはありません",
-  "outputTruncated": "出力が長すぎるため、先頭部分のみ保存されています。",
   "cancelledBy": "{{name}} が停止",
   "status": {
     "deferred": "延期",

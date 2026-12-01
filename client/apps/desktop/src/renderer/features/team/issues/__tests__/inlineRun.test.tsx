@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
@@ -191,6 +191,20 @@ describe('InlineRunBlock', () => {
     expect(group.textContent).toContain('inline.steps|3');
     fireEvent.click(group);
     expect(document.querySelectorAll('[data-type="group"] [role="listitem"]')).toHaveLength(3);
+  });
+
+  it('opens a live tool step and shows its saved output without a truncation notice', async () => {
+    get.mockResolvedValue([msg(1, {
+      type: 'tool_use', tool: 'Bash', call_id: 'c1', input: { command: 'cat big' },
+    })]);
+    render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'running' })} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /inline.viewActivity/ }));
+    const step = within(await screen.findByRole('listitem')).getByRole('button', { expanded: false });
+    fireEvent.click(step);
+
+    pushMessage(msg(2, { type: 'tool_result', call_id: 'c1', output: 'saved prefix', output_truncated: true }));
+    expect(await screen.findByText('saved prefix')).toBeTruthy();
+    expect(screen.queryByText('outputTruncated')).toBeNull();
   });
 
   it('stops the run after the confirm and shows the stopping state', async () => {

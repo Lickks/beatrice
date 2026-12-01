@@ -36,7 +36,6 @@
   "oldestFirst": "오래된순",
   "close": "닫기",
   "noMessages": "아직 기록 없음",
-  "outputTruncated": "출력이 너무 길어 앞부분만 저장되어 있습니다.",
   "cancelledBy": "{{name}}이(가) 중지",
   "status": {
     "deferred": "연기됨",
