@@ -15,6 +15,7 @@ export const MIGRATION_PHASES: Record<string, string> = {
   verify: "校验",
   flip: "切换归属",
   evict: "驱逐源连接",
+  rollback: "恢复源节点",
   done: "完成",
 };
 export const MIGRATE_NOTICE =

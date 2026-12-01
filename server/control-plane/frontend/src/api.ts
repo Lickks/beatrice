@@ -417,6 +417,61 @@ export function cleanupMigratedSource(
   });
 }
 
+export type MigrationBatchPreview = {
+  user_id: string;
+  source_node_id: string | null;
+  source_revision: number | null;
+  blockers: string[];
+  warnings: string[];
+  user_bytes?: number | null;
+};
+
+export type MigrationBatchSelection = {
+  user_id: string;
+  source_node_id: string | null;
+  source_revision: number | null;
+  skip_reason: string | null;
+};
+
+export type MigrationBatchSummary = {
+  id: string;
+  target_node_id: string;
+  state: "running" | "finished";
+  created_at: string;
+  count: number;
+};
+
+export type MigrationBatch = Omit<MigrationBatchSummary, "count"> & {
+  items: Array<{
+    user_id: string;
+    username: string;
+    source_node_id: string | null;
+    state: "queued" | "skipped" | "not_run" | "running" | "succeeded" | "failed" | "cancelled";
+    reason: string | null;
+    migration: OperatorMigration | null;
+  }>;
+};
+
+export function previewMigrationBatchItem(token: string, userId: string, target: string) {
+  return rpc<MigrationBatchPreview>(token, "admin_operator_migration_batch_preview", {
+    user_id: userId, target_node_id: target,
+  });
+}
+
+export function startMigrationBatch(token: string, target: string, requestId: string, items: MigrationBatchSelection[]) {
+  return rpc<{ batch: MigrationBatch }>(token, "admin_operator_migration_batch_start", {
+    request_id: requestId, target_node_id: target, items,
+  });
+}
+
+export function listMigrationBatches(token: string) {
+  return rpc<{ batches: MigrationBatchSummary[] }>(token, "admin_operator_migration_batch_list");
+}
+
+export function getMigrationBatch(token: string, id: string) {
+  return rpc<{ batch: MigrationBatch }>(token, "admin_operator_migration_batch_status", { batch_id: id });
+}
+
 export type LdapTlsMode = "none" | "starttls" | "ldaps";
 
 export type LdapSettings = {

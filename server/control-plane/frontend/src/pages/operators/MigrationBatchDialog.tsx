@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { useAdminEvents } from "../../adminEvents";
+import {
+  getMigrationBatch, listMigrationBatches, previewMigrationBatchItem, startMigrationBatch,
+  type ControlPlaneNode, type MigrationBatch, type MigrationBatchPreview, type MigrationBatchSummary,
+} from "../../api";
+import { accountName } from "../../components/AccountLabel";
+import Modal from "../../components/Modal";
+import NodeSelect from "../../components/NodeSelect";
+import { message, operatorPath, type OperatorRow } from "../operatorShared";
+import { bytes, fmtTime } from "./data";
+import { blockerText, MIGRATE_NOTICE, MIGRATION_PHASES, MigrationProgress, nodeLabelOf } from "./migrationParts";
+
+const PREVIEW_CONCURRENCY = 4;
+const BATCH_REASONS: Record<string, string> = {
+  user_missing: "账号已删除",
+  source_node_required: "未分配节点",
+  migration_running: "已有迁移在进行",
+  source_changed: "账号归属已变化，请重新预检",
+  disk_check_unavailable: "未能估算磁盘空间",
+};
+const reasonText = (code: string) => BATCH_REASONS[code] || blockerText(code);
+
+type Preview = { plan: MigrationBatchPreview } | { error: string };
+type Props = { token: string; nodes: ControlPlaneNode[]; onClose: () => void };
+
+export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStarted }: Props & {
+  accounts: OperatorRow[];
+  onStarted: (batch: MigrationBatch) => void;
+}) {
+  const [target, setTarget] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [results, setResults] = useState<Record<string, Preview>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const inFlight = useRef(false);
+  const requestId = useRef("");
+
+  useEffect(() => {
+    if (!target) return;
+    let live = true;
+    let next = 0;
+    const preview = async () => {
+      while (live && next < accounts.length) {
+        const account = accounts[next++];
+        let result: Preview;
+        try {
+          result = { plan: await previewMigrationBatchItem(token, account.id, target) };
+        } catch (error) {
+          result = { error: message(error) };
+        }
+        if (live) setResults((current) => ({ ...current, [account.id]: result }));
+      }
+    };
+    for (let worker = 0; worker < Math.min(PREVIEW_CONCURRENCY, accounts.length); worker++) void preview();
+    return () => { live = false; };
+  }, [accounts, target, token, retry]);
+
+  const ready = Object.values(results).filter((result) => "plan" in result && !result.plan.blockers.length).length;
+  const hasErrors = Object.values(results).some((result) => "error" in result);
+  const checked = Object.keys(results).length === accounts.length;
+  const allowed = target && checked && !hasErrors && ready > 0 && !submitting;
+
+  const start = async () => {
+    if (!allowed || inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setSubmitError("");
+    if (!requestId.current) {
+      requestId.current = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0")).join("");
+    }
+    try {
+      const items = accounts.flatMap((account) => {
+        const result = results[account.id];
+        if (!result || !("plan" in result)) return [];
+        const { user_id, source_node_id, source_revision, blockers } = result.plan;
+        return [{ user_id, source_node_id, source_revision, skip_reason: blockers.length ? blockers.slice(0, 1)[0] : null }];
+      });
+      onStarted((await startMigrationBatch(token, target, requestId.current, items)).batch);
+    } catch (error) {
+      setSubmitError(message(error));
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal open wide title="批量迁移" onClose={submitting ? () => undefined : onClose} footer={
+      <>
+        <button type="button" className="secondary" disabled={submitting} onClick={onClose}>取消</button>
+        <button type="button" disabled={!allowed} onClick={() => void start()}>
+          {submitting ? "处理中…" : `开始迁移 ${ready} 个账号`}
+        </button>
+      </>
+    }>
+      <NodeSelect label="目标节点" nodes={nodes} value={target} disabled={submitting} required onChange={(nodeId) => {
+        setResults({});
+        setSubmitError("");
+        requestId.current = "";
+        setTarget(nodeId);
+      }} />
+      <p className="resource-warning">{MIGRATE_NOTICE}</p>
+      <p className="muted">账号会依次迁移，关闭页面后仍会继续。磁盘估算按账号显示，开始每项迁移时会重新检查。</p>
+      <div className="ltable acc-batch-table">
+        <table>
+          <thead><tr><th>账号</th><th>归属节点</th><th>预检结果</th></tr></thead>
+          <tbody>{accounts.map((account) => {
+            const result = results[account.id];
+            const plan = result && "plan" in result ? result.plan : undefined;
+            const source = plan ? plan.source_node_id : account.home_node_id;
+            return (
+              <tr key={account.id}>
+                <td>{accountName(account)}</td>
+                <td>{source ? nodeLabelOf(nodes, source) : "未分配"}</td>
+                <td>{result && "error" in result ? <span className="err">{result.error}</span>
+                  : !plan ? (target ? "正在预检…" : "—")
+                  : plan.blockers.length ? <span className="muted">跳过 · {plan.blockers.map(reasonText).join("；")}</span>
+                  : <>可迁移{plan.user_bytes != null && ` · 约 ${bytes(plan.user_bytes)}`}{plan.warnings.length > 0 && <div className="muted">{plan.warnings.map(reasonText).join("；")}</div>}</>}
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </div>
+      {hasErrors && <button type="button" className="secondary sm" onClick={() => {
+        setResults({});
+        setRetry((attempt) => attempt + 1);
+      }}>重新预检</button>}
+      {submitError && <p className="err" role="alert">{submitError}</p>}
+    </Modal>
+  );
+}
+
+const BATCH_STATES: Record<MigrationBatch["items"][number]["state"], string> = {
+  queued: "排队中", running: "迁移中", succeeded: "已完成",
+  failed: "失败", cancelled: "已取消", skipped: "跳过", not_run: "未执行",
+};
+
+export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props & {
+  initial: MigrationBatch | null;
+}) {
+  const [selected, setSelected] = useState(initial?.id ?? "");
+  const [batch, setBatch] = useState<MigrationBatch | null>(initial);
+  const [batches, setBatches] = useState<MigrationBatchSummary[] | null>(null);
+  const [error, setError] = useState("");
+  const sequence = useRef(0);
+
+  const load = useCallback(async () => {
+    const version = ++sequence.current;
+    try {
+      if (selected) {
+        const result = await getMigrationBatch(token, selected);
+        if (version === sequence.current) setBatch(result.batch);
+      } else {
+        const result = await listMigrationBatches(token);
+        if (version === sequence.current) setBatches(result.batches);
+      }
+      if (version === sequence.current) setError("");
+    } catch (cause) {
+      if (version === sequence.current) setError(message(cause));
+    }
+  }, [selected, token]);
+
+  useEffect(() => {
+    void load();
+    return () => { ++sequence.current; };
+  }, [load]);
+  useAdminEvents(token, (topic, id) =>
+    topic === "migration-batches" && (!selected || selected === id) ||
+    topic === "migration" && batch?.state === "running" && batch.items.some((item) => item.user_id === id),
+    () => void load()
+  );
+
+  const current = batch?.id === selected ? batch : null;
+  const counts = current ? Object.entries(BATCH_STATES).map(([state, label]) => {
+    const count = current.items.filter((item) => item.state === state).length;
+    return count ? `${label} ${count}` : "";
+  }).filter(Boolean).join(" · ") : "";
+  return (
+    <Modal open wide title="批量迁移进度" onClose={onClose} footer={
+      <>
+        {selected && <button type="button" className="secondary" onClick={() => { setSelected(""); setError(""); }}>返回批次列表</button>}
+        <button type="button" className="secondary" onClick={() => void load()}>刷新</button>
+        <button type="button" className="secondary" onClick={onClose}>关闭</button>
+      </>
+    }>
+      {error && <p className="err" role="alert">{error}</p>}
+      {selected ? (
+        current ? <>
+          <p>目标节点 <b>{nodeLabelOf(nodes, current.target_node_id)}</b></p>
+          <p className="muted">{counts}</p>
+          <div className="ltable acc-batch-table">
+            <table>
+              <thead><tr><th>账号</th><th>来源节点</th><th>迁移状态</th></tr></thead>
+              <tbody>{current.items.map((item) => {
+                const job = item.migration;
+                const reason = job?.error || item.reason;
+                return <tr key={item.user_id}>
+                  <td><Link to={operatorPath(item.user_id)} onClick={onClose}>{item.username}</Link></td>
+                  <td>{item.source_node_id ? nodeLabelOf(nodes, item.source_node_id) : "未分配"}</td>
+                  <td>
+                    {job?.phase === "projection_pending" ? "已完成，等待目标节点同步" : BATCH_STATES[item.state]}
+                    {job && item.state === "running" && <> · {MIGRATION_PHASES[job.phase] || job.phase}<MigrationProgress migration={job} /></>}
+                    {reason && <div className="muted">{reasonText(reason)}</div>}
+                  </td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+        </> : !error && <p className="muted">读取中…</p>
+      ) : batches?.length ? (
+        <div className="ltable acc-batch-table">
+          <table>
+            <thead><tr><th>提交时间</th><th>目标节点</th><th>账号</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>{batches.map((entry) => <tr key={entry.id}>
+              <td>{fmtTime(entry.created_at)}</td><td>{nodeLabelOf(nodes, entry.target_node_id)}</td><td>{entry.count}</td>
+              <td>{entry.state === "running" ? "进行中" : "已结束"}</td>
+              <td><button type="button" className="secondary sm" onClick={() => { setError(""); setSelected(entry.id); }}>查看进度</button></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      ) : !error && <p className="muted">{batches ? "暂无批量迁移记录" : "读取中…"}</p>}
+    </Modal>
+  );
+}

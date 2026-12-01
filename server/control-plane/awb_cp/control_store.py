@@ -7,7 +7,9 @@ import secrets
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from threading import Lock, RLock
 from typing import Any, Iterator
+from weakref import WeakValueDictionary
 
 from sqlalchemy import Engine, bindparam, delete, func, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -244,6 +246,8 @@ class ControlStore:
         assert engine is not None
         self.engine = engine
         self._sessionmaker = make_sessionmaker(engine)
+        self._operator_guards = WeakValueDictionary()
+        self._operator_guards_lock = Lock()
         self._init_schema()
 
     def bind_admin_events(self, events: Any) -> None:
@@ -1388,6 +1392,16 @@ class ControlStore:
             if user_id not in migrating
         ]
 
+    @contextmanager
+    def operator_guard(self, user_id: str) -> Iterator[None]:
+        """Serialize admission and conflicting admin mutations in the control-plane process."""
+        with self._operator_guards_lock:
+            lock = self._operator_guards.get(user_id)
+            if lock is None:
+                lock = self._operator_guards[user_id] = RLock()
+        with lock:
+            yield
+
     def delete_user(self, user_id: str) -> bool:
         with self._session() as session:
             session.execute(
@@ -1409,7 +1423,7 @@ class ControlStore:
                 return None
             return self._public_user(row)
 
-    def assign_user(self, user_id: str, node_id: str) -> dict[str, Any]:
+    def assign_user(self, user_id: str, node_id: str, *, migration_id: str | None = None) -> dict[str, Any]:
         now = iso_utc()
         try:
             with self._session() as session:
@@ -1438,6 +1452,14 @@ class ControlStore:
                     current.node_id = node_id
                     current.revision += 1
                     current.updated_at = now
+                if migration_id is not None:
+                    migration = session.get(m.OperatorMigration, migration_id)
+                    if migration is None or migration.user_id != user_id or migration.state != "running":
+                        raise ConflictError("migration is no longer active for this account")
+                    if node_id == migration.target_node_id:
+                        migration.flipped = True
+                    migration.updated_at = now
+                    track_admin_change(session, "migration", user_id)
         except IntegrityError as exc:
             raise NotFoundError("user or node not found") from exc
         assignment = self.get_user_assignment(user_id)
@@ -2148,11 +2170,22 @@ class ControlStore:
         }
 
     def create_migration(
-        self, user_id: str, source_node_id: str, target_node_id: str
+        self, user_id: str, source_node_id: str, target_node_id: str, *, batch_id: str | None = None
     ) -> dict[str, Any]:
         migration_id = new_id("mig_")
         now = iso_utc()
         with self._session() as session:
+            if batch_id is not None:
+                batch = session.get(m.OperatorMigrationBatch, batch_id, with_for_update=True)
+                if batch is None or batch.state != "running" or batch.target_node_id != target_node_id:
+                    raise ConflictError("migration batch is not active for this target")
+                items = [dict(item) for item in batch.items]
+                item = next((item for item in items if item["user_id"] == user_id), None)
+                if item is None or item["state"] != "queued" or item.get("migration_id"):
+                    raise ConflictError("migration batch item is no longer queued")
+                item["migration_id"] = migration_id
+                batch.items = items
+                track_admin_change(session, "migration-batches", batch_id)
             session.add(
                 m.OperatorMigration(
                     id=migration_id,
@@ -2169,6 +2202,91 @@ class ControlStore:
         migration = self.get_migration(migration_id)
         assert migration is not None
         return migration
+
+    def _migration_batch_view(self, session: Session, row: m.OperatorMigrationBatch) -> dict[str, Any]:
+        ids = [item["migration_id"] for item in row.items if item.get("migration_id")]
+        jobs = {
+            job.id: self._public_migration(job)
+            for job in session.scalars(select(m.OperatorMigration).where(m.OperatorMigration.id.in_(ids)))
+        } if ids else {}
+        items = []
+        for item in row.items:
+            job = jobs.get(item.get("migration_id"))
+            items.append({**item, "migration": job, "state": job["state"] if job else item["state"]})
+        return {
+            "id": row.id, "target_node_id": row.target_node_id, "state": row.state,
+            "items": items, "created_at": row.created_at, "finished_at": row.finished_at,
+        }
+
+    def submit_migration_batch(
+        self, batch_id: str, target: str, request_hash: str, items: list[dict[str, Any]],
+    ) -> bool:
+        """Persist the confirmed selection before launching. True means a new batch."""
+        with self._session() as session:
+            existing = session.get(m.OperatorMigrationBatch, batch_id)
+            if existing is not None:
+                if existing.request_hash != request_hash:
+                    raise ConflictError("批量迁移请求标识已用于其他确认")
+                return False
+            node = session.get(m.Node, target, with_for_update=True)
+            if node is None:
+                raise NotFoundError("target node not found")
+            active = session.scalar(select(m.OperatorMigrationBatch.id).where(
+                m.OperatorMigrationBatch.target_node_id == target,
+                m.OperatorMigrationBatch.state == "running",
+            ).limit(1))
+            if active is not None:
+                raise ConflictError("该目标节点已有批量迁移")
+            session.add(m.OperatorMigrationBatch(
+                id=batch_id, target_node_id=target, request_hash=request_hash,
+                items=items, state="running", created_at=iso_utc(),
+            ))
+            track_admin_change(session, "migration-batches", batch_id)
+        return True
+
+    def get_migration_batch(self, batch_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.get(m.OperatorMigrationBatch, batch_id)
+            return self._migration_batch_view(session, row) if row else None
+
+    def list_migration_batches(self) -> list[dict[str, Any]]:
+        with self._session() as session:
+            rows = session.scalars(select(m.OperatorMigrationBatch).order_by(
+                (m.OperatorMigrationBatch.state == "running").desc(),
+                m.OperatorMigrationBatch.created_at.desc(), m.OperatorMigrationBatch.id.desc(),
+            ).limit(20))
+            return [
+                {"id": row.id, "target_node_id": row.target_node_id, "state": row.state,
+                 "created_at": row.created_at, "count": len(row.items)}
+                for row in rows
+            ]
+
+    def fail_migration_batch_item(self, batch_id: str, user_id: str, error: str) -> None:
+        with self._session() as session:
+            row = session.get(m.OperatorMigrationBatch, batch_id, with_for_update=True)
+            if row is not None:
+                row.items = [
+                    {**item, "state": "failed", "reason": error[:500]}
+                    if item["user_id"] == user_id and not item.get("migration_id") else item
+                    for item in row.items
+                ]
+                track_admin_change(session, "migration-batches", batch_id)
+
+    def finish_migration_batch(self, batch_id: str) -> None:
+        with self._session() as session:
+            row = session.get(m.OperatorMigrationBatch, batch_id, with_for_update=True)
+            if row is not None:
+                self._close_migration_batch(session, row)
+
+    def _close_migration_batch(self, session: Session, row: m.OperatorMigrationBatch) -> None:
+        row.items = [
+            {**item, "state": "not_run"}
+            if item["state"] == "queued" and not item.get("migration_id") else item
+            for item in row.items
+        ]
+        row.state = "finished"
+        row.finished_at = iso_utc()
+        track_admin_change(session, "migration-batches", row.id)
 
     def get_migration(self, migration_id: str) -> dict[str, Any] | None:
         with self._session() as session:
@@ -2227,7 +2345,7 @@ class ControlStore:
                         m.OperatorMigration.source_node_id == node_id,
                         m.OperatorMigration.state == "running",
                         m.OperatorMigration.flipped.is_(False),
-                        m.OperatorMigration.phase.notin_(MIGRATION_UNFROZEN_PHASES),
+                        m.OperatorMigration.phase.notin_((*MIGRATION_UNFROZEN_PHASES, "rollback")),
                     )
                 ).all()
             )
@@ -2245,11 +2363,17 @@ class ControlStore:
                 select(m.OperatorMigration).where(m.OperatorMigration.state == "running")
             ).all()
             for row in rows:
-                row.state = "succeeded" if row.flipped else "failed"
-                if not row.flipped:
+                switched = row.flipped
+                if switched and row.phase == "rollback":
+                    assignment = session.get(m.UserNodeAssignment, row.user_id)
+                    switched = assignment is not None and assignment.node_id == row.target_node_id
+                row.state = "succeeded" if switched else "failed"
+                if not switched:
                     row.error_text = "控制面重启，迁移中断（源节点数据未改动）"
                 row.finished_at = now
                 row.updated_at = now
+            for batch in session.scalars(select(m.OperatorMigrationBatch).where(m.OperatorMigrationBatch.state == "running")):
+                self._close_migration_batch(session, batch)
             return len(rows)
 
     def latest_migration_for_user(self, user_id: str) -> dict[str, Any] | None:

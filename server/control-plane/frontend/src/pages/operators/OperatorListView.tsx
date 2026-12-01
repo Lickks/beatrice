@@ -45,6 +45,7 @@ export default function OperatorListView({
   onReload,
   onError,
   onDropNode,
+  onMigrate,
 }: {
   rows: OperatorRow[];
   nodes: ControlPlaneNode[];
@@ -54,6 +55,7 @@ export default function OperatorListView({
   onOpen: (id: string) => void;
   onReload: () => Promise<void>;
   onError: (text: string) => void;
+  onMigrate: (picked: OperatorRow[]) => void;
   onDropNode: (operator: OperatorRow, nodeId: string) => void;
 }) {
   const { token } = useAuth();
@@ -448,7 +450,7 @@ export default function OperatorListView({
         )}
 
         {pickedRows.length > 0 && (
-          <BulkBar token={token!} picked={pickedRows} nodes={nodes} groups={groups} onClear={() => setPicked(new Set())} onDone={onReload} onError={onError} />
+          <BulkBar token={token!} picked={pickedRows} nodes={nodes} groups={groups} onClear={() => setPicked(new Set())} onDone={onReload} onError={onError} onMigrate={() => onMigrate(pickedRows)} />
         )}
       </div>
     </>

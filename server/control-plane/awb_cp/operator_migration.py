@@ -131,6 +131,8 @@ def build_plan(service: Any, params: dict[str, Any]) -> dict[str, Any]:
     target_node_id = str(params.get("home_node_id") or params.get("node_id") or "")
     blockers: list[str] = []
     warnings: list[str] = []
+    if not source_node_id:
+        blockers.append("source_node_required")
     if not target_node_id:
         blockers.append("target_node_required")
     if source_node_id == target_node_id:
@@ -302,14 +304,12 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         _verify_counts(expected_rows, committed.get("rows") or {})
         _verify_files(expected_files, committed.get("files_total"))
 
-        # 6) 全部数据落地后才翻归属。``assign_user`` 一成功就立刻落 flipped=True：
-        #    那一刻是真正的不可逆点，之后任何失败（哪怕只是推投影失败）都该走
-        #    「翻回源」而不是「清目标」——否则归属已指目标、数据却被清掉。
+        # 6) 全部数据落地后才翻归属，同事务记下 flipped=True，供回滚和重启恢复使用。
         phase("flip")
-        store.assign_user(user_id, target_node_id)
-        store.update_migration(migration_id, flipped=True)
+        store.assign_user(user_id, target_node_id, migration_id=migration_id)
         refreshed = store.get_user(user_id) or user
-        transport.push_projection(target_node_id, refreshed)
+        projection = transport.push_projection(target_node_id, refreshed)
+        projection_pending = isinstance(projection, dict) and projection.get("ok") is False
 
         # 7) 翻完再驱逐一次源节点：冻结之后到翻归属之间若有推送把投影挂回去过，
         #    这里兜底摘掉。失败只告警——心跳对账也会摘，只是慢一点。
@@ -319,9 +319,9 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         except Exception:  # noqa: BLE001
             log.warning("migration %s: evict source projection failed (non-fatal)", migration_id)
 
-        phase("done")
         store.update_migration(
             migration_id,
+            phase="projection_pending" if projection_pending else "done",
             state="succeeded",
             finished_at=_now(store),
         )
@@ -330,14 +330,8 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
     except Exception as error:  # noqa: BLE001 — 任何失败都要回收 + 记账
         cancelled = isinstance(error, MigrationCancelled)
         reached = str((store.get_migration(migration_id) or {}).get("phase") or "")
-        # 先落终态：账号不再算「迁移中」，回滚推回源节点的投影才不会被挡掉，
-        # 心跳对账也会照常下发。
-        store.update_migration(
-            migration_id,
-            state="cancelled" if cancelled else "failed",
-            error_text=None if cancelled else str(error)[:2000],
-            finished_at=_now(store),
-        )
+        # Allow source projection during rollback without releasing account admission.
+        phase("rollback")
         _rollback(
             service,
             store,
@@ -347,6 +341,13 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
             target_node_id,
             touched_target=reached in _TOUCHED_TARGET_PHASES,
             drop_staging=cancelled,
+        )
+        store.update_migration(
+            migration_id,
+            phase=reached,
+            state="cancelled" if cancelled else "failed",
+            error_text=None if cancelled else str(error)[:2000],
+            finished_at=_now(store),
         )
         if cancelled:
             log.info("migration %s cancelled", migration_id)
@@ -402,7 +403,7 @@ def _rollback(
     current = store.get_migration(migration_id) or {}
     if bool(current.get("flipped")):
         try:
-            store.assign_user(user_id, source_node_id)
+            store.assign_user(user_id, source_node_id, migration_id=migration_id)
             user = store.get_user(user_id)
             if user is not None:
                 transport.push_projection(source_node_id, user)

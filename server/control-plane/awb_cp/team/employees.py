@@ -415,10 +415,12 @@ def purge_ai_users(ctx: TeamContext, user_ids: list[str]) -> None:
     """空间删除后的 AI 账号：节点删 Linux 用户和个人目录，成功了再删控制面账号（同管理端删遗留账号的顺序）。"""
     for user_id in user_ids:
         try:
-            assignment = ctx.store.get_user_assignment(user_id)
-            if assignment is not None:
-                ctx.node_call(str(assignment["node_id"]), "user_delete", {"user_id": user_id}, timeout=600)
-            ctx.service.delete_operator(user_id)
+            with ctx.store.operator_guard(user_id):
+                ctx.service.refuse_while_migrating(user_id)
+                assignment = ctx.store.get_user_assignment(user_id)
+                if assignment is not None:
+                    ctx.node_call(str(assignment["node_id"]), "user_delete", {"user_id": user_id}, timeout=600)
+                ctx.service.delete_operator(user_id)
         except Exception:  # noqa: BLE001 - 清不掉的留在管理端「遗留员工」里
             log.warning("cleanup of digital employee %s after space deletion failed", user_id, exc_info=True)
 
@@ -814,24 +816,27 @@ def delete_employee_flow(ctx: TeamContext, employee_id: str, *, actor_type: str,
 
     节点那步失败就停在「已归档」，磁盘没动，节点恢复后再删一次（同管理端删号的顺序）。
     """
-    with ctx.session() as session:
-        row = session.get(tm.TeamEmployee, employee_id)
-        if row is None or row.deleted_at:
-            raise TeamNotFound("digital employee not found", "team_employee_not_found")
-        if row.system_key:
-            raise TeamConflict("the built-in team assistant cannot be deleted", "team_employee_builtin")
-        _require_not_leading(session, row)
-        archive_row(ctx, session, row, actor_id, actor_type)
-        assignment = session.get(cm.UserNodeAssignment, row.user_id)
-        node_id = assignment.node_id if assignment else ""
-    if node_id:
-        try:
-            ctx.node_call(node_id, "user_delete", {"user_id": employee_id}, timeout=600)
-        except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 5xx
-            raise TeamError(f"could not clean up the execution node, the employee stays archived: {error}",
-                            "team_employee_node_cleanup_failed", status=502) from error
-    with ctx.session() as session:
-        _delete(ctx, session, session.get(tm.TeamEmployee, employee_id), actor_id, actor_type)
+    with ctx.store.operator_guard(employee_id):
+        if ctx.store.active_migration_for_user(employee_id):
+            raise TeamConflict("账号正在迁移，等迁移结束再操作", "team_employee_migrating")
+        with ctx.session() as session:
+            row = session.get(tm.TeamEmployee, employee_id)
+            if row is None or row.deleted_at:
+                raise TeamNotFound("digital employee not found", "team_employee_not_found")
+            if row.system_key:
+                raise TeamConflict("the built-in team assistant cannot be deleted", "team_employee_builtin")
+            _require_not_leading(session, row)
+            archive_row(ctx, session, row, actor_id, actor_type)
+            assignment = session.get(cm.UserNodeAssignment, row.user_id)
+            node_id = assignment.node_id if assignment else ""
+        if node_id:
+            try:
+                ctx.node_call(node_id, "user_delete", {"user_id": employee_id}, timeout=600)
+            except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 5xx
+                raise TeamError(f"could not clean up the execution node, the employee stays archived: {error}",
+                                "team_employee_node_cleanup_failed", status=502) from error
+        with ctx.session() as session:
+            _delete(ctx, session, session.get(tm.TeamEmployee, employee_id), actor_id, actor_type)
 
 
 def transfer_row(session: Session, row: tm.TeamEmployee, owner_id: str, *, actor_type: str, actor_id: str) -> None:

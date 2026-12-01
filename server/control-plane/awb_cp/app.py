@@ -807,9 +807,16 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         )
 
+    def _check_migration_available(user: dict[str, Any]) -> None:
+        team_admin.refuse_while_busy(_tctx(), user)
+
     def _migrate(params: dict[str, Any]) -> dict[str, Any]:
-        team_admin.refuse_while_busy(_tctx(), service.operator_view(operator_identifier(params)))
-        return service.start_operator_migration(params)
+        _check_migration_available(service.operator_view(operator_identifier(params)))
+        return service.start_operator_migration(params, check_available=_check_migration_available)
+
+    from awb_cp.operator_migration_batches import OperatorMigrationBatches
+
+    migration_batches = OperatorMigrationBatches(service, _check_migration_available)
 
     def _team_rpc(fn: Any, *keys: str) -> Any:
         def call(params: dict[str, Any]) -> Any:
@@ -1305,20 +1312,22 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         反过来先删控制面，节点上的残留就再也对不上号了。
         """
         current = service.operator_view(operator_identifier(params))
-        service.refuse_while_migrating(current["id"])
-        tctx = _tctx()
-        is_ai = current.get("kind") == "ai"
-        if not is_ai:
-            team_admin.check_human_deletable(tctx, current["id"])
-        else:
-            # 团队里还在的数字员工到团队空间删（节点清理 + 清引用）；这里只清没档案的遗留账号
-            team_admin.refuse_live_ai(tctx, current["id"])
-        node_id = str(current.get("home_node_id") or "")
-        if node_id:
-            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
-        result = service.delete_operator(current["id"])
-        if not is_ai:
-            team_admin.leave_all_spaces(tctx, current["id"])
+        with store.operator_guard(current["id"]):
+            current = service.operator_view(current["id"])
+            service.refuse_while_migrating(current["id"])
+            tctx = _tctx()
+            is_ai = current.get("kind") == "ai"
+            if not is_ai:
+                team_admin.check_human_deletable(tctx, current["id"])
+            else:
+                # 团队里还在的数字员工到团队空间删（节点清理 + 清引用）；这里只清没档案的遗留账号
+                team_admin.refuse_live_ai(tctx, current["id"])
+            node_id = str(current.get("home_node_id") or "")
+            if node_id:
+                _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
+            result = service.delete_operator(current["id"])
+            if not is_ai:
+                team_admin.leave_all_spaces(tctx, current["id"])
         try:
             # 账号迁走过的节点还留着它的历史用量，控制面一删号就没有主了，顺手收走。
             _node_orphan_cleanup({})
@@ -1936,6 +1945,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_set_model_group": _set_operator_model_group,
         "admin_operator_migration_plan": lambda p: service.operator_migration_plan(p),
         "admin_operator_migrate": _migrate,
+        "admin_operator_migration_batch_preview": migration_batches.preview,
+        "admin_operator_migration_batch_start": migration_batches.start,
+        "admin_operator_migration_batch_status": migration_batches.status,
+        "admin_operator_migration_batch_list": migration_batches.list,
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
         "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
         "admin_operator_migrate_cancel": lambda p: service.cancel_operator_migration(p),

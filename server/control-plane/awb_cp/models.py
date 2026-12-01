@@ -255,6 +255,23 @@ class OperatorMigration(ControlBase):
     finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
+class OperatorMigrationBatch(ControlBase):
+    __tablename__ = "operator_migration_batches"
+    __table_args__ = (
+        Index("idx_migration_batches_target_state", "target_node_id", "state"),
+        Index("idx_migration_batches_created", "created_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
 class NodeCredential(ControlBase):
     __tablename__ = "node_credentials"
     __table_args__ = (
