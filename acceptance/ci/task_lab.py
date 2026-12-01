@@ -316,7 +316,7 @@ class Lab:
                            input=CREATE_ACCOUNT, env=env, capture=True, check=False, timeout=270)
         if result.returncode:
             message = {
-                2: f"临时账号的双引擎目录未提供 {TEST_MODEL}",
+                2: f"临时账号的双引擎目录必须各只列出 {TEST_MODEL}",
                 3: f"临时账号的 {TEST_MODEL} 双引擎短请求未通过",
             }.get(result.returncode, "临时账号或节点验权失败")
             raise RuntimeError(message)
@@ -485,7 +485,7 @@ const { setTimeout: pause } = require('node:timers/promises');
           jsonrpc:'2.0', id:1, method:'agent_capabilities', params:{agent},
         }, session.node_token);
         if (result.source === 'gateway' && !result.error &&
-            result.availableModels.some(item => item.id === model)) {
+            result.availableModels.length === 1 && result.availableModels[0].id === model) {
           return true;
         }
       } catch {}

@@ -8,8 +8,8 @@ if (option === '--workbench') {
     const client = await node();
     for (const agent of ['claude-code', 'codex']) {
       const { availableModels = [] } = await client.must('agent_capabilities', { agent });
-      if (!availableModels.some(model => model.id === TEAM_MODEL)) {
-        throw new Error(`${agent} 的测试账号目录缺少 ${TEAM_MODEL}`);
+      if (availableModels.length !== 1 || availableModels[0].id !== TEAM_MODEL) {
+        throw new Error(`${agent} 的测试账号目录必须只列出 ${TEAM_MODEL}`);
       }
     }
     const { page } = await app();

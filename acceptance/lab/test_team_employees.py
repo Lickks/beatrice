@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name, fake, http
+from lab import CP_URL, TEST_MODEL, Cp, Node, Resp, acc_name, fake, http
 from test_team_spaces import listen
 
 
@@ -24,7 +24,7 @@ def operators(cp: Cp) -> list[dict[str, Any]]:
     res = cp.must("admin_operator_list")
     return res.get("operators", []) if isinstance(res, dict) else res
 
-TEAM_MODEL = "glm-5.3-flash"
+TEAM_MODEL = TEST_MODEL
 TARGET_HOST = "beatrice-sshd-lab"
 TARGET_USER = "sshtest"
 TARGET_PASSWORD = "sshtest123"
@@ -360,10 +360,9 @@ def draft_models(owner: Node, sid: str, engine: str) -> dict[str, Any]:
 
 
 def draft_turn(owner: Node, sid: str, engine: str, message: str, **extra: Any) -> dict[str, Any]:
-    """起草一轮；没指定模型就用目录默认的那个（新建页打开时右栏自动选上的）。"""
+    """未指定模型的起草用例使用固定的测试模型。"""
     if "model" not in extra:
-        catalog = draft_models(owner, sid, engine)
-        extra["model"] = catalog["default_model"] or catalog["models"][0]["id"]
+        extra["model"] = lab_model(owner, sid, engine)
     return must(team("POST", f"/spaces/{sid}/employees/draft", owner, {"message": message, "engine": engine, **extra}), "AI 起草")
 
 
@@ -445,9 +444,9 @@ def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: 
         assert r.status == 404, f"非成员标取消应 404: {r.status} {r.body!r:.200}"
 
         must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
-        catalog = draft_models(me, sid, engine)
+        model = lab_model(me, sid, engine)
         r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": DRAFT_STANDUP, "engine": engine,
-                                                              "model": catalog["models"][0]["id"], "turn_id": "acc-turn-1"})
+                                                              "model": model, "turn_id": "acc-turn-1"})
         assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
 
@@ -469,7 +468,7 @@ def test_draft_runs_on_the_picked_model_and_sets_model_and_access(cp: Cp, me: No
         assert (r.status, r.code) == (400, "team_employee_model_invalid"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被拒的起草不该留下草稿") == []
 
-        picked = catalog["models"][0]
+        picked = next(model for model in catalog["models"] if model["id"] == TEAM_MODEL)
         long_instructions = "\n".join(
             f"## {sec}\n" + "\n".join(f"- {sec}第 {i} 条：审查前端合并请求时按团队约定逐项核对，结论写进评论，拿不准的点名找人确认。"
                                          for i in range(1, 6))
