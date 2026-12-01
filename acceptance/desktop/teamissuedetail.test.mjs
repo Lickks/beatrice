@@ -222,21 +222,41 @@ test(acc.case('D-2050', '运行失败卡片的「重试」旁边有「全新会�
   await until(async () => (await runsOf(issue)).find((r) => r.rerun_of_run_id === run.id), '点了全新会话重试没有新运行', 60_000);
 });
 
-test(acc.case('D-1807', '数字员工的评论头部有运行日志按钮，点开是这次运行的执行记录'), weekly, async () => {
+test(acc.case('D-1807', '从数字员工评论打开已完成的运行日志，长工具输出仍可展开且没有截断提示'), weekly, async () => {
+  const outputPrefix = 'ITKA34_PREVIEW';
   const space = await createSpace();
   const emp = await createEmployee(space, '按任务描述做，做完回复 OK。');
   const issue = await createIssue(space, {
     status: 'todo',
     assignee_type: 'employee',
     assignee_id: emp.id,
-    description: '在任务下回复 OK，最后把任务状态改成 in_review。不做别的。',
+    description: `先用 Bash 运行 python3 -c "print(('ITKA34_' + 'PREVIEW ') * 640)"。然后在任务下回复 OK，最后把任务状态改成 in_review。不做别的。`,
   });
   const run = await finishedRun(issue);
   assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
+  const messages = await api('GET', `/team/v1/runs/${run.id}/messages?after=0`);
+  const result = messages.find((message) =>
+    message.type === 'tool_result' && message.output_truncated && message.output.includes(outputPrefix));
+  assert.ok(result, '演示运行必须产生已截断的工具输出');
+  const tool = messages.find((message) =>
+    message.type === 'tool_use' && message.call_id === result.call_id);
+  assert.ok(tool, '长输出应有对应的工具调用');
   await openIssue(space, issue);
 
   const reply = page.locator('[data-comment-id]').filter({ has: page.locator(`[data-comment-run-log="${run.id}"]`) }).first();
   await press(reply.getByRole('button', { name: '打开完整日志', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
   await dialog.locator('[data-status="completed"]').getByText('已完成').waitFor();
+  const search = dialog.getByRole('searchbox', { name: '搜索这次运行…' });
+  await search.waitFor();
+  if (await dialog.locator('[data-filter-count]').count()) {
+    await press(dialog.getByRole('button', { name: /^筛选/ }));
+    await press(page.getByRole('menuitem', { name: '全部事件', exact: true }));
+  }
+  await search.fill(outputPrefix);
+  const row = dialog.locator(`[data-seq="${tool.seq}"]`);
+  await row.waitFor();
+  await press(row.getByRole('button', { expanded: false }));
+  await row.locator('pre').filter({ hasText: outputPrefix }).waitFor();
+  assert.equal(await dialog.getByText('输出内容过长，只保留了开头部分。', { exact: true }).count(), 0);
 });
