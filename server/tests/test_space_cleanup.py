@@ -381,3 +381,38 @@ def test_stats_levels_match_tree_stats_and_cache_children(env) -> None:
     assert cache.get(env.root / "workspaces/a/b").bytes == 10  # 展开下一层用的是同一次统计
     cache.drop(env.root / "workspaces/a")
     assert cache.get(env.root / "workspaces/a/b").bytes == 110
+
+
+def test_mixed_node_cleanup_reserves_account_before_removing_node_only_files(env, monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    user_file = _write(env.root, "workspaces/p/old.txt")
+    node_file = _write(env.tmp, "tmp/large-cache/log.txt")
+    guarded = set()
+    calls = []
+
+    @contextmanager
+    def account_guard(operator):
+        assert operator.name not in guarded
+        guarded.add(operator.name)
+        try:
+            yield
+        finally:
+            guarded.remove(operator.name)
+
+    run = subprocess.run
+
+    def remove(argv, **kwargs):
+        assert "alice" in guarded, "account must already be guarded while a node-level rm can block"
+        calls.append(argv[-1])
+        return run(argv, **kwargs)
+
+    env.ops.node_ops.migration_write_guard = account_guard
+    monkeypatch.setattr(subprocess, "run", remove)
+    result = env.ops.clean({"scope": "node", "order_id": "sco_test", "paths": [
+        "tmp/large-cache", "operators/alice/workspaces/p/old.txt",
+    ]})
+
+    assert calls == [str(node_file.parent)]
+    assert sorted(result["cleaned"]) == ["operators/alice/workspaces/p/old.txt", "tmp/large-cache"]
+    assert not user_file.exists() and not node_file.exists() and not guarded

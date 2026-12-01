@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Callable
 
@@ -226,42 +227,63 @@ class SpaceOps:
         data = Path(self.node_ops.settings.data_dir)
         view = self._node_view()
         per_account: dict[str, list[tuple[str, str]]] = {}
-        units: list[space.Unit] = []
+        node_paths: list[str] = []
         out: dict[str, Any] = {"cleaned": [], "skipped": [], "failed": [], "freed_bytes": 0}
         for raw in paths:
             rel = self._rel(raw)
             owned = space.account_path(rel, view) if rel else None
             if owned and owned[1]:
                 per_account.setdefault(owned[0], []).append((rel, owned[1]))
-                continue
-            target = data / rel
-            if not rel or space.node_reason(rel, view, is_dir=target.is_dir() and not target.is_symlink()):
-                out["skipped"].append({"path": rel, "reason": "space_path_protected"})
-            elif space.has_symlink_parent(data, rel):
-                out["skipped"].append({"path": rel, "reason": "space_path_invalid"})
-            elif not os.path.lexists(target):
-                out["skipped"].append({"path": rel, "reason": "space_path_missing"})
             else:
-                units.append(space.Unit(rel, space.tree_stats(target).bytes))
-        opened = space.open_paths(None, self.proc_root) if units else set()
-        for unit in units:
-            target = data / unit.rel
-            if space.in_use(str(target), opened):
-                out["skipped"].append({"path": unit.rel, "reason": "space_in_use"})
-                continue
-            subprocess.run(["rm", "-rf", "--one-file-system", "--", str(target)], capture_output=True, timeout=RUN_TIMEOUT_SEC)
-            if os.path.lexists(target):
-                out["failed"].append(unit.rel)
-            else:
-                out["cleaned"].append(unit.rel)
-                out["freed_bytes"] += unit.bytes
-        for name, pairs in per_account.items():
-            back = {sub: rel for rel, sub in pairs}
-            result = self.clean({"user_id": name, "order_id": order_id, "paths": [sub for _rel, sub in pairs]})
-            out["cleaned"] += [back.get(p, p) for p in result["cleaned"]]
-            out["failed"] += [back.get(p, p) for p in result["failed"]]
-            out["skipped"] += [{**x, "path": back.get(x["path"], x["path"])} for x in result["skipped"]]
-            out["freed_bytes"] += result["freed_bytes"]
+                node_paths.append(rel)
+
+        # A control-plane restart does not stop this request. Lock the account paths
+        # before inspecting or deleting unrelated root paths, which can take minutes.
+        with ExitStack() as guards:
+            operators: dict[str, Operator] = {}
+            for name in sorted(per_account):
+                try:
+                    operator = self._operator({"user_id": name})
+                    guards.enter_context(self.node_ops.migration_write_guard(operator))
+                except NodeOpsError as error:
+                    if error.code != "migration_write_busy":
+                        raise
+                    out["skipped"].extend({"path": rel, "reason": "space_account_migrating"}
+                                          for rel, _sub in per_account[name])
+                else:
+                    operators[name] = operator
+
+            units: list[space.Unit] = []
+            for rel in node_paths:
+                target = data / rel
+                if not rel or space.node_reason(rel, view, is_dir=target.is_dir() and not target.is_symlink()):
+                    out["skipped"].append({"path": rel, "reason": "space_path_protected"})
+                elif space.has_symlink_parent(data, rel):
+                    out["skipped"].append({"path": rel, "reason": "space_path_invalid"})
+                elif not os.path.lexists(target):
+                    out["skipped"].append({"path": rel, "reason": "space_path_missing"})
+                else:
+                    units.append(space.Unit(rel, space.tree_stats(target).bytes))
+            opened = space.open_paths(None, self.proc_root) if units else set()
+            for unit in units:
+                target = data / unit.rel
+                if space.in_use(str(target), opened):
+                    out["skipped"].append({"path": unit.rel, "reason": "space_in_use"})
+                    continue
+                subprocess.run(["rm", "-rf", "--one-file-system", "--", str(target)], capture_output=True, timeout=RUN_TIMEOUT_SEC)
+                if os.path.lexists(target):
+                    out["failed"].append(unit.rel)
+                else:
+                    out["cleaned"].append(unit.rel)
+                    out["freed_bytes"] += unit.bytes
+            for name, operator in operators.items():
+                pairs = per_account[name]
+                back = {sub: rel for rel, sub in pairs}
+                result = self._clean_operator(operator, {"order_id": order_id, "paths": list(back)})
+                out["cleaned"] += [back.get(p, p) for p in result["cleaned"]]
+                out["failed"] += [back.get(p, p) for p in result["failed"]]
+                out["skipped"] += [{**x, "path": back.get(x["path"], x["path"])} for x in result["skipped"]]
+                out["freed_bytes"] += result["freed_bytes"]
         space.STATS_CACHE.clear()
         log.info(
             "space clean node order=%s cleaned=%d skipped=%d failed=%d freed=%d",
