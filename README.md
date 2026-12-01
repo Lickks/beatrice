@@ -64,3 +64,7 @@ Team 的任务协作参考 [Multica](https://multica.ai/docs/zh)。团队可以�
 3. **打开项目，发出第一个任务。** 在 Solo 新建项目或导入代码，选择 Claude Code 或 Codex，告诉它要做什么、怎样算完成。[五分钟上手](server/control-plane/docs-site/guide/quickstart.md)
 
 桌面客户端基于 [Cindy](https://github.com/makecindy/cindy)。欢迎通过 [GitHub Issues](https://github.com/Lickks/beatrice/issues) 反馈问题，或 fork 后提交 Pull Request。
+
+## 许可证
+
+Beatrice 源代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。桌面端保留 Cindy 的[许可文本](client/LICENSE)和[署名说明](client/NOTICE)。第三方组件沿用各自的许可证。
