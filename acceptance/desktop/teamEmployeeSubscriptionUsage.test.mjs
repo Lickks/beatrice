@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { dirname, join } from 'node:path';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
@@ -58,4 +59,7 @@ test(acc.case('D-2352', '数字员工概览读取所在节点的两个共享订�
   }
   const expectedWindows = Object.values(snapshot.engines).reduce((count, engine) => count + (engine.windows?.length ?? 0), 0);
   assert.equal(await card.getByRole('progressbar').count(), expectedWindows);
+  if (process.env.ACC_REPORT_PATH) {
+    await card.screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), 'D-2352.png') });
+  }
 });

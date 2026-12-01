@@ -59,7 +59,7 @@ def read(engine: str, operator_id: str) -> dict[str, Any]:
             return {"status": "not_configured"}
         snapshot = codex_auth.usage_snapshot(account)
         if snapshot is None:
-            return {"status": "no_data"}
+            return {"status": "unavailable"}
         raw_time = _number(snapshot.get("collected_at"))
         collected_at = int(raw_time) if raw_time and raw_time <= 253402300799 else None
         limits = snapshot.get("rate_limit") or {}

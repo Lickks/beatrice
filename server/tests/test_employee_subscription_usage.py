@@ -124,3 +124,40 @@ def test_subscription_usage_checks_for_changes_during_read(change):
     else:
         assert response.status_code == 200
         assert response.json()["result"] == {"status": "assignment_changed" if change == "node" else "node_unavailable"}
+
+
+def test_configured_codex_provider_failure_is_unavailable(monkeypatch):
+    monkeypatch.setattr(engine_auth, "get_mode", lambda _engine: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(subscription_pool, "current", lambda _engine, _user: "failure-pool")
+    monkeypatch.setattr(codex_auth, "read_login", lambda _account: {"accountId": "current-login"})
+
+    def unavailable(_calls, *, account):
+        assert account == "failure-pool"
+        raise codex_auth.CodexAuthError("provider unavailable")
+
+    monkeypatch.setattr(codex_auth, "run_login_app_server", unavailable)
+    try:
+        assert subscription_usage.read("codex", "emp") == {"status": "unavailable"}
+    finally:
+        codex_auth.clear_usage_cache("failure-pool")
+
+
+@pytest.mark.parametrize("change", ["revoke", "disable"])
+def test_subscription_usage_rechecks_solo_token_after_node_call(change):
+    from test_team_solo_tools import SESSION
+
+    e = SoloEnv()
+    token = e.solo_token()
+
+    def read(*_args):
+        if change == "revoke":
+            result = e.h.client.delete(f"/team/v1/me/solo-token/{SESSION}", headers=e.alice["headers"])
+        else:
+            result = e.h.client.patch("/team/v1/me", headers=e.alice["headers"], json={"solo_team_tools": False})
+        assert result.status_code == 200
+        return {"claude": {"status": "gateway"}, "codex": {"status": "gateway"}}
+
+    e.h.node_handler = read
+    response = e.call(token, "employee_subscription_usage", {"employee_id": e.emp})
+    assert response.status_code == 403
+    assert response.json()["code"] == "team_run_token_invalid"
