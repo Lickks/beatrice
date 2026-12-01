@@ -16,6 +16,9 @@ export const MIGRATION_PHASES: Record<string, string> = {
   flip: "切换归属",
   evict: "驱逐源连接",
   rollback: "恢复源节点",
+  rollback_target: "恢复源节点并清理目标节点",
+  rollback_pending: "目标节点清理待确认",
+  projection_pending: "切换后需确认目标节点可用",
   done: "完成",
 };
 export const MIGRATE_NOTICE =

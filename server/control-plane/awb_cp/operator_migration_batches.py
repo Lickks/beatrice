@@ -9,7 +9,7 @@ from threading import Lock, Thread
 from typing import Any, Callable
 from uuid import UUID
 
-from awb_cp.control_store import ControlStoreError, NotFoundError
+from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, ControlStoreError, NotFoundError
 from awb_cp.service import ControlPlaneError, ControlPlaneService, ValidationError
 from awb_cp.team.core import TeamError
 
@@ -49,8 +49,10 @@ class OperatorMigrationBatches:
             result["blockers"].append("source_node_required")
         elif assignment["node_id"] == target:
             result["blockers"].append("already_on_target_node")
-        elif self.store.active_migration_for_user(user_id) is not None:
-            result["blockers"].append("migration_running")
+        elif active := self.store.active_migration_for_user(user_id):
+            result["blockers"].append(
+                "rollback_pending" if active["phase"] == MIGRATION_CLEANUP_PENDING else "migration_running"
+            )
         else:
             try:
                 self.check_available(user)
@@ -141,10 +143,10 @@ class OperatorMigrationBatches:
                         batch_item=(batch_id, item["source_node_id"], item["source_revision"]),
                     )
                 except (ControlPlaneError, ControlStoreError, TeamError) as error:
-                    self.store.fail_migration_batch_item(batch_id, user_id, str(error))
+                    self.store.skip_migration_batch_item(batch_id, user_id, str(error))
                 except Exception:
                     log.exception("batch %s could not migrate user %s", batch_id, user_id)
-                    self.store.fail_migration_batch_item(batch_id, user_id, "启动迁移失败，详情见控制面日志")
+                    self.store.skip_migration_batch_item(batch_id, user_id, "启动迁移失败，详情见控制面日志")
         except Exception:
             log.exception("migration batch %s crashed", batch_id)
         finally:

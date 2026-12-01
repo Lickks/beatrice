@@ -17,6 +17,7 @@ const BATCH_REASONS: Record<string, string> = {
   user_missing: "账号已删除",
   source_node_required: "未分配节点",
   migration_running: "已有迁移在进行",
+  rollback_pending: "目标节点清理待确认，请到账号详情重试清理",
   source_changed: "账号归属已变化，请重新预检",
   disk_check_unavailable: "未能估算磁盘空间",
 };
@@ -36,13 +37,14 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
   const [submitError, setSubmitError] = useState("");
   const inFlight = useRef(false);
   const requestId = useRef("");
+  const previewEpoch = useRef(0);
 
   useEffect(() => {
     if (!target) return;
-    let live = true;
+    const epoch = ++previewEpoch.current;
     let next = 0;
     const preview = async () => {
-      while (live && next < accounts.length) {
+      while (epoch === previewEpoch.current && next < accounts.length) {
         const account = accounts[next++];
         let result: Preview;
         try {
@@ -50,11 +52,11 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
         } catch (error) {
           result = { error: message(error) };
         }
-        if (live) setResults((current) => ({ ...current, [account.id]: result }));
+        if (epoch === previewEpoch.current) setResults((current) => ({ ...current, [account.id]: result }));
       }
     };
     for (let worker = 0; worker < Math.min(PREVIEW_CONCURRENCY, accounts.length); worker++) void preview();
-    return () => { live = false; };
+    return () => { ++previewEpoch.current; };
   }, [accounts, target, token, retry]);
 
   const ready = Object.values(results).filter((result) => "plan" in result && !result.plan.blockers.length).length;
@@ -97,6 +99,7 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
       </>
     }>
       <NodeSelect label="目标节点" nodes={nodes} value={target} disabled={submitting} required onChange={(nodeId) => {
+        ++previewEpoch.current;
         setResults({});
         setSubmitError("");
         requestId.current = "";
@@ -126,6 +129,7 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
         </table>
       </div>
       {hasErrors && <button type="button" className="secondary sm" onClick={() => {
+        ++previewEpoch.current;
         setResults({});
         setRetry((attempt) => attempt + 1);
       }}>重新预检</button>}
@@ -202,7 +206,8 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
                   <td><Link to={operatorPath(item.user_id)} onClick={onClose}>{item.username}</Link></td>
                   <td>{item.source_node_id ? nodeLabelOf(nodes, item.source_node_id) : "未分配"}</td>
                   <td>
-                    {job?.phase === "projection_pending" ? "已完成，等待目标节点同步" : BATCH_STATES[item.state]}
+                    {job?.phase === "projection_pending" ? "已完成，请确认目标节点可用" : BATCH_STATES[item.state]}
+                    {job?.phase === "rollback_pending" && <div className="muted">目标节点清理待确认，请到账号详情重试清理。</div>}
                     {job && item.state === "running" && <> · {MIGRATION_PHASES[job.phase] || job.phase}<MigrationProgress migration={job} /></>}
                     {reason && <div className="muted">{reasonText(reason)}</div>}
                   </td>
@@ -215,7 +220,7 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
         <div className="ltable acc-batch-table">
           <table>
             <thead><tr><th>提交时间</th><th>目标节点</th><th>账号</th><th>状态</th><th>操作</th></tr></thead>
-            <tbody>{batches.map((entry) => <tr key={entry.id}>
+            <tbody>{batches.map((entry) => <tr key={entry.id} data-batch-id={entry.id}>
               <td>{fmtTime(entry.created_at)}</td><td>{nodeLabelOf(nodes, entry.target_node_id)}</td><td>{entry.count}</td>
               <td>{entry.state === "running" ? "进行中" : "已结束"}</td>
               <td><button type="button" className="secondary sm" onClick={() => { setError(""); setSelected(entry.id); }}>查看进度</button></td>

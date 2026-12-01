@@ -206,8 +206,10 @@ def refuse_while_busy(ctx: TeamContext, view: dict[str, Any]) -> None:
     if view.get("kind") != USER_KIND_AI:
         return
     with ctx.session() as session:
-        stats = _run_stats(session, [view["id"]]).get(view["id"], {})
-    if stats.get("active_runs"):
+        active = session.scalar(select(tm.TeamRun.id).where(
+            tm.TeamRun.employee_id == view["id"], tm.TeamRun.status.in_(LIVE_RUN),
+        ).limit(1))
+    if active is not None:
         raise TeamConflict("this digital employee still has queued or running runs, stop them in the team first",
                            "team_employee_busy")
 

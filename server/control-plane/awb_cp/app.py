@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from threading import RLock
@@ -1012,11 +1013,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 node_id, "user_data_staging_clear", {"user_id": user_id}, timeout=STOP_TIMEOUT
             )
 
-        def clear_user_data(self, node_id: str, user_id: str) -> Any:
+        def clear_user_data(self, node_id: str, user_id: str, migration_id: str) -> Any:
             return _node_admin_call(
                 node_id,
                 "user_data_cleanup",
-                {"user_id": user_id, "scopes": ["runtime", "ledger", "files"]},
+                {"user_id": user_id, "scopes": ["runtime", "ledger", "files"], "migration_rollback_id": migration_id},
                 timeout=COMMIT_TIMEOUT,
             )
 
@@ -1237,27 +1238,33 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _operator_node_call(params: dict[str, Any], method: str) -> Any:
         current = service.operator_view(operator_identifier(params))
-        node_id = str(current.get("home_node_id") or "")
-        if not node_id:
-            raise ControlPlaneError("user has no assigned execution node")
-        identifier_key = next(
-            (key for key in ("user_id", "id", "name") if params.get(key)),
-            None,
-        )
-        node_params = {
-            key: value
-            for key, value in params.items()
-            if key not in {"node_id", "home_node_id", "username", "operator", identifier_key}
-        }
-        node_params["user_id"] = current["id"]
-        if method == "user_workspace_create":
-            team_admin.refuse_ai(_tctx(), current)
-        elif method == "user_runtime_stop":
-            team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
-        result = _node_admin_call(node_id, method, node_params)
-        if method == "user_quota_set":
-            _quota_changed([current["id"]], {node_id})
-        return result
+        cleanup = method == "user_data_cleanup"
+        guard = store.operator_guard(current["id"]) if cleanup else nullcontext()
+        with guard:
+            if cleanup:
+                service.refuse_while_migrating(current["id"])
+                current = service.operator_view(current["id"])
+            node_id = str(current.get("home_node_id") or "")
+            if not node_id:
+                raise ControlPlaneError("user has no assigned execution node")
+            identifier_key = next(
+                (key for key in ("user_id", "id", "name") if params.get(key)),
+                None,
+            )
+            node_params = {
+                key: value
+                for key, value in params.items()
+                if key not in {"node_id", "home_node_id", "username", "operator", "migration_rollback_id", identifier_key}
+            }
+            node_params["user_id"] = current["id"]
+            if method == "user_workspace_create":
+                team_admin.refuse_ai(_tctx(), current)
+            elif method == "user_runtime_stop":
+                team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
+            result = _node_admin_call(node_id, method, node_params)
+            if method == "user_quota_set":
+                _quota_changed([current["id"]], {node_id})
+            return result
 
     def _quota_changed(user_ids: list[str], node_ids: set[str]) -> None:
         if not user_ids:
@@ -2602,6 +2609,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ),
         push_projection=_push_user_projection,
     )
+    service.migration_dispatch_guard = lambda: team_ctx.services["runs"].migration_dispatch_guard()
     # 空间清理规则的定时触发挂在同一个后台任务调度器上
     def _daily_space_cleanup() -> float | None:
         space.tick(set())

@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, RLock, local
 from typing import Any
+from weakref import WeakValueDictionary
 
 from awb_common import json_codec
 from awb_common.admin.admin_service import AdminService
@@ -393,6 +394,9 @@ class NodeOperations:
         self._engine_progress: dict[str, dict[str, Any]] = {}
         self._provision_retry: set[str] = set()
         #: 角色专属的管理操作（如执行节点的 team_*），由节点启动时挂进来
+        self._migration_locks = WeakValueDictionary()
+        self._migration_locks_guard = Lock()
+        self._finished_rollbacks: set[tuple[str, str]] = set()
         self.extra_handlers: dict[str, Any] = {}
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -1252,6 +1256,20 @@ class NodeOperations:
         history_rows = self.store.purge_orphan_usage_history(known)
         return {"ok": not failed, "removed": removed, "failed": failed, "history_rows": history_rows}
 
+    @contextmanager
+    def migration_write_guard(self, operator: Operator):
+        """A timed-out control-plane request can still be writing on the execution node."""
+        with self._migration_locks_guard:
+            lock = self._migration_locks.get(operator.name)
+            if lock is None:
+                lock = self._migration_locks[operator.name] = Lock()
+        if not lock.acquire(blocking=False):
+            raise NodeOpsError("another migration operation is still writing this account", "migration_write_busy")
+        try:
+            yield
+        finally:
+            lock.release()
+
     def user_data_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
         scopes_raw = params.get("scopes")
         if not isinstance(scopes_raw, list):
@@ -1260,11 +1278,36 @@ class NodeOperations:
         allowed = {"runtime", "sessions", "workspaces", "ledger", "files", "isolation", "account"}
         if not scopes or scopes - allowed:
             raise NodeOpsError("unsupported or empty cleanup scopes", "bad_params")
+        if "account" in scopes and len(scopes) > 1:
+            raise NodeOpsError("account scope cannot be combined", "bad_params")
+        rollback_id = params.get("migration_rollback_id")
+        if rollback_id is not None and (
+            not isinstance(rollback_id, str) or not rollback_id.startswith("mig_")
+            or len(rollback_id) > 64 or scopes != {"runtime", "ledger", "files"}
+        ):
+            raise NodeOpsError("invalid migration rollback", "bad_params")
+        try:
+            operator = self._operator(params)
+        except NodeOpsError as error:
+            if scopes == {"account"} and error.code == "not_found":
+                return {"ok": True, "removed": False}
+            raise
+        with self.migration_write_guard(operator):
+            if rollback_id is None:
+                return self._cleanup_user_data(operator, scopes)
+            key = (operator.name, rollback_id)
+            if key in self._finished_rollbacks:
+                return {"ok": True}
+            result = self._cleanup_user_data(operator, scopes)
+            self._transfer_call(lambda transfer: transfer.clear_staging(operator))
+            # A delayed duplicate from the same CP rollback must not clean a newer move.
+            # Process lifetime is sufficient: node restart also kills all older requests.
+            self._finished_rollbacks.add(key)
+            return result
+
+    def _cleanup_user_data(self, operator: Operator, scopes: set[str]) -> dict[str, Any]:
         if "account" in scopes:
-            if len(scopes) > 1:
-                raise NodeOpsError("account scope cannot be combined", "bad_params")
-            return self._remove_account_keep_history(params)
-        operator = self._operator(params)
+            return self._remove_account_keep_history(operator)
         stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces", "ledger", "files"} else {}
         deleted: dict[str, Any] = {}
         if "workspaces" in scopes:
@@ -1318,14 +1361,8 @@ class NodeOperations:
             "isolation": isolation,
         }
 
-    def _remove_account_keep_history(self, params: dict[str, Any]) -> dict[str, Any]:
-        """账号迁走后清源节点：整个删账号，只留本节点的历史用量。已经删过就当成功。"""
-        try:
-            operator = self._operator(params)
-        except NodeOpsError as error:
-            if error.code != "not_found":
-                raise
-            return {"ok": True, "removed": False}
+    def _remove_account_keep_history(self, operator: Operator) -> dict[str, Any]:
+        """账号迁走后清源节点，保留本节点的历史用量。"""
         result = self.admin.delete_operator(operator.id, keep_history=True)
         if not result.get("ok"):
             raise NodeOpsError(str(result.get("error") or "user delete failed"), "node_operation_failed")
@@ -1355,12 +1392,14 @@ class NodeOperations:
         ``/internal/admin/transfer/{plan,stage}`` 逐轮同步好，最后一轮在冻结之后。
         """
         operator = self._operator(params)
-        return self._transfer_call(lambda transfer: transfer.commit(operator))
+        with self.migration_write_guard(operator):
+            return self._transfer_call(lambda transfer: transfer.commit(operator))
 
     def user_data_staging_clear(self, params: dict[str, Any]) -> dict[str, Any]:
         """删掉本节点上这个用户的迁移暂存（取消迁移、放弃续传时用）。"""
         operator = self._operator(params)
-        return self._transfer().clear_staging(operator)
+        with self.migration_write_guard(operator):
+            return self._transfer_call(lambda transfer: transfer.clear_staging(operator))
 
     def _transfer_call(self, call: Any) -> Any:
         """迁移原语的 TransferError 统一成 NodeOpsError，控制面才看得到 code。"""

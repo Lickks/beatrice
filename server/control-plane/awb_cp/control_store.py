@@ -35,6 +35,8 @@ SCHEMA_VERSION = 14
 
 #: 迁移还没冻结账号的阶段：这时用户照常在源节点上用。
 MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
+MIGRATION_CLEANUP_PENDING = "rollback_pending"
+MIGRATION_TARGET_WRITE_PHASES = ("commit", "verify", "flip", "rollback_target")
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -1132,7 +1134,7 @@ class ControlStore:
                 raise ConflictError("节点上还有归属账号，先把账号迁走")
             if session.scalar(
                 select(func.count()).select_from(m.OperatorMigration).where(
-                    m.OperatorMigration.state == "running",
+                    (m.OperatorMigration.state == "running") | (m.OperatorMigration.phase == MIGRATION_CLEANUP_PENDING),
                     (m.OperatorMigration.source_node_id == node_id)
                     | (m.OperatorMigration.target_node_id == node_id),
                 )
@@ -2234,7 +2236,7 @@ class ControlStore:
             active = session.scalar(select(m.OperatorMigrationBatch.id).where(
                 m.OperatorMigrationBatch.target_node_id == target,
                 m.OperatorMigrationBatch.state == "running",
-            ).limit(1))
+            ).limit(1).with_for_update())
             if active is not None:
                 raise ConflictError("该目标节点已有批量迁移")
             session.add(m.OperatorMigrationBatch(
@@ -2261,12 +2263,12 @@ class ControlStore:
                 for row in rows
             ]
 
-    def fail_migration_batch_item(self, batch_id: str, user_id: str, error: str) -> None:
+    def skip_migration_batch_item(self, batch_id: str, user_id: str, error: str) -> None:
         with self._session() as session:
             row = session.get(m.OperatorMigrationBatch, batch_id, with_for_update=True)
             if row is not None:
                 row.items = [
-                    {**item, "state": "failed", "reason": error[:500]}
+                    {**item, "state": "not_run", "reason": error[:500]}
                     if item["user_id"] == user_id and not item.get("migration_id") else item
                     for item in row.items
                 ]
@@ -2321,13 +2323,13 @@ class ControlStore:
         return self.get_migration(migration_id)
 
     def active_migration_for_user(self, user_id: str) -> dict[str, Any] | None:
-        """该用户是否还有一个跑着的迁移（挡重复提交）。"""
+        """该用户是否仍被迁移或尚未确认完成的目标清理占用。"""
         with self._session() as session:
             row = session.scalars(
                 select(m.OperatorMigration)
                 .where(
                     m.OperatorMigration.user_id == user_id,
-                    m.OperatorMigration.state == "running",
+                    (m.OperatorMigration.state == "running") | (m.OperatorMigration.phase == MIGRATION_CLEANUP_PENDING),
                 )
                 .order_by(m.OperatorMigration.created_at.desc())
             ).first()
@@ -2345,7 +2347,7 @@ class ControlStore:
                         m.OperatorMigration.source_node_id == node_id,
                         m.OperatorMigration.state == "running",
                         m.OperatorMigration.flipped.is_(False),
-                        m.OperatorMigration.phase.notin_((*MIGRATION_UNFROZEN_PHASES, "rollback")),
+                        m.OperatorMigration.phase.notin_((*MIGRATION_UNFROZEN_PHASES, "rollback", "rollback_target")),
                     )
                 ).all()
             )
@@ -2368,7 +2370,11 @@ class ControlStore:
                     assignment = session.get(m.UserNodeAssignment, row.user_id)
                     switched = assignment is not None and assignment.node_id == row.target_node_id
                 row.state = "succeeded" if switched else "failed"
-                if not switched:
+                if switched:
+                    row.phase = "projection_pending"
+                else:
+                    if row.phase in MIGRATION_TARGET_WRITE_PHASES:
+                        row.phase = MIGRATION_CLEANUP_PENDING
                     row.error_text = "控制面重启，迁移中断（源节点数据未改动）"
                 row.finished_at = now
                 row.updated_at = now

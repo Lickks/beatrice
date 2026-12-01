@@ -421,3 +421,38 @@ def test_new_rpcs_require_params(cp: Cp) -> None:
     assert cp.rpc("admin_team_space_get").status_code == 400
     assert cp.rpc("admin_team_member_set", space_id="x", user_id="y").status_code == 400
     assert cp.rpc("admin_team_employee_transfer", employee_id="x").status_code == 400
+
+
+def test_batch_and_single_migration_refuse_queued_employee_chat(cp: Cp) -> None:
+    alice = cp.user("alice")
+    space = cp.space(alice)
+    employee = cp.employee(alice, space)
+    target = cp.service.create_node(name="node-b", public_url="https://node-b.example")["node"]["id"]
+    cp.run(space, employee, "queued", chat_id="tchat_queued")
+    preview = cp.ok("admin_operator_migration_batch_preview", user_id=employee, target_node_id=target)
+    assert "queued or running runs" in preview["blockers"][0]
+    assert cp.code("admin_operator_migrate", user_id=employee, node_id=target) == "team_employee_busy"
+
+    response = cp.client.post("/rpc", headers=alice["headers"], json={
+        "method": "admin_operator_migration_batch_list", "params": {},
+    })
+    assert response.status_code in (401, 403)
+
+
+def test_running_migration_stops_employee_dispatch_and_admin_cleanup(cp: Cp) -> None:
+    alice = cp.user("alice")
+    space = cp.space(alice)
+    employee = cp.employee(alice, space)
+    target = cp.service.create_node(name="node-b", public_url="https://node-b.example")["node"]["id"]
+    job = cp.store.create_migration(employee, cp.node_id, target)
+    run = cp.run(space, employee, "queued")
+
+    assert cp.ctx.services["runs"].claim_for_node(cp.node_id, {}) == []
+    assert cp.run_status(run) == "queued"
+    cp.calls.clear()
+    assert cp.rpc("admin_operator_node_data_cleanup", user_id=employee, scopes=["workspaces"]).status_code == 409
+    assert cp.node_methods() == []
+
+    cp.store.update_migration(job["id"], state="failed")
+    assert cp.ok("admin_operator_node_data_cleanup", user_id=employee, scopes=["workspaces"])["ok"]
+    assert cp.node_methods() == ["user_data_cleanup"]

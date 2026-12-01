@@ -224,10 +224,13 @@ class SpaceCleanup:
                 body = {"scope": "node", "order_id": order["id"], "paths": target["paths"]}
                 result = self.node_call(target["node_id"], "space_clean", body, timeout=CLEAN_TIMEOUT)
             else:
-                user = self._user(target["user_id"])
-                base.update(username=user["username"], node_id=user["home_node_id"])
-                body = {"order_id": order["id"], **{k: v for k, v in target.items() if k != "user_id"}}
-                result = self._call(user, "space_clean", body, CLEAN_TIMEOUT)
+                user_id = self._user(target["user_id"])["id"]
+                with self.store.operator_guard(user_id):
+                    self.service.refuse_while_migrating(user_id)
+                    user = self._user(user_id)
+                    base.update(username=user["username"], node_id=user["home_node_id"])
+                    body = {"order_id": order["id"], **{k: v for k, v in target.items() if k != "user_id"}}
+                    result = self._call(user, "space_clean", body, CLEAN_TIMEOUT)
         except Exception as error:  # noqa: BLE001 — 一个目标失败不影响下一个
             log.warning("space clean failed order=%s target=%s: %s", order["id"], target.get("user_id") or target.get("node_id"), error)
             return {**base, "status": "failed", "error": str(error)}

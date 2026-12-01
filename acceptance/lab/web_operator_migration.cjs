@@ -8,6 +8,7 @@ const cp = process.env.ACC_CP_URL;
 const admin = process.env.ACC_ADMIN_TOKEN;
 const target = "node_b";
 const testAccounts = [];
+let batchId;
 assert.ok(cp && admin, "browser test needs a candidate control plane and its admin token");
 
 async function request(url, path, body, token) {
@@ -34,15 +35,24 @@ async function createAccount(nodeId) {
 }
 const login = (account) => request(cp, "/auth/login", { username: account.username, password: account.password });
 
-async function waitForJobs() {
+async function findBatch() {
+  if (testAccounts.length !== 3) return null;
+  const { batches } = await cpRpc("admin_operator_migration_batch_list");
+  for (const entry of batches.filter((entry) => entry.target_node_id === target && entry.count === 3)) {
+    const { batch } = await cpRpc("admin_operator_migration_batch_status", { batch_id: entry.id });
+    if (testAccounts.every(({ id }) => batch.items.some((item) => item.user_id === id))) return batch;
+  }
+  return null;
+}
+
+async function waitForBatch() {
   const deadline = Date.now() + 240000;
   while (Date.now() < deadline) {
-    const jobs = await Promise.all(testAccounts.map(async ({ id }) =>
-      (await cpRpc("admin_operator_migration_status", { user_id: id })).migration));
-    if (jobs.every((job) => job?.state !== "running")) return jobs;
+    const { batch } = await cpRpc("admin_operator_migration_batch_status", { batch_id: batchId });
+    if (batch.state === "finished") return batch;
     await delay(1000);
   }
-  throw new Error("temporary accounts still have active migrations; source cleanup deferred");
+  throw new Error("batch did not finish; temporary account cleanup deferred");
 }
 
 async function run() {
@@ -83,16 +93,21 @@ async function run() {
     await save("C-27-confirm");
     await confirm.click();
     await dialog.getByText("批量迁移进度", { exact: true }).waitFor();
+    batchId = (await findBatch())?.id;
+    assert.ok(batchId, "submitted batch is queryable by its exact test accounts");
 
     // Drop all page state and recover the batch from its persisted list.
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "批量迁移进度", exact: true }).click();
     dialog = page.getByRole("dialog");
-    await dialog.getByRole("row").filter({ hasText: destination.name }).filter({ hasText: "3" })
-      .getByRole("button", { name: "查看进度" }).first().click({ timeout: 15000 });
+    await dialog.locator(`[data-batch-id="${batchId}"]`)
+      .getByRole("button", { name: "查看进度" }).click({ timeout: 15000 });
     await dialog.getByRole("row").filter({ hasText: first.username }).waitFor();
-    const jobs = await waitForJobs();
-    assert.deepEqual(jobs.map((job) => job?.state ?? null), ["succeeded", "succeeded", null]);
+    const settled = await waitForBatch();
+    const items = testAccounts.map(({ id }) => settled.items.find((item) => item.user_id === id));
+    assert.deepEqual(items.map((item) => item.state), ["succeeded", "succeeded", "skipped"]);
+    assert.equal(items[2].migration, null);
+    assert.equal((await cpRpc("admin_operator_migration_status", { user_id: alreadyThere.id })).migration, null);
     await dialog.getByRole("button", { name: "刷新", exact: true }).click();
     await dialog.getByRole("row").filter({ hasText: first.username }).getByText(/^已完成/).waitFor();
     await dialog.getByRole("row").filter({ hasText: second.username }).getByText(/^已完成/).waitFor();
@@ -111,10 +126,11 @@ async function run() {
 }
 
 async function cleanup() {
-  const jobs = await waitForJobs();
+  batchId ||= (await findBatch())?.id;
+  const batch = batchId ? await waitForBatch() : null;
   const failures = [];
-  for (const [index, account] of testAccounts.entries()) {
-    const job = jobs[index];
+  for (const account of testAccounts) {
+    const job = batch?.items.find((item) => item.user_id === account.id)?.migration;
     try {
       if (job?.state === "succeeded") {
         await cpRpc("admin_operator_migrate_cleanup_source", { migration_id: job.id });

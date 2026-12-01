@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from threading import Condition, Thread
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ContextManager
 from urllib.parse import urlparse
 
 from awb_cp import ldap_auth
@@ -226,6 +226,7 @@ class ControlPlaneService:
     push_projection: Callable[[str, dict[str, Any]], Any] | None = None
     notify_user_revoked: Callable[[str], None] | None = None
 
+    migration_dispatch_guard: Callable[[], ContextManager[Any]] = field(default=nullcontext, repr=False)
     _migration_targets_changed: Condition = field(default_factory=Condition, init=False, repr=False)
     _single_migration_targets: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _batch_migration_targets: set[str] = field(default_factory=set, init=False, repr=False)
@@ -1472,13 +1473,16 @@ class ControlPlaneService:
                     raise ConflictError("账号归属已变化，请重新预检")
                 if self.store.active_migration_for_user(user_id) is not None:
                     raise ControlPlaneError("a migration is already running for this user")
-                if check_available is not None:
-                    check_available(self.operator_view(user_id))
-                previous = self.store.latest_migration_for_user(user_id)
-                migration = self.store.create_migration(
-                    user_id, plan["source_node_id"], target,
-                    batch_id=batch_item[0] if batch_item is not None else None,
-                )
+                user = self.operator_view(user_id)
+                dispatch_guard = self.migration_dispatch_guard() if user.get("kind") == "ai" else nullcontext()
+                with dispatch_guard:
+                    if check_available is not None:
+                        check_available(user)
+                    previous = self.store.latest_migration_for_user(user_id)
+                    migration = self.store.create_migration(
+                        user_id, plan["source_node_id"], target,
+                        batch_id=batch_item[0] if batch_item is not None else None,
+                    )
         except BaseException:
             self._release_migration_target(target, batch=batch_item is not None)
             raise
@@ -1548,17 +1552,33 @@ class ControlPlaneService:
         return {"migration": self.store.update_migration(migration["id"], cancel_requested=True)}
 
     def discard_migration_staging(self, params: dict[str, Any]) -> dict[str, Any]:
-        """放弃续传：删掉一次失败迁移留在目标节点上的暂存。"""
+        """Discard resumable staging or finish the precise interrupted target rollback."""
+        from awb_cp.control_store import MIGRATION_CLEANUP_PENDING
+        from awb_cp.operator_migration import MigrationError, confirm_rollback_cleanup
+
         if self.migration_transport is None:
             raise ControlPlaneError("migration transport is not configured")
         migration = self._migration_param(params)
-        if migration["state"] != "failed" or migration["flipped"]:
-            raise ControlPlaneError("only a failed migration leaves staging to discard")
-        with self.store.operator_guard(migration["user_id"]):
-            if self.store.active_migration_for_user(migration["user_id"]) is not None:
-                raise ControlPlaneError("a migration is running for this user")
-            result = self.migration_transport.clear_staging(migration["target_node_id"], migration["user_id"])
-            return {"migration": migration, "cleanup": result}
+        user_id = migration["user_id"]
+        with self.store.operator_guard(user_id):
+            migration = self._migration_param(params)
+            if migration["state"] != "failed" or migration["flipped"]:
+                raise ControlPlaneError("only a failed migration leaves staging to discard")
+            active = self.store.active_migration_for_user(user_id)
+            if active is not None:
+                if active["id"] != migration["id"] or migration["phase"] != MIGRATION_CLEANUP_PENDING:
+                    raise ControlPlaneError("a migration is running for this user")
+                assignment = self.store.get_user_assignment(user_id)
+                if assignment is None or assignment["node_id"] != migration["source_node_id"]:
+                    raise ConflictError("账号归属已变化，不能清理迁移目标数据")
+                try:
+                    confirm_rollback_cleanup(self.migration_transport, migration["target_node_id"], user_id, migration["id"])
+                except MigrationError as error:
+                    raise ControlPlaneError(str(error)) from error
+                updated = self.store.update_migration(migration["id"], phase="rollback")
+                return {"migration": updated, "cleanup": {"ok": True}}
+            result = self.migration_transport.clear_staging(migration["target_node_id"], user_id)
+        return {"migration": migration, "cleanup": result}
 
     def _migration_param(self, params: dict[str, Any]) -> dict[str, Any]:
         migration_id = str(params.get("migration_id") or params.get("id") or "").strip()
