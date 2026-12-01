@@ -17,6 +17,7 @@
  */
 // Modified by the Beatrice project.
 
+import { draggedSoloProjectSession, SOLO_PROJECT_MOVE_MIME } from '../../splitGroupDnd';
 import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ProjectAppearanceContext, ProjectAppearanceDialog, SoloProjectIcon } from '../../ProjectAppearance';
 import {
@@ -192,6 +193,22 @@ export const ProjectNode = memo(function ProjectNode({
   const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
   const appearance = useContext(ProjectAppearanceContext);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [isProjectMoveOver, setProjectMoveOver] = useState(false);
+  const acceptsProjectMove = Boolean(onMoveSession && isServerBackedProject && !isDeviceLink &&
+    projectOptions?.some(option => option.path === project.workingDir && !option.remoteDevice));
+  useEffect(() => {
+    if (!isProjectMoveOver) return;
+    const end = () => setProjectMoveOver(false);
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') end();
+    };
+    window.addEventListener('dragend', end, true);
+    window.addEventListener('keydown', cancel, true);
+    return () => {
+      window.removeEventListener('dragend', end, true);
+      window.removeEventListener('keydown', cancel, true);
+    };
+  }, [isProjectMoveOver]);
   const icon = appearance?.icons?.get(project.projectKey);
   const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
   // 项目图标两态(2026-07 用户定稿,参考 MivoCanvas):收起 Folder / 展开 FolderOpen,
@@ -296,6 +313,38 @@ export const ProjectNode = memo(function ProjectNode({
         role="button"
         tabIndex={0}
         aria-expanded={!isCollapsed}
+        data-session-move-target={acceptsProjectMove || undefined}
+        onDragOver={(event) => {
+          if (!acceptsProjectMove || !event.dataTransfer.types.includes(SOLO_PROJECT_MOVE_MIME)) return;
+          // Prevent a cross-project drag from sorting project headers or
+          // inserting a link into the workbench behind the sidebar.
+          event.stopPropagation();
+          const dragged = draggedSoloProjectSession(event.dataTransfer);
+          if (!dragged || dragged.workingDir === project.workingDir) {
+            event.dataTransfer.dropEffect = 'none';
+            setProjectMoveOver(false);
+            return;
+          }
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setProjectMoveOver(true);
+        }}
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+            setProjectMoveOver(false);
+          }
+        }}
+        onDrop={(event) => {
+          if (!acceptsProjectMove || !event.dataTransfer.types.includes(SOLO_PROJECT_MOVE_MIME)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setProjectMoveOver(false);
+          const dragged = draggedSoloProjectSession(event.dataTransfer);
+          if (dragged && dragged.workingDir !== project.workingDir &&
+            event.dataTransfer.getData(SOLO_PROJECT_MOVE_MIME) === dragged.sessionId) {
+            onMoveSession?.(dragged.sessionId, { kind: 'project', workingDir: project.workingDir });
+          }
+        }}
         onClick={() => {
           if (!isEditingName) onToggle(project.projectKey);
         }}
@@ -323,6 +372,7 @@ export const ProjectNode = memo(function ProjectNode({
           setMenuPos({ x: e.clientX, y: e.clientY });
         }}
         className={cn(
+          isProjectMoveOver && 'ring-1 ring-inset ring-sidebar-item-active-foreground bg-sidebar-item-hover',
           // pl-3:树容器 pl-3(12) + 本行 pl-3(12) = 图标左缘 24px,与顶部四行图标
           // (容器 pl-3 + 行 px-3)、段标题(pl-6)同一左对齐线(2026-07 用户定稿)。
           // gap-2.5(10px)与顶部导航行同款 → 项目名与「新建/自动化」同一文字列;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,7 @@ def _can_resume_from_history(
     agent: str,
     native_id: str | None,
     files: list[dict[str, Any]],
+    workspace_path: str | None = None,
 ) -> bool:
     if not native_id:
         return False
@@ -66,6 +68,9 @@ def _can_resume_from_history(
     if agent == "claude-code":
         # Claude's main conversation is projects/<project>/<id>.jsonl.
         matches = [file for file in matches if Path(file["path"]).parent.parent.name == "projects"]
+        if len(matches) > 1 and workspace_path:
+            project_key = re.sub(r"[^a-zA-Z0-9]", "-", workspace_path)
+            matches = [file for file in matches if Path(file["path"]).parent.name == project_key]
     if len(matches) != 1:
         return False
     file = matches[0]
@@ -141,7 +146,7 @@ def resumable_session_ids(
                 # The execution binding is created with the desktop id as its title.
                 # Exclude a live idle query too: it may have completed after the desktop disconnected.
                 eligible = [
-                    (row["id"], native_id)
+                    (row["id"], native_id, row.get("workspace_path"))
                     for row in candidates
                     if (native_id := normalize_claude_resume_id(row.get("resume_id"))) not in live_native_ids
                     and row["title"] not in live_ids
@@ -162,19 +167,19 @@ def resumable_session_ids(
                         except CodexError:
                             unavailable = True
                             continue
-                    eligible.append((row["id"], native_id))
+                    eligible.append((row["id"], native_id, None))
             if not eligible:
                 continue
             listing = fs.list_agent_transcripts(
                 agent=agent, home_dir=operator.home_dir, personal_root=operator.personal_root,
-            ) if any(native_id for _, native_id in eligible) else {"files": []}
+            ) if any(native_id for _, native_id, _ in eligible) else {"files": []}
         except (CcMgrError, CodexError, fs.FsError, OSError, ValueError, KeyError, TypeError):
             unavailable = True
             log.warning("could not check startup continuation candidates for %s", engine, exc_info=True)
             continue
-        for sid, native_id in eligible:
+        for sid, native_id, workspace_path in eligible:
             try:
-                if _can_resume_from_history(operator, agent, native_id, listing["files"]):
+                if _can_resume_from_history(operator, agent, native_id, listing["files"], workspace_path):
                     resumable.append(sid)
             except (fs.FsError, OSError):
                 unavailable = True

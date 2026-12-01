@@ -19,6 +19,10 @@
  */
 // Modified by the Beatrice project.
 
+import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
+import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
+import { moveSessionToProject } from './sidebar/moveSessionToProject';
+import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Ellipsis, Pin } from 'lucide-react';
@@ -138,6 +142,7 @@ export function SessionContentHeader({
   // active 桶里的会话。
   const session = routeSessionById.get(sessionProp.id) ?? sessionProp;
   const runningSessionIds = useRunningSessionIds();
+  const projectOptions = useProjectPickerOptions();
   const { confirm: confirmDialog } = useConfirmDialog();
   const { runSessionAction, unarchiveSession } = useSessionLifecycleActions();
 
@@ -685,6 +690,15 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
+                {canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    onMove={workingDir => {
+                      void moveSessionToProject(session, workingDir, runningSessionIds.has(session.id), t);
+                    }}
+                  />
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => void handleCopyDeepLink()}

@@ -1,4 +1,6 @@
 // Modified by the Beatrice project.
+import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
+import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { isDialogueSession } from '@/lib/sessionKind';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
@@ -258,7 +260,6 @@ export interface SessionItemProps {
   onAction: (sessionId: string, action: 'delete' | 'archive' | 'archive-now' | 'unarchive') => void;
   onRename: (sessionId: string, newTitle: string) => void;
   onTogglePin: (sessionId: string, currentlyPinned: boolean) => void;
-  /** 保留给父层的兼容接口；客户端当前不展示移动工作区入口。 */
   onMoveSession?: (sessionId: string, target: SessionMoveTarget) => void;
   projectOptions?: readonly FolderPickerOption[];
   /** 在 ProjectNode 内部渲染时为 true，行不再额外缩进（缩进由父容器 padding 承担）。 */
@@ -322,6 +323,8 @@ export const SessionItem = memo(function SessionItem({
   onAction,
   onRename,
   onTogglePin,
+  onMoveSession,
+  projectOptions = [],
   indented = false,
   matchIndices,
   sourceLabel,
@@ -349,6 +352,8 @@ export const SessionItem = memo(function SessionItem({
   const ordinalBadgeLabel = useSessionOrdinalBadge(session.id);
   const isPinned = session.pinnedAt != null;
   const isEmpty = isEmptyDraftSession(session);
+  const projectMoveSource = onMoveSession && canMoveSessionWorkspace(session) && !isRunning && !isAttached
+    ? session.workingDir : null;
   // 取 userSendAt 与 updatedAt 中较新的值，兼容存量 DB 行（旧版只写 userSendAt），
   // 与 projectGrouping/dateSessionGrouping 的排序时间轴保持一致。
   const activityIso =
@@ -617,6 +622,7 @@ export const SessionItem = memo(function SessionItem({
       startSessionDrag(event, {
         sessionId: session.id,
         deviceId: session.deviceLinkDeviceId,
+        projectMoveSource,
         label: displayTitle,
         enabled: splitDragEnabled,
         needsDedicatedHandle: needsSplitDragHandle,
@@ -624,7 +630,7 @@ export const SessionItem = memo(function SessionItem({
       });
       dragStartTargetRef.current = null;
     },
-    [displayTitle, needsSplitDragHandle, session.deviceLinkDeviceId, session.id, splitDragEnabled],
+    [displayTitle, needsSplitDragHandle, projectMoveSource, session.deviceLinkDeviceId, session.id, splitDragEnabled],
   );
 
   // isActive 由 false → true(或初次 mount 时即为 true)→ 把行滚进 viewport。
@@ -1255,6 +1261,13 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
+                {onMoveSession && canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    onMove={workingDir => onMoveSession(session.id, { kind: 'project', workingDir })}
+                  />
+                )}
                 <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}

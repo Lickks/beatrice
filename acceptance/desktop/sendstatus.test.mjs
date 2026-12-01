@@ -2,11 +2,11 @@
 // 新会话首条：新会话页输入框一出现，状态行就在；会话内第二条：和用户气泡同时出现。
 import assert from 'node:assert/strict';
 import {
-  acc, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
+  acc, after, app, before, chooseCodexTestModel, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
   ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
-/** Claude 用出字快的模型；Codex 用目录里的 gpt-6 模型（订阅下是 gpt-6-luna，网关下是 gpt-6-sol，见 chooseCodexGpt6Model）。 */
+/** 两个引擎使用同一个验收模型。 */
 const FAST_MODEL = 'glm-5.3-flash';
 /** 状态行比参照物（输入框 / 用户气泡）晚出现的上限。之前要等派发前准备走完，隔一两秒。 */
 const MAX_GAP_MS = 100;
@@ -81,7 +81,7 @@ async function assertStatusFollows(reference, label) {
 
 async function chooseFastModel(engine) {
   if (engine === 'Claude') return chooseModel(page, FAST_MODEL);
-  await chooseCodexGpt6Model(page);
+  await chooseCodexTestModel(page);
 }
 
 async function runCase(engine, project, draft) {

@@ -1,11 +1,10 @@
 // 子代理活动记录：D-89 子 Agent 跑完只记一行「已完成」，同一个结束信号报两次不重复记 [双]。
 import assert from 'node:assert/strict';
 import {
-  acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
+  acc, after, app, before, chooseEngine, chooseTestModel, currentEngine, deleteSession, detach,
   ensureFixtureProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
-const FAST_MODEL = 'glm-5.3-flash';
 let page;
 let WS;
 let originalEngine;
@@ -32,8 +31,7 @@ for (const engine of ['Claude', 'Codex']) {
   test(acc.case('D-89', `子 Agent 跑完，活动记录只有一行「已完成」（${engine} · AWB 项目）`), { timeout: 240_000 }, async () => {
     await openNewDraftForProject(page, WS);
     await chooseEngine(page, engine);
-    // Codex 的模型列表里没有 glm-5.3-flash，用默认模型。
-    if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
+    await chooseTestModel(page, engine === 'Claude' ? 'claude-code' : 'codex');
     await sendChatMessage(page, '请启动一个子 Agent（subagent），交给它的任务是：执行一条命令 `echo acc-done`，然后结束。等它结束后你只回复「完成」，不要做别的事。');
     await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
     const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import {
-  CP_URL, PASSWORD, TEAM_MODEL, USER, WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel,
+  CP_URL, PASSWORD, TEAM_MODEL, USER, WEEKLY, acc, accName, after, app, before, chooseCodexTestModel, chooseEngine, chooseModel,
   choosePermission, closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go,
   openNewDraftForProject, press, sendChatMessage, teamRefEchoes, test, waitSessionIdle,
 } from './desktop.mjs';
@@ -86,7 +86,7 @@ async function runCase(engine, project, opts) {
   await api('PATCH', '/team/v1/me', { token: me.token, body: { solo_team_tools: true } });
   await openNewDraftForProject(page, project, opts);
   await chooseEngine(page, engine);
-  if (engine === 'Codex') await chooseCodexGpt6Model(page);
+  if (engine === 'Codex') await chooseCodexTestModel(page);
   else await chooseModel(page, TEAM_MODEL);
   await choosePermission(page, '完全访问');
   await sendChatMessage(page, `用 beatrice_team 的工具，在团队空间「${space.name}」里新建一个任务，标题就叫 ${title}，建好后只回复 DONE。`);
@@ -125,7 +125,7 @@ async function soloAsk(project, opts, engine, text) {
   await api('PATCH', '/team/v1/me', { token: me.token, body: { solo_team_tools: true } });
   await openNewDraftForProject(page, project, opts);
   await chooseEngine(page, engine);
-  if (engine === 'Codex') await chooseCodexGpt6Model(page);
+  if (engine === 'Codex') await chooseCodexTestModel(page);
   else await chooseModel(page, TEAM_MODEL);
   await choosePermission(page, '完全访问');
   await sendChatMessage(page, text);

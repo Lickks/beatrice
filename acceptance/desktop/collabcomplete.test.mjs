@@ -8,7 +8,7 @@
 // D1950 同引擎阶段只验 CAS；思考/Fast 完整映射与原子应用由定向单测覆盖，E2E 另验真实跨引擎切换。
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine,
+  TEAM_MODEL, WEEKLY, acc, accName, after, app, before, chooseCodexTestModel, chooseEngine,
   chooseModel, choosePermission, closeMenus, detach, ensureFixtureProject,
   ensureFixtureSshProject, go, node, openNewDraftForProject, press, seen, sendChatMessage,
   test, waitSessionIdle,
@@ -122,7 +122,7 @@ async function createLead(ctx, engine, projectKind) {
   const project = projectKind === 'SSH' ? await ensureFixtureSshProject(page) : await ensureFixtureProject(page);
   await openNewDraftForProject(page, project, { worktree: projectKind === 'SSH' ? null : false });
   await chooseEngine(page, engine.name);
-  if (engine.agent === 'codex') ctx.model = (await chooseCodexGpt6Model(page)).id;
+  if (engine.agent === 'codex') ctx.model = (await chooseCodexTestModel(page)).id;
   else { await chooseModel(page, engine.model); ctx.model = engine.model; }
   await choosePermission(page, '完全访问');
   await sendChatMessage(page, 'acc 验收：只调用一次 beatrice_orca 的 start_team，worker_permission_mode 填 auto。不创建 Worker、不改文件、不结束团队，只回复 acc-team-ready。');
@@ -323,9 +323,7 @@ for (const projectKind of ['AWB', 'SSH']) for (const engine of engines) {
     // 切到另一个引擎的真实 Server 目录模型，再发一轮落实交接意图。
     const other = engines.find((item) => item.agent !== engine.agent);
     const catalog = (await (await node()).must('agent_capabilities', { agent: other.agent })).availableModels ?? [];
-    const otherModel = other.agent === 'codex'
-      ? catalog.find((item) => item.id === 'gpt-6-luna') ?? catalog.find((item) => item.id === 'gpt-6-sol')
-      : catalog.find((item) => item.id === other.model);
+    const otherModel = catalog.find((item) => item.id === TEAM_MODEL);
     assert.ok(otherModel, `Server 目录缺少 ${other.name} 验收模型`);
     const switched = success(await call(ctx, 'set_session_runtime', {
       session_id: worker.worker_session_id, expected_generation: afterSend.runtime_generation,

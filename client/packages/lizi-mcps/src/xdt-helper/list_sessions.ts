@@ -32,7 +32,7 @@ const DESCRIPTION = [
   '我用 codex 的所有 session 列一下"等场景。',
   '',
   '【过滤参数】所有参数可任意组合, 不传 = 不过滤:',
-  '  - workdir: 精确匹配 sessions.workingDir',
+  '  - workdir: 精确匹配当前 sessions.workingDir。Solo 用户移动会话后，原 session id 和链接可直接复用，按项目过滤时使用新项目路径。',
   '  - from / to: ISO 8601 时间窗 (from 含, to 不含), 过滤 sessions.createdAt',
   '  - agent_kind: cc(Claude Code) | codex',
   '  - include_deleted: 默认 false (排除 status=deleted)',

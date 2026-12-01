@@ -6,6 +6,7 @@ import os
 import stat
 import time
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable
 
 from awb_common import json_codec
@@ -52,7 +53,7 @@ OPERATOR_FS_RPC_METHODS = frozenset({
     "ssh_project_add", "ssh_project_remove", "ssh_target_get", "ssh_target_set",
     "team_solo_attach", "team_solo_detach",
     "workflow_progress_get", "task_output_get", "transcript_list", "transcript_read",
-    "session_interrupted_resume_candidates",
+    "session_interrupted_resume_candidates", "session_move_workspace",
     "worktree_detect", "worktree_branches", "worktree_suggest_name", "worktree_create", "worktree_remove", "worktree_restore",
     "subagent_settings_get", "subagent_settings_set",
 })
@@ -158,6 +159,7 @@ class RpcRouter:
         self.store = store
         self.ccmgr = ccmgr
         self.codex = codex
+        self._session_move_locks = tuple(Lock() for _ in range(32))
         self.settings = settings
         if self.settings is None:
             from awb_common.config import Settings
@@ -231,6 +233,7 @@ class RpcRouter:
             "skill_write": self.skill_write,
             "session_create": self.session_create,
             "session_get": self.session_get,
+            "session_move_workspace": self.session_move_workspace,
             "session_interrupted_resume_candidates": self.session_interrupted_resume_candidates,
             "session_set_resume": self.session_set_resume,
             "session_set_engine": self.session_set_engine,
@@ -1329,6 +1332,53 @@ class RpcRouter:
         if not s:
             raise RpcError("session not found", "not_found", 404)
         return s
+
+    def session_move_workspace(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        from awb_node.session.solo_move import MoveUnavailable, prepare_native_history
+
+        require_operator(ctx)
+        operator = ctx.operator
+        assert operator is not None
+        if ctx.actor_id or ctx.workspace_denied or ctx.workspace_ssh_denied:
+            raise RpcError("workspace move requires the Solo account", "forbidden", 403)
+        sid, source, target = (params.get(key) for key in ("session_id", "source", "target"))
+        if not all(isinstance(v, str) and v and len(v) <= 128 for v in (sid, source, target)):
+            raise RpcError("session_id, source and target are required", "bad_params")
+        observe_only = params.get("observe_only")
+        if not isinstance(observe_only, bool):
+            raise RpcError("observe_only must be a boolean", "bad_params")
+        if source == target or target == "default":
+            raise RpcError("select another project", "bad_params")
+
+        with self._session_move_locks[hash((operator.id, sid)) % len(self._session_move_locks)]:
+            session = self.store.get_session(operator, sid)
+            if not session:
+                raise RpcError("session not found", "not_found", 404)
+            if (is_team_chat_workspace(session["workspace_name"]) or is_team_chat_workspace(target)
+                    or str(session["title"]).startswith("[team]")):
+                raise RpcError("workspace move requires a Solo session", "forbidden", 403)
+            if observe_only:
+                return {"id": sid, "workspace_name": session["workspace_name"]}
+            target_row = self.store.get_workspace(operator, target)
+            if not target_row or target_row.name != target:
+                raise RpcError("workspace not found", "not_found", 404)
+            target_path = self._workspace_root(ctx, {"workspace": target})
+            if session["workspace_id"] == target_row.id:
+                return {"id": sid, "workspace_name": target}
+            if session["workspace_name"] != source or session["status"] != "idle":
+                raise RpcError("session route changed or is busy", "session_move_conflict", 409)
+            source_path = self._workspace_root(ctx, {"workspace": source})
+            root = Path(operator.personal_root).resolve() / "workspaces"
+            if source_path != root / source or target_path != root / target:
+                raise RpcError("invalid Solo workspace", "forbidden", 403)
+            try:
+                prepare_native_history(operator, session, source_path, target_path, self.ccmgr, self.codex)
+            except (MoveUnavailable, CcMgrError, CodexError, OSError, ValueError) as err:
+                log.warning("session workspace move precondition failed session=%s kind=%s", sid, type(err).__name__)
+                raise RpcError("session history or idle runtime is unavailable", "session_move_unavailable", 409) from err
+            if not self.store.move_session_workspace(operator, session, target_row):
+                raise RpcError("session route changed", "session_move_conflict", 409)
+            return {"id": sid, "workspace_name": target}
 
     def session_interrupted_resume_candidates(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         from awb_node.session.startup_resume import resumable_session_ids

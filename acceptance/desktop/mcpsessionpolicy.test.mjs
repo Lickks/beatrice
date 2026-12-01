@@ -1,7 +1,7 @@
 // D-1974：桌面连接 lab；一次选一个引擎与项目，供给清单由双引擎定向单测覆盖。
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, accName, after, app, chooseCodexGpt6Model, chooseEngine, chooseModel,
+  WEEKLY, acc, accName, after, app, chooseCodexTestModel, chooseEngine, chooseModel,
   choosePermission, detach, ensureFixtureProject, ensureFixtureSshProject,
   go, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
@@ -50,7 +50,7 @@ test(acc.case('D-1974', `${engine ?? ''} ${projectKind ?? ''} 关闭文档工坊
       const project = projectKind === 'SSH' ? await ensureFixtureSshProject(page) : await ensureFixtureProject(page);
       await openNewDraftForProject(page, project, { worktree: projectKind === 'SSH' ? null : false });
       await chooseEngine(page, engine);
-      if (engine === 'Codex') await chooseCodexGpt6Model(page);
+      if (engine === 'Codex') await chooseCodexTestModel(page);
       else await chooseModel(page, 'glm-5.3-flash');
       await choosePermission(page, '完全访问');
       await sendChatMessage(page, `${accName('mcp-policy')} 验收：只回复 acc-session-ready，不调用工具。`);

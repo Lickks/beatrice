@@ -52,6 +52,11 @@ export const sessions = sqliteTable(
      * 引擎自己的会话号,绑定写在那一列会被覆盖,桌面重启后就给同一个会话新建 Server 会话。
      */
     awbSessionId: text('awb_session_id'),
+    // A pending move must survive lost RPC replies and desktop restarts.
+    pendingProjectMove: text('pending_project_move'),
+    projectMoved: integer('project_moved', { mode: 'boolean' }).notNull().default(false),
+    projectFileHistory: text('project_file_history', { mode: 'json' })
+      .$type<import('../../shared/sessionProjectFileHistory.js').SessionProjectFileBoundary[]>(),
     /**
      * Beatrice 额度用完后排着的自动续跑(unix ms)。NULL = 没有;
      * 0 = 不知道何时重置,等轮询发现额度恢复。见 main/awb/quotaAutoResume.ts。

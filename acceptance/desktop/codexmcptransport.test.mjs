@@ -2,7 +2,7 @@
 // MCP 条目，Codex 整个拒绝加载配置（invalid transport），会话起不来。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, after, app, chooseCodexGpt6Model, chooseEngine, choosePermission,
+  acc, accName, after, app, chooseCodexTestModel, chooseEngine, choosePermission,
   deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go,
   openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
@@ -64,7 +64,7 @@ for (const kind of ['AWB', 'SSH']) {
       const project = kind === 'SSH' ? await ensureFixtureSshProject(page) : await ensureFixtureProject(page);
       await openNewDraftForProject(page, project, { worktree: kind === 'SSH' ? null : false });
       await chooseEngine(page, 'Codex');
-      await chooseCodexGpt6Model(page);
+      await chooseCodexTestModel(page);
       await choosePermission(page, '完全访问');
       await sendChatMessage(page, `${accName('codex-mcp')} 验收：只回复 acc-codex-ok，不调用工具。`);
       await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 60_000 });

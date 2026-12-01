@@ -16,6 +16,7 @@ from typing import Any
 CP_URL = os.environ.get("ACC_CP_URL", "http://10.0.9.227:8787").rstrip("/")
 ADMIN_TOKEN = os.environ.get("ACC_ADMIN_TOKEN", "admin-docker-token")
 USER = os.environ.get("ACC_USER", "marcus")
+TEST_MODEL = "glm-5.3-flash"
 PASSWORD = os.environ.get("ACC_PASSWORD", "123456Aa")
 #: SSH 靶机容器；核对靶机文件系统时 docker exec 进去看，不信被测代码的自述。
 SSHD_CONTAINER = os.environ.get("ACC_SSHD_CONTAINER", "beatrice-sshd-lab")

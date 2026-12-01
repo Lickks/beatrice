@@ -26,8 +26,8 @@ check_batch_model() {
       const client = await node();
       for (const agent of ["claude-code", "codex"]) {
         const { availableModels = [] } = await client.must("agent_capabilities", { agent });
-        if (!availableModels.some(model => model.id === TEAM_MODEL)) {
-          throw new Error(`${agent} 的测试账号目录缺少 ${TEAM_MODEL}。`);
+        if (availableModels.length !== 1 || availableModels[0].id !== TEAM_MODEL) {
+          throw new Error(`${agent} 的测试账号目录必须只列出 ${TEAM_MODEL}。`);
         }
       }
       console.log(`227 测试账号可选模型：${TEAM_MODEL}（Claude Code、Codex）。`);
@@ -294,7 +294,6 @@ args=(--rm --init --user "$(id -u):$(id -g)" --shm-size 256m
   -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
 if [[ "$mode" != --cases ]]; then set --; fi
 if (( batch_cases )); then
-  export ACC_TEAM_MODEL=gpt-6-sol
   args+=(-e ACC_LINUX_BATCH_CASES=1)
 fi
 # 内外层使用同一份启动脚本，产品代码和用例从批次检出读取。

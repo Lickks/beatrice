@@ -21,6 +21,7 @@
 import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 import { getSessionDeviceId, remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
+import { historicalProjectFileBoundary, type SessionProjectFileBoundary } from '../../../shared/sessionProjectFileHistory';
 import {
   LOCAL_FILE_ORIGIN,
   resolveSessionFileOrigin,
@@ -38,6 +39,9 @@ export interface ChatSessionFileContextValue {
   workingDir: string;
   /** 文件来源判别(local / device / ssh)。 */
   origin: SessionFileOrigin;
+  /** The message's project differs from the workspace currently shown in the sidebar. */
+  fromPreviousProject?: boolean;
+  projectFileHistory?: readonly SessionProjectFileBoundary[] | null;
 }
 
 const DEFAULT_VALUE: ChatSessionFileContextValue = Object.freeze({
@@ -69,6 +73,7 @@ export function useChatSessionFileValue(
   sessionId: string | undefined,
   workingDir: string,
   remoteHostId: string | null | undefined,
+  projectFileHistory?: readonly SessionProjectFileBoundary[] | null,
 ): ChatSessionFileContextValue {
   const deviceId = useSyncExternalStore(remoteProjectsStore.subscribe, () =>
     sessionId ? getSessionDeviceId(sessionId) : undefined,
@@ -78,8 +83,9 @@ export function useChatSessionFileValue(
       sessionId,
       workingDir,
       origin: resolveSessionFileOrigin(deviceId, remoteHostId),
+      projectFileHistory,
     }),
-    [sessionId, workingDir, remoteHostId, deviceId],
+    [sessionId, workingDir, remoteHostId, deviceId, projectFileHistory],
   );
 }
 
@@ -92,4 +98,18 @@ export function ChatSessionFileProvider({
   children: ReactNode;
 }) {
   return <ChatSessionFileContext.Provider value={value}>{children}</ChatSessionFileContext.Provider>;
+}
+
+export function ChatMessageFileProvider({ createdAt, children }: { createdAt?: string; children: ReactNode }) {
+  const current = useChatSessionFile();
+  const boundary = historicalProjectFileBoundary(current.projectFileHistory, createdAt);
+  const context = useMemo(() => boundary && current.origin.kind !== 'device'
+    ? {
+      ...current,
+      workingDir: boundary.workingDir,
+      origin: resolveSessionFileOrigin(undefined, boundary.remoteHostId),
+      fromPreviousProject: current.fromPreviousProject || boundary.workingDir !== current.workingDir,
+    }
+    : current, [boundary, current]);
+  return <ChatSessionFileProvider value={context}>{children}</ChatSessionFileProvider>;
 }

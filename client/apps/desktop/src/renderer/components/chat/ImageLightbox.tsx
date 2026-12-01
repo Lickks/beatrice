@@ -373,7 +373,7 @@ export function ImageLightbox({
   const sessionImages = useContext(ImageGalleryContext);
   // 当前会话 id(发送到对话用):prop 优先(文件浏览器等 provider 外宿主),
   // 否则取聊天流 context;都没有则为 undefined → 不显示该动作。
-  const { sessionId: contextSessionId, workingDir } = useChatSessionFile();
+  const { sessionId: contextSessionId, workingDir, fromPreviousProject } = useChatSessionFile();
   const chatSessionId = sessionIdProp ?? contextSessionId;
   const backend = useConversationMessageBackend();
   const sidebarTargetSessionId = useSidebarTargetSessionId(chatSessionId);
@@ -889,7 +889,7 @@ export function ImageLightbox({
   // 定位远端目录(被控端文件本机 Finder 无从 reveal;缓存图在 workdir 外,
   // 文件浏览器根覆盖不到,不提供)。
   const remoteWorkdirRelPath = (() => {
-    if (!currentSrc.startsWith('cindy-remote-media://') || !workingDir) return null;
+    if (fromPreviousProject || !currentSrc.startsWith('cindy-remote-media://') || !workingDir) return null;
     const parsed = parseRemoteMediaUrl(currentSrc);
     const origPath = parsed ? xdtFileUrlToPath(parsed.origUrl) : null;
     return origPath ? toWorkdirRel(workingDir, origPath) : null;

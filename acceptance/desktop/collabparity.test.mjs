@@ -3,7 +3,7 @@
 // 迟到交互，以及 D-1933 的目录失效/满员边界由清单指定的定向单测负责。
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine,
+  TEAM_MODEL, WEEKLY, acc, accName, after, app, before, chooseCodexTestModel, chooseEngine,
   chooseModel, choosePermission, closeMenus, collapseRightPanel, detach,
   ensureFixtureProject, ensureFixtureSshProject, expandRightPanel, go, node,
   openNewDraftForProject, press, seen, sessionRow, sidebarStatus, test, waitProjectInSidebar, waitSessionIdle,
@@ -14,7 +14,7 @@ const WAITING = '有协作者正在等待你处理';
 const GIT_ENV = 'export GIT_PAGER=cat;';
 const engines = [
   { name: 'Claude', agent: 'claude-code', modelId: 'glm-5.3-flash', pick: (p) => chooseModel(p, 'glm-5.3-flash'), question: 'beatrice_helper 的 ask_user_question_async' },
-  { name: 'Codex', agent: 'codex', pick: chooseCodexGpt6Model, question: 'request_user_input_async' },
+  { name: 'Codex', agent: 'codex', pick: chooseCodexTestModel, question: 'request_user_input_async' },
 ];
 let page;
 let n;
@@ -255,9 +255,7 @@ for (const projectKind of ['AWB', 'SSH']) {
       }, '工具创建没有复用面板完整有效选择（含 effort/Fast/Server 来源）');
       const other = engines.find((item) => item !== engine);
       const catalog = (await n.must('agent_capabilities', { agent: other.agent })).availableModels ?? [];
-      const explicitModel = other.agent === 'codex'
-        ? catalog.find((item) => item.id === 'gpt-6-luna') ?? catalog.find((item) => item.id === 'gpt-6-sol')
-        : catalog.find((item) => item.id === 'glm-5.3-flash');
+      const explicitModel = catalog.find((item) => item.id === TEAM_MODEL);
       assert.ok(explicitModel, '缺少可稳定运行的显式覆盖模型');
       const explicitLabel = shortName('explicit');
       const explicit = await createViaTool(ctx, { role: explicitLabel, label: explicitLabel, agent: other.agent, model: explicitModel.id });

@@ -52,11 +52,13 @@ export function decodeAwbSdkSessionId(sdkSessionId: string | null | undefined): 
   return id || null;
 }
 
-async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
+async function readDesktopAwbBinding(desktopSessionId: string, requireDb = false): Promise<{
   sdkSessionId: string | null;
   awbSessionId: string | null;
   workingDir: string | null;
   remoteHostId: string | null;
+  pendingProjectMove: string | null;
+  projectMoved: boolean;
 }> {
   try {
     const { getDbClient } = await import('../localDb/client/current.js');
@@ -68,6 +70,8 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
         awbSessionId: sessions.awbSessionId,
         workingDir: sessions.workingDir,
         remoteHostId: sessions.remoteHostId,
+        pendingProjectMove: sessions.pendingProjectMove,
+        projectMoved: sessions.projectMoved,
       })
       .from(sessions)
       .where(eq(sessions.id, desktopSessionId))
@@ -83,13 +87,19 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
       awbSessionId: bound || decodeAwbSdkSessionId(sdkSessionId),
       workingDir: typeof row?.workingDir === 'string' ? row.workingDir : null,
       remoteHostId: typeof row?.remoteHostId === 'string' ? row.remoteHostId : null,
+      pendingProjectMove: row?.pendingProjectMove ?? null,
+      projectMoved: row?.projectMoved === true,
     };
   } catch (err) {
     log.warn('read desktop AWB binding failed', {
       desktopSessionId,
       err: err instanceof Error ? err.message : String(err),
     });
-    return { sdkSessionId: null, awbSessionId: null, workingDir: null, remoteHostId: null };
+    if (requireDb) throw err;
+    return {
+      sdkSessionId: null, awbSessionId: null, workingDir: null, remoteHostId: null,
+      pendingProjectMove: null, projectMoved: false,
+    };
   }
 }
 
@@ -396,6 +406,12 @@ export async function ensureAwbServerSession(
   // 继续信任内存会让活着的 cc-mgr Session 绕过 workspace_list，出现「工作区
   // 已不存在但仍能聊」。session_get 失败则落到 session_create，由 Server 对
   // 当前 operator + workspace 做最终存在性检查（缺失即 404）。
+  const binding = await readDesktopAwbBinding(desktopSessionId, true);
+  assertOwnerCurrent();
+  const savedWorkspace = parseAwbWorkdir(awbAttachmentWorkdir(binding.workingDir, binding.remoteHostId));
+  if (binding.pendingProjectMove || (binding.projectMoved && savedWorkspace !== workspace)) {
+    throw new AwbHttpError('Solo session workspace update is unresolved', 'session_workspace_mismatch', 409);
+  }
   const cached = sessionMap.get(desktopSessionId);
   if (cached) {
     if (cached.workspace === workspace) {
@@ -406,14 +422,15 @@ export async function ensureAwbServerSession(
     sessionMap.delete(desktopSessionId);
   }
 
-  const binding = await readDesktopAwbBinding(desktopSessionId);
-  assertOwnerCurrent();
   if (binding.awbSessionId) {
     const reused = await tryReuse(binding.awbSessionId, 'db');
     if (reused) return reused;
   }
 
   assertOwnerCurrent();
+  if (binding.projectMoved) {
+    throw new AwbHttpError('Moved session binding cannot be reopened', 'session_workspace_mismatch', 409);
+  }
   const sess = await c.rpc<{ id: string }>('session_create', {
     workspace,
     title: desktopSessionId.slice(0, 48),

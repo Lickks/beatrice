@@ -253,6 +253,13 @@ def _scan_rollout_paths(home: Path) -> list[Path]:
     return found
 
 
+def find_unique_rollout_path(home: Path, thread_id: str) -> Path | None:
+    """Resolve a specific rollout without sampling or a stale pre-archive cache."""
+    suffix = f"-{thread_id}.jsonl"
+    matches = [path for path in _scan_rollout_paths(home) if path.name.endswith(suffix)]
+    return matches[0] if len(matches) == 1 else None
+
+
 def rollout_path_for(home: Path | str, thread_id: str) -> Path | None:
     """``home`` 下这个 thread 的 rollout 文件；找不到的结果缓存 10 分钟。"""
     if not thread_id:

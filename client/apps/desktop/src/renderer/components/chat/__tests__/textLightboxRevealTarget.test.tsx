@@ -112,4 +112,22 @@ describe('TextLightbox 定位按钮', () => {
     );
     expect(openFileInSidebarFileBrowser).not.toHaveBeenCalled();
   });
+
+  it('移动前的附件定位源文件的缓存副本，当前项目的同名文件不受影响', async () => {
+    render(
+      <ChatSessionFileProvider value={{
+        sessionId: 'sess-1', workingDir: '/work/source', origin: { kind: 'awb' }, fromPreviousProject: true,
+      }}>
+        <TextLightbox filePath="/work/source/src/host-exec.ts" onClose={vi.fn()} />
+      </ChatSessionFileProvider>,
+    );
+
+    await waitFor(() => screen.getByText('chat.remoteFile.revealLocalCopy'));
+    clickRevealButton('chat.remoteFile.revealLocalCopy');
+
+    await waitFor(() =>
+      expect(showItemInFolder).toHaveBeenCalledWith({ filePath: 'C:\\cache\\host-exec.ts' }),
+    );
+    expect(openFileInSidebarFileBrowser).not.toHaveBeenCalled();
+  });
 });

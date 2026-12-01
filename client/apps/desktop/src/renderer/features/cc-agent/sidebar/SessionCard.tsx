@@ -1,4 +1,6 @@
 // Modified by the Beatrice project.
+import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
+import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { projectIdentityKeyForSession } from '../lib/projectGrouping';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
@@ -138,6 +140,8 @@ export const SessionCard = memo(function SessionCard({
   onAction,
   onRename,
   onTogglePin,
+  onMoveSession,
+  projectOptions = [],
   matchIndices,
   variant = 'card',
   isFirst = false,
@@ -175,6 +179,8 @@ export const SessionCard = memo(function SessionCard({
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
   const isPinned = session.pinnedAt != null;
   const isEmpty = isEmptyDraftSession(session);
+  const projectMoveSource = onMoveSession && canMoveSessionWorkspace(session) && !isRunning && !isAttached
+    ? session.workingDir : null;
   const activityIso = session.updatedAt;
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
   const isAutomationGenerated = isAutomationGeneratedSession(session);
@@ -319,6 +325,7 @@ export const SessionCard = memo(function SessionCard({
       startSessionDrag(event, {
         sessionId: session.id,
         deviceId: session.deviceLinkDeviceId,
+        projectMoveSource,
         label: displayTitle,
         enabled: splitDragEnabled,
         needsDedicatedHandle: needsSplitDragHandle,
@@ -326,7 +333,7 @@ export const SessionCard = memo(function SessionCard({
       });
       dragStartTargetRef.current = null;
     },
-    [displayTitle, needsSplitDragHandle, session.deviceLinkDeviceId, session.id, splitDragEnabled],
+    [displayTitle, needsSplitDragHandle, projectMoveSource, session.deviceLinkDeviceId, session.id, splitDragEnabled],
   );
 
   // raw 由 SessionRenameInput 传入:输入框当前文本(Magic 生成的标题也先填入输入框,用户 Enter 确认后才走到这里)。
@@ -1063,6 +1070,13 @@ export const SessionCard = memo(function SessionCard({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
+                {onMoveSession && canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    onMove={workingDir => onMoveSession(session.id, { kind: 'project', workingDir })}
+                  />
+                )}
                 <DropdownMenuSeparator />
                 {copySessionIdSubmenu}
                 <DropdownMenuItem

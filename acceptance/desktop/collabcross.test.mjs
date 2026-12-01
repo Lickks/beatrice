@@ -3,7 +3,7 @@
 // Worker 经 send_to_lead 回报一个只有它知道的口令；Lead 收到后用 list_workers 读出 Worker 的引擎，两行一起交回。
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, currentEngine, deleteSession, detach,
+  TEAM_MODEL, WEEKLY, acc, accName, after, app, before, chooseEngine, chooseTestModel, currentEngine, deleteSession, detach,
   ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -30,24 +30,22 @@ after(async () => {
 
 const stream = () => page.locator('.msg-stream-items');
 
-// Codex 当 Lead 用目录里的 gpt-6 模型（照指令走、能稳定调工具）；Claude 当 Lead 用草稿默认模型。
-// Codex Worker 也点名 gpt-6：不点名会落到目录第一个，lab 网关上那个常 500。
 const LEADS = [
-  { lead: 'Claude', worker: 'codex', pick: async () => {}, workerModel: '先调用 list_available_models，model 填 codex 下 id 以 gpt-6 开头的那个' },
-  { lead: 'Codex', worker: 'claude-code', pick: (p) => chooseCodexGpt6Model(p), workerModel: 'model 不填' },
+  { lead: 'Claude', agent: 'claude-code', worker: 'codex' },
+  { lead: 'Codex', agent: 'codex', worker: 'claude-code' },
 ];
 
 for (const project of ['AWB', 'SSH']) {
-  for (const { lead, worker, pick, workerModel } of LEADS) {
+  for (const { lead, agent, worker } of LEADS) {
     test(acc.case('D-1912', `${lead} 当 Lead 派 ${worker} Worker 干活并回报（${project} 项目）`), weekly, async () => {
       const token = accName('collab').toUpperCase();
       const ws = project === 'AWB' ? await ensureFixtureProject(page) : await ensureFixtureSshProject(page);
       await openNewDraftForProject(page, ws, project === 'SSH' ? { worktree: null } : {});
       await chooseEngine(page, lead);
-      await pick(page);
+      await chooseTestModel(page, agent);
       await sendChatMessage(page,
         '请开启协同模式（start_team），然后用 create_worker 创建一个 worker：'
-        + `agent 填 ${worker}，label 用 acc-worker，${workerModel}，`
+        + `agent 填 ${worker}，label 用 acc-worker，model 填 ${TEAM_MODEL}，`
         + `initial_task 写「不要做别的，只调用 send_to_lead 回报 ${token}」。`
         + '派完就结束这一轮，等 worker 的回报。收到回报后调用 list_workers，再调用 end_team 结束协同。'
         + '最后只回复两行：第一行写 AGENT= 加 list_workers 里 acc-worker 的 agent，第二行原样写 worker 回报的内容。');
@@ -90,19 +88,14 @@ async function rawToolResults() {
   return (await stream().first().locator('[data-message-client-id] pre').allTextContents()).flatMap(unpackJson);
 }
 
-const PLAIN_LEADS = [
-  { lead: 'Claude', pick: async () => {} },
-  { lead: 'Codex', pick: (p) => chooseCodexGpt6Model(p) },
-];
-
 for (const project of ['AWB', 'SSH']) {
-  for (const { lead, pick } of PLAIN_LEADS) {
+  for (const { lead, agent } of LEADS) {
     test(acc.case('D-1991', `${lead} 只听到「协同模式」也能自己开协同（${project} 项目）`), weekly, async () => {
       const token = accName('plain').toUpperCase();
       const ws = project === 'AWB' ? await ensureFixtureProject(page) : await ensureFixtureSshProject(page);
       await openNewDraftForProject(page, ws, project === 'SSH' ? { worktree: null } : {});
       await chooseEngine(page, lead);
-      await pick(page);
+      await chooseTestModel(page, agent);
       await sendChatMessage(page,
         `用协同模式开一个 Worker，名字叫 acc-worker，让它什么都别做，只把口令 ${token} 回报给你。`
         + '收到回报后结束协同，最后只回复 Worker 报回来的口令。');

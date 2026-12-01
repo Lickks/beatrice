@@ -30,7 +30,6 @@ def run(job, lock_fd):
     if request["case"]:
         env["ACC_CASE"] = "(" + "|".join(request["case"]) + ")"
     env["ACC_WEEKLY"] = "1" if request["weekly"] else "0"
-    env["ACC_TEAM_MODEL"] = "gpt-6-sol"
     env.setdefault("ELECTRON_MIRROR", "https://npmmirror.com/mirrors/electron/")
     env["PYTHONUNBUFFERED"] = "1"
     code = 1
