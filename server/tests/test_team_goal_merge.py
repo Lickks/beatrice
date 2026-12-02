@@ -301,7 +301,7 @@ def test_review_cannot_merge_into_a_changed_target(gitlab: Calls) -> None:
     mr = e.tool(token, "merge_request_register", {"mr_url": MR_URL + "7"})
     gitlab.mr(7, target_branch="release")
 
-    evaluate(e, review_run(e, mr["id"]).id, {"verdict": "met", "items": []})
+    evaluate(e, review_run(e, mr["id"]).id, {"verdict": "met", "items": [], "summary": "Reviewed main"})
 
     assert not any(call[0] == "PUT" for call in gitlab)
     [record] = e.detail(goal["id"])["merge_requests"]
