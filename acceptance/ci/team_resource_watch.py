@@ -15,7 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from team_resource_queue import RESERVATION, RUN_LIMIT, execute
+from team_resource_queue import RESERVATION, RUN_LIMIT, batch_readiness, execute
 
 EVENT = "resource_queue.reconcile"
 HANDOFF_GRACE = 60
@@ -30,7 +30,7 @@ def candidate(row):
     return {key: row[key] for key in ("issue", "ticket", "mode", "version", "deadline")}
 
 
-def report(args, lock_free, *, now):
+def report(args, lock_free, *, now, batch_probe=None):
     scan = argparse.Namespace(action="scan", resource=args.resource, db=args.db)
     rows = execute(scan, now=now)
     renewed = set()
@@ -63,6 +63,15 @@ def report(args, lock_free, *, now):
         recovery = {"previous": {**candidate(owner), "run_id": owner["run_id"]}, "next": candidate(waiting)}
     if not reservations and recovery is None:
         return None
+    candidates = [recovery["next"]] if recovery else reservations
+    batch_tickets = {row["ticket"] for row in rows if row.get("batch")}
+    for item in candidates:
+        if item["ticket"] in batch_tickets:
+            probe = batch_probe or batch_readiness
+            state = probe(args.db, item["version"], item["mode"])
+            if state == "busy":
+                return None
+            item["batch_state"] = state
     return {"event": EVENT, "eventPayload": {"project": args.project, "resource": args.resource,
             "observed_at": now, "reserved": reservations, "recovery": recovery}}
 
@@ -73,6 +82,10 @@ def event_key(payload):
                 recovery["next"]["ticket"]] if recovery else
                ["reserved", *sorted(row["ticket"] for row in payload["reserved"])])
     identity = [payload["project"], payload["resource"], *handoff]
+    items = [recovery["next"]] if recovery else payload["reserved"]
+    for item in items:
+        if item.get("batch_state"):
+            identity.extend([item["version"], item["batch_state"]])
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 

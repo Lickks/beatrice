@@ -3,8 +3,10 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sqlite3
+import subprocess
 import time
 from uuid import UUID
 
@@ -13,6 +15,19 @@ RESERVATION = 300
 WAIT_LIMIT = 12 * 3600
 RUN_LIMIT = 6 * 3600
 WEB_LIMIT = 6
+
+
+def batch_readiness(db_path, version, mode):
+    """The host installs a project-specific read-only probe beside its queue database."""
+    path = db_path.parent / "lab-batch-probe"
+    if not path.is_file():
+        return "unconfigured"
+    try:
+        result = subprocess.run([str(path), version, mode], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return "probe_error"
+    return {0: "ready", 1: "needs_restore", 75: "busy"}.get(result.returncode, "probe_error")
 
 
 def advance(db, resource, now):
@@ -44,6 +59,10 @@ def transition(db, args, now):
     row = db.execute("SELECT * FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
     if row and (row["resource"], row["issue"]) != (args.resource, args.issue):
         raise ValueError("排队票据属于另一组资源或任务")
+    if row and row["batch"] and args.action in ("claim", "recover-claim"):
+        state = batch_readiness(args.db, row["version"], row["mode"])
+        if state != "ready":
+            raise ValueError(f"共享批次未就绪（{state}），保留队首等待巡检")
     advance(db, args.resource, now)
     if args.action == "enqueue":
         waiting = db.execute(
@@ -54,11 +73,13 @@ def transition(db, args, now):
             if waiting["version"] != args.version:
                 raise ValueError("任务已有另一版本的票据，结束原票据后再排队")
             ticket = waiting["ticket"]
+            if getattr(args, "batch", False):
+                db.execute("UPDATE tickets SET batch = 1 WHERE ticket = ?", (ticket,))
         elif row is None:
             db.execute(
-                "INSERT INTO tickets(ticket, resource, issue, mode, version, state, deadline, wait_deadline)"
-                " VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
-                (ticket, args.resource, args.issue, args.mode, args.version, now + WAIT_LIMIT, now + WAIT_LIMIT),
+                "INSERT INTO tickets(ticket, resource, issue, mode, version, state, deadline, wait_deadline, batch)"
+                " VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?)",
+                (ticket, args.resource, args.issue, args.mode, args.version, now + WAIT_LIMIT, now + WAIT_LIMIT, int(getattr(args, "batch", False))),
             )
         else:
             raise ValueError("重试排队必须沿用原模式")
@@ -123,13 +144,17 @@ def transition(db, args, now):
             raise ValueError("当前运行未领取此票据")
         db.execute("DELETE FROM tickets WHERE ticket = ?", (ticket,))
     advance(db, args.resource, now)
-    row = db.execute("SELECT state FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
+    row = db.execute("SELECT state,batch,version,mode FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
     ready = db.execute(
         "SELECT ticket, issue, mode, version, deadline FROM tickets WHERE resource = ? AND state = 'reserved' "
-        "AND watch_only = 0 AND ticket != ? ORDER BY position",
+        "AND watch_only = 0 AND batch = 0 AND ticket != ? ORDER BY position",
         (args.resource, ticket),
     )
-    return {"ticket": ticket, "state": row["state"] if row else "absent", "ready": [dict(item) for item in ready]}
+    state = row["state"] if row else "absent"
+    if row and row["batch"] and state == "reserved" and args.action in ("enqueue", "status"):
+        if batch_readiness(args.db, row["version"], row["mode"]) != "ready":
+            state = "waiting"
+    return {"ticket": ticket, "state": state, "ready": [dict(item) for item in ready]}
 
 
 def execute(args, *, now=None):
@@ -158,6 +183,8 @@ def execute(args, *, now=None):
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
+            if "batch" not in columns:
+                db.execute("ALTER TABLE tickets ADD COLUMN batch INTEGER NOT NULL DEFAULT 0")
             if "watch_only" not in columns:
                 db.execute("ALTER TABLE tickets ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0")
             if "run_id" not in columns:
@@ -195,7 +222,10 @@ def main():
     parser.add_argument("--previous-run")
     parser.add_argument("--mode", choices=("exclusive", "shared"), default="exclusive")
     parser.add_argument("--version", default="")
+    parser.add_argument("--batch", action="store_true", help="本票使用已部署的共享批次，等待宿主核验后通知")
     args = parser.parse_args()
+    if args.batch and (args.action != "enqueue" or args.resource != "lab" or not re.fullmatch("[0-9a-f]{40}", args.version)):
+        parser.error("--batch 仅用于 lab enqueue，须提供完整批次 SHA")
     if args.next_ticket and args.action != "defer":
         parser.error("--next-ticket 仅用于 defer")
     if args.action == "recover-claim" and not (args.previous_ticket and args.previous_run and args.run_id):

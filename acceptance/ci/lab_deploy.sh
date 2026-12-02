@@ -55,6 +55,7 @@ if [ -n "$suite" ] && [ "$(cat "$locks/lab.$suite.green" 2>/dev/null)" = "$sha" 
   echo "$(git rev-parse --short "$sha") 的 $suite 档已经测绿，本次直接通过"
   exit 0
 fi
+rm -f "$locks/lab.ready"
 git checkout -q --detach "$sha"
 
 # team 分支会把 CP schema 升到更高版本，Beatrice 的 CP 遇到未来版本拒绝启动。team 多出的只是新表和带默认值的列，
@@ -124,6 +125,15 @@ curl -fsS -m 30 -o /dev/null -X POST http://127.0.0.1:8787/rpc -H "Authorization
   || { echo "设网关 / Codex 认证模式失败：$settings" >&2; exit 1; }
 # 等配置下发、Codex 守护进程按新模式重启完，再让用例开跑
 sleep 20
+# 在部署锁内记录真正启动的三个容器，供批测队首检查。
+receipt=$(mktemp "$locks/lab.ready.XXXXXX")
+if docker inspect -f '{{.Id}}' beatrice-control-plane beatrice-node-a beatrice-node-b > "$receipt"; then
+  echo "$sha" >> "$receipt"
+  mv "$receipt" "$locks/lab.ready"
+else
+  rm -f "$receipt"
+  exit 1
+fi
 echo "lab 已部署到 $(git rev-parse --short HEAD)，$settings"
 if [ "${1:-}" = --changed ]; then
   shift

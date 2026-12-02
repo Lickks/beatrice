@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from team_resource_queue import RESERVATION, WAIT_LIMIT, execute
-from team_resource_watch import deliver, notify, report
+from team_resource_watch import deliver, event_key, notify, report
 
 
 class ResourceRecoveryTest(unittest.TestCase):
@@ -76,6 +76,31 @@ class ResourceRecoveryTest(unittest.TestCase):
         self.assertEqual(self.change("status", "B")["ready"], [])
         self.assertEqual([r["ticket"] for r in self.poll()["reserved"]], ["A2"])
         self.assertEqual(self.change("status", "B")["state"], "waiting")
+
+    def test_batch_waits_for_lock_and_matching_deployment_before_waking_one_of_six(self):
+        self.args.resource = "lab"
+        probe = self.args.db.parent / "lab-batch-probe"
+        probe.write_text("#!/bin/sh\nexit 1\n")
+        probe.chmod(0o700)
+        for task in "ABCDEF":
+            args = Namespace(action="enqueue", issue=task, ticket=task, resource="lab", db=self.args.db,
+                             mode="exclusive", version="abc", batch=True)
+            self.assertEqual(execute(args, now=self.now)["state"], "waiting")
+        self.now += 61
+        self.assertIsNone(self.poll(lambda mode: False))
+        mismatch = self.poll()
+        self.assertEqual([(r["issue"], r["batch_state"]) for r in mismatch["reserved"]], [("A", "needs_restore")])
+        self.assertEqual(self.change("status", "B")["ready"], [])
+        with self.assertRaises(ValueError):
+            self.change("claim", "A", run_id="owner")
+        probe.write_text("#!/bin/sh\nexit 0\n")
+        ready = self.poll()
+        self.assertEqual([(r["issue"], r["batch_state"]) for r in ready["reserved"]], [("A", "ready")])
+        self.assertNotEqual(event_key(mismatch), event_key(ready))
+        self.change("claim", "A", run_id="owner")
+        self.assertEqual(self.change("finish", "A", run_id="owner")["ready"], [])
+        self.now += 61
+        self.assertEqual([r["issue"] for r in self.poll()["reserved"]], ["B"])
 
     def test_missed_finish_notification_reports_queue_head(self):
         self.enroll()
