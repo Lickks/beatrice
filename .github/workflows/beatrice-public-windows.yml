@@ -42,6 +42,11 @@ jobs:
           if ($env:RELEASE_VERSION -notmatch '^[0-9]+[.][0-9]+[.][0-9]+$') { throw 'Invalid release version' }
           if ((git rev-parse HEAD) -ne $env:EXPECTED_SHA) { throw 'Unexpected source commit' }
           $env:AWB_CONTROL_PLANE_URL = ''
+          $asset = 'client/apps/desktop/native/sqlite-vec/win32-x64/vec0.dll'
+          git -C .. lfs pull --include=$asset --exclude=''
+          if ($LASTEXITCODE) { throw 'SQLite extension download failed' }
+          $vec = (Get-FileHash '../client/apps/desktop/native/sqlite-vec/win32-x64/vec0.dll' -Algorithm SHA256).Hash
+          if ($vec -ne 'fcf98662a7ad9dce394b96a88f91032047823831b951c76636787c312a6476e6') { throw 'SQLite extension digest mismatch' }
           bun run install:deps
           if ($LASTEXITCODE) { throw 'Dependency install failed' }
           Push-Location apps/desktop
