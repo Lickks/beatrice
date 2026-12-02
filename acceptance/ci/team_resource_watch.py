@@ -65,10 +65,17 @@ def report(args, lock_free, *, now, batch_probe=None):
         return None
     candidates = [recovery["next"]] if recovery else reservations
     batch_tickets = {row["ticket"] for row in rows if row.get("batch")}
-    for item in candidates:
+    observations = {}
+    for item in candidates.copy():
         if item["ticket"] in batch_tickets:
             probe = batch_probe or batch_readiness
-            state = probe(args.db, item["version"], item["mode"])
+            key = (item["version"], item["mode"])
+            if key in observations and observations[key] != "ready":
+                reservations.remove(item)
+                continue
+            if key not in observations:
+                observations[key] = probe(args.db, *key)
+            state = observations[key]
             if state == "busy":
                 return None
             item["batch_state"] = state

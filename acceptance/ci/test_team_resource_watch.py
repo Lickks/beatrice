@@ -102,6 +102,18 @@ class ResourceRecoveryTest(unittest.TestCase):
         self.now += 61
         self.assertEqual([r["issue"] for r in self.poll()["reserved"]], ["B"])
 
+    def test_one_restore_request_for_six_shared_tickets(self):
+        self.args.resource = "lab"
+        self.enroll()
+        for task in "ABCDEF":
+            self.change("enqueue", task, batch=True)
+        self.now += 61
+        for state, expected in (("needs_restore", ["A"]), ("ready", list("ABCDEF"))):
+            probe = MagicMock(return_value=state)
+            data = report(self.args, lambda mode: True, now=self.now, batch_probe=probe)["eventPayload"]
+            self.assertEqual([row["issue"] for row in data["reserved"]], expected)
+            probe.assert_called_once_with(self.args.db, "same", "shared")
+
     def test_missed_finish_notification_reports_queue_head(self):
         self.enroll()
         self.change("claim", "A", run_id="run-a")
