@@ -1081,11 +1081,12 @@ def pull_request_projects(session: Session, pr: tm.TeamPullRequest) -> set[str]:
 
 def pull_request_visible(session: Session, pr: tm.TeamPullRequest, principals: access.Principals,
                          hidden: set[str] | None = None) -> bool:
-    if pr.provider == "github" and pr.github_private:
+    if pr.provider == "github":
         from awb_cp.team.github_vcs import active_grants
 
-        if not principals or not repository_projects(session, pr) or not active_grants(
-                session, pr.space_id, pr.github_repo_id):
+        grants = active_grants(session, pr.space_id, pr.github_repo_id)
+        private = pr.github_private or any(row.repositories[str(pr.github_repo_id)]["private"] for row in grants)
+        if private and (not principals or not grants or not repository_projects(session, pr)):
             return False
     hidden = access.hidden_projects(session, pr.space_id, principals) if hidden is None else hidden
     return not hidden or hidden.isdisjoint(pull_request_projects(session, pr))

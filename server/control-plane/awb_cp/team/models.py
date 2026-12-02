@@ -1546,6 +1546,18 @@ class TeamGitHubInstallation(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamGitHubDelivery(ControlBase):
+    __tablename__ = "team_github_deliveries"
+    __table_args__ = (Index("idx_team_github_delivery_due", "next_attempt_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    event: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    expires_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamGitHubSetup(ControlBase):
     __tablename__ = "team_github_setups"
     __table_args__ = (

@@ -49,7 +49,7 @@ def render() -> str:
                           "team_project_members", "team_project_preferences",
                           "team_chat_guidance", "team_chat_wakeups", "team_issue_unread", "team_members"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
-        if table.name in {"team_github_installations", "team_github_setups", "team_pull_requests"}:
+        if table.name in {"team_github_installations", "team_github_setups", "team_github_deliveries", "team_pull_requests"}:
             rendered = "\n".join(line.rstrip() if table.name != "team_pull_requests"
                                  or line.lstrip().startswith(("provider ", "github_")) else line
                                  for line in rendered.splitlines())
@@ -196,7 +196,7 @@ def github_vcs_upgrade() -> str:
             "PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;"
         )
     schema = render()
-    for name in ("team_github_installations", "team_github_setups"):
+    for name in ("team_github_installations", "team_github_setups", "team_github_deliveries"):
         match = re.search(rf"CREATE TABLE IF NOT EXISTS {name} \(.*?DEFAULT CHARSET=utf8mb4;", schema, re.S)
         assert match is not None
         parts.append(match.group())

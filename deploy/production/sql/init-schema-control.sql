@@ -736,6 +736,17 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	KEY idx_team_employees_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_github_deliveries (
+	id VARCHAR(64) NOT NULL,
+	event VARCHAR(32) NOT NULL,
+	payload_json JSON NOT NULL,
+	attempts INTEGER NOT NULL,
+	next_attempt_at VARCHAR(40),
+	expires_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_github_delivery_due (next_attempt_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_github_installations (
 	id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -39,16 +40,20 @@ def hook(env: Env, event: str, payload: dict, *, valid: bool = True):
 
     raw = json.dumps({"installation": {"id": 99}, **payload}).encode()
     signature = "sha256=" + hmac.digest(APP.webhook_secret.encode(), raw, "sha256").hex()
-    return env.h.client.post("/team/hooks/github", content=raw, headers={
+    reply = env.h.client.post("/team/hooks/github", content=raw, headers={
         "X-GitHub-Event": event, "X-Hub-Signature-256": signature if valid else "sha256=bad",
+        "X-GitHub-Delivery": str(uuid4()),
     })
+    if reply.status_code == 202:
+        github_vcs.drain_deliveries(env.h.ctx)
+    return reply
 
 
 def sample_pr(identifier: str, *, merged: bool = False, number: int = 42, sha: str = SHA):
     return {
         "number": number, "title": f"{identifier} demo", "body": "", "state": "closed" if merged else "open",
         "merged": merged, "updated_at": "2026-12-01T00:01:00Z" if merged else "2026-12-01T00:00:00Z",
-        "head": {"sha": sha, "ref": "task"},
+        "head": {"sha": sha, "ref": "task", "repo": REPO},
         "base": {"repo": REPO, "sha": "b" * 40, "ref": "main"},
         "mergeable_state": "clean", "changed_files": 1, "additions": 4, "deletions": 2,
     }
@@ -153,3 +158,90 @@ def test_installation_requires_git_hub_repository_admin(monkeypatch: pytest.Monk
         APP.approve_installation(99, "code")
     managed[0]["permissions"]["admin"] = True
     assert APP.approve_installation(99, "code") == ("acme", GRANT)
+
+
+def test_diff_uses_live_private_visibility_before_reading_files(env: Env, monkeypatch: pytest.MonkeyPatch):
+    public_repo = {**REPO, "private": False}
+    monkeypatch.setattr(gh.GitHubApp, "approve_installation", lambda *_args: (
+        "acme", {"812": {"name": REPO["full_name"], "private": False}}))
+    callback(env)
+    issue = env.issue()
+    data = sample_pr(issue["identifier"])
+    data["base"]["repo"] = public_repo
+    monkeypatch.setattr(github_vcs, "read_pr", lambda *_args: ("read", "/pr", data))
+    monkeypatch.setattr(github_vcs, "snapshot", lambda *_args: "")
+    monkeypatch.setattr(gh, "request", lambda *_args, **_kw: data)
+    issue_path = f"/issues/{issue['id']}/pull-requests"
+    [pr] = env.call("POST", issue_path, json={"url": "https://github.com/acme/private/pull/42"})["pull_requests"]
+    assert len(env.call("GET", issue_path, env.bob)["pull_requests"]) == 1
+    # No provider webhook has reached Beatrice yet.
+    data["base"]["repo"] = REPO
+    monkeypatch.setattr(gh, "request", lambda *_args, **_kw: (_ for _ in ()).throw(
+        AssertionError("must reject before fetching any files")))
+    assert env.raw("GET", f"{issue_path}/{pr['id']}/diff", env.bob).status_code == 404
+    assert not env.call("GET", issue_path, env.bob)["pull_requests"]
+
+
+def test_reconcile_does_not_complete_after_repository_binding_removed(env: Env, monkeypatch: pytest.MonkeyPatch):
+    callback(env)
+    project = env.call("POST", f"/spaces/{env.space}/projects", json={"title": "Mixed"})
+    resource = env.call("POST", f"/projects/{project['id']}/resources", json={
+        "kind": "awb", "ref": {"source": "git", "git_url": "https://github.com/acme/private"},
+    })
+    issue = env.issue(project_id=project["id"])
+    data = sample_pr(issue["identifier"])
+    monkeypatch.setattr(github_vcs, "read_pr", lambda *_args: ("token", "/pr", data))
+    monkeypatch.setattr(github_vcs, "snapshot", lambda *_args: "")
+    monkeypatch.setattr(gh, "request", lambda *_args, **_kw: data)
+    assert hook(env, "pull_request", {"repository": REPO, "number": 42}).status_code == 202
+    env.mr(iid=42, title=issue["identifier"], state="merged")
+    assert env.status(issue["id"]) != "done"
+    env.call("DELETE", f"/project-resources/{resource['id']}")
+    assert hook(env, "pull_request", {"repository": REPO, "number": 42}).status_code == 202
+    assert env.status(issue["id"]) != "done"
+
+
+def test_delivery_ack_after_durable_write_and_retry(env: Env, monkeypatch: pytest.MonkeyPatch):
+    import hmac
+
+    from awb_cp.team.core import iso
+
+    callback(env)
+    raw = json.dumps({"installation": {"id": 99}, "repository": REPO, "number": 42,
+                      "pull_request": {"body": "must not be retained"}}).encode()
+    sign = "sha256=" + hmac.digest(APP.webhook_secret.encode(), raw, "sha256").hex()
+    headers = {"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign, "X-GitHub-Delivery": "delivery-1"}
+    data = sample_pr("XX-1", merged=True)
+    calls = []
+    def read(*_args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise github_vcs.TeamError("temporary", "test_github_unavailable")
+        return "token", "/pr", data
+    monkeypatch.setattr(github_vcs, "read_pr", read)
+    for _ in range(2):
+        assert env.h.client.post("/team/hooks/github", content=raw, headers=headers).status_code == 202
+    assert not calls
+    github_vcs.drain_deliveries(env.h.ctx)
+    with env.h.ctx.session() as session:
+        row = session.get(tm.TeamGitHubDelivery, "delivery-1")
+        assert row.attempts == 1 and row.next_attempt_at > iso()
+        assert "pull_request" not in row.payload_json
+        row.next_attempt_at = iso()
+    github_vcs.drain_deliveries(env.h.ctx)
+    with env.h.ctx.session() as session:
+        row = session.get(tm.TeamGitHubDelivery, "delivery-1")
+        assert row.attempts == 2 and row.next_attempt_at is None
+        assert session.query(tm.TeamPullRequest).filter_by(provider="github", number=42).count() == 1
+
+
+def test_legacy_github_feature_preserves_gitlab_wakeup_fingerprint(env: Env):
+    from awb_cp.team.wakeups import _newly_met
+    issue = env.issue()
+    env.mr(iid=42, title=issue["identifier"], state="merged")
+    with env.h.ctx.session() as s:
+        rule = tm.TeamWakeup(space_id=env.space, issue_id=issue["id"],
+                             created_by=env.alice["id"], condition_json={"type": "pull_request", "event": "merged"})
+        _met, fingerprint, _obs, _diagnostic = env.h.ctx.services["wakeups"].evaluate(s, rule)
+        assert fingerprint == "pr:42"
+        assert not _newly_met("pr:42", fingerprint)
