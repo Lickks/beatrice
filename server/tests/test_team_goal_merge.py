@@ -47,7 +47,7 @@ def gitlab(monkeypatch: pytest.MonkeyPatch) -> Calls:
     def fake(instance_url: str, token: str, method: str, path: str, body: Any = None) -> Any:
         calls.append((method, path, body))
         for (m, prefix), answer in answers.items():
-            if m == method and (path == prefix or path.startswith(prefix + "/")):
+            if m == method and (path == prefix or path.startswith(prefix.rstrip("/") + "/")):
                 if isinstance(answer, Exception):
                     raise answer
                 return answer
