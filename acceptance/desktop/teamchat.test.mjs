@@ -42,7 +42,7 @@ async function login(username, password) {
 }
 
 /** 团队空间 + 一个「整个团队空间」可调用的数字员工；收尾先删空间，再删数字员工的 AI 账号。 */
-async function spaceWithEmployee(engine = 'claude') {
+async function spaceWithEmployee(engine = 'claude', { instructions } = {}) {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   let emp = null;
@@ -60,7 +60,7 @@ async function spaceWithEmployee(engine = 'claude') {
     assert.ok(model, '没有可用于测试的 Codex 模型');
   }
   emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine, model, access: 'space' },
+    body: { name: accName('emp'), engine, model, access: 'space', instructions },
   });
   return { space, emp };
 }
@@ -242,9 +242,13 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 });
 
 test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详情」）、排队消息编辑回输入框、停止、收到回复后「查看详情」看执行记录'), weekly, async () => {
-  const { space, emp } = await spaceWithEmployee();
+  const followUp = '只回复 acc-pong';
+  // Composer Markdown escapes the script's brackets. The employee fixture holds the raw script.
+  const { space, emp } = await spaceWithEmployee('claude', { instructions: fake(
+    { when: followUp, text: 'acc-pong' }, { bash: 'sleep 60' }, { text: 'OK' },
+  ) });
   const chat = await openChat(space, emp, accName('queue-chat'));
-  await sendText(fake({ bash: 'sleep 60' }, { text: 'OK' }));
+  await sendText('先运行 sleep 60，再回复 OK。');
 
   const status = page.getByRole('status', { name: '运行状态' });
   await status.waitFor({ timeout: 60_000 });
@@ -275,7 +279,7 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await status.waitFor({ state: 'detached', timeout: 60_000 });
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });
 
-  await sendText(fake({ text: 'acc-pong' }));
+  await sendText(followUp);
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-pong' });
   await reply.waitFor({ timeout: 300_000 });
   await status.waitFor({ state: 'detached', timeout: 60_000 });
