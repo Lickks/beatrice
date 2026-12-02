@@ -126,16 +126,16 @@ function ProjectTitle({
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
           if (e.key === 'Escape') setDraft(null);
         }}
-        className="-mx-1.5 min-w-0 flex-1 rounded-md bg-[var(--surface-elevated)] px-1.5 text-xl font-semibold outline-none ring-1 ring-[var(--border-default)]"
+        className="min-w-0 w-72 rounded-md bg-[var(--surface-elevated)] px-1.5 text-xl font-semibold leading-snug outline-none ring-1 ring-[var(--border-default)]"
       />
     );
   }
   return (
-    <h2 className="min-w-0 flex-1 text-xl font-semibold leading-snug" title={title}>
+    <h2 className="min-w-0 w-72 text-xl font-semibold leading-snug" title={title}>
       <button
         type="button"
         title={title}
-        className="-mx-1.5 block max-w-full cursor-text truncate rounded-md px-1.5 text-left hover:bg-[var(--surface-hover)]"
+        className="block w-full cursor-text truncate rounded-md px-1.5 text-left hover:bg-[var(--surface-hover)]"
         onClick={() => setDraft(title)}
       >
         {title}
