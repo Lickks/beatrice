@@ -193,7 +193,7 @@ test(acc.case('D-2294', '交付物网格从桌面 IPC 读小图，点开查看�
   await page.waitForFunction(() => document.querySelector('[data-lightbox-layer]')?.contains(document.activeElement));
   await page.keyboard.press('Escape');
   await sidebarLightbox.waitFor({ state: 'hidden' });
-  await page.waitForFunction((filename) => document.activeElement?.getAttribute('aria-label') === filename, name);
+  await tile.and(page.locator(':focus')).waitFor();
   await page.getByRole('button', { name: /查看全部/ }).click();
   const overview = page.locator('[data-deliverables-overview]');
   await overview.getByRole('button', { name, exact: true }).click();
