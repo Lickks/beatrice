@@ -857,3 +857,28 @@ def test_once_rule_survives_its_employee_event_and_waits_for_a_member() -> None:
     e.comment(issue_id, "from a member", e.bob)
     e.tick()
     assert not e.rule(rule_id).enabled and len(e.runs(issue_id, trigger_source="wakeup")) == 1
+
+
+def test_wait_for_specific_linked_mr_ignores_older_merged_mr() -> None:
+    e = Env()
+    issue = e.issue()["id"]
+    with e.h.ctx.session() as session:
+        for number, state in [(45, "merged"), (50, "open")]:
+            pr_id = f"pr-{number}"
+            session.add(tm.TeamPullRequest(id=pr_id, space_id=e.space, connection_id="git", repo="test/example",
+                                           number=number, state=state, created_at=iso(), updated_at=iso()))
+            session.add(tm.TeamIssuePullRequest(issue_id=issue, pull_request_id=pr_id, linked_at=iso()))
+    token, source = e.run_token(issue)
+    args = {"issue_id": issue, "until_pr": "merged", "pull_request": "!50", "instruction": "continue"}
+    response = e.tool(token, "issue_wakeup_create", args)
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["condition"]["pull_request_id"] == "pr-50"
+    assert e.tool(token, "issue_wakeup_create", {**args, "pull_request": "!51"}).status_code >= 400
+    e.set_run(source, status="completed")
+    e.tick()
+    assert not e.runs(issue, trigger_source="wakeup")
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamPullRequest, "pr-50").state = "merged"
+    e.set_rule(response.json()["result"]["id"], next_fire_at=iso_after(-1))
+    e.tick()
+    assert len(e.runs(issue, trigger_source="wakeup")) == 1

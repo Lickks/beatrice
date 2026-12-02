@@ -68,7 +68,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.statuses import BUILTIN_CATEGORY, effective_status
 from awb_cp.team.squads import leader_squad_for_issue
-from awb_cp.team.vcs import OPEN_STATES
+from awb_cp.team.vcs import OPEN_STATES, require_pull_request, resolve_synced_pull_request
 
 log = logging.getLogger("awb.cp.team.wakeups")
 
@@ -239,7 +239,15 @@ def _watched_issue(session: Session, space_id: str, condition: dict[str, Any] | 
 
 def _condition_visible(session: Session, space_id: str, condition: dict[str, Any] | None,
                        principals: access.Principals) -> bool:
-    if principals is None or not condition or condition.get("type") != "other_issue":
+    if principals is None or not condition:
+        return True
+    if condition.get("type") == "pull_request" and condition.get("pull_request_id"):
+        try:
+            require_pull_request(session, session.get(tm.TeamPullRequest, condition["pull_request_id"]), space_id, principals)
+        except TeamNotFound:
+            return False
+        return True
+    if condition.get("type") != "other_issue":
         return True
     watched = _watched_issue(session, space_id, condition)
     return watched is not None and access.allows(session, space_id, watched.project_id, principals)
@@ -564,7 +572,14 @@ class WakeupService:
         if ctype == "pull_request":
             if raw.get("event") not in ("checks_finished", "merged", "conflicts"):
                 raise bad("event must be checks_finished, merged or conflicts")
-            return {"type": ctype, "event": raw["event"]}, []
+            condition = {"type": ctype, "event": raw["event"]}
+            if "pull_request_id" in raw:
+                target = raw["pull_request_id"]
+                if not isinstance(target, str) or not target.strip():
+                    raise bad("choose a linked merge request")
+                pr = resolve_synced_pull_request(session, issue, target, principals=principals, linked_only=True)
+                condition.update(pull_request_id=pr.id, repo=pr.repo, number=pr.number)
+            return condition, []
         if ctype == "other_issue":
             other = _watched_issue(session, space_id, raw)
             if other is None or not access.allows(session, space_id, other.project_id, principals):
@@ -1130,11 +1145,14 @@ class WakeupService:
             met = total > 0 and done == total and (stage is None or in_stage > 0)
             return met, f"children:{total}", {"finished": done, "total": total}, None
         if ctype == "pull_request":
-            prs = session.execute(
+            query = (
                 select(tm.TeamPullRequest).join(tm.TeamIssuePullRequest,
                                                 tm.TeamIssuePullRequest.pull_request_id == tm.TeamPullRequest.id)
                 .where(tm.TeamIssuePullRequest.issue_id == issue.id, tm.TeamIssuePullRequest.excluded.is_(False))
-            ).scalars().all()
+            )
+            if c.get("pull_request_id"):
+                query = query.where(tm.TeamPullRequest.id == c["pull_request_id"])
+            prs = session.scalars(query).all()
             if not prs:
                 return False, "", {}, PR_NOT_LINKED
             event = c.get("event")
@@ -1981,11 +1999,16 @@ def _tool_body(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm
         if args.get("stage"):
             cond["stage"] = args["stage"]
         conditions.append(cond)
+    if "pull_request" in args and not args.get("until_pr"):
+        raise TeamError("pull_request requires until_pr", "INVALID_ARGS")
     if args.get("until_pr"):
         pr = {"checks": "checks_finished", "merged": "merged", "conflicts": "conflicts"}.get(str(args["until_pr"]))
         if pr is None:
             raise TeamError("until_pr takes checks, merged or conflicts", "INVALID_ARGS")
-        conditions.append({"type": "pull_request", "event": pr})
+        condition = {"type": "pull_request", "event": pr}
+        if "pull_request" in args:
+            condition["pull_request_id"] = args["pull_request"]
+        conditions.append(condition)
     if args.get("until_issue"):
         other = tl._issue(session, ctx, ident, args["until_issue"])  # noqa: SLF001
         conditions.append({"type": "other_issue", "issue_id": other.id,
@@ -2033,6 +2056,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
         "until_property": p("string", "Condition: property PROPERTY=VALUE (VALUE may be JSON)."),
         "until_children_done": p("boolean", "Condition: every sub-issue is closed (or those up to stage)."),
         "stage": p("integer", "With until_children_done: wait for this stage and earlier ones.", minimum=1),
+        "pull_request": p("string", "With until_pr, select the specific linked MR by URL, ID or !number. "
+                                "Use this when waiting for a particular MR; omitting it watches any linked MR."),
         "until_pr": p("string", "Condition: a linked PR's checks finish (checks), it merges (merged), or its current "
                                 "commit has merge conflicts (conflicts; GitLab is checked periodically, so it can lag "
                                 "a few minutes).", enum=["checks", "merged", "conflicts"]),

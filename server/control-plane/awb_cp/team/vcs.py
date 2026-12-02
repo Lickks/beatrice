@@ -48,7 +48,7 @@ from typing import Any, Callable
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_common import json_codec
@@ -822,24 +822,14 @@ def run_in_background(fn: Callable[..., None], *args: Any) -> None:
     threading.Thread(target=fn, args=args, name="team-vcs-conflicts", daemon=True).start()
 
 
-def conflict_watching_issue_ids(session: Session) -> list[str]:
-    """盯着合并冲突的任务：上面有启用中的 pull_request + event=conflicts 唤醒规则。"""
-    # ponytail: 启用规则上万时改成在 JSON 列上建索引再查；现在每轮 / 每次 MR webhook 扫一遍（wakeups.tick 同样）
-    rows = session.execute(select(tm.TeamWakeup.issue_id, tm.TeamWakeup.condition_json).where(
-        tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.condition_json.is_not(None)))
-    return list({issue_id for issue_id, cond in rows
-                 if isinstance(cond, dict) and cond.get("type") == "pull_request" and cond.get("event") == "conflicts"})
-
-
 def watched_pull_requests(session: Session, pull_request_id: str | None = None) -> list[tm.TeamPullRequest]:
-    """被冲突规则盯着的开着的 MR；给了 pull_request_id 就只看这一个。"""
-    issues = conflict_watching_issue_ids(session)
-    if not issues:
-        return []
-    linked = select(tm.TeamIssuePullRequest.pull_request_id).where(
-        tm.TeamIssuePullRequest.issue_id.in_(issues), tm.TeamIssuePullRequest.excluded.is_(False))
-    query = select(tm.TeamPullRequest).where(tm.TeamPullRequest.id.in_(linked),
-                                             tm.TeamPullRequest.state.in_(OPEN_STATES))
+    """只刷新启用的冲突规则实际关注的关联 MR。"""
+    w, link, pr = tm.TeamWakeup, tm.TeamIssuePullRequest, tm.TeamPullRequest
+    target = w.condition_json["pull_request_id"].as_string()
+    linked = select(link.pull_request_id).join(w, w.issue_id == link.issue_id).where(
+        w.enabled.is_(True), link.excluded.is_(False), w.condition_json["type"].as_string() == "pull_request",
+        w.condition_json["event"].as_string() == "conflicts", or_(target.is_(None), target == link.pull_request_id))
+    query = select(pr).where(pr.id.in_(linked), pr.state.in_(OPEN_STATES))
     if pull_request_id is not None:
         query = query.where(tm.TeamPullRequest.id == pull_request_id)
     return list(session.scalars(query))

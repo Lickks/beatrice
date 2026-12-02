@@ -675,12 +675,22 @@ class TriggerService:
         """``run_id`` 这次运行已经是数字员工之间连续第 MAX_AGENT_HOPS 次互相叫醒：人发起的运行没有
         ``delegated_from_run_id``，链从那里断开重新数。"""
         hops = 0
+        visited = set()
         run = session.get(tm.TeamRun, run_id) if run_id else None
         while run is not None and run.delegated_from_run_id:
-            hops += 1
-            if hops >= MAX_AGENT_HOPS:
+            if run.id in visited:
                 return True
-            run = session.get(tm.TeamRun, run.delegated_from_run_id)
+            visited.add(run.id)
+            parent = session.get(tm.TeamRun, run.delegated_from_run_id)
+            if parent is None:
+                break
+            # 排队后由同一员工在本卡续跑，保留委派链但没有发生员工间交接。
+            if not (run.trigger_source == "wakeup" and run.employee_id == parent.employee_id
+                    and run.issue_id and run.issue_id == parent.issue_id and run.space_id == parent.space_id):
+                hops += 1
+                if hops >= MAX_AGENT_HOPS:
+                    return True
+            run = parent
         return False
 
     def _notice_hop_limit(self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
