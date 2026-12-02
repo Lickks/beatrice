@@ -598,7 +598,7 @@ export function ChatWindow({
   const [turnReview, setTurnReview] = useState<ReviewState | null>(null);
   const turnChangeSets = useMemo(() => conversationTurnChangeSets(native, messages), [native.turnChangeSets, messages]);
   const [filePreview, setFilePreview] = useState<string | null>(null);
-  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id)), { hasMore: !messagesQuery.data || Boolean(cursor) }), [native.state, native.events, native.anchors, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending, cursor, messagesQuery.data]);
+  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id)), { hasMore: !messagesQuery.data || Boolean(cursor), stoppedLabel: t('message.stopped') }), [t, native.state, native.events, native.anchors, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending, cursor, messagesQuery.data]);
   // A cold page can contain only metadata from a rolled-back tail. Skip those pages
   // serially until one retained user/run is covered; never drain valid history eagerly.
   const hasRetainedHistory = useMemo(() => {

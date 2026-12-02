@@ -499,6 +499,7 @@ def test_stop_restores_unstarted_input_and_stopped_reply_when_output_exists() ->
     api(h, "POST", f"/v1/runs/{run2}/cancel", x.alice)
     msgs = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"]
     assert [(m["role"], m["content"]) for m in msgs] == [("user", "work"), ("assistant", "Stopped.")]
+    assert [m["stopped"] for m in msgs] == [False, True]
 
 
 def test_draft_restore_is_durable_until_consumed() -> None:

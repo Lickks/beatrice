@@ -48,7 +48,7 @@ async function until(read, matches, label, timeout = 15_000) {
   assert.fail(`${label}: ${JSON.stringify(last)?.slice(0, 600)}`);
 }
 
-async function fixture(engine, projectKind) {
+async function fixture(engine, projectKind, { verifySpaceCleanup = false } = {}) {
   const target = projectKind === 'ssh' ? sshTarget() : null;
   const name = accName('native');
   const space = await api('POST', '/team/v1/spaces', { name, slug: name });
@@ -56,6 +56,13 @@ async function fixture(engine, projectKind) {
   cleanup.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);
     if (employee) {
+      if (verifySpaceCleanup) {
+        await until(async () => {
+          const result = await admin('admin_operator_list');
+          return (result.operators ?? result).some(operator => operator.username === employee.username);
+        }, exists => !exists, '删空间后员工账号仍在', 45_000);
+        return;
+      }
       await admin('admin_operator_node_data_cleanup', { name: employee.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
       await admin('admin_operator_delete', { name: employee.username });
     }
@@ -271,7 +278,7 @@ for (const engine of engines) {
     await sessionRow(page, soloId).waitFor();
     // 只采公共界面内容；本项不声称能证明 SQLite 从未写入（见清单单测项）。
     const soloIds = await page.locator('[data-sidebar-session-row="true"][data-session-id]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-session-id')));
-    const { space, chat } = await fixture(engine);
+    const { space, chat } = await fixture(engine, undefined, { verifySpaceCleanup: true });
     const marker = accName('team-only');
     await open(space, chat);
     await input().fill(`只回复 ${marker}。`);

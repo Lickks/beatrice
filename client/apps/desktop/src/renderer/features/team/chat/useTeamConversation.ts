@@ -174,7 +174,7 @@ export function isConversationMetadataReply(message: NativeMessage): boolean {
 }
 
 /** Metadata supplies user attachments/failures; raw events alone supply agent prose. */
-export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean } = { hasMore: false }): NativeMessage[] {
+export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean; stoppedLabel?: string } = { hasMore: false }): NativeMessage[] {
   const raw = native.state?.messages ?? [];
   const rawRuns = new Set(native.events.map((entry) => entry.runId));
   const coveredRuns = new Set(metadata.flatMap((message) => (message.role === 'user' || message.wakeup_id) && message.run_id ? [message.run_id] : []));
@@ -195,7 +195,7 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
     if (message.failure_dismissed) continue;
     if (message.role !== 'user' && !inHistoryWindow(message.run_id)) continue;
     if (native.loaded && native.visibilityAuthoritative && message.run_id && !visible.has(message.run_id) && !rawRuns.has(message.run_id)) continue;
-    if (message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
+    if (!message.stopped && message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
       if (!repliedRuns.has(message.run_id)) {
         rows.push({ clientId: message.id, role: 'assistant', content: message.content === 'Stopped.' ? message.content : '', createdAt: message.created_at });
         rowIds.add(message.id);
@@ -204,7 +204,7 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
     }
     if (rowIds.has(message.id)) continue;
     rowIds.add(message.id);
-    rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
+    rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.stopped ? (history.stoppedLabel ?? message.content) : message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
   return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
 }
