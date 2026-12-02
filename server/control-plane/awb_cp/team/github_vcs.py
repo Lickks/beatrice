@@ -6,6 +6,7 @@ import hmac
 import logging
 import re
 from datetime import timedelta
+from html import escape
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -13,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
+from starlette.datastructures import QueryParams
 
 from awb_common import json_codec
 from awb_cp.team import github_app as gh, models as tm, project_access as access, vcs
@@ -526,6 +528,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.jobs.add(_DELIVERY_JOB, 15, lambda: drain_deliveries(ctx), threaded=True)
     root = "/v1/spaces/{space_id}/github"
 
+    def pending_setup(session: Session, state: str, *, lock: bool = False) -> tm.TeamGitHubSetup:
+        query = select(tm.TeamGitHubSetup).where(tm.TeamGitHubSetup.state_hash == sha256_hex(state))
+        if lock:
+            query = query.with_for_update()
+        row = session.scalar(query)
+        if row is None or row.status != "pending" or row.expires_at < iso():
+            raise not_found()
+        require_admin(session, row.space_id, row.user_id)
+        return row
+
+    def start_authorization(app: gh.GitHubApp, state: str, *, installation: int | None = None,
+                            repository: str | None = None) -> RedirectResponse:
+        with ctx.session() as session:
+            row = pending_setup(session, state, lock=True)
+            oauth_state = new_token("ghst")
+            row.state_hash = sha256_hex(oauth_state)
+            row.installation_id = installation
+            row.repository = repository
+            row.status = "authorizing"
+        return RedirectResponse(app.authorize_url(oauth_state), status_code=303, headers=SETUP_HEADERS)
+
     @router.get(root)
     def status(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
@@ -551,7 +574,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             session.execute(delete(tm.TeamGitHubSetup).where(
                 tm.TeamGitHubSetup.space_id == space_id, tm.TeamGitHubSetup.expires_at < iso()))
             session.add(row)
-            return ok({"id": row.id, "url": app.install_url(state)})
+            return ok({"id": row.id, "url": app.setup_url(state)})
 
     @router.get(root + "/connect/{setup_id}")
     def connect_result(space_id: str, setup_id: str, user: dict = Depends(current_user)):
@@ -606,28 +629,54 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             _refresh_event(session, space_id)
         return ok({"id": connection_id})
 
-    @router.get("/hooks/github/setup")
-    def setup(request: Request):
+    def setup_request(request: Request) -> tuple[gh.GitHubApp, str, QueryParams]:
         query = request.query_params
-        state, installation = query.get("state", ""), query.get("installation_id", "")
+        state = query.get("state", "")
         # Uvicorn builds its access-log target from the ASGI scope after dispatch.
         request.scope["query_string"] = b""
         app = gh.GitHubApp.configured()
         if app is None:
             raise unavailable()
-        if not state or len(state) > 256 or not re.fullmatch(r"[1-9][0-9]{0,17}", installation):
+        if not state or len(state) > 256:
             raise not_found()
+        return app, state, query
+
+    @router.get("/hooks/github/start")
+    def start(request: Request):
+        app, state, _ = setup_request(request)
         with ctx.session() as session:
-            row = session.scalar(select(tm.TeamGitHubSetup).where(
-                tm.TeamGitHubSetup.state_hash == sha256_hex(state)).with_for_update())
-            if row is None or row.status != "pending" or row.expires_at < iso():
-                raise not_found()
-            require_admin(session, row.space_id, row.user_id)
-            oauth_state = new_token("ghst")
-            row.state_hash = sha256_hex(oauth_state)
-            row.installation_id = int(installation)
-            row.status = "authorizing"
-        return RedirectResponse(app.authorize_url(oauth_state), status_code=303, headers=SETUP_HEADERS)
+            pending_setup(session, state)
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" '
+            'content="width=device-width, initial-scale=1"><title>Connect GitHub to Beatrice</title>'
+            '<main><h1>Connect GitHub to Beatrice</h1>'
+            f'<p><a href="{escape(app.install_url(state))}">Install the GitHub App</a></p>'
+            '<form action="existing" method="get">'
+            f'<input type="hidden" name="state" value="{escape(state)}">'
+            '<label>Repository in an existing installation '
+            '<input name="repository" placeholder="owner/repository" maxlength="512" required></label> '
+            '<button>Connect existing installation</button></form></main></html>', headers=SETUP_HEADERS)
+
+    @router.get("/hooks/github/existing")
+    def existing(request: Request):
+        app, state, query = setup_request(request)
+        repository = query.get("repository", "").strip()
+        if not repository or len(repository) > 512 or not NAME.fullmatch(repository):
+            with ctx.session() as session:
+                pending_setup(session, state)
+            return HTMLResponse(
+                '<p>Enter a GitHub repository in the form owner/repository.</p>'
+                f'<p><a href="{escape(app.setup_url(state))}">Try another repository</a></p>',
+                status_code=404, headers=SETUP_HEADERS)
+        return start_authorization(app, state, repository=repository)
+
+    @router.get("/hooks/github/setup")
+    def setup(request: Request):
+        app, state, query = setup_request(request)
+        installation = query.get("installation_id", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", installation):
+            raise not_found()
+        return start_authorization(app, state, installation=int(installation))
 
     @router.get("/hooks/github/authorize")
     def authorize(request: Request):
@@ -645,15 +694,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if row is None or row.status != "authorizing" or row.expires_at < iso():
                 raise not_found()
             setup_id, space_id, user_id = row.id, row.space_id, row.user_id
-            installation_id = row.installation_id
+            installation_id, repository = row.installation_id, row.repository
             row.status = "processing"
 
         try:
-            if not installation_id or not code or len(code) > 1024:
+            if not code or len(code) > 1024:
                 raise gh.forbidden()
             with ctx.session() as session:
                 require_admin(session, space_id, user_id)
-            account, repos = app.approve_installation(installation_id, code)
+            installation_id, account, repos = app.approve_installation(installation_id, code, repository=repository)
             with ctx.session() as session:
                 session.get(tm.TeamSpace, space_id, with_for_update=True)
                 require_admin(session, space_id, user_id)

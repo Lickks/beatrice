@@ -54,6 +54,9 @@ class GitHubApp:
     def install_url(self, state: str) -> str:
         return GITHUB + f"/apps/{self.slug}/installations/new?" + urlencode({"state": state})
 
+    def setup_url(self, state: str) -> str:
+        return self.public_url.rstrip("/") + "/team/hooks/github/start?" + urlencode({"state": state})
+
     @property
     def callback_url(self) -> str:
         return self.public_url.rstrip("/") + "/team/hooks/github/authorize"
@@ -85,11 +88,16 @@ class GitHubApp:
         })
         return access_token(result, "token")
 
-    def approve_installation(self, installation: int, code: str) -> tuple[str, dict[str, RepositoryGrant]]:
+    def approve_installation(self, installation: int | None, code: str, *,
+                             repository: str | None = None) -> tuple[int, str, dict[str, RepositoryGrant]]:
         oauth = access_token(request(GITHUB, "/login/oauth/access_token", body={
             "client_id": self.client_id, "client_secret": self.client_secret, "code": code,
             "redirect_uri": self.callback_url,
         }), "access_token")
+        if installation is None:
+            if repository is None:
+                raise forbidden()
+            installation = self.repository_installation(repository)
         details = request(API, f"/app/installations/{installation}", self.jwt())
         if not isinstance(details, dict) or details.get("suspended_at") or details.get("id") != installation:
             raise forbidden()
@@ -110,7 +118,7 @@ class GitHubApp:
         login = account.get("login")
         if not isinstance(login, str) or not login:
             raise forbidden()
-        return login[:256], repositories
+        return installation, login[:256], repositories
 
     def repositories(self, installation: int) -> dict[str, RepositoryGrant]:
         result: dict[str, RepositoryGrant] = {}
@@ -126,6 +134,13 @@ class GitHubApp:
         if not isinstance(details, dict) or details.get("id") != installation:
             raise forbidden()
         return {} if details.get("suspended_at") else self.repositories(installation)
+
+    def repository_installation(self, repository: str) -> int:
+        details = request(API, f"/repos/{repository}/installation", self.jwt())
+        installation = details.get("id") if isinstance(details, dict) else None
+        if type(installation) is not int or installation <= 0 or details.get("suspended_at"):
+            raise forbidden()
+        return installation
 
 
 def forbidden() -> TeamError:

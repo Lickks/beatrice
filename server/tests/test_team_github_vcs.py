@@ -11,6 +11,7 @@ from awb_cp.team import github_app as gh, github_vcs, models as tm, vcs
 from test_team_vcs import Env
 
 APP = gh.GitHubApp("beatrice-test", "123", "fixture", "client", "secret", "signing-test", "https://cp.example")
+APPROVE_INSTALLATION = gh.GitHubApp.approve_installation
 REPO = {"id": 812, "full_name": "acme/private", "private": True}
 GRANT = {"812": {"name": "acme/private", "private": True}}
 SHA = "a" * 40
@@ -19,7 +20,7 @@ SHA = "a" * 40
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(gh.GitHubApp, "configured", lambda: APP)
-    monkeypatch.setattr(gh.GitHubApp, "approve_installation", lambda _app, iid, code: ("acme", GRANT)
+    monkeypatch.setattr(gh.GitHubApp, "approve_installation", lambda _app, iid, code, **_kw: (iid, "acme", GRANT)
                         if (iid, code) == (99, "good") else (_ for _ in ()).throw(gh.forbidden()))
     e = Env(monkeypatch)
     yield e
@@ -84,6 +85,43 @@ def test_authorization_one_use_and_role(env: Env):
     assert hook(env, "ping", {}).status_code == 202
     with env.h.ctx.session() as session:
         assert vcs.space_gitlab_hosts(session, env.space) == ["https://gitlab.example.com"]
+
+
+def test_connect_existing_installation_without_github_setup_callback(env: Env, monkeypatch: pytest.MonkeyPatch):
+    path = f"/spaces/{env.space}/github"
+    setup = env.call("POST", path + "/connect")
+    start = urlsplit(setup["url"])
+    state = parse_qs(start.query)["state"][0]
+    assert (start.netloc, start.path) == ("cp.example", "/team/hooks/github/start")
+    page = env.h.client.get(start.path, params={"state": state})
+    assert page.status_code == 200 and "/installations/new?" in page.text and 'action="existing"' in page.text
+    calls = []
+
+    def installation(_app, repository):
+        calls.append(repository)
+        return 99
+
+    monkeypatch.setattr(gh.GitHubApp, "repository_installation", installation)
+    monkeypatch.setattr(gh.GitHubApp, "approve_installation", APPROVE_INSTALLATION)
+    monkeypatch.setattr(gh.GitHubApp, "jwt", lambda _app: "jwt")
+    replies = {
+        "/login/oauth/access_token": {"access_token": "oauth-read"},
+        "/app/installations/99": {"id": 99, "account": {"id": 22, "login": "acme", "type": "User"}},
+        "/user": {"id": 22, "login": "acme"},
+    }
+    monkeypatch.setattr(gh, "request", lambda _host, target, *_args, **_kw: replies[target])
+    monkeypatch.setattr(gh.GitHubApp, "repositories", lambda *_args: GRANT)
+    address = "/team/hooks/github/existing"
+    assert env.h.client.get(address, params={"state": state, "repository": "https://elsewhere.example/a/b"}).status_code == 404
+    assert not calls
+    selected = env.h.client.get(address, params={"state": state, "repository": REPO["full_name"]},
+                                follow_redirects=False)
+    assert selected.status_code == 303 and not calls
+    oauth_state = parse_qs(urlsplit(selected.headers["location"]).query)["state"][0]
+    reply = env.h.client.get("/team/hooks/github/authorize", params={"state": oauth_state, "code": "good"})
+    assert reply.status_code == 200 and calls == [REPO["full_name"]]
+    assert env.call("GET", path + "/connect/" + setup["id"])["status"] == "connected"
+    assert len(env.call("GET", path)["connections"]) == 1
 
 
 def test_repository_scoped_pr_and_revocation(env: Env, monkeypatch: pytest.MonkeyPatch):
@@ -166,13 +204,13 @@ def test_installation_requires_git_hub_repository_admin(monkeypatch: pytest.Monk
     with pytest.raises(github_vcs.TeamError, match="permission"):
         APP.approve_installation(99, "code")
     managed[0]["permissions"]["admin"] = True
-    assert APP.approve_installation(99, "code") == ("acme", GRANT)
+    assert APP.approve_installation(99, "code") == (99, "acme", GRANT)
 
 
 def test_diff_uses_live_private_visibility_before_reading_files(env: Env, monkeypatch: pytest.MonkeyPatch):
     public_repo = {**REPO, "private": False}
-    monkeypatch.setattr(gh.GitHubApp, "approve_installation", lambda *_args: (
-        "acme", {"812": {"name": REPO["full_name"], "private": False}}))
+    monkeypatch.setattr(gh.GitHubApp, "approve_installation", lambda _app, iid, _code, **_kw: (
+        iid, "acme", {"812": {"name": REPO["full_name"], "private": False}}))
     callback(env)
     issue = env.issue()
     data = sample_pr(issue["identifier"])

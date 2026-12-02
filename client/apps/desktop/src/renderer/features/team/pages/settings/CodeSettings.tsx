@@ -1,5 +1,6 @@
 /**
- * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row），只做 GitLab：
+ * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row）。
+ * GitHub App 通过系统浏览器授权。GitLab 保留原有连接和新建仓库操作。
  * - 代码托管：一张卡片。每个 GitLab 连接一行（地址、已连接、连接账号、「新建仓库放在：」），右侧「…」里是
  *   设置新建仓库的组 / 复制 Webhook 地址 / 重新生成 Webhook / 断开；最后一行「自托管 GitLab」+「连接 / 再连接一个」，
  *   点了弹窗填实例地址和令牌，连上或重新生成后弹窗显示一次 Webhook 地址和密钥。
@@ -335,7 +336,7 @@ function GitHubRows({ spaceId, canManage, data }: { spaceId: string; canManage: 
   const [working, setWorking] = useState(false);
   const { data: setup, isError: setupError } = useQuery({
     queryKey: [...vcsKeys.github(spaceId), 'setup', setupId],
-    queryFn: () => teamApi.get<{ status: 'pending' | 'processing' | 'connected' | 'failed' }>(
+    queryFn: () => teamApi.get<{ status: 'pending' | 'connected' | 'failed' }>(
       `${path}/connect/${encodeURIComponent(setupId!)}`),
     enabled: canManage && !!setupId,
     refetchInterval: 2500,
@@ -359,7 +360,8 @@ function GitHubRows({ spaceId, canManage, data }: { spaceId: string; canManage: 
     try {
       const next = await teamApi.post<{ id: string; url: string }>(`${path}/connect`);
       const url = new URL(next.url);
-      if (url.origin !== 'https://github.com' || !url.pathname.startsWith('/apps/')) throw new Error('Invalid GitHub URL');
+      if (url.protocol !== 'https:' || url.username || url.password
+          || !url.pathname.endsWith('/team/hooks/github/start')) throw new Error('Invalid GitHub setup URL');
       await window.electronAPI.openExternal(url.href);
       setSetupId(next.id);
     } catch {

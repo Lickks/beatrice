@@ -1572,6 +1572,7 @@ class TeamGitHubSetup(ControlBase):
     state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     installation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    repository: Mapped[str | None] = mapped_column(String(512), nullable=True)
     expires_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

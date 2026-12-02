@@ -761,6 +761,7 @@ CREATE TABLE IF NOT EXISTS team_github_setups (
 	state_hash VARCHAR(64) NOT NULL,
 	status VARCHAR(16) NOT NULL,
 	installation_id BIGINT,
+	repository VARCHAR(512),
 	expires_at VARCHAR(40) NOT NULL,
 	PRIMARY KEY (id),
 	CONSTRAINT uq_team_github_setup_state UNIQUE (state_hash),

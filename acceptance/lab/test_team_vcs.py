@@ -10,6 +10,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from typing import Any, Iterator
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -265,7 +266,9 @@ def test_github_connection_scope_and_webhook_boundary(cp: Cp, me: Node) -> None:
         if github["configured"]:
             assert bad_hook.status == 401 and bad_hook.code == "team_github_bad_signature"
             value = must(setup, "启动 GitHub 授权")
-            assert value["url"].startswith("https://github.com/apps/")
+            url = urlsplit(value["url"])
+            assert url.scheme == "https" and url.path.endswith("/team/hooks/github/start")
+            assert parse_qs(url.query)["state"]
             assert must(team("GET", path + "/connect/" + value["id"], me), "查看授权状态") == {"status": "pending"}
         else:
             assert setup.status == 503 and setup.code == "team_github_unconfigured"

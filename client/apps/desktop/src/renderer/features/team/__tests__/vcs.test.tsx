@@ -216,7 +216,7 @@ describe('CodeSettings', () => {
     );
 
   it('opens GitHub authorization and refreshes the connections after the callback', async () => {
-    const url = 'https://github.com/apps/beatrice-test/installations/new?state=fixture';
+    const url = 'https://cp.example/team/hooks/github/start?state=fixture';
     let connected = false;
     api.get.mockImplementation((path: string) => {
       if (path.endsWith('/github/connect/setup1')) {
