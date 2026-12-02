@@ -53,13 +53,16 @@ function findHighlights(key) {
     const element = range.startContainer.parentElement;
     const rect = range.getBoundingClientRect();
     const view = element?.closest('[data-team-page-body]')?.getBoundingClientRect();
-    const title = element?.closest('[aria-label="标题"]');
+    const dock = document.querySelector('[data-comment-dock][data-sticky]')?.getBoundingClientRect();
+    const comment = element?.closest('[data-comment-id]')?.getAttribute('data-comment-id') ?? null;
     return {
       text: range.toString(),
-      comment: element?.closest('[data-comment-id]')?.getAttribute('data-comment-id') ?? null,
-      region: title ? '标题' : element?.closest('[data-outline="overview"]') ? '概览' : '讨论',
+      comment,
+      region: comment ? '评论' : element?.closest('[data-outline="overview"]') ? '标题'
+        : element?.closest('[contenteditable="true"][aria-label="添加描述（支持 Markdown）…"]') ? '描述' : '其他',
       line: element?.textContent?.slice(0, 100),
-      visible: !!view && rect.height > 0 && rect.bottom > view.top && rect.top < view.bottom,
+      visible: !!view && rect.height > 0 && rect.top >= view.top &&
+        rect.bottom <= Math.min(view.bottom, dock?.top ?? view.bottom),
     };
   }), key);
 }
@@ -85,6 +88,18 @@ async function readingPosition(reply) {
   const [view, card] = await Promise.all([body().boundingBox(), replyCard(reply).boundingBox()]);
   return view && card && card.y < view.y + view.height && card.y + card.height > view.y
     ? card.y - view.y : null;
+}
+
+async function stableReadingPosition(reply) {
+  const samples = [];
+  await until(async () => {
+    const position = await readingPosition(reply);
+    if (position === null) samples.length = 0;
+    else samples.push(position);
+    if (samples.length > 5) samples.shift();
+    return samples.length === 5 && Math.max(...samples) - Math.min(...samples) <= 2;
+  }, '回复位置未连续稳定');
+  return samples;
 }
 
 async function until(pred, label, timeoutMs = 15_000) {
@@ -189,17 +204,32 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   await until(async () => (await counter.textContent()) === '1/4', '四处命中未全部出现').catch(() => {
     failures.push('四处命中未全部出现');
   });
-  console.log('[D-840] 初始计数', await counter.textContent(), '高亮', JSON.stringify(await findHighlights('team-issue-find')),
+  const initialCount = await counter.textContent();
+  console.log('[D-840] 初始计数', initialCount, '高亮', JSON.stringify(await findHighlights('team-issue-find')),
     '长评论 ID', long.id, '已解决回复 ID', hidden.id);
   await capture('ITKA-39_D-840_01_四处命中计数');
+  try {
+    const hits = await api('GET', issuePath + '/timeline/search?q=' + encodeURIComponent(needle));
+    console.log('[D-840] 评论搜索独立回读', JSON.stringify(hits.map(({
+      id, thread_root_id, thread_resolved, conclusion_comment_id, thread_is_quick_action,
+    }) => ({ id, thread_root_id, thread_resolved, conclusion_comment_id, thread_is_quick_action }))));
+  } catch (error) {
+    failures.push('无法独立回读评论搜索：' + error.message);
+  }
   if (!failures.length) {
     await longBody.waitFor();
     await reply.waitFor();
   }
   await input.press('Enter');
+  const expectedNext = '2/' + initialCount?.split('/')[1];
+  let consecutive = 0;
+  await until(async () => {
+    consecutive = (await counter.textContent()) === expectedNext ? consecutive + 1 : 0;
+    return consecutive >= 3;
+  }, 'Enter 后计数未稳定在下一处').catch((error) => failures.push(error.message));
   const next = await counter.textContent();
   console.log('[D-840] Enter 后计数', next, '当前命中', JSON.stringify(await findHighlights('team-issue-find-active')));
-  if (next !== '2/4') failures.push('Enter 后预期 2/4，实际 ' + next);
+  if (next !== expectedNext) failures.push('Enter 后预期 ' + expectedNext + '，实际 ' + next);
   await capture('ITKA-39_D-840_02_切换命中');
   await input.press('Escape');
   await bar.waitFor({ state: 'detached' });
@@ -213,16 +243,26 @@ test(acc.case('D-2813', '长讨论快速换词后定位到新的命中文字'), 
   const space = await createSpace();
   const { issue, replies } = await longDiscussion(space);
   await openIssue(space, issue);
+  await page.locator(`[data-reply-anchor="${replies[0].id}"]`).waitFor({ state: 'attached' });
+  assert.equal(await readingPosition(replies[10]), null, '旧词回复应从视口外开始');
+  assert.equal(await readingPosition(replies[25]), null, '新词回复应从视口外开始');
   await page.keyboard.press('Control+F');
-  const input = page.locator('[data-issue-find]').getByPlaceholder('查找…');
+  const bar = page.locator('[data-issue-find]');
+  const input = bar.getByPlaceholder('查找…');
   try {
     await input.fill('accitka39first');
+    // 界面使用 Electron IPC 查找。1/1 表示旧查询已返回，旧目标已交给定位逻辑。
+    await bar.locator('[aria-live="polite"]').filter({ hasText: /^1\/1$/ }).waitFor();
     await input.fill('accitka39second');
+    let consecutive = 0;
     await until(async () => {
       const [hit] = await findHighlights('team-issue-find-active');
-      return hit?.text === 'accitka39second' && hit.comment === replies[25].id && hit.visible;
-    }, '新词未在目标回复正文中高亮');
-    assert.deepEqual((await findHighlights('team-issue-find')).map(({ text }) => text), ['accitka39second']);
+      const highlights = await findHighlights('team-issue-find');
+      const onlyNewWord = highlights.length === 1 && highlights[0].text === 'accitka39second';
+      const atNewWord = hit?.text === 'accitka39second' && hit.comment === replies[25].id && hit.visible;
+      consecutive = onlyNewWord && atNewWord ? consecutive + 1 : 0;
+      return consecutive >= 5;
+    }, '旧定位结束后，新词未持续停在目标回复正文中');
   } finally {
     await capture('ITKA-39_D-2813_01_换词落点');
     await input.press('Escape');
@@ -246,9 +286,15 @@ test(acc.case('D-2814', '小地图提纲跳到长讨论里的嵌套回复'), asy
   const outline = page.getByRole('list', { name: '快捷跳转' });
   await press(outline.getByRole('button', { name: /acc 复测回复 25/ }));
   try {
-    await until(async () => await readingPosition(target) !== null &&
-      await replyCard(target).locator('[data-comment-preview], [data-comment-content]').count() > 0,
-    '目标回复的正文或预览没有进入视口');
+    await page.waitForFunction((id) => {
+      const card = document.querySelector(`[data-comment-id="${id}"]`);
+      const rect = card?.querySelector('[data-comment-preview], [data-comment-content]')?.getBoundingClientRect();
+      const view = card?.closest('[data-team-page-body]')?.getBoundingClientRect();
+      const dock = document.querySelector('[data-comment-dock][data-sticky]')?.getBoundingClientRect();
+      return rect && view && rect.width > 0 &&
+        Math.min(rect.bottom, view.bottom, dock?.top ?? view.bottom) - Math.max(rect.top, view.top) >= Math.min(16, rect.height) &&
+        rect.height > 0;
+    }, target.id, { timeout: 15_000 });
   } finally {
     await capture('ITKA-39_D-2814_01_嵌套回复落点');
   }
@@ -262,21 +308,17 @@ test(acc.case('D-2815', '重访长讨论后保留中段回复的位置'), async 
   const anchor = page.locator(`[data-reply-anchor="${target.id}"]`);
   await anchor.waitFor({ state: 'attached' });
   await anchor.evaluate((element) => element.scrollIntoView({ block: 'start' }));
-  await until(async () => await readingPosition(target) !== null, '中段回复未显示');
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await readingPosition(target);
-  assert.notEqual(before, null);
+  const before = await stableReadingPosition(target);
   await capture('ITKA-39_D-2815_01_离开前位置');
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^视图：/ }).waitFor();
   await openIssue(space, issue);
   try {
-    await until(async () => {
-      const after = await readingPosition(target);
-      return after !== null && Math.abs(after - before) <= 24;
-    }, '重访后没有回到原回复附近');
+    const after = await stableReadingPosition(target);
+    console.log('[D-2815] 重访前后五次采样', before, after);
+    assert.ok(after.every((position) => Math.abs(position - before.at(-1)) <= 24), '重访稳定后没有回到原回复附近');
   } finally {
-    console.log('[D-2815] 回复相对视口上沿的像素', before, await readingPosition(target));
+    console.log('[D-2815] 回复相对视口上沿的像素', before.at(-1), await readingPosition(target));
     await capture('ITKA-39_D-2815_02_重访位置');
   }
 });
