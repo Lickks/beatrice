@@ -81,10 +81,11 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     expect(code?.textContent).toContain('a\nb');
   });
 
-  it('reuses the rendered tree across comment mounts, preserving code and mentions and respecting edits and account switches', () => {
+  it('reuses the rendered tree across comment mounts, preserving code, mentions and unavailable images', () => {
     const options = vi.spyOn(commentCache, 'commentMarkdownOptions');
     const content = '复核材料。'.repeat(300)
-      + '\n\n[@Eve](mention://employee/e1)\n\n```ts\nconst value = 1;\n```';
+      + '\n\n[@Eve](mention://employee/e1)\n\n```ts\nconst value = 1;\n```'
+      + '\n\n![missing PNG](reports/missing.png)';
     const mount = (text: string) => render(
       <IssueCatalogProvider spaceId="s1"><TeamMarkdown content={text} cacheStaticComment /></IssueCatalogProvider>,
     );
@@ -101,6 +102,7 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
       expect(used()).toBe('');
       expect(reopened.container.querySelector('pre')?.textContent).toContain('const value = 1;');
       expect(reopened.container.querySelector('[data-mention]')?.textContent).toBe('@Eve');
+      expect(reopened.container.querySelector('[data-unresolved-image]')?.textContent).toBe('image.unresolved');
       reopened.unmount();
 
       const edited = mount(content.replace('value = 1', 'value = 2'));
@@ -115,6 +117,23 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
       options.mockRestore();
       setDataOwnerGeneration(null);
     }
+  });
+
+  it('shows a failure hint only for unavailable image sources', () => {
+    const content = [
+      '![missing PNG](reports/missing.png)',
+      '![filtered local PNG](file:///reports/private.png)',
+      '![valid image](https://example.test/valid.png)',
+    ].join('\n\n');
+    const { container } = render(
+      <IssueCatalogProvider spaceId="s1">
+        <TeamMarkdown content={content} />
+      </IssueCatalogProvider>,
+    );
+    expect(Array.from(container.querySelectorAll('[data-unresolved-image]'), (hint) => hint.textContent)).toEqual([
+      'image.unresolved', 'image.unresolved',
+    ]);
+    expect(screen.getAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(['valid image']);
   });
 
   it('opens Markdown, HTML and referenced images in the order the reader sees them', async () => {

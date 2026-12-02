@@ -70,6 +70,52 @@ async function openProject(project) {
   await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();
 }
 
+test(acc.case('D-2353', '项目详情短名显示完整，超宽长名单行省略且切换入口位置稳定'), async () => {
+  const base = `/team/v1/spaces/${space.id}/projects`;
+  const short = await api('POST', base, { body: { title: 'acc-Beatrice' } });
+  const long = await api('POST', base, { body: { title: `acc-${'ProjectTitle'.repeat(20)}` } });
+  const row = page.getByTestId('project-title-row');
+  const switcher = row.getByRole('button', { name: '切换项目', exact: true });
+  const button = (project) => row.getByRole('button', { name: project.title, exact: true });
+  const measure = (locator) => locator.evaluate((element) => ({
+    width: element.clientWidth,
+    contentWidth: element.scrollWidth,
+    height: element.getBoundingClientRect().height,
+    overflow: getComputedStyle(element).textOverflow,
+    overflowX: getComputedStyle(element).overflowX,
+    whiteSpace: getComputedStyle(element).whiteSpace,
+  }));
+
+  await openProject(short);
+  const shortSize = await measure(button(short));
+  const expectedWidth = await page.evaluate(() => 18 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+  assert.ok(Math.abs(shortSize.width - expectedWidth) < 1, '桌面默认窗口预留 18rem 标题位');
+  assert.equal(shortSize.width, shortSize.contentWidth, '短名应完整显示');
+  const shortSwitch = await switcher.boundingBox();
+
+  await switcher.click();
+  await press(page.getByRole('option', { name: long.title, exact: true }));
+  await button(long).waitFor();
+  const longSize = await measure(button(long));
+  assert.equal(longSize.width, shortSize.width, '标题位宽度不随标题长度改变');
+  assert.equal(longSize.height, shortSize.height, '标题保持单行等高');
+  assert.ok(longSize.contentWidth > longSize.width, '连续长名触发超宽布局');
+  assert.equal(longSize.overflow, 'ellipsis');
+  assert.equal(longSize.overflowX, 'hidden');
+  assert.equal(longSize.whiteSpace, 'nowrap');
+  assert.equal(await button(long).getAttribute('title'), long.title);
+  assert.equal((await switcher.boundingBox()).x, shortSwitch.x, '切换箭头位置稳定');
+
+  await row.getByRole('button', { name: '活动', exact: true }).click();
+  assert.equal(await row.getByRole('button', { name: '活动', exact: true }).getAttribute('aria-current'), 'page');
+  await button(long).click();
+  const titleInput = row.getByRole('textbox', { name: '名称', exact: true });
+  assert.equal(await titleInput.inputValue(), long.title);
+  assert.equal(await titleInput.evaluate((element) => element.clientWidth), longSize.width);
+  await titleInput.press('Escape');
+  await button(long).waitFor();
+});
+
 test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作流下拉里只有一个 Default，写着用于这个项目'), async () => {
   const name = accName('team');
   const fresh = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });

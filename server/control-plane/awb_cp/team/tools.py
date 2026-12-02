@@ -1155,13 +1155,30 @@ def issue_comment_list(session: Session, ctx: TeamContext, ident: RunIdentity, a
     return out
 
 
+@_tool("issue_comment_receipt", "comment", "Read your own submission receipt without posting or waking anyone. "
+       "If found, inspect trigger_outcomes for the intended employee's run_id or reason_code. If absent, "
+       "retry the same prepared comment with the same request_id.", {
+           "issue_id": _ISSUE_REF, "request_id": _p("string", "Original submission ID", maxLength=128),
+       }, required=("issue_id", "request_id"))
+def issue_comment_receipt(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.comments import submission_comment_id
+
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    comment_id = submission_comment_id(issue.id, request_id=args["request_id"], **_actor(ident))
+    comment = session.get(tm.TeamComment, comment_id)
+    if comment is None:
+        return {"found": False}
+    return {"found": True, "comment_id": comment.id, "deleted": bool(comment.deleted_at),
+            "trigger_outcomes": ((comment.details_json or {}).get("_submission") or {}).get("outcomes", [])}
+
+
 @_tool("issue_comment_add", "comment", "Post a comment or reply on an issue (multica issue comment add). When this "
        "run was triggered by a comment on the same issue, parent must be that triggering comment (or one merged "
        "into this run). Mentions [@Name](mention://employee/<id>) start that employee's run, or, if that employee is already running a turn on this issue, add this comment to that running turn instead (at most 10 comments per turn, and 3 from you per turn; beyond that it queues a run). Mentions inside code blocks or inline code do not count. A local image in the body, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.", {
            "issue_id": _ISSUE_REF,
            "content": _p("string", "Markdown body"),
            "parent": _p("string", "Comment id to reply to"),
-           "request_id": _p("string", "Stable ID for this submission. Reuse it only when retrying the same comment", maxLength=128),
+           "request_id": _p("string", "Stable ID for this submission. For handoffs reuse the same key and body across recovery runs. Read issue_comment_receipt for the receiving run or rejection reason", maxLength=128),
            "type": _p("string", "comment (default) or progress_update", enum=["comment", "progress_update"]),
            "attachment_ids": _ISSUE_WRITE_PROPS["attachment_ids"],
        }, required=("issue_id", "content"))

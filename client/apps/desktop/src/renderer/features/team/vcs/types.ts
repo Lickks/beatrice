@@ -1,4 +1,4 @@
-/** GitLab 集成的接口形状（与控制面 awb_cp/team/vcs.py 一致）。 */
+/** GitLab 和 GitHub 的接口形状（与控制面 awb_cp/team/vcs.py 一致）。 */
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed';
 export type CiState = 'passed' | 'failed' | 'pending' | '';
@@ -7,7 +7,7 @@ export type MergeStatus = 'mergeable' | 'conflict' | 'behind' | 'blocked' | '';
 
 export interface TeamPullRequest {
   id: string;
-  provider: 'gitlab';
+  provider: 'gitlab' | 'github';
   repo: string;
   repo_owner: string;
   repo_name: string;
@@ -21,6 +21,8 @@ export interface TeamPullRequest {
   author_login: string;
   ci_state: CiState;
   ci_url: string;
+  snapshot_stale?: boolean;
+  revision?: string | null;
   /** GitLab 的改动文件数（字符串，可能是 "1000+"）；还没查到是 '' */
   changed_files: string;
   line_stats?: { additions: number; deletions: number } | null;
@@ -68,4 +70,15 @@ export interface VcsConnection {
   created_at: string;
   /** 只在创建 / 轮换的响应里出现一次 */
   webhook_secret?: string;
+}
+
+
+export interface GitHubHosting {
+  configured: boolean;
+  paused: boolean;
+  connections: { id: string; account_login: string; connected_by: string }[];
+}
+
+export function pullRequestNumber(pr: { provider?: 'gitlab' | 'github'; number: number }): string {
+  return `${pr.provider === 'github' ? '#' : '!'}${pr.number}`;
 }

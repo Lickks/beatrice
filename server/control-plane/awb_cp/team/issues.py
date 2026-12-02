@@ -46,7 +46,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import case, delete, event, func, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from awb_common import json_codec
 from awb_common.json_response import JSONResponse
@@ -213,23 +213,34 @@ def issue_views(session: Session, issues: list[tm.TeamIssue], principals: access
     goals = _goal_refs(session, issues)
     mr_summaries: dict[str, dict[str, Any]] = {}
     links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
-    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url, pr.repo,
-                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.created_at.desc(), pr.id)).label("rank"),
-                  func.count().over(partition_by=links.issue_id).label("total"),
-                  func.min(pr.repo).over(partition_by=links.issue_id).label("first_repo"),
-                  func.max(pr.repo).over(partition_by=links.issue_id).label("last_repo"))
-           .join(pr, pr.id == links.pull_request_id)
-           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False),
-                  func.lower(pr.html_url).like("http://%") | func.lower(pr.html_url).like("https://%")).subquery())
-    for mr in session.execute(
-        select(prs).where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
-    ):
-        summary = mr_summaries.setdefault(mr.issue_id, {
-            "merge_requests": [], "merge_request_count": mr.total, "merge_requests_span_repos": mr.first_repo != mr.last_repo,
+    from awb_cp.team.vcs import pull_request_visible
+
+    prs = session.execute(select(links.issue_id, pr)
+                          .options(load_only(pr.id, pr.space_id, pr.number, pr.title, pr.html_url, pr.repo, pr.state,
+                                             pr.provider, pr.github_private, pr.github_repo_id, pr.connection_id))
+                          .join(pr, pr.id == links.pull_request_id)
+                          .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False),
+                                 func.lower(pr.html_url).like("http://%") | func.lower(pr.html_url).like("https://%"))
+                          .order_by(links.issue_id, pr.created_at.desc(), pr.id))
+    hidden_by_space: dict[str, set[str]] = {}
+    visible: dict[str, bool] = {}
+    for issue_id, item in prs:
+        if item.space_id not in hidden_by_space:
+            hidden_by_space[item.space_id] = access.hidden_projects(session, item.space_id, principals)
+        if item.id not in visible:
+            visible[item.id] = pull_request_visible(session, item, principals, hidden_by_space[item.space_id])
+        if not visible[item.id]:
+            continue
+        summary = mr_summaries.setdefault(issue_id, {
+            "merge_requests": [], "merge_request_count": 0, "merge_requests_span_repos": False,
         })
-        summary["merge_requests"].append({
-            "id": mr.id, "number": mr.number, "state": mr.state, "title": mr.title, "html_url": mr.html_url, "repo": mr.repo,
-        })
+        head = summary["merge_requests"]
+        if head and (head[0]["repo"], head[0]["provider"]) != (item.repo, item.provider):
+            summary["merge_requests_span_repos"] = True
+        summary["merge_request_count"] += 1
+        if len(head) < 3:
+            head.append({"id": item.id, "number": item.number, "state": item.state, "title": item.title,
+                         "html_url": item.html_url, "repo": item.repo, "provider": item.provider})
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:

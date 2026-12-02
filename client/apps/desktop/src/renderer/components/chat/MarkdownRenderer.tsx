@@ -447,6 +447,8 @@ interface MarkdownRendererProps {
   renderLink?: (href: string, children: ReactNode) => ReactNode | null | undefined;
   /** 调用方接管某些图片的渲染（Team 的附件图片）：返回 null / undefined 走默认图片。src 是 urlTransform 之后的值 */
   renderImage?: (src: string, alt: string, dimensions?: { width?: string | number; height?: string | number }) => ReactNode | null | undefined;
+  /** 图片经过 urlTransform 后没有地址时，调用方可提供提示。 */
+  renderUnavailableImage?: (alt: string) => ReactNode;
   missingRichImageAction?: ReactNode;
   /**
    * 调用方接管某些代码块的渲染（Team 的 ```html 就地预览）：拿到语言、原文和围栏 info 串里语言后面的部分
@@ -1863,6 +1865,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   emitSourceLines = false,
   renderLink,
   renderImage,
+  renderUnavailableImage,
   missingRichImageAction,
   renderCodeBlock,
   extraRemarkPlugins,
@@ -1984,6 +1987,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         : {}),
       img: ({ src, alt, node, ...props }) => {
         if (src === CODEX_GENERATED_IMAGE_PLACEHOLDER) return null;
+        if (!src && renderUnavailableImage) return renderUnavailableImage(alt ?? '');
         const custom = src ? renderImage?.(src, alt ?? '', { width: props.width, height: props.height }) : null;
         if (custom) return custom;
         const rawLocalSrc = node?.properties?.[RAW_LOCAL_IMAGE_SRC_PROP];
@@ -2161,6 +2165,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       remoteMediaOrigin,
       renderLink,
       renderImage,
+      renderUnavailableImage,
       missingRichImageAction,
       renderCodeBlock,
       unterminatedFenceBody,

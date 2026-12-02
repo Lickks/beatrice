@@ -241,6 +241,13 @@ def _set_resolution(root: tm.TeamComment, actor_type: str | None, actor_id: str 
 # ---------------------------------------------------------------------------
 
 
+def submission_comment_id(issue_id: str, actor_type: str, actor_id: str, request_id: str) -> str:
+    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+        raise TeamError("request_id must be a nonempty string of at most 128 characters", "team_comment_invalid")
+    scope = json.dumps([issue_id, actor_type, actor_id, request_id], separators=(",", ":"))
+    return f"tcmt_{sha256_hex(scope)[:32]}"
+
+
 def create_comment(
     session: Session, ctx: TeamContext, *, issue_id: str, actor_type: str, actor_id: str, content: str,
     type: str = "comment", parent_id: str | None = None, attachment_ids: list[str] | None = None,
@@ -259,12 +266,9 @@ def create_comment(
     comment_id = new_id("tcmt")
     fingerprint = None
     if request_id is not None:
-        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
-            raise TeamError("request_id must be a nonempty string of at most 128 characters", "team_comment_invalid")
+        comment_id = submission_comment_id(issue.id, actor_type, actor_id, request_id)
         session.refresh(issue, with_for_update=True)
         access.require_issue(session, issue, access.for_actor(session, actor_type, actor_id, run_id))
-        scope = json.dumps([issue.id, actor_type, actor_id, request_id], separators=(",", ":"))
-        comment_id = f"tcmt_{sha256_hex(scope)[:32]}"
         fingerprint = sha256_hex(json.dumps(
             [text, type, parent_id, attachment_ids or [], inline_attachment_ids or [],
              suppress_employee_ids or [], steer_run_ids or []], separators=(",", ":"),
@@ -315,7 +319,7 @@ def create_comment(
     ctx.bus.emit(session, "comment.created", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id,
                  suppress_employee_ids=list(suppress_employee_ids or []),
                  steer_run_ids=list(steer_run_ids or []) if can_steer else [], steer_allowed=can_steer, run_id=run_id,
-                 outcomes=receipts)
+                 outcomes=receipts, include_run_id=request_id is not None)
     if fingerprint:
         comment.details_json = {**(comment.details_json or {}),
                                 "_submission": {"fingerprint": fingerprint, "outcomes": receipts}}

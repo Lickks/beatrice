@@ -25,6 +25,7 @@ from __future__ import annotations
 import atexit
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -35,6 +36,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+import uuid
 
 DESKTOP_HOST = "--desktop-host" in sys.argv[1:]
 SERVER_NAME = "beatrice_host" if DESKTOP_HOST else "beatrice_team"
@@ -115,8 +117,9 @@ def send(message: dict) -> None:
 
 
 class ToolError(Exception):
-    def __init__(self, message: str, code: str, data=None) -> None:
+    def __init__(self, message: str, code: str, data=None, *, retryable: bool = False) -> None:
         super().__init__(message)
+        self.retryable = retryable
         self.code = code
         self.data = data
 
@@ -149,7 +152,10 @@ def post(path: str, body: dict, *, receive=None):
         with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
             if receive is not None:
                 return receive(response)
-            payload = json.loads(response.read().decode("utf-8") or "{}")
+            try:
+                payload = json.loads(response.read().decode("utf-8"))
+            except (UnicodeError, ValueError):
+                raise ToolError("invalid response from Beatrice", "INVALID_RESPONSE", retryable=True) from None
     except urllib.error.HTTPError as error:
         try:
             payload = json.loads(error.read().decode("utf-8") or "{}")
@@ -157,14 +163,14 @@ def post(path: str, body: dict, *, receive=None):
             payload = {}
         detail = payload.get("detail") if isinstance(payload.get("detail"), dict) else payload
         raise ToolError(str(detail.get("error") or f"HTTP {error.code}"), str(detail.get("code") or "ERROR"),
-                        detail.get("data")) from None
-    except TimeoutError:
-        raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT") from None
+                        detail.get("data"), retryable=error.code in (408, 500, 502, 503, 504)) from None
+    except (TimeoutError, http.client.IncompleteRead):
+        raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT", retryable=True) from None
     except (urllib.error.URLError, OSError) as error:
         reason = getattr(error, "reason", error)
         if "timed out" in str(reason):
-            raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT") from None
-        raise ToolError(f"cannot reach Beatrice: {reason}", "UNAVAILABLE") from None
+            raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT", retryable=True) from None
+        raise ToolError(f"cannot reach Beatrice: {reason}", "UNAVAILABLE", retryable=True) from None
     if not isinstance(payload, dict) or "result" not in payload:
         raise ToolError(str(payload.get("error") if isinstance(payload, dict) else "bad response"),
                         str(payload.get("code") if isinstance(payload, dict) else "ERROR"),
@@ -432,6 +438,22 @@ def call_tool(arguments: dict):
         args = {**args, body_field: inline_local_images(args[body_field], args.get("space"))}
     if name == "attachment_download":
         return post("tool", {"name": name, "args": args}, receive=lambda response: save_attachment_stream(args, response))
+    if name == "issue_comment_add":
+        # Keep expanded attachment IDs and the key identical across the bounded replay.
+        args.setdefault("request_id", uuid.uuid4().hex)
+        body = {"name": name, "args": args}
+        for attempt in range(2):
+            try:
+                result = post("tool", body)
+                return {**result, "request_id": args["request_id"]}
+            except ToolError as error:
+                if not error.retryable:
+                    raise
+                if attempt:
+                    raise ToolError(str(error), error.code, {
+                        "request_id": args["request_id"], "issue_id": args.get("issue_id"),
+                        "retry_args": args, "receipt_tool": "issue_comment_receipt",
+                    }) from None
     result = post("tool", {"name": name, "args": args})
     if name == "project_file_download":
         result = save_download(args, result)
