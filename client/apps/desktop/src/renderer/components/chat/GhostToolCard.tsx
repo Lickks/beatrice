@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { DownloadImageMenuItem } from './DownloadImageMenuItem';
 import { createRoot } from 'react-dom/client';
 import { MediaScrubber } from '@/components/ui/media-scrubber';

@@ -8,6 +8,7 @@
  * 依赖 apps/pi-bin/<platform>/pi 就位(pnpm install:pi);二进制缺失时整组 skip
  * (CI / 未装 pi 的环境不红)。
  */
+// Modified by the Beatrice project.
 
 import { createServer, type Server } from 'node:http';
 import {

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createViewState } from '@cindy/ext-apps';
 
 // app=null has no host or App identity yet; its edits stay local to this hook.

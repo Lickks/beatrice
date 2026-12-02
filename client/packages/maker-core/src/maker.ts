@@ -14,6 +14,7 @@
  * - UI 状态、权限弹窗（host 注入 PermissionListener）
  * - 业务 token 管理、飞书业务态
  */
+// Modified by the Beatrice project.
 
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import fs from 'node:fs';

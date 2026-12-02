@@ -145,4 +145,25 @@ describe('source preview card in the new issue dialog', () => {
     expect(listed).toEqual(['a3']);
     expect(body.textContent).toContain('acc-ctx-clip.txt');
   });
+
+  it('does not repeat an unmarked body picture in the captured description or comment', () => {
+    const attachment = {
+      id: 'a1', blob_id: 'b1', owner_type: 'issue', owner_id: 'i1', filename: 'shot.png',
+      content_type: 'image/png', size_bytes: 1, created_at: '',
+    } as SourceContextAttachment;
+    const content = '![shot](attachment://b1)';
+    const preview: SourceContextPreview = {
+      ...SNAP,
+      capture_token: 'sha256:tok:i1',
+      source_issue: { ...SNAP.source_issue, description: content, attachments: [attachment] },
+      comment_thread: [
+        { ...SNAP.comment_thread[0], content, attachments: [{ ...attachment, owner_type: 'comment', owner_id: 'c1' }] },
+        { ...SNAP.comment_thread[1], content, deleted: true, attachments: [{ ...attachment, id: 'a2', owner_type: 'comment', owner_id: 'c2' }] },
+      ],
+    };
+    const { container } = render(<SourceContextPreviewCard preview={preview} loading={false} error={null} onRetry={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /sourceContext\.previewSummary/ }));
+    expect(Array.from(container.querySelectorAll('[data-attachment-id]'), (element) => element.getAttribute('data-attachment-id')))
+      .toEqual(['a2']);
+  });
 });

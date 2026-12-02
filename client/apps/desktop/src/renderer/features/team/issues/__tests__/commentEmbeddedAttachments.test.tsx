@@ -12,7 +12,10 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, del, get: vi.fn().mockResolvedValue([]), put: vi.fn(), patch } }));
+vi.mock('../../api', async (orig) => ({
+  ...((await orig()) as object),
+  teamApi: { post, del, get: vi.fn().mockResolvedValue([]), put: vi.fn(), patch, readBlobThumbnail: vi.fn().mockResolvedValue(null) },
+}));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
@@ -95,6 +98,33 @@ const img = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('comment attachments under the comment body', () => {
+  it('hides only pictures displayed in an expanded employee comment', () => {
+    const attachments = [
+      img({ embedded: undefined }),
+      img({ id: 'a2', blob_id: 'b2', embedded: false }),
+      img({ id: 'a3', blob_id: 'b3', filename: 'formula.png', embedded: false }),
+      img({ id: 'a4', blob_id: 'b4', filename: 'plain.txt', content_type: 'text/plain', embedded: false }),
+      img({ id: 'a5', blob_id: 'b5', filename: 'linked.png', embedded: false }),
+      img({ id: 'a6', blob_id: 'b6', filename: 'inside-link.png', embedded: false }),
+    ] as TeamComment['attachments'];
+    const content = [
+      '![picture](attachment://b1)',
+      '$$\n![example](attachment://b3)\n$$',
+      '![not a picture](attachment://b4)',
+      '[link](attachment://b5)',
+      '[![linked picture](attachment://b6)](attachment://b6)',
+      ...Array.from({ length: 30 }, () => 'More context'),
+    ].join('\n\n');
+    const { container } = render(<Harness initial={[entry({ author_type: 'employee', author_id: 'e1', content, attachments })]} />);
+    const cards = () => Array.from(container.querySelectorAll('[data-comment-id="c1"] [data-attachment-id]'),
+      (element) => element.getAttribute('data-attachment-id'));
+    expect(cards()).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
+    fireEvent.click(screen.getByText('comment.expandFull'));
+    expect(cards()).toEqual(['a2', 'a3', 'a4', 'a5', 'a6']);
+    fireEvent.click(screen.getByText('comment.collapseComment'));
+    expect(cards()).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
+  });
+
   it('a pasted image in a comment is not listed under it, and a plain attachment still is', () => {
     const plain = img({ id: 'a2', blob_id: 'b2', filename: 'plain.txt', content_type: 'text/plain', embedded: false });
     render(<Harness initial={[entry({ id: 'c1', content: '![acc-cmt.png](attachment://b1)', attachments: [img(), plain] as never })]} />);

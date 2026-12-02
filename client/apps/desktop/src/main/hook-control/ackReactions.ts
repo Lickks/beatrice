@@ -13,6 +13,7 @@
  * 重发时同一个动作天然拿到同一个 opId, 不需要额外记账 —— Telegram 没有发送端
  * 幂等键, opId 是服务端去重的唯一依据。
  */
+// Modified by the Beatrice project.
 
 import {
   DEFAULT_TELEGRAM_BEHAVIOR,
@@ -26,7 +27,7 @@ import {
   EXPRESSIVE_DONE_POOL,
   EXPRESSIVE_ERROR_POOL,
   pickExpressiveReaction,
-} from '@cindy/im';
+} from '@cindy/im/telegram/reaction-pool';
 
 /** minimal 档 —— 与个人 bot 逐个对齐, 两个 bot 的表情语义不该各说各话。 */
 const ACK_EMOJI = '👀';

@@ -3,6 +3,7 @@
  * codex/媒体依赖,走 inspect → unlock → commit 全流程,验证转录落位、URL 重写、
  * 冲突拒绝与失败回滚。
  */
+// Modified by the Beatrice project.
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { promises as fsp } from 'node:fs';

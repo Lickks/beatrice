@@ -79,6 +79,23 @@ def transition(db, args, now):
         db.execute("DELETE FROM tickets WHERE ticket = ?", (owner["ticket"],))
         db.execute("UPDATE tickets SET state = 'running', deadline = ?, run_id = ? WHERE ticket = ?",
                    (now + RUN_LIMIT, run_id, ticket))
+    elif args.action == "defer" and getattr(args, "next_ticket", None):
+        replacement = args.next_ticket
+        if not run_id or replacement == ticket:
+            raise ValueError("延期交接需要当前运行 ID 和新票据")
+        if row is None:
+            # 响应丢失后重复提交同一请求；只回读原任务的新票，不重复延期。
+            saved = db.execute("SELECT 1 FROM tickets WHERE ticket = ? AND issue = ? AND resource = ?",
+                               (replacement, args.issue, args.resource)).fetchone()
+            if not saved:
+                raise ValueError("延期的原票或新票不存在")
+        elif db.execute(
+            "UPDATE tickets SET ticket = ?, state = 'reserved', watch_only = 1, run_id = NULL, deadline = MIN(wait_deadline, ?) "
+            "WHERE ticket = ? AND state = 'running' AND run_id = ?",
+            (replacement, now + RESERVATION, ticket, run_id),
+        ).rowcount != 1:
+            raise ValueError("只有当前领取者可延期交接")
+        ticket = replacement
     elif args.action in ("claim", "defer"):
         old, new, limit = (("reserved", "running", RUN_LIMIT) if args.action == "claim"
                            else ("running", "reserved", RESERVATION))
@@ -109,7 +126,7 @@ def transition(db, args, now):
     row = db.execute("SELECT state FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
     ready = db.execute(
         "SELECT ticket, issue, mode, version, deadline FROM tickets WHERE resource = ? AND state = 'reserved' "
-        "AND ticket != ? ORDER BY position",
+        "AND watch_only = 0 AND ticket != ? ORDER BY position",
         (args.resource, ticket),
     )
     return {"ticket": ticket, "state": row["state"] if row else "absent", "ready": [dict(item) for item in ready]}
@@ -136,10 +153,13 @@ def execute(args, *, now=None):
                     deadline INTEGER NOT NULL,
                     run_id TEXT,
                     wait_deadline INTEGER,
+                    watch_only INTEGER NOT NULL DEFAULT 0,
                     UNIQUE(resource, issue, mode)
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
+            if "watch_only" not in columns:
+                db.execute("ALTER TABLE tickets ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0")
             if "run_id" not in columns:
                 db.execute("ALTER TABLE tickets ADD COLUMN run_id TEXT")
             if "wait_deadline" not in columns:
@@ -170,11 +190,14 @@ def main():
     parser.add_argument("--ticket", type=lambda value: UUID(value).hex, required=True)
     parser.add_argument("--issue", required=True)
     parser.add_argument("--run-id", help="领取或释放票据的 Team 运行 ID")
+    parser.add_argument("--next-ticket", type=lambda value: UUID(value).hex, help="defer 时保留队列位置并更换通知票据")
     parser.add_argument("--previous-ticket", type=lambda value: UUID(value).hex)
     parser.add_argument("--previous-run")
     parser.add_argument("--mode", choices=("exclusive", "shared"), default="exclusive")
     parser.add_argument("--version", default="")
     args = parser.parse_args()
+    if args.next_ticket and args.action != "defer":
+        parser.error("--next-ticket 仅用于 defer")
     if args.action == "recover-claim" and not (args.previous_ticket and args.previous_run and args.run_id):
         parser.error("恢复领取必须提供当前运行、上一张票据及上一轮运行 ID")
     if args.mode == "shared" and (args.resource != "lab" or not args.version):

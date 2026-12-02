@@ -318,18 +318,8 @@
     "delete": "Delete autopilot",
     "replay": "Replay",
     "replayed": "Delivery replayed",
-    "versions": "Rule versions",
-    "ruleStatus": "Status",
-    "systemActor": "System",
     "statusSwitch": "Enable autopilot",
-    "versionCreated": "Created",
     "createdVia": "{{employee}} (on behalf of {{creator}})",
-    "onBehalf": "{{employee}} (on behalf of {{creator}})",
-    "versionStatus": {
-      "active": "Resumed",
-      "paused": "Paused",
-      "archived": "Deleted"
-    },
     "lastRunFailed": "Last run failed",
     "retried": "Retry started",
     "retrying": "Running…",

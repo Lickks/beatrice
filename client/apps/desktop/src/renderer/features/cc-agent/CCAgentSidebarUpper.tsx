@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useContext } from 'react';
 import { isDialogueSession } from '@/lib/sessionKind';
 import { useInboxFilter } from './hooks/useInboxFilter';
@@ -119,7 +120,7 @@ import {
   countDirtyWorktreesForRemoval,
   resolveWorktreeRemovalPreflight,
 } from '@/lib/worktreeRemovalWarning';
-import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
+import { useRunningSessionIds, useSessionNotificationHandler } from '@/hooks/useSessionRunningStatus';
 import { useBackgroundActivitySessionIds } from '@/lib/sessionBackgroundActivityStore';
 import { useStartingSessionIds } from '@/lib/sessionStartingStore';
 import { useAttachedSessionIds } from '@/hooks/useAttachedSessionIds';
@@ -135,6 +136,7 @@ import {
 } from '@/lib/sessionEventNotification';
 import type { Session } from '@/lib/ccAgent.types';
 import {
+  clearSessionAttention as clearNotification,
   clearSessionAttentionMany,
   clearSystemSessionAttention,
   useSessionAttentionSnapshot,
@@ -262,8 +264,7 @@ import {
 import { getSessionListCollapseView } from './lib/sessionListCollapse';
 import { hasSessionSelectionModifier, type SessionClickModifiers } from './sidebar/SessionItem';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
-import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
-import { buildSessionMovePatch } from './sidebar/buildSessionMovePatch';
+import { moveSessionToProject } from './sidebar/moveSessionToProject';
 import {
   DIALOGUE_FILTER_KEY,
   projectFilterIncludes,
@@ -283,7 +284,6 @@ import {
   evictDeviceGitSafetySettings,
   prefetchDeviceGitSafetySettings,
 } from '@/hooks/useGitSafetySettings';
-import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import {
   requestRemoteSessionStatus,
   useRemoteArchivedFailedDeviceIds,
@@ -1104,34 +1104,13 @@ function ExpandedView({
     },
     [],
   );
-  const handleSessionDone = useCallback(
-    (sessionId: string) => fireSessionNotification(sessionId, 'done'),
-    [fireSessionNotification],
-  );
-  const handleSessionError = useCallback(
-    (sessionId: string) => fireSessionNotification(sessionId, 'error'),
-    [fireSessionNotification],
-  );
-  const handleSessionNeedsReply = useCallback(
-    (sessionId: string) => fireSessionNotification(sessionId, 'needs-reply'),
-    [fireSessionNotification],
-  );
+  useSessionNotificationHandler(fireSessionNotification);
 
-  // /ctr 接管中的 sessionIds 集合 — SessionItem 用这个把左侧 vendor icon
-  // 切成 RadioTower (radio-tower) 表"被远程接管"。detach 后自动切回 vendor。
+  // /ctr 接管中的 sessionIds 集合 — detach 后恢复 vendor 图标。
   const attachedSessionIds = useAttachedSessionIds();
 
-  // F-SB-7: Session status indicators — running state + attention notifications
-  // 「active」按 viewedSessionId:files 路由下用户注视的是该会话的文件视图,
-  // 完成/待回复不能按后台会话记未读、发通知(codex review)。
-  const { runningSessionIds, notifications, clearNotification } = useSessionRunningStatus(
-    viewedSessionId,
-    {
-      onSessionDone: handleSessionDone,
-      onSessionError: handleSessionError,
-      onSessionNeedsReply: handleSessionNeedsReply,
-    },
-  );
+  const runningSessionIds = useRunningSessionIds();
+  const notifications = useSessionAttentionSnapshot();
   const unreadScheduleSessionIds = useMemo(() => {
     const next = new Set<string>();
     for (const [sessionId, info] of scheduleSessionIndex) {
@@ -2368,7 +2347,7 @@ function ExpandedView({
       if (import.meta.env.DEV) perfLog.debug(`sidebar:click sid=${id}`); // 纯诊断,生产剔除
       navigate(await resolveSessionRoute(id, target));
     },
-    [navigate, clearNotification, markAutomationSessionRunsRead],
+    [navigate, markAutomationSessionRunsRead],
   );
 
   /* ---- mod+1..9 快速切换对话 + 按住修饰键浮现序号徽标(复刻 Codex 桌面版) ----
@@ -3021,105 +3000,18 @@ function ExpandedView({
     [filter, t],
   );
 
-  // Event-only state: metadata updates recreate the collapsed Set even when
-  // membership is unchanged. Do not propagate that identity to every task row.
-  const collapsedProjectsForMoveRef = useRef(collapse.collapsed);
-  useLayoutEffect(() => {
-    collapsedProjectsForMoveRef.current = collapse.collapsed;
-  }, [collapse.collapsed]);
   const handleMoveSession = useCallback(
     async (sessionId: string, target: SessionMoveTarget) => {
       const session = sessionsByIdRef.current.get(sessionId);
       if (!session) return;
-      if (!canMoveSessionWorkspace(session)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRemoteUnsupported'));
-        return;
-      }
-      if (effectiveRunningSessionIds.has(sessionId)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRunningBlocked'));
-        return;
-      }
-      try {
-        const binding = await window.electronAPI.binding.resolveSession(sessionId);
-        if (binding.attached) {
-          toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectAttachedBlocked'));
-          return;
-        }
-      } catch {
-        // resolveSession 失败时不阻断移动；它只是 IM 接管保护的额外检查。
-      }
-
-      let targetWorkingDir = target.kind === 'project' ? target.workingDir : undefined;
-      if (target.kind === 'browseProject') {
-        try {
-          const result = await window.electronAPI.showOpenDirectoryDialog();
-          if (result.canceled || !result.path) return;
-          targetWorkingDir = result.path;
-        } catch (err) {
-          log.warn('[session move to project] directory picker failed', err);
-          toast.error(t('ccAgent.sidebar.sessionMenu.moveToProjectFailed'));
-          return;
-        }
-      }
-
-      const oldPatch = {
-        workingDir: session.workingDir,
-        remoteHostId: session.remoteHostId ?? null,
-      };
-      if (target.kind !== 'dialogue' && !targetWorkingDir) return;
-      // 上一行保证了非 dialogue 分支里它一定有值,下面的分支类型收窄不到,单独取一次。
-      const nextWorkingDir = targetWorkingDir ?? '';
-      const nextPatch = buildSessionMovePatch(
-        target.kind === 'dialogue'
-          ? { kind: 'dialogue' }
-          : { kind: 'project', workingDir: nextWorkingDir },
-        session,
+      const patch = await moveSessionToProject(
+        session, target.workingDir, effectiveRunningSessionIds.has(sessionId), t,
       );
-      patchLocal(sessionId, nextPatch);
-      let expandedProjectKey: string | null = null;
-      let wasExpandedProjectCollapsed = false;
-      if (targetWorkingDir) {
-        const normalized = normalizeWorkingDir(targetWorkingDir);
-        if (normalized) {
-          expandedProjectKey = projectIdentityKey('local', normalized, null);
-          wasExpandedProjectCollapsed = collapsedProjectsForMoveRef.current.has(expandedProjectKey);
-          collapse.expand(expandedProjectKey);
-        }
-      }
-      try {
-        await sessionService.update(sessionId, nextPatch);
-        // live session 上的 workDir 是 spawn 时定死的,DB 改了它不会跟着变,下一条
-        // 消息还会发到旧工作区。移动被「执行中」挡过,这里关掉的必然是空闲句柄,
-        // 下次发送走 lazy-create 按新 workingDir 重建。
-        if (session.remoteHostId) {
-          void window.electronAPI.maker.closeSession(sessionId).catch(() => undefined);
-        }
-        if (target.kind !== 'dialogue') {
-          void recentWorkdirsStore.forceRefresh().catch(() => undefined);
-        }
-        toast.success(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueDone'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectDone',
-          ),
-        );
-      } catch (err) {
-        log.error('[session move]', err);
-        patchLocal(sessionId, oldPatch);
-        if (expandedProjectKey && wasExpandedProjectCollapsed) {
-          collapse.setCollapsed(expandedProjectKey, true);
-        }
-        toast.error(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueFailed'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectFailed',
-          ),
-        );
-      }
+      if (!patch) return;
+      const targetKey = projectIdentityKeyForSession(patch);
+      if (targetKey) collapse.expand(targetKey);
     },
-    [collapse.expand, collapse.setCollapsed, effectiveRunningSessionIds, patchLocal, t],
+    [collapse.expand, effectiveRunningSessionIds, t],
   );
 
   /* ---- Delete / Archive / Unarchive action handlers ----
@@ -3277,7 +3169,7 @@ function ExpandedView({
       return 'marked-read';
     }
     await handleActionClick(id, 'archive-now');
-  }, [handleActionClick, displayRunningSessionIds, scheduleSessionIndex, clearNotification, t]);
+  }, [handleActionClick, displayRunningSessionIds, scheduleSessionIndex, t]);
 
 
   const handleConfirm = useCallback(async () => {
@@ -4058,7 +3950,7 @@ function CollapsedView({
   const { t } = useTranslation();
   // 只读 running 快照——**不传 options**：通知副作用（onSessionDone 等）由
   // ExpandedView 的实例独家持有，两个视图常驻挂载，双回调会重复发桌面通知。
-  const { runningSessionIds } = useSessionRunningStatus(activeSessionId);
+  const runningSessionIds = useRunningSessionIds();
   // 后台子任务活跃会话同样点亮呼吸(与 ExpandedView 同口径,纯视觉合并)。
   const backgroundActivitySessionIds = useBackgroundActivitySessionIds();
   const startingSessionIds = useStartingSessionIds(runningSessionIds);

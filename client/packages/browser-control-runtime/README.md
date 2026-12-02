@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # @cindy/browser-control-runtime
 
 Neutral, in-process browser-automation runtime for Cindy. Exposes a small,

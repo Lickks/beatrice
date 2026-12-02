@@ -10,6 +10,7 @@
  *    openInSidebarFileBrowser 同范式)——「侧栏在新窗口」偏好下命令送 detached
  *    renderer 执行,本窗口只在 'attached' 裁决时写本地 store。
  */
+// Modified by the Beatrice project.
 
 import { addOrFocusSingletonTab, ensureHydrated, patchTabState } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';

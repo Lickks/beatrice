@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { fingerprintForkMessages } from '../../forkMessageFingerprint.js';
 import fs from 'node:fs';
 import os from 'node:os';

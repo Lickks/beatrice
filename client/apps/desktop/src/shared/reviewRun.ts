@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export type ReviewRunStatus = 'running' | 'completed' | 'failed';
 
 export type ReviewTargetKind = 'changes' | 'artifacts' | 'task' | 'mixed';

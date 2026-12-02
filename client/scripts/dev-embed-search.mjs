@@ -27,6 +27,7 @@
  *     非 readonly 才能读 -wal/-shm)
  *   - 不修改 desktop 任何运行时态
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import os from 'node:os';

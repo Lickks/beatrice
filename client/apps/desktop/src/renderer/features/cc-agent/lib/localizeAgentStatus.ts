@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { humanizeToolToken, parseToolName } from '@cindy/maker-shared';
 import type { TFunction } from 'i18next';
 

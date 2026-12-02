@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { detectTrigger, type TriggerState } from './composerTrigger';
 import {
   useCallback,

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 import type { Maker, Session } from '@cindy/maker-core';
 import { createOrcaWorkerBridgeMcpProvider } from '@cindy/orca-workflow';

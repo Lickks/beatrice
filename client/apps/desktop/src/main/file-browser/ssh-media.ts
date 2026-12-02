@@ -19,6 +19,7 @@
  * 依赖注入:request(file-service RPC)与 fetchToCache 可注入,单测不触 SSH /
  * electron;生产默认走 RemoteFileBrowserManager 单例(getRemoteFileBrowser)。
  */
+// Modified by the Beatrice project.
 
 import { createReadStream, promises as fsPromises } from 'node:fs';
 import path from 'node:path';

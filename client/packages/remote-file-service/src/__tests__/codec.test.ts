@@ -1,6 +1,7 @@
 /**
  * NdjsonLineDecoder 单测:chunk 任意切分、UTF-8 多字节断字、坏行容错。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

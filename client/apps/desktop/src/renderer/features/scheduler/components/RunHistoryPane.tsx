@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SoloWebhookPanel } from './SoloWebhookPanel';
 import { shouldShowOpenPathError } from '../../../../shared/openPathResult';
 /**

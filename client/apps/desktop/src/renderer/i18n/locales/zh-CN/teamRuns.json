@@ -36,7 +36,6 @@
   "oldestFirst": "最早在前",
   "close": "关闭",
   "noMessages": "还没有记录",
-  "outputTruncated": "输出内容过长，只保留了开头部分。",
   "cancelledBy": "{{name}} 停止",
   "status": {
     "deferred": "已延后",

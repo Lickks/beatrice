@@ -9,6 +9,7 @@
  * 可见性的**数据源**仍由各调用方按自己进程能读到的存储注入(`isVisible` 回调);本模块只负责
  * 「连接供应商 × 模型 → 分段列表」的形状与「override ?? 默认」的决策(`isModelVisible`)。
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind, CatalogModel, Effort } from './types.js';
 import type { ProviderView } from './registry.js';

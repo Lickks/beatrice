@@ -31,6 +31,7 @@
  * 在 agent-proxy 的 reconcile (live-turn gate 之后), 本模块的 ensure 默认
  * **不** rebuild (allowRebuild=false 时 pref 变化只沿用旧隧道)。
  */
+// Modified by the Beatrice project.
 
 import type { HostConfig, RemoteHost } from '@cindy/maker-remote-ssh';
 

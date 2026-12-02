@@ -4,6 +4,7 @@
  * desktop host：复用现有 apps/desktop/src/main/localDb/sessions 表。
  * CLI host：可以写 ~/.config/lizi-maker/sessions.json 或纯内存。
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind, Effort, PermissionMode } from '../types/common.js';
 

@@ -4,6 +4,7 @@
  * The route keeps parse/lookup helpers private, so these tests mirror the small
  * pure worker-selection contract and statically check source invariants.
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

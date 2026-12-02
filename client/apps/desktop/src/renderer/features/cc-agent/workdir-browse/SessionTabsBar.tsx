@@ -27,6 +27,7 @@
  *
  * active 由外部传入的 activeSessionId 决定(来自 URL :sessionId)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Plus, X } from 'lucide-react';

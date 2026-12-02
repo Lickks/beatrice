@@ -1,4 +1,5 @@
 /** 外部主题导入的跨进程协议类型（main 转换 → renderer 展示报告）。 */
+// Modified by the Beatrice project.
 
 import type { ThemeTypeName } from './palette';
 

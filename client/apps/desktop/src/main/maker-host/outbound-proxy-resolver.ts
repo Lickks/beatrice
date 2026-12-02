@@ -25,6 +25,7 @@
  * 猜了直连,而不是确认了无代理,把猜测显示成事实会把排查带向反方向(高墙网络里
  * 直连必然失败,用户却以为代理判定正常)。
  */
+// Modified by the Beatrice project.
 
 import { app, session } from 'electron';
 

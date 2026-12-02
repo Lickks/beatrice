@@ -1,5 +1,6 @@
 // Run with: bun run scripts/codex-stream-benchmark.ts [--extended]
 // Synchronous translator cost only: no model/network/UI work or queue retention.
+// Modified by the Beatrice project.
 import { performance } from 'node:perf_hooks';
 import {
   newCodexRuntimeState,

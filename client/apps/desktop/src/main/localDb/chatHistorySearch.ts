@@ -25,6 +25,7 @@
  *   - 模型/表/维度常量来自 embedders/chat-history-embedder.ts(写入侧单一事实源)。
  *   - 上下文窗口 / content 解析复用 mapper.ts 的 messageToCamel(走 drizzle 驼峰行)。
  */
+// Modified by the Beatrice project.
 
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 

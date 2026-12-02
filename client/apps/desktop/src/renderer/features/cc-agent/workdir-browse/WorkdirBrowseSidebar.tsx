@@ -20,6 +20,7 @@
  * via useFileTree → on route change away from /files, sidebar swaps back to
  * the Projects view, this component unmounts, watcher closes.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';

@@ -2,6 +2,7 @@
 // main process imports (main is Vite-bundled and can't read loose .md at runtime).
 // Run after editing any help doc:  bun run gen:help-kb   (commit the generated file)
 // CI drift check (regenerate + compare, no write):  bun run gen:help-kb:check
+// Modified by the Beatrice project.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

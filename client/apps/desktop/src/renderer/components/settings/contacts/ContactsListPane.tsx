@@ -2,6 +2,7 @@
  * ContactsListPane — 通讯录管理区左列: 搜索 / 过滤 chips / 分组筛选 / 新建 / 列表。
  * 纯展示组件, 状态与数据由 ContactsSection 下发。
  */
+// Modified by the Beatrice project.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Building2, Plus, Search, User } from 'lucide-react';

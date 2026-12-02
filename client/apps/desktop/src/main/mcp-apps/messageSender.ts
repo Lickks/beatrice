@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { McpAppRecord } from '../../shared/mcpApps.js';
 import { appMessageInput, type McpAppMessageGuard } from './message.js';
 

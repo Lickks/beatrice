@@ -1,4 +1,5 @@
 #!/bin/sh
+# Modified by the Beatrice project.
 # cindy-dco-signoff-hook: appends the DCO Signed-off-by trailer to local commits.
 # See the DCO file at the repository root for what the trailer certifies.
 #

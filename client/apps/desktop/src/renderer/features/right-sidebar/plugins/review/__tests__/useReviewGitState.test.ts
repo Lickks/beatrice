@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';

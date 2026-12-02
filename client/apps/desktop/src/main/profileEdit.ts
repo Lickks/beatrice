@@ -10,6 +10,7 @@
  * 公开读 bucket(ossPublicUpload;图在界面里已裁成 256px),拿 publicUrl 提交 PATCH,登录态由
  * authManager.updateServerProfile 就地更新并广播。
  */
+// Modified by the Beatrice project.
 
 import { throwIpcError } from './utils/ipcValidate';
 

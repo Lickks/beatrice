@@ -7,6 +7,7 @@
  * Note: handoff 工具 send_to_session 注册在 beatrice_helper 的 handoff 类目(走 call_tool,essential 常开)。
  * 协同 team 工具由 beatrice_orca server(src/orca/)托管,通过本目录的 register*Tool 注册。
  */
+// Modified by the Beatrice project.
 
 export { registerGetCapabilitiesTool } from './get_capabilities.js';
 export {

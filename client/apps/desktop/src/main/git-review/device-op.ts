@@ -20,6 +20,7 @@
  * 绝不裸炸 FRAME_TOO_LARGE。新 channel 两端同代次,控制端恒可解 gzip,
  * 不需要 file-browser 那样的 caps 探测。
  */
+// Modified by the Beatrice project.
 
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';

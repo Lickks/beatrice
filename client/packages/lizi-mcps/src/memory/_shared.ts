@@ -12,6 +12,7 @@
  * 的是全局空 ctx，所以 tool call 时优先通过 deps.getSessionContext() 读取当前
  * thread 的真实 workingDir。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

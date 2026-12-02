@@ -1,4 +1,5 @@
 /** Native tool media stays with its tool step; explicit delivered media is unchanged. */
+// Modified by the Beatrice project.
 export interface NativeToolMedia {
   kind: "image" | "video";
   data?: string;

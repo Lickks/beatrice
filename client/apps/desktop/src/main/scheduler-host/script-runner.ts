@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';

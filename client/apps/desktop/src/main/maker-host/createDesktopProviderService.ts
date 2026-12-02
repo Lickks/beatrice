@@ -15,6 +15,7 @@
  *      Anthropic = 系统 Claude.ai OAuth 是否登录、OpenAI = Codex 是否 OAuth 登录。
  *      与设置页现有 auth 流程同源，不另立通道。
  */
+// Modified by the Beatrice project.
 
 import { app, net } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';

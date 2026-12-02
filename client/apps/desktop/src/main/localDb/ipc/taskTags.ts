@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createLogger } from '../../logger.js';
 import { randomUUID } from 'node:crypto';
 import { ipcMain, BrowserWindow } from 'electron';

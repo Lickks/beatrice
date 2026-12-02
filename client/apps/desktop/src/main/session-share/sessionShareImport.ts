@@ -15,6 +15,7 @@
  * 冲突预检覆盖 lead 与每个 Worker 的 resume id。Worker 的 orca_workers.status
  * 里 running 归一为 idle(导入端没有正在跑的 turn)。
  */
+// Modified by the Beatrice project.
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';

@@ -4,6 +4,7 @@
  * 命名规则：'maker:' + 动作名（kebab-case）。
  * Push channel（main → renderer）以 'maker:event:' 前缀。
  */
+// Modified by the Beatrice project.
 
 export const MAKER_INVOKE = {
   CREATE_SESSION: 'maker:create-session',

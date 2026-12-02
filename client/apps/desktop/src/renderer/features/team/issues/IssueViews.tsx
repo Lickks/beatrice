@@ -21,7 +21,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { teamPath } from '../nav';
-import { STATE } from '../stateColors';
+import { STATE, STATUS_DEFAULT_COLORS } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
 import { useScrollCaptureRef, useScrollRestore } from '../components/scrollRestore';
 import { HoverCard } from '../components/HoverCard';
@@ -31,7 +31,7 @@ import { ChildProgress, PropertyValue } from '../issue-views/display';
 import type { CardProp } from '../issue-views/viewConfig';
 import { catalogProject } from '../projects/model';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
-import { useIssueCatalog } from './catalog';
+import { useIssueCatalog, type IssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
 import { IssueMergeRequests } from './IssueMergeRequests';
 import { IssueActionsMenu } from './IssueActionsMenu';
@@ -357,19 +357,20 @@ function DropHint({ hint, className }: { hint: HandoffHint; className?: string }
 /**
  * 视图里要显示的状态列：工作流的列（`ordered`，没给就按状态库分类）+ 任务实际在用、但不在列里的（防止任务凭空消失）。
  */
-function columnsFor(statuses: TeamStatus[], issues: TeamIssue[], ordered?: TeamStatus[]): TeamStatus[] {
-  const cols = ordered ? [...ordered] : groupStatuses(statuses).flatMap((g) => g.statuses);
+function columnsFor(catalog: Pick<IssueCatalog, 'statuses' | 'status'>, issues: TeamIssue[], ordered?: TeamStatus[]): TeamStatus[] {
+  const cols = ordered ? [...ordered] : groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
   const known = new Set(cols.map((s) => s.key));
   for (const i of issues) {
     if (!known.has(i.status)) {
       known.add(i.status);
-      cols.push({
+      const category = i.status_category ?? 'unstarted';
+      cols.push(catalog.status(i.status) ?? {
         id: i.status,
         key: i.status,
         name: i.status_name,
         description: '',
-        category: i.status_category ?? 'unstarted',
-        color: '',
+        category,
+        color: STATUS_DEFAULT_COLORS[category],
         icon: '',
         is_system: false,
         position: 999,
@@ -994,7 +995,7 @@ function useGroups(
   const columns: BoardColumn[] = useMemo(
     () =>
       effective === 'status'
-        ? columnsFor(catalog.statuses, issues, ordered).map((s) => ({
+        ? columnsFor(catalog, issues, ordered).map((s) => ({
             key: s.key,
             name: label(s),
             status: s.key,
@@ -1020,7 +1021,7 @@ function useGroups(
           }),
     // label 每次渲染都是新函数，它只随 t（语言）变
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [issues, ordered, effective, property, catalog.statuses, catalog.projects, catalog.archivedProjects, catalog.actorName, t, tv],
+    [issues, ordered, effective, property, catalog.statuses, catalog.status, catalog.projects, catalog.archivedProjects, catalog.actorName, t, tv],
   );
   return { columns, effective };
 }

@@ -1,4 +1,5 @@
 /** Renderer 侧相互独立的 XD 实际报价与非 XD Catalog 参考价快照。 */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 

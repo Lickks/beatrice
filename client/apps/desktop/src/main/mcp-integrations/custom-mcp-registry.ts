@@ -12,6 +12,7 @@
  * (`registerCustomMcpArrays`),再在启动时与每次 CRUD 后调 `refreshCustomMcpProviders`。
  * refresh 会把数组里旧的 CustomMcpProvider 全部移除、按当前 DB 重新追加。
  */
+// Modified by the Beatrice project.
 
 import { createLogger } from '../logger.js';
 import type { McpProvider } from '@cindy/maker-core';

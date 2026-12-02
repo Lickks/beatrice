@@ -17,6 +17,7 @@
  * 本来就靠 gh,凭证天然就有;未登录时降级 no-token,UI 提示让 agent 跑一次
  * gh auth login 即可。不做 app 级 PAT 绑定(设计收敛,见 PR #94 讨论)。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { GithubClient } from '@cindy/github-client';

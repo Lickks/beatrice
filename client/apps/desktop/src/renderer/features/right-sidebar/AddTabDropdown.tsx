@@ -7,6 +7,7 @@
  *
  * Phase 1 menu meta 硬编码;Phase 2 改从 TabKindRegistry 汇总。
  */
+// Modified by the Beatrice project.
 
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';

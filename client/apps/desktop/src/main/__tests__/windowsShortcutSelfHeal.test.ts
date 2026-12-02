@@ -4,6 +4,7 @@
  * 全程 best-effort,失败不抛。
  * 路径一律用 path.join 构造 —— 与被测模块同源,保证 Linux CI 上分隔符一致。
  */
+// Modified by the Beatrice project.
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

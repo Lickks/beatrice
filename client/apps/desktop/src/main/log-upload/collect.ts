@@ -8,6 +8,7 @@
  *
  * 纯逻辑：不 import electron。文件系统、时钟、家目录全部注入。
  */
+// Modified by the Beatrice project.
 
 import {
   ANCHOR_PRE_ROLL_MS,

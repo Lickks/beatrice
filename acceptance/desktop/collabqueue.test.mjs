@@ -4,7 +4,7 @@
 // 都要真实模型一轮，周档：ACC_WEEKLY=1 ACC_CASE=D-1994 bash acceptance/ci/desktop_test.sh acceptance/desktop/collabqueue.test.mjs
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel, choosePermission, deleteSession, detach,
+  WEEKLY, acc, after, app, before, chooseCodexTestModel, chooseEngine, chooseModel, choosePermission, deleteSession, detach,
   ensureFixtureProject, go, openNewDraftForProject, press, seen, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -24,7 +24,7 @@ const streamText = () => page.locator('.msg-stream-items').first().innerText();
 async function startSession(model, text, engine = 'Claude') {
   await openNewDraftForProject(page, project, { worktree: false });
   await chooseEngine(page, engine);
-  if (engine === 'Codex') await chooseCodexGpt6Model(page);
+  if (engine === 'Codex') await chooseCodexTestModel(page);
   else await chooseModel(page, model);
   await choosePermission(page, '完全访问');
   await sendChatMessage(page, text);

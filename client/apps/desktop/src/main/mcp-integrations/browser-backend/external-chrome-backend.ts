@@ -1,5 +1,6 @@
 // External Chrome backend — owns the managed browser process and its launch
 // route. The route is launch state, not a mutable per-request option.
+// Modified by the Beatrice project.
 
 import {
   browserProxyRouteKey,

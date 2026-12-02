@@ -8,6 +8,7 @@
  * 源字节一律经 IPC 以 base64 进 renderer(data: URL 同源,规避自定义协议图
  * 打进 canvas 后 toBlob 被跨源 taint 拦截)。
  */
+// Modified by the Beatrice project.
 
 import {
   drawStrokesOnCanvas,

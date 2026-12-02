@@ -387,6 +387,10 @@ export interface RealtimeSync {
   dispose: () => void;
 }
 
+function isEmployeeAccessQuery({ queryKey }: { queryKey: QueryKey }): boolean {
+  return queryKey[0] === 'workspaces' && queryKey[2] === 'employees';
+}
+
 export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   let disposed = false;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -487,7 +491,9 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
         // 重连：断档期间错过的事件无从得知，全部标过期，在看的立刻重取
         cancelInboxGroups();
         changedIssues.clear();
-        void refreshTeamEventQueries(qc);
+        // 断档也可能漏了撤权事件，权限相关的员工数据必须重新读取。
+        void qc.resetQueries({ predicate: isEmployeeAccessQuery });
+        void refreshTeamEventQueries(qc, { predicate: (query) => !isEmployeeAccessQuery(query) });
         return;
       }
       if (event.type === 'run:context') {
@@ -533,8 +539,17 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
       // 对话事件只改那一行，不重拉整张对话列表
       applyChatEvent(qc, spaceId, event);
-      if (spaceId && event.type === 'employee:access_changed') {
-        void refreshTeamEventQueries(qc, { queryKey: restoredChatKeys.space(spaceId) });
+      if (spaceId) {
+        if (event.type === 'employee:access_changed' || event.type === 'employee:deleted'
+          || event.type === 'member:updated'
+          || (event.user_id && (event.type === 'member:removed' || event.type === 'space:deleted'))) {
+          // 成员角色和资料共用事件，名单可能已被 HTTP 刷新，不能当作旧角色。
+          // 员工名单、字典和详情都含按查看者权限返回的字段。
+          void qc.resetQueries({ queryKey: workspaceKeys.employees(spaceId) });
+        }
+        if (event.type === 'employee:access_changed') {
+          void refreshTeamEventQueries(qc, { queryKey: restoredChatKeys.space(spaceId) });
+        }
       }
       ALL_RULES.forEach((rule, index) => {
         if (!event.type.startsWith(rule.prefix)) return;

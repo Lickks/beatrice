@@ -14,6 +14,7 @@
  *  - turn 已被 translator 正常收尾后流崩溃（事故原型）→ 不双发 done, 事件流结束
  *  - 流自然结束（U2 远端 daemon 突死路径）→ 行为回归不变（helper 重构等价性）
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

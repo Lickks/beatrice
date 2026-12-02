@@ -120,7 +120,7 @@ python3 scripts/dev/workspace.py git worktree add -b task/<name> .task-worktrees
 
 本机重启用于开发版走查。客户端端到端验证走测试服务器。
 
-- **客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`（`shell: 'gitbash'`）跑[本地启动手册 2.1](docs/guides/开发手册-本地启动.md#21-启动) 的包装命令，等日志出现 `registering maker:* IPC handlers` 再让用户验收
+- **客户端**：未运行时用[启动入口](docs/guides/开发手册-本地启动.md#21-启动)。界面取证复用已就绪实例，超时时核对页面和实例状态。确实需要加载不同的 main、preload 或运行依赖时才用[重启入口](docs/guides/开发手册-本地启动.md#22-重启开发版)，等日志出现 `registering maker:* IPC handlers` 再验收
 - 不要直接跑 `bun run --filter desktop dev`；不要杀 `Beatrice.exe`（用户在用的发行版，也是 `host_exec` 的通道）
 - 要复现生产链路时用 `devtest` 账号、只开新会话
 - **Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（需要端到端验证时传相关用例）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断

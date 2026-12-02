@@ -8,6 +8,7 @@
  * host 没注入渲染能力(纯 Node 宿主复用本包)时本工具整个不注册,不做「注册了
  * 再运行期报不可用」——模型看不到的工具不会被误选。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

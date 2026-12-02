@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * `auto-resume` 卡承载两套彼此无关的自愈，这里锁的是它们不能互相串味：

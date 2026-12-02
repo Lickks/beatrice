@@ -27,6 +27,7 @@
  * 让 webview 进到正确页面。已经在加载 state.url 的话(state 和 webview 同步)
  * 跳过避免双重 load。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

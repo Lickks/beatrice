@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { makerChatStore, type SessionStatusInfo } from '@/lib/makerChatStore';

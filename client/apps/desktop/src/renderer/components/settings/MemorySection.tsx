@@ -12,6 +12,7 @@
  * 跟 UserPromptSection 同视觉栈 (settings-* css var token), Memory 主标题用同
  * 的 16/medium, 卡片 bg/border 用 settings-theme-card-* token。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RotateCcw, Sparkles } from 'lucide-react';

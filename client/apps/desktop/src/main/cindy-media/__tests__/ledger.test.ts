@@ -5,6 +5,7 @@
  * 覆盖:blob 幂等入账、引用增删、意识归属校验(出生/画廊/越权/未知)、FK 级联、
  * 画廊清单(排序/归属隔离/label 透传/limit)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';

@@ -8,6 +8,7 @@
  * 时把 sessionId / workingDir 拼成可粘贴的字符串。两端实现是 pure function、
  * 等价镜像，没必要走 IPC 跨进程拉。
  */
+// Modified by the Beatrice project.
 
 import {
   DEEP_LINK_URL_PREFIX,

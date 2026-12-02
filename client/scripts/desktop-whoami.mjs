@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -72,7 +73,7 @@ function repositoryWorktrees() {
 function listProcesses() {
   if (process.platform === 'win32') {
     const script = `
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
 Get-CimInstance Win32_Process |
   Where-Object { $_.CommandLine } |
   Select-Object ProcessId,ParentProcessId,CommandLine |
@@ -81,7 +82,7 @@ Get-CimInstance Win32_Process |
     const result = run('powershell.exe', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script,
     ]);
-    if (result.status !== 0 || !result.stdout.trim()) return [];
+    if (result.status !== 0 || !result.stdout.trim()) return null;
     try {
       const parsed = JSON.parse(result.stdout);
       return (Array.isArray(parsed) ? parsed : [parsed]).map((item) => ({
@@ -90,12 +91,12 @@ Get-CimInstance Win32_Process |
         command: String(item.CommandLine ?? ''),
       }));
     } catch {
-      return [];
+      return null;
     }
   }
 
   const result = run('ps', ['-eo', 'pid=,ppid=,command=']);
-  if (result.status !== 0) return [];
+  if (result.status !== 0) return null;
   return result.stdout
     .split('\n')
     .map((line) => line.trim())
@@ -276,6 +277,7 @@ export function mergeDesktopInstanceRecords(scanned, records, worktrees) {
       // A marker alone is never proof of a live UI: require the matching Electron
       // main + renderer process scan as a second, independent signal.
       ready: record.state === 'ready' && scannedItem?.ready === true,
+      processObserved: Boolean(scannedItem),
       mode: record.mode,
       region: record.region ?? null,
       passive: Boolean(record.passive),
@@ -329,7 +331,7 @@ function main() {
   const region = resolveDesktopDevRegion([], process.env);
   const worktrees = repositoryWorktrees();
   const processes = listProcesses();
-  const preliminary = identifyDesktopProcesses(processes, worktrees);
+  const preliminary = identifyDesktopProcesses(processes ?? [], worktrees);
   const userDataDirs = new Set([
     path.resolve(options.userDataDir ?? process.env.XDT_USER_DATA_DIR ?? defaultUserDataDir(region)),
     ...preliminary.map((item) => item.userDataDir).filter(Boolean).map((item) => path.resolve(item)),
@@ -345,6 +347,7 @@ function main() {
     instance.commit === expectedCommit);
   const report = {
     schemaVersion: 1,
+    processScanOk: processes !== null,
     expected: { rootDir, commit: expectedCommit },
     match,
     instances: options.all

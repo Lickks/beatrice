@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { DOCK_ICON_KEY } from '@/hooks/useMacDockIcon';
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { ChatLayoutSettings } from './ChatLayoutSettings';

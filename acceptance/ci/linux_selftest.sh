@@ -140,7 +140,7 @@ if (( batch )); then
     exit 3
   fi
   curl -fsS --max-time 10 "$cp_url/ready" >/dev/null
-  export ACC_TEAM_MODEL=gpt-6-sol ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+  export ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
   rm -f "$state/latest"
 fi
 start_stage checkout

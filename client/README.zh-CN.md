@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 <p align="center">
   <a href="https://cindy.cn"><img src=".github/assets/hero-zh.webp" width="100%" alt="CINDY —— 想到，就能做到。开源、开箱即用的 AI Agent，在你自己的电脑上替你把真实工作做完。"></a>
 </p>

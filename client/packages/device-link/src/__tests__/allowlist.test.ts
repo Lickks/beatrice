@@ -2,6 +2,7 @@
  * allowlist 单测:守住「默认拒绝」语义 + 关键 channel 准入 / 拒绝边界。
  * 这是远程控制的安全闸门,回归必须显式。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 import {
   REMOTE_INVOKE_ALLOWLIST,

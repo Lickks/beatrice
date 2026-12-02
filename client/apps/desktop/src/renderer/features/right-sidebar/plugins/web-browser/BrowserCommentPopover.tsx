@@ -20,6 +20,7 @@
  * 定位:优先显示在锚点下方 12px;越界时上翻 / 水平 clamp 进 slot。测量在
  * useLayoutEffect(paint 前),不会闪一帧再跳位(规则 7)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';

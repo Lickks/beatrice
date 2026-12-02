@@ -5,6 +5,7 @@
  *     (PR #608 review thread:Resolve heartbeat workdir before running hooks)。
  *   - 显式 workingDir 任务保持原行为,不额外查 meta。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 beforeEach(() => {

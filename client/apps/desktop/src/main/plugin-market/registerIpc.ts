@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import os from 'node:os';
 
 import { ipcMain, type WebContents } from 'electron';

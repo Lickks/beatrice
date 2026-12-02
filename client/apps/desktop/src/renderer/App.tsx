@@ -1,7 +1,10 @@
+// Modified by the Beatrice project.
 import { FeedbackUpdatesProvider } from '@/features/issue-tracker/FeedbackUpdatesProvider';
 import { RouterProvider } from 'react-router-dom';
 
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { useDesktopSessionAttention } from '@/hooks/useSessionRunningStatus';
+import { resolveViewedSoloSessionId } from '@/lib/agentIslandVisibleSessionRoute';
 
 import { useCloseWindowFallbackShortcut } from '@/hooks/useCloseWindowShortcut';
 import { useDisableContextMenu } from '@/hooks/useDisableContextMenu';
@@ -22,7 +25,7 @@ import { SplashScreen } from '@/components/splash/SplashScreen';
 import { LoginFirstLaunchLightGateBridge } from '@/components/login/LoginFirstLaunchLightGateBridge';
 import { LoginBrandStage } from '@/components/login/LoginBrandStage';
 import { StartupLogSupport } from '@/components/log-support/StartupLogSupport';
-import { isSecondaryWindow } from '@/lib/secondaryWindow';
+import { isSecondaryWindow, isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { isGhostPanelWindow } from '@/lib/ghostPanelWindow';
 import { ToastContainer } from '@/components/ui/toast';
@@ -145,11 +148,26 @@ function MakerBootstrap() {
   return null;
 }
 
+const getDesktopPathname = () => router.state.location.pathname;
+
+function DesktopSessionAttention() {
+  const pathname = useSyncExternalStore(router.subscribe, getDesktopPathname, getDesktopPathname);
+  useDesktopSessionAttention(
+    resolveViewedSoloSessionId(pathname),
+    // Settings hides the Solo sidebar, including Team settings under /settings.
+    pathname.startsWith('/team/') || pathname === '/team-onboarding' || pathname === '/settings',
+  );
+  return null;
+}
+
 function OwnerScopedRouter() {
-  const { dataOwnerId, dataOwnerRecoveryEpoch, isAuthenticated } = useAuth();
+  const { canEnterApp, dataOwnerId, dataOwnerRecoveryEpoch, isAuthenticated } = useAuth();
   const ownerKey = `${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`;
   return (
     <FeedbackUpdatesProvider key={ownerKey} enabled={isAuthenticated && !!dataOwnerId}>
+      {canEnterApp && dataOwnerId && !isSidebarWindow() && !isGhostPanelWindow() && !isTeamIssueWindow() && (
+        <DesktopSessionAttention />
+      )}
       <RouterProvider router={router} />
       {(window.electronAPI?.platform === 'win32' || window.electronAPI?.platform === 'darwin') && isAwbProductModeEnabled() && (
         <WindowsTrayPanelHost router={router} />

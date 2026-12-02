@@ -1,6 +1,7 @@
 /**
  * sections 单测 —— 「按供应商分段」列表派生 + 可见性决策(renderer 与 IM /model 共享的 SSoT)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

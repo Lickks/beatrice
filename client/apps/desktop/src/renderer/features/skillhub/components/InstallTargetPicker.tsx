@@ -11,6 +11,7 @@
  *   - 项目：传完整 installPath = joinSkillInstallPath(projectRoot, name)
  *   - 其他目录：dialog.showOpenDirectory 拿到 basePath，拼完整路径传入
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';

@@ -1,5 +1,6 @@
 // beatrice_browser MCP 面(L2)。改这块前先读维护者指南:
 // packages/browser-control-runtime/upstream/MAINTAINING.md
+// Modified by the Beatrice project.
 export * from './server.js';
 export * from './tool-registry.js';
 export * from './tools.js';

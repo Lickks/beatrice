@@ -37,6 +37,7 @@
  *   - HOOK_PREFS_TIMEOUT -> 禁用 + 「服务器版本过旧」+ 重试
  * 颜色一律走主题 token(规则 16)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';

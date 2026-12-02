@@ -11,6 +11,7 @@
  * 按钮在发出第一条消息后才出现:空着转正会丢掉首发时从宿主分叉的上下文(main 侧
  * sessions:promote-side-chat 同样拒绝空会话,这里只兜点击与落库之间的竞态)。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, LoaderCircle, MessagesSquare } from 'lucide-react';

@@ -3,6 +3,7 @@
  * 幂等回放、别名白名单、binding 复用(同 key 同 session)、接管(sessionId 路径
  * 及其两种拒绝)、排队 FIFO、turn.end 回推与离线缓存补发。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

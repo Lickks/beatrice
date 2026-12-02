@@ -2,6 +2,7 @@
  * deepLinkSchemes:多 scheme(beatrice 主 + 历史 cindy / xdt-maker)收敛单点的行为契约。
  * 生成一律主 scheme;解析全部 scheme 都认;切片按实际命中前缀长度。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

@@ -14,6 +14,7 @@
 //   node scripts/check-dco.mjs --base <ref> --head <ref>
 // 在 pull_request 事件下运行时（GITHUB_EVENT_PATH 存在）自动从 payload 取
 // base.sha 与 head.sha 作为范围。
+// Modified by the Beatrice project.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';

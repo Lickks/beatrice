@@ -18,6 +18,7 @@
  *  - **不拖慢退出**：崩溃即时路径只同步写一个 <400B 的标记文件，随后 fire-and-forget 发起
  *    上传；它注册在 `onFatalShutdown`（不是 `onQuit`），因此不占 disposer 超时预算。
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow, ipcMain } from 'electron';
 import crypto from 'node:crypto';

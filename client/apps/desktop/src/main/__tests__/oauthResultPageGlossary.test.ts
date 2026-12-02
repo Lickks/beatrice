@@ -13,6 +13,7 @@
  * providerName / brandName,所以下面用固定的占位实参把它们全部求值出来再扫。
  * 占位值刻意不含 CJK 与标点,免得实参本身影响判定。
  */
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

@@ -9,6 +9,7 @@
  *   - hint text (Inter 13 normal — "此文件类型不支持在应用内预览")
  *   - primary "在系统中打开" + secondary "显示所在文件夹"
  */
+// Modified by the Beatrice project.
 
 import { useTranslation } from 'react-i18next';
 

@@ -6,6 +6,7 @@
  * origin/main」的产物；已合入主干、但安装包还没带上的 migration 照样会写进
  * 共享库。这一层看真实 profile + pending，不看 isolated 旗标。
  */
+// Modified by the Beatrice project.
 export function shouldRefuseOfficialProfileWriterMigration(input: {
   isPackaged: boolean;
   officialSharedProfile: boolean;

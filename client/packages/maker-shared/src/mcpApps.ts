@@ -1,4 +1,5 @@
 /** Data-only, additive MCP Apps contract shared by Desktop and Mobile. */
+// Modified by the Beatrice project.
 export const MCP_APPS_INVOKE = 'maker:mcp-apps:v1';
 export const MCP_APP_CARD = 'mcp-app';
 export const MCP_APP_LINK_GRANT_MS = 30_000;

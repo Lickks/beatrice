@@ -10,6 +10,7 @@
  *      CCAgentSidebarUpper 的展开态 JSX 中。
  * 这些 session 可以有 workingDir, 但该目录只是对话运行/文件目录, 不作为项目分组。
  */
+// Modified by the Beatrice project.
 
 import { useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, SlidersHorizontal, SquarePen } from 'lucide-react';

@@ -8,6 +8,7 @@
  * - 不接 LanguageDetector backend，用户偏好全部在 useLocale 里走 localStorage。
  *   'system' 的实际语言由 main 侧读取 OS 首选语言后传入 renderer。
  */
+// Modified by the Beatrice project.
 
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';

@@ -7,6 +7,7 @@
  * 隐藏、会话列表预览排除、排队区显示替代标签。漏一处就会把隐藏英文指令暴露给
  * 用户(桌面 review P2 口径,手机端 2026-07 实踩:续跑 prompt 直接显示在会话里)。
  */
+// Modified by the Beatrice project.
 import { requiresAgentErrorConfigurationChange } from './errorRedaction.js';
 
 export const UI_ACTION_TRIGGER_PREFIX = '[UI_ACTION_TRIGGER]';

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * ConnectProviderCard — 零可用模型首屏引导卡关键不变量:

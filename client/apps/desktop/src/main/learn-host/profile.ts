@@ -13,6 +13,7 @@
  *
  * 规则 9:取哪些分片、多少、什么顺序、怎么截断全部代码钉死;每条过 redact。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

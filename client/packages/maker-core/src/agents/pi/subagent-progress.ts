@@ -15,6 +15,7 @@
  * 卡片本体与 Claude / Codex 子代理共用 `AgentTaskCard`,这里只补齐 pi 侧数据,不引入新
  * 的 UI 概念。
  */
+// Modified by the Beatrice project.
 
 import type { AgentTaskUpdateEventData } from '../../types/events.js';
 

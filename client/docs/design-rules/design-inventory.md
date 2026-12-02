@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy 生产 UI 台账
 
 > 台账真相正本。机器事实在 GENERATED 区块；人工决策（owner / 迁移状态 / protected / 目标道路 / 下一动作）在其后，按 surface ID 对齐。

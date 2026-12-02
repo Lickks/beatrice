@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionActivitySnapshot } from '@cindy/maker-shared/session-activity';
 

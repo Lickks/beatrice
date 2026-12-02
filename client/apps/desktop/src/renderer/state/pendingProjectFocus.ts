@@ -12,6 +12,7 @@
  *   - sidebar 可能还没 mount（用户点链接时正在 /settings）—— 把信号留着，
  *     等 sidebar mount 起来再消费
  */
+// Modified by the Beatrice project.
 
 import { useSyncExternalStore } from 'react';
 

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * 「赠送余额已到账」一次性告知的判定、账号隔离与已读记账。

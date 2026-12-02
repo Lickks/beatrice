@@ -1,4 +1,5 @@
 /** Privacy-minimised recent-session source for session-picker-v1. */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

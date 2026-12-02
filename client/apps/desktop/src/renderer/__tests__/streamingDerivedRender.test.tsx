@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { memo, useContext, useMemo } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';

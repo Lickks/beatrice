@@ -5,6 +5,7 @@
  * XDT trailer metadata. It intentionally does not know about UI, IPC,
  * coordinator scheduling, rollback, or agent lifecycles.
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

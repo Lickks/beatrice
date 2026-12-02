@@ -10,6 +10,7 @@
  * 参数,断言每一步之后 draft 与 create args 的真实形状。patch 形状与 NewMakerDraftRoute 里
  * handleDeviceChange / handleWorkingDirChange 实际下发的保持一致。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 class Mem {

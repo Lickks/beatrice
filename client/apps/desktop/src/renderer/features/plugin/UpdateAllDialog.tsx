@@ -6,6 +6,7 @@
  * Outputs: progress presentation only; no IPC and no batch policy here.
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check } from 'lucide-react';

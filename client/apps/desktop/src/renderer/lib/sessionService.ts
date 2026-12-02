@@ -5,6 +5,7 @@
  * 错误形态：main IPC handler throw `Error("[CODE] msg")` → 此处包成 `ApiError(code, 0, msg)`，
  * 与现有 httpClient 错误对齐。
  */
+// Modified by the Beatrice project.
 
 import type { OrcaRole, Session, SessionStatus } from '@/lib/ccAgent.types';
 import { ApiError } from '@/lib/httpClient';
@@ -135,6 +136,10 @@ export async function restoreIfArchived(
       remoteHostId: expected.remoteHostId ?? null,
     }),
   );
+}
+
+export function moveProject(id: string, source: string, target: string) {
+  return window.electronAPI.localDb.sessions.moveProject(id, source, target);
 }
 
 export async function update(

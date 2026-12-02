@@ -32,6 +32,7 @@
  * unhandledRejection 只记日志、不退出 —— 悬空 Promise 不必然致命, 让上游决定。
  * 真硬崩 (segfault / kill -9) JS 层无能为力, 这里覆盖不到; 子进程靠 stdin EOF 自死。
  */
+// Modified by the Beatrice project.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';

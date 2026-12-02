@@ -4,6 +4,7 @@
  * Utility 窗口会加载 Beatrice renderer 与共享 preload，但不应因此获得 app-content
  * 的高权限 IPC。这里单独登记允许读取外观启动快照的窗口，避免扩大权限边界。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 

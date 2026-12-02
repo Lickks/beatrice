@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * Menus moved from hand-written panels / raw Radix onto the shared DropdownMenu

@@ -14,6 +14,7 @@
  * 数据回来只替换内容,不改变新建对话页整体高度。
  * 折叠态只留统计条, 状态存 localStorage。
  */
+// Modified by the Beatrice project.
 
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';

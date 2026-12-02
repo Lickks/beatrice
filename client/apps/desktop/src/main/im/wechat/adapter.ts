@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ImChannelAdapter, ImOrchestratorConfig } from '../shared/types';
 import { resolveWechatWorkingDir } from './channelSettings';
 import { ui } from './uiText';

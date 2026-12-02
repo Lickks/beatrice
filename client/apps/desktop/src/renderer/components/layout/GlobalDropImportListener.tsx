@@ -29,6 +29,7 @@
  * 影响)。window 级 dragover 必须 preventDefault,否则 drop 事件不触发且
  * Electron 会尝试导航到文件 URL。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';

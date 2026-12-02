@@ -11,6 +11,7 @@
  *
  * digest() always returns lowercase hex.
  */
+// Modified by the Beatrice project.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';

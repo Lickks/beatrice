@@ -21,6 +21,7 @@
  *   任务排序 (sortBy) 仍作用于组内任务与项目之后的散排对话。落定后写回
  *   manualProjectOrder。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {

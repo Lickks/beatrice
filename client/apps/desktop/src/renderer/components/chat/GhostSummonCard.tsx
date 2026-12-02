@@ -30,6 +30,7 @@
  * 召唤法阵(SummonSeal)双弧几何与 2.4s 旋转动画与旧版一致(用户明确
  * 要求保留),新增终态编舞——见 SummonSeal 头注与 DESIGN.md §14.4 登记。
  */
+// Modified by the Beatrice project.
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

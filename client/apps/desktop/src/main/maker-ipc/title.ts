@@ -13,6 +13,7 @@
  * 可见性口径):开场锚定会话主题,最近窗口反映当前进展,避免只看最后一轮时
  * 被"继续""好的"这类短追问带偏。预期失败用 IPC 错误码区分,由 renderer 场景化提示。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain } from 'electron';
 import { activeOwnerScopeKey } from '../appSessionState.js';

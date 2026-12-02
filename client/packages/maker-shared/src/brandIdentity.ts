@@ -33,6 +33,7 @@
  *    usageIndexer 的 userData 兜底路径、localDb 文件名前缀)
  *  - release / publish / smoke 脚本(产物名、OSS 前缀)
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from './branding.js';
 

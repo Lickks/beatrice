@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { useMemo, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';

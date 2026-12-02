@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -326,6 +327,87 @@ describe('shared production image interactions', () => {
     fireEvent.contextMenu(screen.getByAltText('preview'));
     expect(screen.queryByRole('menuitem')).toBeNull();
     expect(fileCopy).not.toHaveBeenCalled();
+  });
+
+  it('uses host-provided attachment actions for the displayed Blob', async () => {
+    const original = new Blob([Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0))], { type: 'image/png' });
+    const openOriginal = vi.fn().mockResolvedValue(undefined);
+    const saveOriginal = vi.fn().mockResolvedValue(undefined);
+    const next = vi.fn();
+    render(<ImageLightbox
+      src="blob:team-preview"
+      attachmentSource={{ original, openOriginal, saveOriginal }}
+      sequence={{ index: 0, total: 2, onNext: next }}
+      onClose={vi.fn()}
+    />);
+    const image = document.querySelector('[data-lightbox-layer] img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 1 }, naturalHeight: { value: 1 } });
+    fireEvent.load(image);
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.copyImage') }));
+    await waitFor(() => expect(nativeCopy).toHaveBeenCalledTimes(1));
+    expect(readBytes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.openWithApp') }));
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.saveAs') }));
+    expect(openOriginal).toHaveBeenCalledOnce();
+    expect(saveOriginal).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.keyDown(image, { key: 'ArrowRight' });
+    expect(next).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-preview-position]')).not.toBeNull();
+  });
+
+  it('keeps copy and export available while annotating a Team attachment', () => {
+    const original = new Blob([], { type: 'image/png' });
+    render(
+      <ConversationMessageBackendProvider value={{ shareScope: 'team:s1:c1:v', actions: () => ({}), quote: vi.fn(), attachImage: vi.fn() }}>
+        <ImageLightbox
+          src="blob:team-preview"
+          attachmentSource={{ original, saveOriginal: vi.fn() }}
+          sequence={{ index: 0, total: 2, onNext: vi.fn() }}
+          onClose={vi.fn()}
+        />
+      </ConversationMessageBackendProvider>,
+    );
+    const image = document.querySelector('[data-lightbox-layer] img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 1 }, naturalHeight: { value: 1 } });
+    fireEvent.load(image);
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.annotate') }));
+    expect(screen.getByRole('button', { name: label('chat.media.copyImage') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: label('chat.media.saveAs') })).toBeTruthy();
+    expect(document.querySelector('[data-preview-position]')).toBeNull();
+  });
+
+  it('closes the attachment image when its enclosing dialog keeps itself open on Escape', async () => {
+    const portalContainer = document.createElement('div');
+    document.body.append(portalContainer);
+    const close = vi.fn();
+    function keepDialogOpen(event: KeyboardEvent) {
+      if (event.key === 'Escape') event.preventDefault();
+    }
+    document.addEventListener('keydown', keepDialogOpen, true);
+    try {
+      render(<ImageLightbox src="blob:team-preview" portalContainer={portalContainer} onClose={close} />);
+      fireEvent.keyDown(portalContainer.querySelector('[data-lightbox-layer]')!, { key: 'Escape' });
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    } finally {
+      document.removeEventListener('keydown', keepDialogOpen, true);
+      portalContainer.remove();
+    }
+  });
+
+  it('keeps the preview open if the Team draft rejects the image', async () => {
+    const attachImage = vi.fn().mockResolvedValue(false);
+    const onClose = vi.fn();
+    render(
+      <ConversationMessageBackendProvider value={{ shareScope: 'team:s1:c1:v', actions: () => ({}), quote: vi.fn(), attachImage }}>
+        <ImageLightbox src={`data:image/png;base64,${PNG}`} onClose={onClose} />
+      </ConversationMessageBackendProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.sendToChat') }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(label('chat.media.sendToChatFailed')));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('团队对话里「发送到对话」把图片交给对话输入框，不写 Solo 草稿库', async () => {

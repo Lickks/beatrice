@@ -18,6 +18,7 @@
  *  manager 构造期 agents 字段先传空 {}, 后续通过 attachAgents 补上 — 因为
  *  manager 的 agents 只在 enable() 时遍历, 构造期不需要它们就绪。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import path from 'node:path';

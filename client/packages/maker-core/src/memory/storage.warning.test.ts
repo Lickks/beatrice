@@ -3,6 +3,7 @@
  * warning 枚举保持不变, warningDetail 附当前字节 / 软上限 / (分片) 硬上限,
  * 让调用方判断超了多少, 而不是盲目瘦身。
  */
+// Modified by the Beatrice project.
 
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -7,6 +7,7 @@
  * 崩溃现形)。本模块零依赖,两边都从这里 import;useSessionGitContext 保留
  * re-export 兼容存量 import 方。
  */
+// Modified by the Beatrice project.
 
 /** 只对最近的几条 PR 引用查状态(徽标也只展示这几条)。 */
 export const MAX_STATUS_QUERIES = 3;

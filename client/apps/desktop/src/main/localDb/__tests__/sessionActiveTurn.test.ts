@@ -6,6 +6,7 @@
  * (广播假阳性修复:生效值读回 / 异常不断链 / ack resolve 前发出),以及 retry
  * 续跑判定 hasAssistantProgressAfterMessage 的正负路径。
  */
+// Modified by the Beatrice project.
 
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';

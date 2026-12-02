@@ -10,6 +10,7 @@
  * 换号后互不可见。跨设备不同步是这个方案已知的边界(换机 / 重装看不到旧记录)。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import Store from 'electron-store';
 

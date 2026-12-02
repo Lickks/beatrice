@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 产品规则
 
 这里存放 Cindy 客户端必须长期保持的产品行为、用户体验和跨端一致性要求。

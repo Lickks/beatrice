@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy 设计系统索引
 
 > 本文件是 `docs/design-rules/` 全部设计文档的索引与版本台账（2026-07-24 起启用，此前为跳转 stub）。

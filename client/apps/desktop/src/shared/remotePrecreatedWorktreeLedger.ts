@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const REMOTE_PRECREATED_WORKTREE_LEDGER_CHANNELS = {
   LIST: 'remote-precreated-worktree-ledger:list',
   REGISTER: 'remote-precreated-worktree-ledger:register',

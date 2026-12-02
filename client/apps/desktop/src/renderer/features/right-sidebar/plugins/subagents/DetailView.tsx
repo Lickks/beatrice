@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ErrorNotice } from '@/components/ui/error-notice';
 /**
  * DetailView — a single Subagent run, read as a conversation.

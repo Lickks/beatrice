@@ -40,6 +40,7 @@
  * watcher / IPC token 等"非 React state"挂在 FileTreeStore 自身,
  * 不进 React state,避免 setState 触发不必要的订阅者重渲。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 

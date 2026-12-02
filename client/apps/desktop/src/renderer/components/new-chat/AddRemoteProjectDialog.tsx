@@ -15,6 +15,7 @@
  *   4. 「添加项目」→ adapter.statPath 校验 → existing dir 直接 onProjectAdded(带 kind);
  *      missing → confirm 提示,同意则 adapter.mkdirP,失败 toast
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

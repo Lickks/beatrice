@@ -16,6 +16,7 @@
  * 简短错误信息；清单来源、网络探针与本机路径默认只进日志，用户主动点击「复制诊断
  * 信息」时才组装进剪贴板文本。
  */
+// Modified by the Beatrice project.
 import type { SupportedLocale } from '../shared/locale.js';
 
 export type EndpointManifestDialogLocale = SupportedLocale;

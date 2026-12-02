@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ProjectAlias, ProjectIcon } from '../../shared/projectAliases';
 import { ApiError } from '@/lib/httpClient';
 import { extractIpcError } from '@/utils/ipcError';

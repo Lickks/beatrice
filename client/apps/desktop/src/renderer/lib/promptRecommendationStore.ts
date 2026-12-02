@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useSyncExternalStore } from 'react';
 
 import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';

@@ -26,6 +26,7 @@ import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-rea
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { ConversationMessageBackendProvider } from '@/components/chat/ConversationMessageBackend';
 import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { applyConversationRunMetadata, chatMetadataIndex, messagesByIdMap, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
@@ -683,7 +684,10 @@ export function ChatWindow({
     quote: (quote) => setInsertRequest({ markdown: quote.text.split('\n').map((line) => `> ${line}`).join('\n'), at: 'end' }),
     prepareAnnotation: annotation.prepareAnnotation,
     annotationSourceId,
-    attachImage: (file) => setInsertRequest({ files: [file] }),
+    attachImage: chatId && !blocked && !sharing ? async (file, signal) => {
+      if (!mounted.current || draftKeyRef.current !== draftKey || signal.aborted) return false;
+      return (await chatComposer.current?.attachImage(file, signal)) ?? false;
+    } : undefined,
     loadAround: async (clientId) => {
       if (streamMessages.some((message) => message.clientId === clientId)) return true;
       if (!chatId) return false;
@@ -762,7 +766,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
+  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
 
   const loadAroundRef = useRef(conversation.loadAround);
   loadAroundRef.current = conversation.loadAround;
@@ -1060,7 +1064,8 @@ export function ChatWindow({
             <div ref={annotation.cardRef as React.RefObject<HTMLDivElement>}
               data-annotation-thread={draftKey} className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
-              <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body}>
+              <ConversationMessageBackendProvider value={conversation}>
+              <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body} localSequenceKeys>
                 {recoveringHistory && olderError ? (
                   <LoadFailed message={olderError} onRetry={() => { setOlderError(null); void loadOlder(); }} />
                 ) : showSkeleton || (recoveringHistory && projectedMessages.length === 0) ? (
@@ -1092,6 +1097,7 @@ export function ChatWindow({
                   </AttachmentImageSizes>
                 )}
               </PreviewSequenceProvider>
+              </ConversationMessageBackendProvider>
               </TopRightChipStackProvider>
               {annotation.popup}
             </div>

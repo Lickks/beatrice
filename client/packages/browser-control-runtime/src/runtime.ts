@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { exactBrowserTarget } from './target-scope.js';
 /**
  * Real browser-control runtime.

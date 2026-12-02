@@ -13,6 +13,7 @@
  * Lifecycle：跟 main 进程同生命周期，lazy 启动 (在 codexEnvironment 里 cached)，
  * before-quit 调 shutdown 收 server。
  */
+// Modified by the Beatrice project.
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';

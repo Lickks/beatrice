@@ -35,6 +35,7 @@
  * 被首次 resolve 锁死值,切账号后所有 handler 拿到 stopped 旧 scheduler 实例,等于
  * 把多账号污染风险换层皮。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 

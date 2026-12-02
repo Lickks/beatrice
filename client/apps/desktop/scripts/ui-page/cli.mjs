@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseOptions, variantsFor, LOCALES } from './options.mjs';

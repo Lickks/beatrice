@@ -13,6 +13,7 @@
  * does not have to infer failure from result text. Mobile decodes live updates via
  * `applyAgentTaskUpdateEvent`; the render layer links either source to its originating tool-call.
  */
+// Modified by the Beatrice project.
 
 export type AgentTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';
 export type AgentTaskTerminalStatus = Exclude<AgentTaskStatus, 'running'>;

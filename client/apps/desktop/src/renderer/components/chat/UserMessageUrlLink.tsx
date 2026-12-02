@@ -5,6 +5,7 @@
  * 点击与无会话上下文场景保留系统浏览器 fallback。sidebar-embedded
  * 场景通过可见会话 bucket 打开。
  */
+// Modified by the Beatrice project.
 
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -4,6 +4,7 @@
  * handler 业务体抽成可注入依赖的纯函数(规则:main 业务逻辑默认带测试,
  * ipcMain.handle 只做 adapter),__tests__ 用内存 harness 直接调 handler body。
  */
+// Modified by the Beatrice project.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { ipcMain } from 'electron';

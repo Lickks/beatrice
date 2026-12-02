@@ -41,9 +41,14 @@ describe('team html preview hosting', () => {
     expect(d['default-src']).toEqual(["'none'"]);
   });
 
+  it('hosts an 8 MiB document with room for the viewer scripts', () => {
+    const html = 'x'.repeat(8 * 1024 * 1024) + '<script>0</script>';
+    expect(mountHtmlPreview(html, 'renderer:7')).toContain('cindy-mcp-app:');
+  });
+
   it('rejects non-strings and oversized documents', () => {
     expect(() => mountHtmlPreview(1, 'renderer:7')).toThrow();
-    expect(() => mountHtmlPreview('x'.repeat(4 * 1024 * 1024 + 1), 'renderer:7')).toThrow();
+    expect(() => mountHtmlPreview('x'.repeat(8 * 1024 * 1024 + 4 * 1024 + 1), 'renderer:7')).toThrow();
     expect(sandbox.supplyMcpAppDocument).not.toHaveBeenCalled();
   });
 

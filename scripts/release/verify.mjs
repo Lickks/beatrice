@@ -16,7 +16,7 @@ export async function hashFile(file, expectedSize) {
   return hash.digest('hex');
 }
 
-export async function verifyClient(directory, { version, commit }, platform) {
+export async function verifyClient(directory, { version, commit, publicBuild }, platform) {
   const expected = {
     'linux-x64': { installer: `beatrice-${version}-amd64.deb`, archive: `beatrice-${version}-linux-x64.tar.gz` },
     'win32-x64': { installer: `beatrice-${version}-Setup.exe`, hotfix: `beatrice-${version}-hotfix.zip` },
@@ -24,6 +24,7 @@ export async function verifyClient(directory, { version, commit }, platform) {
   }[platform];
   const info = await readJson(path.join(directory, 'build-info.json'));
   assert.equal(info.product, 'beatrice-desktop');
+  assert.equal(info.publicBuild === true, publicBuild === true, '产物与公开发行配置不一致');
   assert.equal(info.commitSha, commit);
   assert.equal(info.version, version);
   assert.equal(info.platformKey, platform);

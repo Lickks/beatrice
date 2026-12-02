@@ -14,6 +14,7 @@
  *  - MEMORY.md content: 当前 workdir 索引, 由 storage.getIndex() 异步拉, 每次新
  *    session 启动时快照拼入 (跟 user prompt 同语义)
  */
+// Modified by the Beatrice project.
 
 import promptText from './system-prompt.md?raw';
 

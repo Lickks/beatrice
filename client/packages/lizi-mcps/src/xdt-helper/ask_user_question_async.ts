@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { Session } from '@cindy/maker-core';
 import { z } from 'zod';
 import type { LiziMcpSessionContext } from '../types.js';

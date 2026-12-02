@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createLogger } from '@/lib/logger';

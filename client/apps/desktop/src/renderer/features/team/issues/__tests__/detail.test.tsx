@@ -730,7 +730,7 @@ describe('run transcript', () => {
     expect(shouldFollowTranscript(false, false, true)).toBe(false);
   });
 
-  it('says so when a tool output was cut by the server and never asks for the full text', async () => {
+  it('opens the saved tool output without a truncation notice or a second request', async () => {
     const done = run({ id: 'tr', status: 'completed' });
     get.mockImplementation(async (path: string) =>
       path.endsWith('/messages?after=0')
@@ -738,7 +738,11 @@ describe('run transcript', () => {
         : done,
     );
     render(<RunTranscriptDialog run={done} onClose={() => {}} />);
-    await waitFor(() => expect(document.querySelector('[data-truncated]')?.textContent).toBe('outputTruncated'));
+    const tool = within(await screen.findByRole('listitem')).getByRole('button', { expanded: false });
+    expect(screen.queryByText('outputTruncated')).toBeNull();
+    fireEvent.click(tool);
+    expect(await screen.findByText('head')).toBeTruthy();
+    expect(screen.queryByText('outputTruncated')).toBeNull();
     expect(get.mock.calls.filter((c) => String(c[0]).includes('/messages'))).toHaveLength(1);
   });
 

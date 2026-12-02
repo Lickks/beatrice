@@ -3,6 +3,7 @@
  * endpoint、行为开关与宿主资源路径由 desktop host 在这里统一注入,
  * maker-core 只消费抽象配置,不依赖 Electron 或部署环境。
  */
+// Modified by the Beatrice project.
 
 import type { AgentRuntimeConfig } from '@cindy/maker-core';
 import { ANSWER_DELIVERY_PROMPT } from '@cindy/maker-shared/rich-answer-guide';

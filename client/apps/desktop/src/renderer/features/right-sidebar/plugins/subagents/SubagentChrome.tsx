@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ErrorNotice } from '@/components/ui/error-notice';
 /**
  * Small shared chrome for the Subagent panel: status glyph, panel/detail

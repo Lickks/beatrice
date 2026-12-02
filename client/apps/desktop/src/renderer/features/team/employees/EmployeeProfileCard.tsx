@@ -24,7 +24,7 @@ export function EmployeeProfileCard({ employeeId }: { employeeId: string }) {
   const { spaceId } = useIssueCatalog();
   // 和员工详情页、员工列表同一份缓存：改名、换头像、换模型的实时事件一到就跟着变
   const empQ = useQuery(employeeDetailOptions(spaceId, employeeId), teamQueryClient);
-  const emp = empQ.isPending ? undefined : (empQ.data ?? null);
+  const emp = empQ.isPending ? undefined : (empQ.isError ? null : (empQ.data ?? null));
   // 取不到负载（没权限、网络错）就不显示，不当成「空闲」
   const runs = useQuery({ ...activeRunsOptions(spaceId), enabled: !!spaceId && !!emp && !emp.archived_at }, teamQueryClient).data ?? null;
 

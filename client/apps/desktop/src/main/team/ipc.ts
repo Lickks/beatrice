@@ -31,6 +31,7 @@ import {
   packLocalFolderToZip,
 } from '../awb/folderZip.js';
 import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { TEAM_HTML_PREVIEW_MAX_BYTES } from '../../shared/teamHtmlPreview.js';
 import { isDataOwnerPushStamp, sameDataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
 import { captureAwbAccount } from '../awb/controlPlane.js';
 import { describeTooLarge } from '../awb/importLocalFolder.js';
@@ -121,13 +122,13 @@ export const HTML_PREVIEW_CSP = [
   "form-action 'none'",
 ].join('; ');
 
-/** 和 MCP Apps 文档同一个上限 */
-const HTML_PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
+// The renderer adds bounded fit, height and fragment-navigation scripts.
+const HTML_PREVIEW_DOCUMENT_MAX_BYTES = TEAM_HTML_PREVIEW_MAX_BYTES + 4 * 1024;
 const HTML_PREVIEW_URL = /^cindy-mcp-app:\/\/([0-9a-f-]{36})-view\/resource$/;
 
 /** 托管一段 HTML，返回 iframe 地址；渲染进程刷新 / 关闭时 sandboxProtocol 按 caller 一并收回 */
 export function mountHtmlPreview(html: unknown, caller: string): string {
-  if (typeof html !== 'string' || Buffer.byteLength(html) > HTML_PREVIEW_MAX_BYTES) {
+  if (typeof html !== 'string' || Buffer.byteLength(html) > HTML_PREVIEW_DOCUMENT_MAX_BYTES) {
     throw new TeamHttpError('html too large', 'invalid_params', 400);
   }
   const viewId = randomUUID();

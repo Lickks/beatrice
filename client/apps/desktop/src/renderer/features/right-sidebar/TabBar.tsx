@@ -17,6 +17,7 @@
  * Phase 1 状态:Maximize 按钮 onClick 仅占位,Phase 6 真接行为。Tab kind → 图标 / 标题
  * i18n key 用 record 映射;Phase 2+ 改为从 plugin registry 取。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {

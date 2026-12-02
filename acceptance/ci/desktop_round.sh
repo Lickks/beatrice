@@ -1,6 +1,6 @@
 #!/bin/sh
-# 验收轮的桌面部分，在用户本机 Git Bash 里跑：把本机检出更新到最新的 Beatrice，按标准命令重启 Beatrice-dev，
-# 再只跑上一轮验过之后新增 / 改动的桌面用例文件（周档用例不跑）。用例跑完了（有红也算）就记下这一轮验到的提交。lab 要先由 lab_deploy.sh --changed 重建到同一个提交。
+# 本机验收入口：更新 Beatrice 后，只对新增或改动的桌面用例复用就绪的 Beatrice-dev。
+# 用例跑完（有红也算）就记下这一轮验到的提交。lab 需先部署到同一提交。
 # 检出不在 Beatrice 或有未提交改动时直接失败，不动用户的东西。
 set -eu
 APP="${ACC_APP_CHECKOUT:-/d/Document/项目管理系统/beatrice}"
@@ -10,9 +10,8 @@ if [ -z "${ACC_ROUND_COPY:-}" ]; then
   cp "$0" "$tmp"
   ACC_ROUND_COPY="$tmp" exec sh "$tmp" "$@"
 fi
-# 整段持有 Beatrice-dev 的锁：重启和跑用例之间不让别人插进来重启。
-# 锁被占超过 3 小时视为残留（忘关的前台 dev、卡死的命令），直接强制收回，不干等。
-[ -n "${ACC_DEV_LOCK_HELD:-}" ] || ACC_LOCK_PREEMPT_AFTER="${ACC_LOCK_PREEMPT_AFTER:-10800}" ACC_LOCK_OWNER="${ACC_LOCK_OWNER:-验收轮}" exec sh "$APP/acceptance/ci/dev_lock.sh" sh "$0" "$@"
+# 整段持锁，保证核对版本与执行用例使用同一个实例。
+[ -n "${ACC_DEV_LOCK_HELD:-}" ] || ACC_LOCK_OWNER="${ACC_LOCK_OWNER:-验收轮}" exec sh "$APP/acceptance/ci/dev_lock.sh" sh "$0" "$@"
 trap 'rm -f "$ACC_ROUND_COPY"' EXIT
 state="${ACC_ROUND_STATE:-/c/Temp/beatrice-desktop-round.green}"
 cd "$APP"
@@ -37,15 +36,13 @@ base=$(cat "$state" 2>/dev/null || true)
 [ -n "$base" ] || { echo "没有上一轮验过的记录（$state），算不出本轮范围" >&2; exit 1; }
 echo "本轮范围 $(git rev-parse --short "$base")..$(git rev-parse --short "$sha")"
 
-(cd client && AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="${ACC_CP_URL:-http://10.0.9.227:8787}" AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
-  bun run restart:desktop:remote --region=global --isolated=dev)
-
 files=$(git diff --name-only --diff-filter=AM "$base" "$sha" -- 'acceptance/desktop/*.test.mjs')
 if [ -z "$files" ]; then
   echo "本轮没有新增 / 改动的桌面用例"
   echo "$sha" >"$state"
   exit 0
 fi
+node acceptance/ci/dev_renderer_check.mjs --check-current
 echo "本轮跑这些桌面用例文件：" $files
 rc=0
 # shellcheck disable=SC2086 —— 文件名不含空格

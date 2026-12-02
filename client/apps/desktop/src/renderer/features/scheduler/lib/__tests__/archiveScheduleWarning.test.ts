@@ -3,6 +3,7 @@
  *
  * @vitest-environment node
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

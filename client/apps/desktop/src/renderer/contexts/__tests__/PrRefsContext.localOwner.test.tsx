@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { act, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';

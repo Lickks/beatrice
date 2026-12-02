@@ -6,6 +6,7 @@
  * 搜内部哨兵 New Maker 反而命中」,而 conversationSearch.ts 那侧的实现完全正确。
  * 上一轮只钉了投影函数被正确调用,没钉过 IPC 边界(PR #1031)。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 

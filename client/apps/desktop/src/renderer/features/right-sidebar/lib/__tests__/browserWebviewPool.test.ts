@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * browserWebviewPool 单测 —— 验证 LRU 行为 + automation pin + listener API:

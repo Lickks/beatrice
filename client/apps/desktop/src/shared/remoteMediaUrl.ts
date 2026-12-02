@@ -33,6 +33,7 @@
  *    路径段绝对安全、无歧义。UTF-8 安全(CJK 文件名)、renderer(btoa/atob)与 main
  *    (Buffer)双环境通用。
  */
+// Modified by the Beatrice project.
 
 /** 远程媒体统一 scheme。 */
 import { toWorkdirRel } from './workdirPath';

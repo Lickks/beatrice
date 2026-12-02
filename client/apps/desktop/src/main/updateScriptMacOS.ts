@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { MACOS_UPDATE_RELAUNCH_ARG } from './updateRelaunchSafety';
 
 /**

@@ -15,6 +15,7 @@
  * run `ssh <alias>` from the terminal. The pool itself is in-memory; on
  * app restart, hydrate() rebuilds it from disk.
  */
+// Modified by the Beatrice project.
 
 import { app, ipcMain, BrowserWindow } from 'electron';
 import fs from 'node:fs/promises';

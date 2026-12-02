@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * rsbBrowserBridge (renderer helper) — verifies the glue between the

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { spawnSync } from 'node:child_process';
 
 const DRIZZLE_PATH = 'apps/desktop/drizzle';

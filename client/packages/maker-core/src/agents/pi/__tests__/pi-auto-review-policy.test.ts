@@ -2,6 +2,7 @@
  * pi Auto-review adapter 单测 —— 只测「pi 工具名/入参 → 归一化动作」的映射与档位结果;
  * 判定逻辑本体的覆盖在 shared/auto-review.test.ts。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

@@ -377,6 +377,7 @@ export function IssueDetailBody({
   const hasNavigationTarget = detail.entries.some((e) => e.id === navigationTarget);
   useEffect(() => {
     if (!navigationTarget || !hasNavigationTarget || !scroller) return;
+    let cancelMount: (() => void) | void;
     let frame = requestAnimationFrame(() => {
       const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')]
         .some((node) => node.dataset.commentId === navigationTarget);
@@ -385,9 +386,14 @@ export function IssueDetailBody({
       const view = scroller.getBoundingClientRect();
       // 长描述把列表整个推到视口外时，先滚进列表，Virtuoso 得到可测量的那一行再定位。
       if (timelineBox && timelineBox.top >= view.bottom) scroller.scrollTop += timelineBox.top - view.top;
-      frame = requestAnimationFrame(() => jumpToTimelineComment(issueId, navigationTarget));
+      frame = requestAnimationFrame(() => {
+        cancelMount = jumpToTimelineComment(issueId, navigationTarget, scroller, true);
+      });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelMount?.();
+    };
   }, [issueId, navigationTarget, hasNavigationTarget, scroller, landingAttempt]);
   const landingRun = !hasLandingComment && detail.runs.some((run) => run.id === requestedRun) ? requestedRun : null;
   useEffect(() => {
@@ -585,6 +591,11 @@ export function IssueDetailBody({
     },
   } : undefined;
 
+  const jumpToLatest = !find.open && (
+    <JumpToLatest key={issue.id} issueId={issue.id} viewerId={catalog.me?.user_id}
+      scroller={scroller} entries={detail.entries} anchored={Boolean(peek)}
+      focusAfterJump={peek ? findRoot : null} />
+  );
   const page = (
     <TeamPage
       title={breadcrumb}
@@ -611,7 +622,7 @@ export function IssueDetailBody({
         <>
           <IssueFindBar find={find} />
           {!peek && <ThreadMinimap issueTitle={issue.title} threads={threads} subIssues={outlineSubIssues} scroller={scroller} />}
-          {!peek && !find.open && <JumpToLatest key={issue.id} issueId={issue.id} viewerId={catalog.me?.user_id} scroller={scroller} entries={detail.entries} />}
+          {!peek && jumpToLatest}
         </>
       }
       actions={
@@ -717,7 +728,7 @@ export function IssueDetailBody({
       }
     >
       <FindQueryProvider find={find}>
-        <div ref={setFindRoot} className="min-h-full">
+        <div ref={setFindRoot} tabIndex={peek ? -1 : undefined} className="min-h-full">
           <IssueDetailContent>
             <div data-outline="overview">
               <IssueTitleField issue={issue} onMerge={mergeIssue} />
@@ -781,12 +792,16 @@ export function IssueDetailBody({
               onCreated={createdToast}
             />
                         {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
+            {peek && !composerPrefs.sticky && (
+              <div className="sticky bottom-4 z-10 h-0">{jumpToLatest}</div>
+            )}
             <div
               data-comment-dock
               className={cn('pb-4 pt-3', !peek && 'max-[1099px]:pr-[var(--chat-launcher-clearance,0px)]', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
               data-sticky={composerPrefs.sticky || undefined}
               data-find-ignore
             >
+              {peek && composerPrefs.sticky && jumpToLatest}
               <CommentComposer
                 issue={issue}
                 runs={detail.runs}

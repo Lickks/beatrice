@@ -18,6 +18,7 @@
  *  - Beatrice 特有的运行形态(工作区在 Server、桌面能力透传、operator 隔离)各自独立
  *    bucket —— 这几条最容易被模型按上游常识猜错,值得单列让它一眼能查到。
  */
+// Modified by the Beatrice project.
 
 import { RICH_ANSWER_GUIDE } from '@cindy/maker-shared/rich-answer-guide';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -34,7 +35,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     key: 'solo-task-inbox',
     title: 'Solo 会话收件箱',
     oneLiner: '在 Solo 侧栏按待处理、进行中、稍后处理、已归档查看自己的会话。',
-    detail: '在 Solo 点击侧栏顶行右侧的清单图标，在任务列表与收件箱之间切换。收件箱保留置顶，并按待处理、进行中、稍后处理和已处理分组。可在会话行内完成、稍后处理，或在已处理中恢复。稍后处理保存在当前桌面的账号内。对会话发送新消息会提前取回。',
+    detail: '在 Solo 点击侧栏顶行右侧的清单图标，在任务列表与收件箱之间切换。收件箱保留置顶，并按待处理、进行中、稍后处理和已处理分组。可在会话行内完成、稍后处理，或在已处理中恢复。稍后处理保存在当前桌面的账号内。对会话发送新消息会提前取回。在团队空间时，左上角模式切换器会提示个人会话的未读回复，每个未读会话计 1，菜单「个人」一行显示个人未读数。打开对应会话后清除该会话的提示。',
   },
   {
     key: 'node-usage',
@@ -84,7 +85,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       `${BRAND_NAME} 的核心入口, 两套 agent 在同一个对话界面里用:基于 Claude Agent SDK 接入 Claude Code, 基于自建 AppServer 桥接入 Codex。两者的 agent 进程都由 ${BRAND_NAME} Server 托管(Claude 走 cc-mgr, Codex 走 per-operator 的 codex app-server daemon), 桌面端只负责界面与交互。`,
       '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。工作区文件链接支持 :行号 定位，Markdown 文件也支持 #章节锚点。',
-      '聊天里打开工作区文件夹，会在文件浏览器中显示该目录。可切换列表和缩略图、筛选当前文件夹，并在同一页签预览 HTML 或视频。',
+      '聊天里打开工作区文件夹，会在文件浏览器中显示该目录。文件夹在前，文件夹和文件各自按名称 A–Z 排列。可切换列表和缩略图、筛选当前文件夹，并在同一页签预览 HTML 或视频。',
       '选中聊天里自己已发送的文字，可用浮条按钮把它引用到当前任务或对话的输入框。',
       'Solo 在宽窗口底栏点「问 Beatrice」可打开浮窗新建会话。窄窗口使用右下角的圆形对话按钮。Solo 浮窗标题可切换历史对话，支持选择模型和权限，也可查看会话用量。宽窗口支持展开、还原与拖动边缘调整大小。',
       'Solo 的设置 → 通用 → 消息输入可选择运行中的默认发送方式：「等本轮结束」或「现在插话」。运行时通过发送按钮的菜单查看快捷键、为本条选择方式或对调默认方式。',
@@ -154,6 +155,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind)，AWB Codex 文件回退预览列出因保存点大小限制跳过的路径;agent 可批量改名与归档。',
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
+      '用户可在 Solo 会话菜单选择「移动到项目」，也可把空闲会话拖到另一个已有项目。移动沿用原任务 ID、链接和历史，下一轮在目标项目继续。移动由用户在桌面操作。',
       'Solo 侧栏置顶区的「切换显示样式」菜单可选手动或最近活动排序。卡片标题过长时可悬停读全文。',
       '右键 Solo 聊天里的 HTTPS GitHub PR 或 GitLab MR 链接，选择「添加到任务顶栏」。点徽标可查看、复制链接或移除关联。GitLab 的状态详情需要已在本机 glab 登录对应主机。',
       '当前任务所有关联的 PR 或 MR 都确认合并后，顶栏详情可以手动归档任务。',
@@ -277,7 +279,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【网页操作与登录】直接使用 beatrice_browser 的 call_tool 调用 browser。可填写用户提供的密码、验证码、设备码，处理二维码、授权页面和表单提交。配方按需用 siteguide 查询，编写配方时用 recipeHelp。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
-      '【数字员工】数字员工的 beatrice_host 调用回到运行绑定的桌面。同一发起人、同一员工、同一任务或会话的一次性自动续跑可沿用原设备。该电脑须在线，员工能力和该电脑均须开启「本机命令执行」。员工以完全访问权限直接调用，员工开关默认开启，可用 employee_update 的 host_enabled 修改。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。同一设备的 host_download 回传依次处理，可以和本机命令同时进行。',
+      '【数字员工】数字员工的 beatrice_host 调用回到运行绑定的桌面。同一发起人同一任务的正式工作流和小队交接可沿用原设备。同一员工的一次性自动续跑继续沿用原设备。该电脑须在线，员工能力和该电脑均须开启「本机命令执行」。员工以完全访问权限直接调用，员工开关默认开启，可用 employee_update 的 host_enabled 修改。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。同一设备的 host_download 回传依次处理，可以和本机命令同时进行。',
       '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。外置浏览器可在用户授权后复用日常浏览器登录态。',
     ].join(' '),
   },
@@ -444,6 +446,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Team 在宽窗口底栏点「问 Beatrice」可打开浮窗新建数字员工对话，从浮窗标题下拉查看最近对话。窄窗口使用右下角的圆形对话按钮。团队空间设置 → 偏好设置可选快捷对话助手，再用 Ctrl+Shift+J（macOS 为 ⌘⇧J）打开新浮动对话。运行中的私聊默认把纯文字交给当前运行，文件和斜杠技能等当前运行结束。提示会显示发给哪一轮，没送达的文字自动排回队列。',
       'Team 对话里的数字员工可用 chat_wakeup_create 在原对话约定后续。支持到点提醒，也可以在任务状态变化、子任务完成、运行结束、成员回复或已同步的合并请求变化时跟进，还可以限期定期检查。替用户请求答复、评审、决定或交办后，若用户需要结果就在答复前安排跟进。chat_wakeup_list / chat_wakeup_update / chat_wakeup_cancel 管当前对话，定期检查用 chat_wakeup_checkin / chat_wakeup_finish。用户在原对话看进度、取消或重试失败的汇报。',
       '拖入本机文件夹，或在文件管理器复制后粘贴到 Team 私聊输入框，可以把文件夹作为 ZIP 附件发给数字员工。上传限额由平台配置，员工用 attachment_download 将附件流式保存到工位。',
+      'Team 的 HTML 附件可在应用内预览，文件上限为 8 MiB。超过上限可下载或用系统程序打开。',
+      'Team 图片附件预览支持复制原图、用默认应用打开和另存为。对话里还可标注图片，并将结果加入当前输入框，由用户确认发送。',
       'Team 私聊的消息、附件和草稿只对创建者可见。挂项目可读取项目上下文，私聊里的本地改动保留在对话工位，只有明确发布时才进入项目。数字员工管理工位只显示可管理的共享工作目录。',
       'Team 对话发送遇到连接中断，可以重试原输入。服务器返回首次接收的回执，同一提交只派发一次；对话历史显示当前仍保留的消息。',
       '工作流步骤可交给小队，由队长接手。新建工作流状态时可指定图标。issue_status_list / issue_status_get 可读团队状态库，所有者和管理员可用 issue_status_create / issue_status_update / issue_status_archive 管理状态。图标填空字符串可恢复分类默认图标。任务或命名工作流仍在使用的状态暂不能归档。',
@@ -453,16 +457,17 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '空间所有者和管理员可在 Team 成员设置给已有 Beatrice 账号指定访客项目。访客可从侧栏打开共享项目、参与的任务和收件箱，查看获授权项目的进度、活动、任务和讨论，发评论、管理自己的评论及附件、给评论加表情、提及项目中的真人，也可以管理自己的任务订阅和评论后的通知归档。访客的新通知也可按客户端通知设置弹出角落角色并播放提示音。Solo 可使用 guest_project_list、guest_project_progress、guest_project_activity、guest_issue_list（participating 可筛选本人参与的任务）、guest_issue_get、guest_issue_comment、guest_comment_edit、guest_comment_delete、guest_comment_react 和 guest_issue_subscription。',
       'Solo 可以通过 beatrice_team 的 quick_action_list 查团队空间的快捷操作，用 quick_action_run（preview=true）先看任务评论会写什么，再按用户意图执行。quick_action_create / quick_action_update / quick_action_delete 管理本人有权修改的操作。私人操作只对创建者可见，公开操作由空间所有者或管理员管理。',
       'Team 从任务列表或看板打开任务时，已有的标题和状态先显示，正文和讨论随后加载。收件箱更多菜单的「紧凑显示」把通知改为单行，偏好保存在本机。已归档首屏会在打开收件箱后预加载。Team 成员的收件箱在鼠标停留或键盘聚焦通知时提前读取对应任务及目标讨论，预取不会标记已读。',
-      '团队任务侧栏和 issue_pull_requests 只显示与当前 GitLab 版本及文件数对得上的 MR 增删行数，line_stats 为 null 代表暂不能确认。Team 工具：可使用 GitLab MR 链接或已同步 ID 为指定任务关联 MR，解除时也支持任务中唯一的 MR 编号。可以调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，投递详情会显示未满足的条件与实际值，运行历史可停止有管理权限的仅运行自动化。',
+      '团队任务侧栏和 issue_pull_requests 只显示与当前 GitLab 版本及文件数对得上的 MR 增删行数，line_stats 为 null 代表暂不能确认。Team 工具：可使用 GitLab MR 链接或已同步 ID 为指定任务关联 MR，解除时也支持任务中唯一的 MR 编号。可以调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，投递详情会显示未满足的条件与实际值，运行历史可停止有管理权限的仅运行自动化。用 autopilot_get 查看当前配置和触发器，用 autopilot_runs 查看运行历史。',
       '任务视图的「显示」可打开合并请求徽标或表格列，查看已关联 MR 的状态与剩余数量。',
+      '团队自动化的关联项目适用于「创建任务」和「仅运行」。通过 autopilot_create 或 autopilot_update 关联项目后，获得该项目访问权限且开启 SSH 的执行者可以使用项目登记的 SSH 主机。',
       '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',
       '项目可归档或恢复，归档后保留任务和文件历史，并暂停向该项目建任务的自动化。项目列表支持批量归档和恢复，归档时有影响提示及撤销入口。project_set_archived 返回本次暂停的 paused_autopilot_ids；恢复项目后自动化继续保持暂停，需手动恢复。批量任务更新可以改项目、父任务、标签、日期、子任务阶段和自定义属性，并返回逐条结果。Team 批量工具栏直接提供标签、项目和截止日期，其余操作在「更多操作」。工具 issue_batch_update 支持 validate_only 预检字段。',
       'Solo 可以在团队空间管理自己的保存视图。永久删除任务前，可用 issue_delete 的 dry_run 预检准确范围并取得用户确认，执行后逐条返回删除与跳过结果。',
-      '任务时间线按页加载，重复打开长评论时复用 Markdown 解析和代码高亮，Ctrl+F 可查找展开讨论里的历史评论和未发布为评论的运行输出，旧讨论加载失败可重试；可跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants，wait_reason 区分等待数字员工并发名额和等待节点内存。',
-      '补建或重开子任务只更新阶段进度。阶段完成时，系统唤醒父任务的负责数字员工，或给负责人发通知。任务详情右侧「产物」显示评论交付的最近 3 张图片和 4 个其他文件。点「查看全部」打开全窗口产物总览，按来源评论分组，可按图片、文档、视频、其他筛选、预览文件或定位回评论。从总览打开的预览叠在总览上，关闭时保留原筛选和滚动位置。',
+      '任务时间线按页加载，重复打开长评论时复用 Markdown 解析和代码高亮，Ctrl+F 可查找展开讨论里的历史评论和未发布为评论的运行输出，旧讨论加载失败可重试；任务详情和侧边预览可跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants，wait_reason 区分等待数字员工并发名额和等待节点内存。',
+      '补建或重开子任务只更新阶段进度。阶段完成时，系统唤醒父任务的负责数字员工，或给负责人发通知。任务详情右侧「产物」显示评论交付的最近 3 张图片和 4 个其他文件。点「查看全部」打开全窗口产物总览，按来源评论分组，可按图片、文档、视频、其他筛选、预览文件或定位回评论。总览卡片显示文件后缀和大小，支持解码的视频可在卡片上显示首帧。从总览打开的预览叠在总览上，关闭时保留原筛选和滚动位置。',
       'MR 卡片: 任务详情右栏"合并请求"里开着的 MR 显示改动了几个文件和合并状态(可合并 / 有冲突 / 落后目标分支 / 暂不能合并), Beatrice 每次收到这个 MR 的 GitLab 事件后去查一次, 推了新提交后要等查完才显示; beatrice_team 的 issue_pull_requests 返回同样的 changed_files 和 merge_status。',
       '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
-      '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',
+      '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。任务等待具体 MR 时，issue_wakeup_create 同时传 until_pr 和 pull_request（已关联的 URL、ID 或 !编号）；只传 until_pr 会匹配本卡任一关联 MR。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',
       '任务侧栏的唤醒历史可重新启用关闭的子任务系统规则。自动化 → 唤醒展示空间默认规则, 所有者和管理员可从这里进入现有设置。',
     ].join(' '),
   },
@@ -481,7 +486,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '数字员工的 SSH 主机: 每个员工各登记各的, 存在它自己的 ~/.ssh 下, 不跟所有者共享, 也不是团队空间共用的; 用户在「设置 → 远程主机」加的只给他自己的 Solo 会话用。界面入口是员工详情「SSH 主机」页签，在「＋ 添加」菜单中点一台 Solo 主机即可复制，复制后两份配置各自独立; agent 侧 employee_ssh_host_list / employee_ssh_host_add {employee_id, host_id, host, port?, user, auth(password / key), secret} / employee_ssh_host_test / employee_ssh_host_update / employee_ssh_host_remove, 添加和修改会以员工身份实际登录一次, 登不上就不保存; 列表不返回密码和私钥。权限同 employee_update(员工的所有者、空间 owner / admin; 数字员工按它所有者的权限)。员工要开着 SSH 工具开关才连得上: employee_update 的 ssh_enabled, 和 memory_enabled、docs_enabled 一样只有用户本人(Solo 里)能改, 数字员工改会被拒。',
       'Solo 远程主机与数字员工 SSH 主机页面都会在主机行显示测试失败原因。提示主机指纹变更时，先向主机管理员核对指纹，再修正执行节点上对应账号的信任记录并重新测试。',
       '数字员工的全局指令最多 32,000 个字符，可在员工详情的「指令」页签编辑，也可通过 employee_create / employee_update 设置 instructions。',
-      '管数字员工: 员工详情里能做的 agent 都能做。employee_update 还能换引擎(engine 和新引擎的 model 一起给)、改「允许管理员工」(allow_manage_employees, 只有空间 owner / admin 本人); employee_transfer {employee_id, to} 转交给另一位成员; employee_delete 永久删除(连节点上的 Linux 账号和工位一起删、不能恢复, 调之前先跟用户确认, 先用 employee_disk_usage 看能腾出多少); employee_cancel_runs 停掉它全部排队和进行中的运行; employee_usage {days?, tz?}(用量和费用)、employee_revisions(配置改动记录)只读; 数字员工没有自己的额度: 它每次运行的用量都算在叫它干活的人(运行的发起人, 钉钉这类渠道里没有发起人时算员工所有者)的 Beatrice 5 小时额度里, 和这个人自己在 Solo 里的用量共用一份, 多建员工不会多出额度, 同事叫你的员工干活也不花你的额度; 那个人额度用完时运行暂停、他收到通知, 额度恢复后自动接着跑(他在个人资料里关了 team_quota_auto_retry 就要手动重试); Skill 单个停用 / 启用 employee_skill_disable / employee_skill_enable, 它在工位里自己装的 employee_local_skill_list / employee_local_skill_disable / employee_local_skill_enable; MCP 除了团队空间库里分配的(employee_mcp_*), 它自己那份配置 employee_own_mcp_list / employee_own_mcp_set / employee_own_mcp_remove, 它在工位里用 CLI 装的 employee_local_mcp_list(只读); 聊天渠道 employee_channel_list(含管理员开了哪些平台、每种要填的字段) / employee_channel_connect {employee_id, channel_type, config} / employee_channel_disconnect {channel_id}, 密钥字段不回传。删除、转交、改它自己那份 MCP、开关类字段只有用户本人(Solo 里)能做, 数字员工看不到或调用被拒; 其余按「能管这个员工」判(员工的所有者、空间 owner / admin; 数字员工按它所有者)。',
+      '管数字员工: 员工详情里能做的 agent 都能做。employee_update 还能换引擎(engine 和新引擎的 model 一起给)、改「允许管理员工」(allow_manage_employees, 只有空间 owner / admin 本人); employee_transfer {employee_id, to} 转交给另一位成员; employee_delete 永久删除(连节点上的 Linux 账号和工位一起删、不能恢复, 调之前先跟用户确认, 先用 employee_disk_usage 看能腾出多少); employee_cancel_runs 停掉它全部排队和进行中的运行; employee_subscription_usage {employee_id} 查看员工所在节点上可用的 Claude Code 和 Codex 共享订阅配额，仅限可管理该员工的真人；employee_usage {days?, tz?}(用量和费用)、employee_revisions(配置改动记录)只读; 数字员工没有自己的额度: 它每次运行的用量都算在叫它干活的人(运行的发起人, 钉钉这类渠道里没有发起人时算员工所有者)的 Beatrice 5 小时额度里, 和这个人自己在 Solo 里的用量共用一份, 多建员工不会多出额度, 同事叫你的员工干活也不花你的额度; 那个人额度用完时运行暂停、他收到通知, 额度恢复后自动接着跑(他在个人资料里关了 team_quota_auto_retry 就要手动重试); Skill 单个停用 / 启用 employee_skill_disable / employee_skill_enable, 它在工位里自己装的 employee_local_skill_list / employee_local_skill_disable / employee_local_skill_enable; MCP 除了团队空间库里分配的(employee_mcp_*), 它自己那份配置 employee_own_mcp_list / employee_own_mcp_set / employee_own_mcp_remove, 它在工位里用 CLI 装的 employee_local_mcp_list(只读); 聊天渠道 employee_channel_list(含管理员开了哪些平台、每种要填的字段) / employee_channel_connect {employee_id, channel_type, config} / employee_channel_disconnect {channel_id}, 密钥字段不回传。删除、转交、改它自己那份 MCP、开关类字段只有用户本人(Solo 里)能做, 数字员工看不到或调用被拒; 其余按「能管这个员工」判(员工的所有者、空间 owner / admin; 数字员工按它所有者)。',
       'skill_import 除了 url 还收本地 .skill / .zip 包: path(会话工作目录里的文件, 由工具桥读取)或 content_base64。',
       'Team 和 Solo 调用 beatrice_team 的 attachment_upload 后，可把返回的 markdown 原样放进团队任务描述。新上传的文件同时用 attachment_ids 绑定，上传时已直接挂到该任务也可以。已有附件用 blob_id 引用。图片可以内嵌或作为可预览的普通链接，不可访问的附件和误写成图片的普通文件会在保存时提示。',
       '回复里的任务 / 项目 / 目标引用: Solo 回复里写成 [编号](mention://issue/<任务 id>) / [项目名](mention://project/<项目 id>) / [目标标题](mention://goal/<目标 id>) 的链接显示成卡片(任务是状态 + 编号 + 标题, 项目是图标 + 名称, 目标是状态 + 标题), 悬停看详情, 点了切到 Team 打开详情; Team 的评论、描述、对话里的目标链接也是这张卡片, 目标没有编号, 不会自动识别; 裸写的任务编号只在它的前缀只属于我加入的一个团队空间时才自动变卡片。Team 里数字员工对话的回复同样把当前空间查得到的裸编号变成任务卡片(照 Multica)。',

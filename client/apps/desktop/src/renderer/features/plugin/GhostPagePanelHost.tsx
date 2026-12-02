@@ -6,6 +6,7 @@
  * leave is the "面板收束" contract (panels never persist outside the Plugin page).
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+// Modified by the Beatrice project.
 
 import { Puzzle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

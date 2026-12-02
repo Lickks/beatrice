@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { z } from 'zod';
 import { TASK_TAG_COLORS, type TaskTagRequest, type TaskTagResult } from '@cindy/maker-shared/task-tags';
 import type { LiziMcpSessionContext } from '../types.js';

@@ -8,6 +8,7 @@
  * + toast + 失败回滚)。跨实例同步由 main 的文件变更监听负责(见 device-link/index.ts),
  * 渲染层只反映本进程当前值。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

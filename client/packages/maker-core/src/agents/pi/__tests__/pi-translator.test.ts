@@ -2,6 +2,7 @@
  * pi translator 单测 —— 纯函数,验证事件映射正确性(不 spawn pi / 不连网关)。
  * 重点:compaction 边界事件、turn 级 usage 累计与 done 上报、reset 时机。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

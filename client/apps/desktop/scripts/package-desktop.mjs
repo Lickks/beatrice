@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 
 // =============================================================================
 // package-desktop.mjs — 桌面端统一打包入口(只打包,不发布)
@@ -605,6 +606,7 @@ async function main() {
       files,
       signing,
     });
+    if (process.env.BEATRICE_PUBLIC_BUILD === '1') buildInfo.publicBuild = true;
     buildInfoPath = path.join(artifactDir, 'build-info.json');
     fs.writeFileSync(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n');
 

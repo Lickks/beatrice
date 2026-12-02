@@ -3,6 +3,7 @@
  * 判据与 payload 解析、账本清洗刻意保持一致:这一族在 #1103 / #1224 里反复漏过。
  * 只测纯函数,不碰 electron-store。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

@@ -9,6 +9,7 @@
  * 旧草稿里曾保存过的 `mentionChip(kind=slash)` 会在首个 transaction 中无损迁移
  * 回纯文本,同时保留其后的原有空格与正文。
  */
+// Modified by the Beatrice project.
 import { Extension, type Editor } from '@tiptap/core';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by the Beatrice project.
 
 import { execFileSync } from 'node:child_process';
 

@@ -17,6 +17,7 @@
  *    computer server 的 textResult(x, true) 亦然)。成功结果可能很大(如
  *    get_chat_history 单页上千条消息),不能为遥测多付一次 O(size) 反序列化。
  */
+// Modified by the Beatrice project.
 
 import type { LiziMcpLogger } from './types.js';
 

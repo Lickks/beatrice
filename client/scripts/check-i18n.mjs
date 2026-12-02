@@ -18,6 +18,7 @@
  *
  * 用法:node scripts/check-i18n.mjs(root: bun run check:i18n)
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

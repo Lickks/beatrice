@@ -7,6 +7,7 @@
  * - 出现 / 消失动画也由这两个类统一提供,调用处不再挂 animate-* 类。
  * 侧边抽屉(Radix Dialog 做的右侧面板)只共用遮罩,面板按抽屉自己的样式。
  */
+// Modified by the Beatrice project.
 import { readFileSync, readdirSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 

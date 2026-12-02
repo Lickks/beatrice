@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   GHOST_LOCALES,
   GHOST_MANIFEST_SUMMARY_MAX_CHARS,

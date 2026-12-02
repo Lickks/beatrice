@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export interface SessionRemovalOperationDeps {
   isOwnerCurrent(): boolean;
   isSessionStillRemovable(sessionId: string): Promise<boolean>;

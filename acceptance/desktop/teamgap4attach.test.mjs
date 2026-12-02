@@ -189,8 +189,11 @@ test(acc.case('D-2294', '交付物网格从桌面 IPC 读小图，点开查看�
     await image.decode();
     return [image.naturalWidth, image.naturalHeight];
   }), [2560, 1800]);
+  const sidebarLightbox = page.locator('[data-lightbox-layer]');
+  await page.waitForFunction(() => document.querySelector('[data-lightbox-layer]')?.contains(document.activeElement));
   await page.keyboard.press('Escape');
-  await viewer.waitFor({ state: 'hidden' });
+  await sidebarLightbox.waitFor({ state: 'hidden' });
+  await tile.and(page.locator(':focus')).waitFor();
   await page.getByRole('button', { name: /查看全部/ }).click();
   const overview = page.locator('[data-deliverables-overview]');
   await overview.getByRole('button', { name, exact: true }).click();
@@ -225,7 +228,7 @@ test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不�
   await bigImage().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-1446', '对话历史中的大 PNG 显示缩略图，点开看原图并翻到文本附件'), async () => {
+test(acc.case('D-1446', '对话历史中的大 PNG 显示缩略图，按钮和方向键可在原图与文本附件间翻页'), async () => {
   const { space, chat } = await spaceWithChat();
   const original = await makeLargePng();
   const ids = [
@@ -259,9 +262,36 @@ test(acc.case('D-1446', '对话历史中的大 PNG 显示缩略图，点开看�
   await press(image);
   await bigImage().waitFor();
   assert.equal((await position().innerText()).replace(/\s/g, ''), '1/2');
-  await press(page.getByRole('button', { name: '下一个', exact: true }));
+  const layer = page.locator('[data-lightbox-layer]');
+  await page.waitForFunction(() => document.querySelector('[data-lightbox-layer] img')?.naturalWidth > 0);
+  for (const name of ['复制图片', '用默认应用打开', '另存为…', '标注', '发送到对话']) {
+    await layer.getByRole('button', { name, exact: true }).waitFor();
+  }
+  const counter = await position().boundingBox();
+  const action = await layer.getByRole('button', { name: '复制图片', exact: true }).boundingBox();
+  assert.ok(counter && action && counter.y + counter.height < action.y, '页码应该位于工具栏上方');
+  await press(layer.getByRole('button', { name: '标注', exact: true }));
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await bigImage().count(), 1, '标注时不应翻到下一项');
+  await page.keyboard.press('Escape');
+  await position().waitFor();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal((await position().innerText()).replace(/\s/g, ''), '1/2');
+  await page.keyboard.press('ArrowRight');
   await preview().locator('[data-preview-text]').getByText('acc-对话文本').waitFor();
   assert.equal((await position().innerText()).replace(/\s/g, ''), '2/2');
+  const previous = page.getByRole('button', { name: '上一个', exact: true });
+  await page.keyboard.press('ArrowRight');
+  assert.equal((await position().innerText()).replace(/\s/g, ''), '2/2');
+  await page.keyboard.press('ArrowLeft');
+  await bigImage().waitFor();
+  assert.equal((await position().innerText()).replace(/\s/g, ''), '1/2');
+  await press(page.getByRole('button', { name: '下一个', exact: true }));
+  await preview().locator('[data-preview-text]').getByText('acc-对话文本').waitFor();
+  await press(previous);
+  await bigImage().waitFor();
+  await page.keyboard.press('Escape');
+  await bigImage().waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-1447', '对话输入框：选取、粘贴、拖放同一张大 PNG，均显示缩略图；普通图片和文本保留原行为'), async () => {

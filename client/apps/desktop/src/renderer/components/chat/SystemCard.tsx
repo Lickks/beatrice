@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { formatCompactionDuration, formatSessionDuration, formatShellDuration } from '@/lib/sessionDurationFormat';
 /**
  * SystemCard

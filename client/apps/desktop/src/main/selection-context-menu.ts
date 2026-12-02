@@ -9,6 +9,7 @@
  * Browser-only actions such as reload, view source, and inspect are never
  * included.
  */
+// Modified by the Beatrice project.
 import {
   app,
   Menu,

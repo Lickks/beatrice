@@ -9,6 +9,7 @@
  * 也传不进任何路径（`docs/dev-rules/electron-security-and-process-boundaries.md`
  * §5：不把「Renderer 传来一个绝对路径」视为授权）。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

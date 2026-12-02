@@ -13,6 +13,7 @@
  *   - All blob-URL thumbnail logic has been removed (the same xdt-image:// URL
  *     is used for the input-area chip and persistent message rendering).
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -14,6 +14,7 @@
  * 与既有聚焦单测的关系:reconcileRemoteMessages / remoteHistoryOriginReconcile 锁单点行为,
  * 本套锁「多步骤交织」的整体回路(live push 与丢帧 heal 同时发生时仍正确)。node 环境、不引 RTL。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Message, Session } from '@/lib/ccAgent.types';

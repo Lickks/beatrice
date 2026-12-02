@@ -10,6 +10,7 @@
  * 行几何（pitch / padding）也在这里：虚拟器估算行高、滚动锚点把 scrollTop 换算
  * 成行索引，两边必须用同一组常量，写两份迟早会漂移。
  */
+// Modified by the Beatrice project.
 
 import type { DirEntry } from '../hooks/useFileTree';
 import {

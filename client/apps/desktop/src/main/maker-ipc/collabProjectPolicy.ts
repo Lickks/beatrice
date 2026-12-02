@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { throwIpcError } from '../utils/ipcValidate.js';
 
 export interface CollabProjectPolicyContext {

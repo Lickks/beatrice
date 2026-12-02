@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 import { act, fireEvent, render as renderComponent, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { useState, type ReactElement } from 'react';

@@ -7,6 +7,7 @@
  *  - 计划模式期间 setPermissionMode 只记账不 push SDK, 退出时落到最新底层档
  *  - ExitPlanMode 批准 → 自动退出计划模式 (plan_mode_changed 事件 + SDK 切回底层档)
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

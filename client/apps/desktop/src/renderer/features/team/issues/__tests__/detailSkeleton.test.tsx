@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -38,6 +38,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { TeamApiError } from '../../api';
+import { resetComposerPrefsForTest, setComposerPrefs } from '../../comments/composerPrefs';
 import { teamQueryClient } from '../../query/client';
 import { IssueDetailBody } from '../../pages/IssueDetailPage';
 
@@ -55,6 +56,44 @@ afterEach(() => {
   cleanup();
   teamQueryClient.clear();
   get.mockReset();
+  localStorage.removeItem('beatrice.team.commentComposer.v1');
+  resetComposerPrefsForTest();
+});
+
+describe('任务预览的跳到最新', () => {
+  it.each([true, false])('在评论框吸底为 %s 时定位按钮并跳到当前预览末尾', async (sticky) => {
+    setComposerPrefs({ sticky });
+    get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/issues/i1') return ISSUE;
+      if (path.endsWith('/timeline')) return { entries: [{ id: 'a1', type: 'activity', created_at: '2026-01-01' }] };
+      if (path.endsWith('/children')) return { issues: [], groups: [] };
+      return [];
+    });
+    const { container } = mount({ leading: null, trailing: null, onDeleted: () => {} });
+    await screen.findByTestId('timeline');
+    const timeline = screen.getByTestId('timeline');
+    const scroller = timeline.closest<HTMLElement>('[data-team-page-body]')!;
+    const dock = scroller.querySelector<HTMLElement>('[data-comment-dock]')!;
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 1000 },
+      clientHeight: { value: 400 },
+    });
+    scroller.scrollTop = 150;
+    fireEvent.scroll(scroller);
+    const jump = await screen.findByRole('button', { name: 'detail.jumpLatest' });
+    expect(container.contains(jump)).toBe(true);
+    expect(sticky ? jump.parentElement : jump.parentElement?.nextElementSibling).toBe(dock);
+
+    act(() => jump.focus());
+    fireEvent.click(jump);
+    expect(scroller.scrollTop).toBe(1000);
+    expect(screen.queryByRole('button', { name: 'detail.jumpLatest' })).toBeNull();
+    expect(document.activeElement).toBe(scroller.firstElementChild);
+
+    scroller.scrollTop = 150;
+    fireEvent.scroll(scroller);
+    expect(screen.getByRole('button', { name: 'detail.jumpLatest' })).toBeTruthy();
+  });
 });
 
 describe('任务详情加载骨架', () => {

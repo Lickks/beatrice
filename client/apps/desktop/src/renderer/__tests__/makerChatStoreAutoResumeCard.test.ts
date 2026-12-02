@@ -12,6 +12,7 @@
  * 2. **进行中**（`applyInputProjection`）：`autoResumePending` 期间在流末尾挂一条
  *    ephemeral 提示卡且 `error` 保持空；接管结束或错误回落时撤掉。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

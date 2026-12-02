@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { EventEmitter } from 'node:events';
 import * as os from 'node:os';
 import * as path from 'node:path';

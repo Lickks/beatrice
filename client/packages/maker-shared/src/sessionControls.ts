@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { messageContentToPreview } from './messageNormalize.js';
 import type {
   MobileCodexRateLimitResetCredit,

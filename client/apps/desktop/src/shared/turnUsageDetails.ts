@@ -2,6 +2,7 @@
  * TurnUsageDetails — per-turn token/cache detail attached to the final assistant
  * message. Stored in messages.agent_meta so old DB schema stays unchanged.
  */
+// Modified by the Beatrice project.
 
 import {
   addCompatibleRegionalMoney,

@@ -31,8 +31,12 @@ mkdir -p "$locks"
 exec 9>>"$locks/lab.lock"
 flock -w "${ACC_LOCK_WAIT:-10800}" 9 || exit 75
 printf '%s\n' "Team 批次 $CI_PIPELINE_ID（$TEAM_BATCH_SHA）" > "$locks/lab.owner"
-trap 'rm -f "$locks/lab.owner"' EXIT
-ACC_LOCK_HELD=1 ACC_DEPLOY_REF="$TEAM_BATCH_SHA" sh acceptance/ci/lab_deploy.sh
+deploy_launcher=
+trap 'rm -f -- "$locks/lab.owner" "${deploy_launcher:-}"' EXIT
+# 部署入口来自流水线提交，镜像和用例仍使用本批固定的候选提交。
+deploy_launcher=$(mktemp)
+git show "$CI_COMMIT_SHA:acceptance/ci/lab_deploy.sh" > "$deploy_launcher"
+ACC_LOCK_HELD=1 ACC_DEPLOY_REF="$TEAM_BATCH_SHA" sh "$deploy_launcher"
 if [[ "$TEAM_BATCH_CLIENT" == linux-package ]]; then
   docker run --rm --init --memory 2g --shm-size 256m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e LANGUAGE=zh_CN:zh -v "$PWD/${deb[0]}:/input.deb:ro" \

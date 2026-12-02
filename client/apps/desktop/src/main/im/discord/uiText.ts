@@ -4,6 +4,7 @@
  * Discord 渠道的用户文案包。P1 Discord 只支持 DM, 不启用 threadScoped, 因此
  * 只提供共享编排层的非 thread 文案字段。
  */
+// Modified by the Beatrice project.
 
 import type { IMUnsupportedEntry } from '@cindy/im';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ItemEnvelope, ToolRequestUserInputQuestion } from './app-server/protocol.js';
 
 /** Codex async questions (0.158+) arrive as messages, not server requests. */

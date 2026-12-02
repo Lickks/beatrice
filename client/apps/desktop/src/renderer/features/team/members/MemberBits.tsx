@@ -110,9 +110,11 @@ export function MemberHoverCard({ userId, children, avatarTrigger }: {
 export function EmployeeHoverCard({
   employeeId,
   children,
+  isolateContentEvents,
 }: {
   employeeId: string;
   children: ReactNode;
+  isolateContentEvents?: boolean;
 }) {
   const { t } = useTranslation('teamEmployees');
   return (
@@ -120,6 +122,7 @@ export function EmployeeHoverCard({
       label={t('profileCard.label')}
       card={<EmployeeProfileCard employeeId={employeeId} />}
       avatarTrigger
+      isolateContentEvents={isolateContentEvents}
     >
       {children}
     </HoverCard>

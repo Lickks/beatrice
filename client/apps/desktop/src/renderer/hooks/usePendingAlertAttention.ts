@@ -39,6 +39,7 @@
  *
  * 模块级单例:sidebar 可能重挂载(路由切换),窗口生命周期内只首拉一次。
  */
+// Modified by the Beatrice project.
 
 import { useEffect } from 'react';
 import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';

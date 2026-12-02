@@ -2,6 +2,7 @@
  * git-context/prStatusService 单测 — 状态映射、TTL 缓存、in-flight 去重、
  * no-token 降级(不缓存)、404/网络错误映射。依赖全注入,零网络零 Electron。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi } from 'vitest';
 

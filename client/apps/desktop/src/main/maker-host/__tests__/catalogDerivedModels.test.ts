@@ -9,6 +9,7 @@
  *   2. 注入后的目录按 provider 序 flatMap + id 首见去重,per-agent 分叉字段透传;
  *   3. refreshCatalogDerivedModels 原地 splice(已建会话持引用可见新目录)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 

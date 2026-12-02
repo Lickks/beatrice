@@ -10,6 +10,7 @@
  *   const { capabilities } = useAgentCapabilities('claude-code');
  *   capabilities?.availableModels.map(...);
  */
+// Modified by the Beatrice project.
 import { useEffect, useState } from 'react';
 
 import { createLogger } from '@/lib/logger';

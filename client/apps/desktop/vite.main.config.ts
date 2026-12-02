@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
@@ -33,10 +34,13 @@ export default defineConfig(({ mode }) => {
     Object.prototype.hasOwnProperty.call(process.env, key)
       ? process.env[key] ?? ''
       : allEnv[key] ?? '';
-  const controlPlaneUrl = readMainEnv('AWB_CONTROL_PLANE_URL').trim().replace(/\/+$/, '');
-  const controlPlane = controlPlaneUrl ? new URL(controlPlaneUrl) : null;
-  if (!controlPlane || !['http:', 'https:'].includes(controlPlane.protocol)) {
-    throw new Error('AWB_CONTROL_PLANE_URL must be an HTTP or HTTPS URL');
+  const publicBuild = process.env.BEATRICE_PUBLIC_BUILD === '1';
+  const controlPlaneUrl = publicBuild ? '' : readMainEnv('AWB_CONTROL_PLANE_URL').trim().replace(/\/+$/, '');
+  if (!publicBuild) {
+    const controlPlane = controlPlaneUrl ? new URL(controlPlaneUrl) : null;
+    if (!controlPlane || !['http:', 'https:'].includes(controlPlane.protocol)) {
+      throw new Error('AWB_CONTROL_PLANE_URL must be an HTTP or HTTPS URL');
+    }
   }
   const flavor = process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? 'upstream' : 'awb';
   // AWB 产品构建的端点清单在打包期烘焙进 bundle:内网/断网首装不经公网 CDN 闸门
@@ -60,6 +64,16 @@ export default defineConfig(({ mode }) => {
       alias: [
         { find: '@beatrice/device-link-runtime', replacement: deviceLinkRuntime },
         { find: '@beatrice/device-link-bootstrap', replacement: deviceLinkBootstrap },
+        {
+          find: '@beatrice/desktop-im',
+          replacement: path.resolve(configDir, `src/main/product-runtime/desktopIm.${flavor}.ts`),
+        },
+        {
+          find: '@beatrice/local-claude-proxy',
+          replacement: path.resolve(configDir, flavor === 'awb'
+            ? 'src/main/product-runtime/localClaudeProxy.awb.ts'
+            : 'src/main/maker-host/anthropic-compat-proxy-host.ts'),
+        },
         ...(mode === 'production'
           ? [{ find: '@cindy/auth-client/fixtures', replacement: loginFixturesStub }]
           : []),

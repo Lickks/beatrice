@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

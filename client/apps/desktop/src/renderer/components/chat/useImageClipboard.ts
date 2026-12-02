@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useTranslation } from 'react-i18next';
 import {
   burnInAnnotations,
@@ -25,7 +26,7 @@ export function localImageFileParams(src: string): { url?: string; filePath?: st
 }
 
 /** Shared by inline images, attachment thumbnails and the preview toolbar. */
-export function useImageClipboard(src: string) {
+export function useImageClipboard(src: string, readSource?: () => ReturnType<typeof loadImageSourceBase64>) {
   const { t } = useTranslation();
   const localParams = localImageFileParams(src);
 
@@ -38,7 +39,7 @@ export function useImageClipboard(src: string) {
         if (!result.success) throw new Error(result.error || 'Image copy failed');
       } else {
         stage = 'read';
-        const source = await loadImageSourceBase64(src);
+        const source = await (readSource ? readSource() : loadImageSourceBase64(src));
         stage = 'encode';
         const { blob } = await burnInAnnotations(source, strokes, 'image/png');
         stage = 'clipboard';
@@ -80,7 +81,7 @@ export function useImageClipboard(src: string) {
   }
 
   return {
-    canCopy: isImageBytesReachable(src),
+    canCopy: Boolean(readSource) || isImageBytesReachable(src),
     canReveal: localParams !== null,
     copyImage,
     revealImage,

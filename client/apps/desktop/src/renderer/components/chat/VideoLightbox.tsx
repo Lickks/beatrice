@@ -16,6 +16,7 @@
  *     the user explicitly clicked the cover to open the lightbox. Audio
  *     previews do not loop, and unmounting always pauses the element.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';

@@ -1,4 +1,5 @@
 /** Desktop item projection for the shared work-run grouping algorithm. No UI side effects. */
+// Modified by the Beatrice project.
 import { isContinuationMessage } from '@cindy/maker-shared/synthetic-trigger';
 import {
   backgroundBashResultIsLaunchReceipt,

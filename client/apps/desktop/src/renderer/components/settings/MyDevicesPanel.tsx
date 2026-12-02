@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 /**
  * MyDevicesPanel —— 「远程控制」页统一的「我的设备」面板。

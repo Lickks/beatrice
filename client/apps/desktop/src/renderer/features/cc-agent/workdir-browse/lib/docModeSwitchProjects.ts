@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isDialogueSession } from '@/lib/sessionKind';
 import type { Session } from '@/lib/ccAgent.types';
 import {

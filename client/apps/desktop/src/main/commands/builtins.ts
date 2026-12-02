@@ -9,6 +9,7 @@
  * main dispatch"这条同一条路径, renderer 不需要"判断这个命令是不是 local"的分支
  * 逻辑。哪怕命令最终效果是 UI, 决策权和命名权也归 main 拥有。
  */
+// Modified by the Beatrice project.
 
 import { spawn } from 'node:child_process';
 import { BrowserWindow, webContents } from 'electron';

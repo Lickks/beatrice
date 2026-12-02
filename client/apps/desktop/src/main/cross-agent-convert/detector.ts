@@ -9,6 +9,7 @@
  * 集合类（agents/hooks）按子项粒度枚举：subItems 列出每个待转换的具体单位。
  * Skill 使用同一份 SKILL.md + 双目录兼容链接，不属于跨 Agent 格式转换。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';

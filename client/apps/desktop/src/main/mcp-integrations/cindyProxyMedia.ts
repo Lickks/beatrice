@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createCindyProxyMediaService } from '../cindy-proxy-media/service.js';
 import type { CindyProxyMediaService } from '../cindy-proxy-media/types.js';
 import {

@@ -533,6 +533,7 @@ class RunService:
         usage_parent_run_id: str | None = None,
         continuation_of: tm.TeamRun | None = None,
         inherit_host: bool = True,
+        issue_host_handoff: bool = False,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
@@ -547,7 +548,13 @@ class RunService:
             workflow_step = workflow_step or source.workflow_step
             if inherit_host and source.employee_id == employee_id:
                 host_source = source
+        if issue_host_handoff and issue_id and not chat_id and originator_user_id and host_source is None:
+            host_source = desktop_host.issue_handoff_source(
+                session, space_id=employee.space_id, issue_id=issue_id, originator_user_id=originator_user_id,
+            )
         device = desktop_host.attach_to_context(context, originator_user_id, continuation=host_source)
+        if device and issue_id and (bound_issue := session.get(tm.TeamIssue, issue_id)) is not None:
+            context["desktop_host_project_id"] = bound_issue.project_id
         usage_squad = squad_id
         source_id = usage_parent_run_id or delegated_from_run_id or handoff_source_run_id or rerun_of_run_id
         if not usage_squad and source_id:
@@ -889,12 +896,22 @@ class RunService:
     # 节点侧：领取
     # ------------------------------------------------------------------
 
+    def migration_dispatch_guard(self):
+        """A migration start and dispatch must not both take the same employee."""
+        return self._claim_lock
+
     def _node_employee_ids(self, session: Session, node_id: str) -> list[str]:
         return list(
             session.scalars(
                 select(tm.TeamEmployee.user_id)
                 .join(cm.UserNodeAssignment, cm.UserNodeAssignment.user_id == tm.TeamEmployee.user_id)
-                .where(cm.UserNodeAssignment.node_id == node_id, tm.TeamEmployee.archived_at.is_(None))
+                .where(
+                    cm.UserNodeAssignment.node_id == node_id, tm.TeamEmployee.archived_at.is_(None),
+                    ~select(cm.OperatorMigration.id).where(
+                        cm.OperatorMigration.user_id == tm.TeamEmployee.user_id,
+                        cm.OperatorMigration.state == "running",
+                    ).exists(),
+                )
             )
         )
 
@@ -1354,9 +1371,7 @@ class RunService:
                 return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
         elif run.autopilot_run_id:
-            record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
-            scope = record.project_scope_json if record else None
-            project_id = scope[0] if scope else None
+            project_id = self._autopilot_project(session, run)
             workspace = f"team-run-{run.id[-12:]}"
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": workspace,
                     "project_id": project_id, "memory_scope": f"ssh:awb:awb://{workspace}"}
@@ -1432,6 +1447,12 @@ class RunService:
     def _ssh_target_identity(target: dict[str, Any]) -> list[Any]:
         return [target.get(key) for key in ("host_id", "host", "port", "user", "auth")]
 
+    @staticmethod
+    def _autopilot_project(session: Session, run: tm.TeamRun) -> str | None:
+        record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+        scope = record.project_scope_json if record else None
+        return scope[0] if isinstance(scope, list) and len(scope) == 1 and isinstance(scope[0], str) else None
+
     def _project_machines(self, session: Session, run: tm.TeamRun, employee: tm.TeamEmployee) -> list[dict[str, Any]]:
         """运行当前可访问项目的 SSH 资源。"""
         if not employee.ssh_enabled:
@@ -1441,6 +1462,8 @@ class RunService:
             project_id = issue.project_id
         elif run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
             project_id = access.chat_project(session, chat, access.for_run(session, run))
+        elif run.autopilot_run_id:
+            project_id = self._autopilot_project(session, run)
         projects = self.ctx.services.get("projects")
         if not project_id or projects is None or not access.allows(
             session, run.space_id, project_id, access.for_run(session, run)

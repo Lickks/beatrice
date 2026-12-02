@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { scrollRangeIntoView } from '@/lib/scrollRangeIntoView';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';

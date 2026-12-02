@@ -18,6 +18,7 @@
  * key 值本身不进 `-c`(命令行可被 ps 看到),只通过 env_key 指向的环境变量注入
  * (见 auth-adapters.ts getAuthEnv 的 API 模式分支)。
  */
+// Modified by the Beatrice project.
 
 import { claudeUpstreamEndpoint } from './runtime-configs.js';
 

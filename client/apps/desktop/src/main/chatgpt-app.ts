@@ -1,4 +1,5 @@
 /** ChatGPT Desktop 注册的受限协议入口；不得由 renderer 传入自定义 deep link。 */
+// Modified by the Beatrice project.
 export const CHATGPT_APP_URL = 'codex://';
 
 type OpenChatGPTAppDeps<TEvent> = {

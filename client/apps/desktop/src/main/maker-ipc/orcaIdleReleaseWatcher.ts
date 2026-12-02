@@ -1,4 +1,5 @@
 /** Worker statuses that may release their runtime after the configured idle threshold. */
+// Modified by the Beatrice project.
 export const ORCA_IDLE_RELEASE_STATUSES = ['idle', 'running', 'done', 'error'] as const;
 
 export type OrcaIdleReleaseStatus = (typeof ORCA_IDLE_RELEASE_STATUSES)[number];

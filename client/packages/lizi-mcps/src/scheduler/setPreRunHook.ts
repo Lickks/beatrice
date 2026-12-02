@@ -16,6 +16,7 @@
  *
  * host 未注入 hookScript 服务时本工具不注册(见 cindy_schedulerMcpServer.ts)。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

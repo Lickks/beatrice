@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * FileTreeView 的虚拟滚动与滚动位置保持（组件集成层）。

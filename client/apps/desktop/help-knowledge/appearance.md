@@ -4,6 +4,7 @@ title: Appearance, theme, wallpaper and fonts
 summary: Theme, theme family, wallpaper, fonts, sidebar styles, panel layout, and reply animation — all in Settings > Appearance.
 tab: appearance
 ---
+<!-- Modified by the Beatrice project. -->
 
 Settings > Appearance controls how the app looks. It starts with the theme and appearance mode, followed by Wallpaper, Fonts, Sidebar & panels, and Reply Animation. Display language and notifications stay in Settings > General (see the language and notifications topic).
 

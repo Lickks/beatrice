@@ -18,6 +18,7 @@
  * 路由逻辑本体(水合 → 乐观插入同 tick 登记 popup 标记 → 离屏物化 → 可见性
  * 请求)与原 Shell 内实现逐字一致,注释随迁。
  */
+// Modified by the Beatrice project.
 
 import { createLogger } from '@/lib/logger';
 

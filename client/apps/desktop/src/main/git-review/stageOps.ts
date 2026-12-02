@@ -5,6 +5,7 @@
  * repo root. This module keeps each git mutation deterministic and avoids
  * fallback merge strategies such as `git apply --3way`.
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

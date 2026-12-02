@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
 
 /**

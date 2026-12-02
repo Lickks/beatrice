@@ -4,6 +4,7 @@
  *
  * @vitest-environment node
  */
+// Modified by the Beatrice project.
 
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';

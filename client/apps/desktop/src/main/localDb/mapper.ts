@@ -6,6 +6,7 @@
  *
  * 目的：让上层 sessionService/messageService 函数签名与原 HTTP 响应字段完全一致，hooks 零改动。
  */
+// Modified by the Beatrice project.
 
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
@@ -235,6 +236,7 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     userId: '', // 本地 db 已按 user 隔离，无需冗余存储
     title: row.title,
     workingDir: row.workingDir,
+    ...(row.projectFileHistory?.length ? { projectFileHistory: row.projectFileHistory } : {}),
     model: row.model,
     effort: row.effort as Effort,
     permissionMode: row.permissionMode as PermissionMode,

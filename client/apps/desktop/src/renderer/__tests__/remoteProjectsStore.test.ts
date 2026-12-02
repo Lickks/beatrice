@@ -7,6 +7,7 @@
  *  - epoch:旧 snapshot 不覆盖新 snapshot(乱序保护)
  *  - markDeviceDisconnected:断线保留快照 + 在线索引清理;removeDevice / clear:明确移除时清理
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

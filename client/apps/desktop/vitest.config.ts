@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { defineConfig } from 'vitest/config';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,6 +67,9 @@ export default defineConfig({
       // where the standard fs module has the same physical-filesystem semantics.
       'original-fs': 'node:fs',
       // vite.renderer.config.ts 在 test 模式下用 upstream 版登录页，单测与之一致。
+      '@beatrice/desktop-im': path.resolve(__dirname, 'src/main/product-runtime/desktopIm.upstream.ts'),
+      '@beatrice/local-claude-proxy': path.resolve(__dirname, 'src/main/maker-host/anthropic-compat-proxy-host.ts'),
+      '@beatrice/local-settings-sections': path.resolve(__dirname, 'src/renderer/components/settings/LocalSettingsSections.upstream.ts'),
       '@beatrice/login-page': path.resolve(__dirname, 'src/renderer/components/login/LoginPage.upstream.tsx'),
     },
   },

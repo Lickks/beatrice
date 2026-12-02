@@ -3,6 +3,7 @@
  * 覆盖:混排口径(项目行与散排对话平级竞争位置)、任务排序、对话组开关、
  * flat 平铺、自定义项目顺序只管项目行的收窄语义。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

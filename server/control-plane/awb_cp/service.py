@@ -5,10 +5,12 @@ import os
 import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, field
+from threading import Condition, Thread
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ContextManager
 from urllib.parse import urlparse
 
 from awb_cp import ldap_auth
@@ -224,6 +226,11 @@ class ControlPlaneService:
     push_projection: Callable[[str, dict[str, Any]], Any] | None = None
     notify_user_revoked: Callable[[str], None] | None = None
 
+    migration_dispatch_guard: Callable[[], ContextManager[Any]] = field(default=nullcontext, repr=False)
+    _migration_targets_changed: Condition = field(default_factory=Condition, init=False, repr=False)
+    _single_migration_targets: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _batch_migration_targets: set[str] = field(default_factory=set, init=False, repr=False)
+
     def ping(self) -> bool:
         return self.store.ping()
 
@@ -422,48 +429,50 @@ class ControlPlaneService:
         node_id: str | None = None,
         from_directory: bool = False,
     ) -> dict[str, Any]:
-        if node_id is not None:
-            # 先挡再改：别让同一请求里的改名、改密先落库，归属却被拒。
-            self.refuse_while_migrating(user_id)
-        changes: dict[str, Any] = {}
-        if username is not None:
-            current = self.store.get_user(user_id)
-            if current is None:
-                raise NotFoundError(f"user not found: {user_id}")
-            requested_username = self._required(username, "username")
-            if requested_username != current["username"]:
-                raise ImmutableUsernameError("username cannot be changed")
-        if display_name is not None:
-            changes["display_name"] = self._required(display_name, "display_name", DISPLAY_NAME_MAX)
-            if not from_directory:
-                self.refuse_display_name_if_ldap_bound(user_id, changes["display_name"])
-        if password is not None:
-            self.refuse_if_ldap_bound(user_id)
-            changes["password"] = self._password(password)
-        if active is not None:
-            changes["active"] = active
-        user = self.store.update_user(user_id, **changes)
-        # 改密码 / 停用的 session_epoch 递增在 store 里一起做（见 update_user），
-        # 这里只把生效范围回报给管理端。
-        epoch_bumped = password is not None or active is False
-        if epoch_bumped:
-            user = self.store.get_user(user_id) or user
-            self._push_revocation(user_id)
-        assignment = self.store.get_user_assignment(user_id)
-        warnings: list[str] = []
-        if node_id is not None:
-            assigned = self.assign_user(user_id, node_id)
-            assignment = assigned["assignment"]
-            warnings = assigned["warnings"]
-        elif assignment:
-            node = self.store.get_node(assignment["node_id"])
-            warnings = self._node_warnings(node) if node else ["assigned_node_missing"]
-        return {
-            "user": user,
-            "assignment": assignment,
-            "warnings": warnings,
-            "sessions_revoked": epoch_bumped,
-        }
+        guard = self.store.operator_guard(user_id) if node_id is not None else nullcontext()
+        with guard:
+            if node_id is not None:
+                # 先挡再改：别让同一请求里的改名、改密先落库，归属却被拒。
+                self.refuse_while_migrating(user_id)
+            changes: dict[str, Any] = {}
+            if username is not None:
+                current = self.store.get_user(user_id)
+                if current is None:
+                    raise NotFoundError(f"user not found: {user_id}")
+                requested_username = self._required(username, "username")
+                if requested_username != current["username"]:
+                    raise ImmutableUsernameError("username cannot be changed")
+            if display_name is not None:
+                changes["display_name"] = self._required(display_name, "display_name", DISPLAY_NAME_MAX)
+                if not from_directory:
+                    self.refuse_display_name_if_ldap_bound(user_id, changes["display_name"])
+            if password is not None:
+                self.refuse_if_ldap_bound(user_id)
+                changes["password"] = self._password(password)
+            if active is not None:
+                changes["active"] = active
+            user = self.store.update_user(user_id, **changes)
+            # 改密码 / 停用的 session_epoch 递增在 store 里一起做（见 update_user），
+            # 这里只把生效范围回报给管理端。
+            epoch_bumped = password is not None or active is False
+            if epoch_bumped:
+                user = self.store.get_user(user_id) or user
+                self._push_revocation(user_id)
+            assignment = self.store.get_user_assignment(user_id)
+            warnings: list[str] = []
+            if node_id is not None:
+                assigned = self.assign_user(user_id, node_id)
+                assignment = assigned["assignment"]
+                warnings = assigned["warnings"]
+            elif assignment:
+                node = self.store.get_node(assignment["node_id"])
+                warnings = self._node_warnings(node) if node else ["assigned_node_missing"]
+            return {
+                "user": user,
+                "assignment": assignment,
+                "warnings": warnings,
+                "sessions_revoked": epoch_bumped,
+            }
 
     def refuse_if_ldap_bound(self, user_id: str) -> None:
         """绑了域账号、LDAP 又开着：密码归 AD 管，本地改了也登不进来。"""
@@ -487,16 +496,17 @@ class ControlPlaneService:
             raise ConflictError("账号正在迁移，等迁移结束再操作")
 
     def assign_user(self, user_id: str, node_id: str) -> dict[str, Any]:
-        if self.store.get_user(user_id) is None:
-            raise NotFoundError(f"user not found: {user_id}")
-        self.refuse_while_migrating(user_id)
-        node = self.store.get_node(node_id)
-        if node is None:
-            raise NotFoundError(f"node not found: {node_id}")
-        if getattr(self, "node_assignment_blocked", lambda _: False)(node_id):
-            raise ValidationError("节点部署或引擎配置尚未完成，请先在部署向导完成检查")
-        assignment = self.store.assign_user(user_id, node_id)
-        return {"assignment": assignment, "warnings": self._node_warnings(node)}
+        with self.store.operator_guard(user_id):
+            if self.store.get_user(user_id) is None:
+                raise NotFoundError(f"user not found: {user_id}")
+            self.refuse_while_migrating(user_id)
+            node = self.store.get_node(node_id)
+            if node is None:
+                raise NotFoundError(f"node not found: {node_id}")
+            if getattr(self, "node_assignment_blocked", lambda _: False)(node_id):
+                raise ValidationError("节点部署或引擎配置尚未完成，请先在部署向导完成检查")
+            assignment = self.store.assign_user(user_id, node_id)
+            return {"assignment": assignment, "warnings": self._node_warnings(node)}
 
     def password_login(self, *, username: str, password: str) -> dict[str, Any]:
         """登录。LDAP 开着时，绑了域账号的人只认域密码，没绑的照旧用本地密码。
@@ -1394,25 +1404,27 @@ class ControlPlaneService:
         stop_runtime: Callable[[str, str], Any],
     ) -> dict[str, Any]:
         current = self.operator_view(operator_identifier(params))
-        previous_node_id = str(current.get("home_node_id") or "")
-        target_node_id = str(params.get("home_node_id") or params.get("node_id") or "")
-        result = self.assign_user(current["id"], target_node_id)
-        if previous_node_id and previous_node_id != target_node_id:
-            # 旧节点上的运行时停不掉不该拦住迁移：账号已经挂到新节点了。
-            try:
-                stop_runtime(previous_node_id, current["id"])
-            except ControlPlaneError:
-                pass
-        user = self.store.get_user(current["id"]) or current
-        projection = push_projection(target_node_id, user)
-        warnings = list(result.get("warnings") or [])
-        if isinstance(projection, dict) and projection.get("ok") is False:
-            warnings.append("node_projection_pending")
-        return {
-            "operator": self.operator_view(current["id"]),
-            "warnings": warnings,
-            "projection": projection,
-        }
+        with self.store.operator_guard(current["id"]):
+            current = self.operator_view(current["id"])
+            previous_node_id = str(current.get("home_node_id") or "")
+            target_node_id = str(params.get("home_node_id") or params.get("node_id") or "")
+            result = self.assign_user(current["id"], target_node_id)
+            if previous_node_id and previous_node_id != target_node_id:
+                # 旧节点上的运行时停不掉不该拦住迁移：账号已经挂到新节点了。
+                try:
+                    stop_runtime(previous_node_id, current["id"])
+                except ControlPlaneError:
+                    pass
+            user = self.store.get_user(current["id"]) or current
+            projection = push_projection(target_node_id, user)
+            warnings = list(result.get("warnings") or [])
+            if isinstance(projection, dict) and projection.get("ok") is False:
+                warnings.append("node_projection_pending")
+            return {
+                "operator": self.operator_view(current["id"]),
+                "warnings": warnings,
+                "projection": projection,
+            }
 
     def operator_migration_plan(self, params: dict[str, Any]) -> dict[str, Any]:
         """迁移预检：只读，返回 blockers/warnings 供管理端确认后再动手。"""
@@ -1422,63 +1434,111 @@ class ControlPlaneService:
             raise ControlPlaneError("migration transport is not configured")
         return build_plan(self, params)
 
-    def start_operator_migration(self, params: dict[str, Any]) -> dict[str, Any]:
-        """启动一次迁移（后台线程跑）。返回作业行，管理端按 id 轮询进度。
-
-        上次迁到同一目标失败留下的暂存会被接着用（只补缺的）；上次迁到别的节点失败的，
-        那边的暂存顺手清掉，免得没人记得、白占一份账号体积。
-        """
-        import threading
-
+    def start_operator_migration(
+        self,
+        params: dict[str, Any],
+        *,
+        check_available: Callable[[dict[str, Any]], None] | None = None,
+        batch_item: tuple[str, str, int] | None = None,
+    ) -> dict[str, Any]:
+        """Queue a single job, or execute a persisted batch item in its batch worker."""
         from awb_cp.operator_migration import build_plan, run_migration
 
         if self.migration_transport is None:
             raise ControlPlaneError("migration transport is not configured")
-        plan = build_plan(self, params)
-        if plan["blockers"]:
-            raise ControlPlaneError(
-                "migration blocked: " + ", ".join(plan["blockers"])
-            )
-        user_id = plan["user_id"]
-        existing = self.store.active_migration_for_user(user_id)
-        if existing is not None:
-            raise ControlPlaneError(
-                f"a migration is already running for this user: {existing['id']}"
-            )
-        previous = self.store.latest_migration_for_user(user_id)
-        if (
-            previous is not None
-            and previous["state"] == "failed"
-            and not previous["flipped"]
-            and previous["target_node_id"] != plan["target_node_id"]
-        ):
-            try:
-                self.migration_transport.clear_staging(previous["target_node_id"], user_id)
-            except Exception:  # noqa: BLE001 — 清不掉不挡新迁移
-                logging.getLogger("awb.cp.migration").warning(
-                    "clearing stale staging on %s failed", previous["target_node_id"]
-                )
-        migration = self.store.create_migration(
-            user_id, plan["source_node_id"], plan["target_node_id"]
-        )
+        identifier = operator_identifier(params)
+        if batch_item is None:
+            user_id = self.operator_view(identifier)["id"]
+        else:
+            user_id = identifier
+            if self.store.get_user(user_id) is None:
+                raise NotFoundError("账号已删除")
+        target = str(params.get("home_node_id") or params.get("node_id") or "")
+        assignment = self.store.get_user_assignment(user_id)
+        expected_source = (assignment["node_id"], assignment["revision"]) if assignment else ("", None)
+        if batch_item is not None and expected_source != batch_item[1:]:
+            raise ConflictError("账号归属已变化，请重新预检")
+        self._reserve_migration_target(target, batch=batch_item is not None)
+        try:
+            with self.store.operator_guard(user_id):
+                if self.store.active_migration_for_user(user_id) is not None:
+                    raise ControlPlaneError("a migration is already running for this user")
+            plan = build_plan(self, {"user_id": user_id, "node_id": target})
+            if plan["blockers"]:
+                raise ControlPlaneError("migration blocked: " + ", ".join(plan["blockers"]))
+            with self.store.operator_guard(user_id):
+                assignment = self.store.get_user_assignment(user_id)
+                actual = (assignment["node_id"], assignment["revision"]) if assignment else ("", None)
+                if actual != expected_source or plan["source_node_id"] != expected_source[0]:
+                    raise ConflictError("账号归属已变化，请重新预检")
+                if self.store.active_migration_for_user(user_id) is not None:
+                    raise ControlPlaneError("a migration is already running for this user")
+                user = self.operator_view(user_id)
+                dispatch_guard = self.migration_dispatch_guard() if user.get("kind") == "ai" else nullcontext()
+                with dispatch_guard:
+                    if check_available is not None:
+                        check_available(user)
+                    previous = self.store.latest_migration_for_user(user_id)
+                    migration = self.store.create_migration(
+                        user_id, plan["source_node_id"], target,
+                        batch_id=batch_item[0] if batch_item is not None else None,
+                    )
+        except BaseException:
+            self._release_migration_target(target, batch=batch_item is not None)
+            raise
 
-        def _run() -> None:
+        def run() -> None:
             try:
+                # A failed move to another node may leave resumable staging there.
+                if previous and previous["state"] == "failed" and not previous["flipped"] and previous["target_node_id"] != target:
+                    try:
+                        self.migration_transport.clear_staging(previous["target_node_id"], user_id)
+                    except Exception:
+                        log.warning("clearing stale staging on %s failed", previous["target_node_id"], exc_info=True)
                 run_migration(self, self.store, migration)
-            except Exception:  # noqa: BLE001 — 线程里绝不能让异常逃逸
-                logging.getLogger("awb.cp.migration").exception(
-                    "migration thread crashed: %s", migration["id"]
-                )
+            except Exception:
+                log.exception("migration worker crashed: %s", migration["id"])
                 self.store.update_migration(
-                    migration["id"],
-                    state="failed",
-                    error_text="migration thread crashed",
+                    migration["id"], state="failed", error_text="migration worker crashed", finished_at=iso_utc(),
                 )
+            finally:
+                self._release_migration_target(target, batch=batch_item is not None)
 
-        threading.Thread(
-            target=_run, name=f"migration-{migration['id']}", daemon=True
-        ).start()
+        if batch_item is not None:
+            run()
+        else:
+            try:
+                Thread(target=run, name=f"migration-{migration['id']}", daemon=True).start()
+            except Exception:
+                self._release_migration_target(target, batch=False)
+                self.store.update_migration(
+                    migration["id"], state="failed", error_text="migration worker failed to start", finished_at=iso_utc(),
+                )
+                raise
         return {"migration": migration, "plan": plan}
+
+    def _reserve_migration_target(self, target: str, *, batch: bool) -> None:
+        with self._migration_targets_changed:
+            if batch:
+                # Reserve before waiting so new single jobs cannot indefinitely overtake a batch.
+                self._batch_migration_targets.add(target)
+                self._migration_targets_changed.wait_for(lambda: not self._single_migration_targets.get(target))
+            else:
+                if target in self._batch_migration_targets:
+                    raise ConflictError("该目标节点正在处理批量迁移，请稍后重试")
+                self._single_migration_targets[target] = self._single_migration_targets.get(target, 0) + 1
+
+    def _release_migration_target(self, target: str, *, batch: bool) -> None:
+        with self._migration_targets_changed:
+            if batch:
+                self._batch_migration_targets.remove(target)
+            else:
+                count = self._single_migration_targets[target] - 1
+                if count:
+                    self._single_migration_targets[target] = count
+                else:
+                    del self._single_migration_targets[target]
+            self._migration_targets_changed.notify_all()
 
     def cancel_operator_migration(self, params: dict[str, Any]) -> dict[str, Any]:
         """请求取消一个还没冻结的迁移；编排在一秒内看到并收手、删掉目标暂存。"""
@@ -1492,15 +1552,32 @@ class ControlPlaneService:
         return {"migration": self.store.update_migration(migration["id"], cancel_requested=True)}
 
     def discard_migration_staging(self, params: dict[str, Any]) -> dict[str, Any]:
-        """放弃续传：删掉一次失败迁移留在目标节点上的暂存。"""
+        """Discard resumable staging or finish the precise interrupted target rollback."""
+        from awb_cp.control_store import MIGRATION_CLEANUP_PENDING
+        from awb_cp.operator_migration import MigrationError, confirm_rollback_cleanup
+
         if self.migration_transport is None:
             raise ControlPlaneError("migration transport is not configured")
         migration = self._migration_param(params)
-        if migration["state"] != "failed" or migration["flipped"]:
-            raise ControlPlaneError("only a failed migration leaves staging to discard")
-        if self.store.active_migration_for_user(migration["user_id"]) is not None:
-            raise ControlPlaneError("a migration is running for this user")
-        result = self.migration_transport.clear_staging(migration["target_node_id"], migration["user_id"])
+        user_id = migration["user_id"]
+        with self.store.operator_guard(user_id):
+            migration = self._migration_param(params)
+            if migration["state"] != "failed" or migration["flipped"]:
+                raise ControlPlaneError("only a failed migration leaves staging to discard")
+            active = self.store.active_migration_for_user(user_id)
+            if active is not None:
+                if active["id"] != migration["id"] or migration["phase"] != MIGRATION_CLEANUP_PENDING:
+                    raise ControlPlaneError("a migration is running for this user")
+                assignment = self.store.get_user_assignment(user_id)
+                if assignment is None or assignment["node_id"] != migration["source_node_id"]:
+                    raise ConflictError("账号归属已变化，不能清理迁移目标数据")
+                try:
+                    confirm_rollback_cleanup(self.migration_transport, migration["target_node_id"], user_id, migration["id"])
+                except MigrationError as error:
+                    raise ControlPlaneError(str(error)) from error
+                updated = self.store.update_migration(migration["id"], phase="rollback")
+                return {"migration": updated, "cleanup": {"ok": True}}
+            result = self.migration_transport.clear_staging(migration["target_node_id"], user_id)
         return {"migration": migration, "cleanup": result}
 
     def _migration_param(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1552,10 +1629,13 @@ class ControlPlaneService:
         current = self.operator_view(user_id)
         if not source_node_id:
             raise ControlPlaneError("source_node_id is required")
-        if str(current.get("home_node_id") or "") == source_node_id:
-            raise ControlPlaneError("user is still assigned to that node; refusing cleanup")
-        self.refuse_while_migrating(user_id)
-        result = self.migration_transport.remove_user(source_node_id, user_id)
+        user_id = current["id"]
+        with self.store.operator_guard(user_id):
+            self.refuse_while_migrating(user_id)
+            current = self.operator_view(user_id)
+            if str(current.get("home_node_id") or "") == source_node_id:
+                raise ControlPlaneError("user is still assigned to that node; refusing cleanup")
+            result = self.migration_transport.remove_user(source_node_id, user_id)
         return {"user_id": user_id, "source_node_id": source_node_id, "cleanup": result}
 
     def set_operator_lifecycle(        self,
@@ -1578,8 +1658,9 @@ class ControlPlaneService:
 
     def delete_operator(self, identifier: str) -> dict[str, Any]:
         current = self.operator_view(identifier)
-        self.refuse_while_migrating(current["id"])
-        return {"deleted": self.store.delete_user(current["id"]), "name": current["username"]}
+        with self.store.operator_guard(current["id"]):
+            self.refuse_while_migrating(current["id"])
+            return {"deleted": self.store.delete_user(current["id"]), "name": current["username"]}
 
     def set_operator_model_group(
         self, params: dict[str, Any], push_projection: Callable[[str, dict[str, Any]], Any]

@@ -11,6 +11,7 @@
  *
  * agentKind 归一到 maker-core 形态('cc' → 'claude-code');其余字段原样透传。
  */
+// Modified by the Beatrice project.
 
 import { effectiveSourceIdForModel, type ProviderView } from '@cindy/model-providers';
 

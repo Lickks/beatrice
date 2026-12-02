@@ -13,6 +13,7 @@
  *   evaluation happens before initClientEndpoints and would throw).
  * - In dev mode (app.isPackaged === false), fetching is skipped entirely.
  */
+// Modified by the Beatrice project.
 
 import { app, net } from 'electron';
 import * as canaryFlagStore from './canaryFlagStore';

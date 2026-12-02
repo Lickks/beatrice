@@ -6,6 +6,7 @@
  * then runs a fixed, read-only Git wrapper on that host. Paths and Git args are
  * base64-encoded positional data, never interpolated as shell syntax.
  */
+// Modified by the Beatrice project.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Stats } from 'node:fs';

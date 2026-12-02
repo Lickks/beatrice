@@ -10,6 +10,7 @@
  * 行为合约(计划 Step 2 单测锚点):
  *   (1280, 800) → ≈0.3813;(800, 600) → ≈0.2860;宽度拉伸不改 scale。
  */
+// Modified by the Beatrice project.
 
 import { HERO, LOGIN_GROUP, WORDMARK } from './loginDesignTokens';
 

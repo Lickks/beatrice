@@ -41,6 +41,7 @@
  *   - maker.schedule.onEvent session-bound → forceRefreshAll
  *     （scheduler runner 在 main 进程创建 session，不一定走 localDb sessionsPush）
  */
+// Modified by the Beatrice project.
 
 import { emitTaskTagCatalog } from '@/features/task-tags/taskTagEvents';
 import { normalizeTaskTags, reconcileTaskTags } from '@cindy/maker-shared/task-tags';

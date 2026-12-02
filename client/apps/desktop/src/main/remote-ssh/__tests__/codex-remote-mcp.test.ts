@@ -3,6 +3,7 @@
  * renderManagedMcpBlock 的输出形态,mergeManagedMcpBlock 的幂等 / 替换 /
  * 追加语义(漂移检测是"内容一致则不重写、不重启 daemon"的前提)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi, beforeAll } from 'vitest';
 import fs from 'node:fs';

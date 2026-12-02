@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { z } from 'zod';
 
 import type { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry.js';

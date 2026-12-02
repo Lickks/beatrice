@@ -42,6 +42,7 @@
  *   在 vitest（node 环境，无 jsdom / @testing-library/react）下直接单测，
  *   不依赖 React 渲染。Hook 只做 `useState` + 持久化副作用。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 

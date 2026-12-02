@@ -10,6 +10,7 @@
  * provider connected 三者同口径;换账号(绑定归属他人)保持 fail-closed,且 getState
  * 不再以 OAuth 已连接示人。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

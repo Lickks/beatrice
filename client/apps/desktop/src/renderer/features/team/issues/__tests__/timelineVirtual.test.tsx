@@ -103,7 +103,7 @@ describe('Timeline render modes', () => {
     try {
       const scroller = document.createElement('div');
       const root = comment('root');
-      const replies = Array.from({ length: 18 }, (_, index): TimelineEntry => ({
+      const replies = Array.from({ length: 30 }, (_, index): TimelineEntry => ({
         ...comment(`reply-${index}`) as TeamComment,
         type: 'comment',
         comment_type: 'comment',
@@ -167,31 +167,101 @@ describe('Timeline render modes', () => {
     }
   });
 
-  it('keeps an open reply editor when new content first makes the thread virtual', () => {
-    let observeVisibility: ((intersects: boolean) => void) | undefined;
-    vi.stubGlobal('IntersectionObserver', class {
-      constructor(callback: IntersectionObserverCallback) {
-        observeVisibility = (intersects) => callback([{ isIntersecting: intersects }] as IntersectionObserverEntry[], this as unknown as IntersectionObserver);
-      }
-      observe() {}
-      disconnect() {}
+  it('renders actual viewport rows before the buffer and resamples after rows shrink', () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 0;
+    const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
     });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => { frames.delete(id); });
+    const step = () => act(() => {
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach((callback) => callback(0));
+    });
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+    const scroller = document.createElement('div');
+    document.body.append(scroller);
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 500, 240);
     try {
-      const scroller = document.createElement('div');
-      const view = (virtualize: boolean) => (
+      const view = render(<>{Array.from({ length: 30 }, (_, i) => (
+        <DeferredTimelineReply key={i} id={`geometry-${i}`} revision={1} targeted={false} scroller={scroller} virtualize>
+          <div data-testid={`body-${i}`} />
+        </DeferredTimelineReply>
+      ))}</>, { container: scroller });
+      const rows = [...scroller.querySelectorAll<HTMLElement>('[data-reply-anchor]')];
+      let offset = 0;
+      const height = (row: HTMLElement) => row.firstElementChild ? 120 : Number.parseFloat(row.style.height);
+      rows.forEach((row, i) => {
+        row.getBoundingClientRect = () => new DOMRect(
+          0, rows.slice(0, i).reduce((top, item) => top + height(item), -offset), 500, height(row),
+        );
+      });
+      step();
+      step();
+      expect(screen.queryByTestId('body-0')).toBeTruthy();
+      expect(screen.queryByTestId('body-1')).toBeTruthy();
+      expect(screen.queryByTestId('body-20')).toBeNull();
+      offset = 4_000;
+      scroller.dispatchEvent(new Event('scroll'));
+      step();
+      step();
+      const visible = rows.filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.top < 240 && rect.bottom > 0;
+      });
+      expect(visible.every((row) => row.firstElementChild)).toBe(true);
+      view.unmount();
+      expect(frames.size).toBe(0);
+    } finally {
+      cleanup();
+      scroller.remove();
+      request.mockRestore();
+      cancel.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps an open reply editor when new content first makes the thread virtual', () => {
+    let frame: FrameRequestCallback | undefined;
+    const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => { frame = undefined; });
+    const scroller = document.createElement('div');
+    document.body.append(scroller);
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 500, 240);
+    const view = (virtualize: boolean) => (
+      <>
         <DeferredTimelineReply id="live-editor" revision={1} targeted={false} scroller={scroller} virtualize={virtualize}>
           <div contentEditable suppressContentEditableWarning data-testid="reply-editor" />
         </DeferredTimelineReply>
-      );
-      const reply = render(view(false));
+        <DeferredTimelineReply id="live-neighbor" revision={1} targeted={false} scroller={scroller} virtualize={virtualize}>
+          <div data-testid="other-reply" />
+        </DeferredTimelineReply>
+      </>
+    );
+    try {
+      const reply = render(view(false), { container: scroller });
       const editor = screen.getByTestId('reply-editor');
       editor.textContent = 'draft reply';
+      editor.focus();
+      scroller.querySelectorAll<HTMLElement>('[data-reply-anchor]').forEach((node) => {
+        node.getBoundingClientRect = () => new DOMRect(0, -2_000, 500, 120);
+      });
       reply.rerender(view(true));
-      act(() => observeVisibility?.(false));
+      expect(frame).toBeDefined();
+      act(() => frame?.(0));
+      expect(screen.queryByTestId('other-reply')).toBeNull();
       expect(screen.getByTestId('reply-editor')).toBe(editor);
       expect(editor.textContent).toBe('draft reply');
     } finally {
-      vi.unstubAllGlobals();
+      cleanup();
+      scroller.remove();
+      request.mockRestore();
+      cancel.mockRestore();
     }
   });
 });
@@ -245,5 +315,24 @@ describe('timelineNav', () => {
     off();
     jumpToTimelineComment('i1', 'c');
     expect(jump).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes a mount-only lookup only to the specified active view of the issue', () => {
+    const main = document.createElement('div');
+    const peek = document.createElement('div');
+    const mainJump = vi.fn();
+    const peekJump = vi.fn();
+    const offMain = registerTimelineNav('i1', { comment: mainJump, run: () => false }, main);
+    const offPeek = registerTimelineNav('i1', { comment: peekJump, run: () => false }, peek);
+    try {
+      jumpToTimelineComment('i1', 'target', main, true);
+      expect(mainJump).toHaveBeenCalledExactlyOnceWith('target', true);
+      expect(peekJump).not.toHaveBeenCalled();
+      jumpToTimelineComment('other', 'target', main);
+      expect(mainJump).toHaveBeenCalledTimes(1);
+    } finally {
+      offMain();
+      offPeek();
+    }
   });
 });

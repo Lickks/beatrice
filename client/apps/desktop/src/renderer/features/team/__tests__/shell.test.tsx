@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog-provider';
 import { TeamChatNavigationProvider } from '../chat/chatNavigation';
 import { teamQueryClient } from '../query/client';
-const { get, post, put, del, sortable, auth, notice } = vi.hoisted(() => ({
+import type { Session } from '@/lib/ccAgent.types';
+import { addSessionAttention, clearSessionAttention, resetSessionAttentionForOwnerChange } from '@/lib/sessionAttentionStore';
+const { get, post, put, del, sortable, auth, notice, soloSessions } = vi.hoisted(() => ({
   get: vi.fn(),
+  soloSessions: { current: [] as Partial<Session>[] },
   post: vi.fn(),
   del: vi.fn(async () => ({})),
   put: vi.fn(async () => []),
@@ -31,6 +34,7 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
+vi.mock('@/hooks/useCCSessions', () => ({ useCCSessions: () => ({ sessions: soloSessions.current }) }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
@@ -138,6 +142,8 @@ beforeEach(() => {
   get.mockReset();
   del.mockClear();
   auth.user = null;
+  soloSessions.current = [];
+  resetSessionAttentionForOwnerChange();
   notice.open = false;
   notice.releaseNotes = null;
   notice.onOpen.mockClear();
@@ -192,6 +198,36 @@ describe('ModeSwitcher', () => {
       </MemoryRouter>,
     );
     expect(container.ownerDocument.querySelector('button[aria-label="switcher.label"]')!.textContent).toBe('Mswitcher.solo3');
+  });
+
+  it.each([false, true])('counts only active personal replies together with other Team unread (compact: %s)', async (compact) => {
+    soloSessions.current = [
+      { id: 'reply', status: 'active', source: 'desktop' },
+      { id: 'archived', status: 'archived', source: 'desktop' },
+      { id: 'scheduled', status: 'active', source: 'scheduler' },
+      { id: 'worker', status: 'active', orcaRole: 'worker' },
+      { id: 'question', status: 'active', source: 'desktop' },
+      { id: 'alert', status: 'active', source: 'desktop' },
+    ];
+    for (const id of ['reply', 'archived', 'scheduled', 'worker', 'not-in-owner-catalog']) {
+      addSessionAttention(id, 'done', { localOnly: true });
+    }
+    addSessionAttention('question', 'awaiting', { localOnly: true });
+    addSessionAttention('alert', 'error', { localOnly: true });
+    render(
+      <MemoryRouter>
+        <ModeSwitcher compact={compact} current="team:s1" state={state({ unread: { s1: 8, s2: 2 } })} />
+      </MemoryRouter>,
+    );
+    const trigger = screen.getByRole('button', { name: 'switcher.label' });
+    expect(trigger.querySelector('.tabular-nums')?.textContent).toBe('3');
+    openMenu();
+    const items = await screen.findAllByRole('menuitem');
+    expect(items[0].querySelector('.tabular-nums')?.textContent).toBe('1');
+    expect(items[1].querySelector('.tabular-nums')).toBeNull();
+    act(() => { clearSessionAttention('reply'); });
+    expect(items[0].querySelector('.tabular-nums')).toBeNull();
+    expect(trigger.querySelector('.tabular-nums')?.textContent).toBe('2');
   });
 
   it('shows only Solo and create when the space list is unavailable', async () => {

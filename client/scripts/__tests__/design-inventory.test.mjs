@@ -4,6 +4,7 @@
  * 钉住治理合同 §2.1 的核心不变量：生成器只重写 GENERATED 区块、人工区原样保留、
  * 连续两次生成字节一致、生产路由全覆盖、裸颜色与 hardcoded-color-audit 共用匹配器。
  */
+// Modified by the Beatrice project.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

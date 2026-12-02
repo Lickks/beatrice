@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Button } from '@/components/ui/button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';

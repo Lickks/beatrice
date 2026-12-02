@@ -4,6 +4,7 @@
  * 确认框期间会话可能被删除、由其他入口恢复或移动项目；真实 IPC handler 必须用
  * 一条条件 UPDATE 同时校验 archived 状态和项目身份，不能用 get + update 两步校验。
  */
+// Modified by the Beatrice project.
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';

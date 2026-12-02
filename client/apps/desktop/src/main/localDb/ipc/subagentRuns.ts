@@ -1,4 +1,5 @@
 /** Read-only renderer IPC for Beatrice-owned durable Subagent records. */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, ipcMain } from 'electron';
 import {

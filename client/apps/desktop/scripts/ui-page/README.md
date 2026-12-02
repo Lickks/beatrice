@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 单页 UI 快速验证
 
 只编译要看的真实 renderer 组件，在隔离窗口里按场景渲染、检查、截图后退出。不启动 Forge、

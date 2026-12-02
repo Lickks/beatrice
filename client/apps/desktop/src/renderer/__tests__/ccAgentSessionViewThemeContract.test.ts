@@ -5,6 +5,7 @@
  *  1. handoff pill 文字走 text-muted-foreground；
  *  2. 消费的 token 槽位同时具备 light / dark 双模式值。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

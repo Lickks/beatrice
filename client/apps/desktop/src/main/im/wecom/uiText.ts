@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { IMUnsupportedEntry } from '@cindy/im';
 
 import type { ImUiTextPack } from '../shared/types';

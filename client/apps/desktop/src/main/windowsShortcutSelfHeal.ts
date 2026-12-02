@@ -25,6 +25,7 @@
  * 只校验 target 是本 exe 才动手:多版本共存 / 指向其它安装目录的快捷方式不碰。
  * dev 模式跳过(process.execPath 是 electron.exe,桌面上也不会有本产品快捷方式)。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import fs from 'node:fs/promises';

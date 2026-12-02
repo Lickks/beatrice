@@ -18,6 +18,7 @@
  *    IPC layer's NOT_FOUND / INVALID_PARAMS / INTERNAL + new SCHEDULER_NOT_READY.
  *    Implemented in errors.ts.
  */
+// Modified by the Beatrice project.
 
 import {
   parseCron,

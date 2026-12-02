@@ -83,6 +83,18 @@ it('keeps a linked PNG in the attachment area and opens its image preview by met
   expect(document.querySelector('[data-preview-fallback]')).toBeNull();
 });
 
+it('deduplicates a body image between two prices in the description editor', async () => {
+  api.readBlob.mockResolvedValue(new Uint8Array([1, 2, 3]));
+  const issue = {
+    ...ISSUE,
+    description: '$5 includes ![shot](attachment://b1) and $10 includes tax',
+    attachments: [att({ filename: 'shot.png', content_type: 'image/png', embedded: false })],
+  };
+  const { container } = render(<IssueDescription issue={issue} onIssue={vi.fn()} onReload={vi.fn()} onError={vi.fn()} />);
+  await screen.findByRole('img', { name: 'shot' });
+  expect(container.querySelector('[data-attachment-id="a1"]')).toBeNull();
+});
+
 it('loads authorized metadata for a link outside the task attachment list', async () => {
   const png = att({ filename: 'shot.png', content_type: 'image/png' });
   api.get.mockResolvedValue(png);

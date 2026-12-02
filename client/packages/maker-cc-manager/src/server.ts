@@ -16,6 +16,7 @@
  * is real). All other methods return UNKNOWN_METHOD error. Phase 2 fills in
  * QUERY_START / QUERY_SEND / etc.
  */
+// Modified by the Beatrice project.
 
 import * as net from 'node:net';
 import * as fs from 'node:fs/promises';

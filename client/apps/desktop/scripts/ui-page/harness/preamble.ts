@@ -1,6 +1,7 @@
 // First module of every UI page bundle: runs before any product module is evaluated, so
 // product code that reads storage, platform or window.electronAPI at import time sees the
 // scenario environment instead of a missing host.
+// Modified by the Beatrice project.
 import { installHost } from './host';
 import type { UiPageContext, UiPageRuntime } from './types';
 

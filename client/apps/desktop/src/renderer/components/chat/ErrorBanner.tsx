@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isAccountUsageLimitReachedText } from '@cindy/maker-shared/error-redaction';
 /**
  * ErrorBanner — 错误横幅 + Retry / Cancel

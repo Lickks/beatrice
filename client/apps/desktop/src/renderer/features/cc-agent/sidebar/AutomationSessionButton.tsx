@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { scheduleFocusPath } from '@/features/scheduler/lib/scheduleSessionBinding';

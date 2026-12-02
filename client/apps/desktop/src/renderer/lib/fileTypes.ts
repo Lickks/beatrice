@@ -10,6 +10,7 @@
  * 避免搜索范围跟附件支持的范围出现漂移。这里 re-export 是为了让所有
  * `@/lib/fileTypes` 的现存 import 不用改。
  */
+// Modified by the Beatrice project.
 
 import {
   SUPPORTED_TEXT_EXTS,

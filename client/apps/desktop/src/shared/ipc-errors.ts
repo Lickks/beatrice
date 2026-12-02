@@ -1,4 +1,5 @@
 /** main / preload / renderer 共用的 IPC 错误类型。 */
+// Modified by the Beatrice project.
 
 export type IpcErrorCode =
   // 通用错误

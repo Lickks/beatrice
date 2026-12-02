@@ -10,6 +10,7 @@
  *     口截断;
  *   - 标注入口仅在聊天会话上下文出现(useCopyAsImage.canAnnotate)。
  */
+// Modified by the Beatrice project.
 
 import { useRef, type ReactNode } from 'react';
 import { Check, Copy, Pen } from 'lucide-react';

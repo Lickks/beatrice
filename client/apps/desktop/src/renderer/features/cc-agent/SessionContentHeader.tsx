@@ -17,7 +17,12 @@
  * 拖拽区：本组件渲染在 drag region 内，默认继承窗口拖拽；只有真正需要点击 /
  * 输入的控件挖 no-drag 洞，避免标题和 git 信息整块变成不可拖区域。
  */
+// Modified by the Beatrice project.
 
+import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
+import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
+import { moveSessionToProject } from './sidebar/moveSessionToProject';
+import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Ellipsis, Pin } from 'lucide-react';
@@ -35,7 +40,7 @@ import {
 } from '@/lib/worktreeRemovalWarning';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useAgentCapabilities } from '@/hooks/useAgentCapabilities';
-import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
+import { useRunningSessionIds } from '@/hooks/useSessionRunningStatus';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import {
   DropdownMenu,
@@ -136,7 +141,8 @@ export function SessionContentHeader({
   // 会停留在旧值(Codex review P2)。prop 兜底覆盖 archived 等不在
   // active 桶里的会话。
   const session = routeSessionById.get(sessionProp.id) ?? sessionProp;
-  const { runningSessionIds } = useSessionRunningStatus(session.id);
+  const runningSessionIds = useRunningSessionIds();
+  const projectOptions = useProjectPickerOptions();
   const { confirm: confirmDialog } = useConfirmDialog();
   const { runSessionAction, unarchiveSession } = useSessionLifecycleActions();
 
@@ -684,6 +690,15 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
+                {canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    onMove={workingDir => {
+                      void moveSessionToProject(session, workingDir, runningSessionIds.has(session.id), t);
+                    }}
+                  />
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => void handleCopyDeepLink()}

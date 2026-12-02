@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { Session } from '@/lib/ccAgent.types';

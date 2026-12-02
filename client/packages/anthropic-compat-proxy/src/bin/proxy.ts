@@ -17,6 +17,7 @@
  * Bundled via `bun run --filter @cindy/anthropic-compat-proxy bundle` →
  * dist/proxy.mjs (esbuild --bundle, no runtime deps, ~20-50KB).
  */
+// Modified by the Beatrice project.
 
 import { createAnthropicCompatProxy } from '../server.js';
 import { createEnvOutboundProxyResolver } from '../outbound-proxy.js';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ChatMessage } from './makerChatStore';
 
 /** Location/model/history boundaries record a change, not progress on the failed input. */

@@ -21,7 +21,7 @@ export interface ConversationMessageBackend {
   prepareAnnotation?: (selection: Selection) => (() => void) | null;
   annotationSourceId?: (clientId: string) => string | undefined;
   /** 看图层「发送到对话」：图片作为附件放进这个对话的输入框 */
-  attachImage?: (file: File) => void;
+  attachImage?: (file: File, signal: AbortSignal) => void | Promise<boolean>;
   renderAssistantPrefix?: (clientId: string) => ReactNode;
   renderUserPrefix?: (clientId: string) => ReactNode;
   renderAttachments?: (clientId: string) => ReactNode;

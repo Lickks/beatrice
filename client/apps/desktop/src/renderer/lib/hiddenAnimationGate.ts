@@ -48,6 +48,7 @@
  * 规则)与 JS(本模块、iframe 传播、卡片 onLoad 对齐)必须用同一个名字,分散写字面量迟早
  * 漏改。CSS 侧没法 import 常量,由 hiddenAnimationGate.test.ts 断言两边一致。
  */
+// Modified by the Beatrice project.
 export const HIDDEN_ANIMATION_ATTR = 'data-app-hidden';
 
 const HIDDEN_ATTR = HIDDEN_ANIMATION_ATTR;

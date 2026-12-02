@@ -19,6 +19,7 @@
  * 回去"，即 `PanelRightOpen/Close`。左栏那条边同理用 `PanelLeftOpen/Close` 镜像 ——
  * ZCode 的面板只能贴右侧，`side` 是我们多出来的维度，不能只照搬右侧那半边。
  */
+// Modified by the Beatrice project.
 
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

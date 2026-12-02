@@ -10,6 +10,7 @@
  * ⚠️ 仅打包构建注册;dev 环境 / 未装过新版的机器上拖拽 type 为空字符串,
  * 消费方必须容忍识别失败(降级为 drop 后按扩展名判定的既有链路)。
  */
+// Modified by the Beatrice project.
 export const CINDY_MIME_TYPE = 'application/x-xd-cindy';
 export const SHARE_MIME_TYPE = 'application/x-xd-cshare';
 

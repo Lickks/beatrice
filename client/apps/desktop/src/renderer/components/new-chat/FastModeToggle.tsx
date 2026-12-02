@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Zap } from 'lucide-react';
 
 import { cn } from '@/lib/utils';

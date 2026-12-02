@@ -4,6 +4,7 @@
  * 白名单,爬目录类输入一律拒)、resolveSafe 仓内双保险、读回一致性。
  * 文件落 os.tmpdir() 临时目录并收尾清理(规则 23:凭证不入仓同族约束)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';

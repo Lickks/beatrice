@@ -5,6 +5,7 @@
  * 核心不变量:写入只在当前标题等于期望值时生效(user rename wins),且返回值必须
  * 如实反映"库里现在是不是目标标题"——不能凭期望值想当然报成功(PR #510 review)。
  */
+// Modified by the Beatrice project.
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

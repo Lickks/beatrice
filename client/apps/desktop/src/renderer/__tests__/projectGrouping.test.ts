@@ -3,6 +3,7 @@
  *
  * 覆盖：normalize、displayName 同名消歧、groupSessions 边界。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

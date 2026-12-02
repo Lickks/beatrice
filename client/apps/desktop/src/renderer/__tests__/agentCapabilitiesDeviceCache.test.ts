@@ -4,6 +4,7 @@
  * inflight 去重、驱逐只清该设备 —— 这是控制端在远程会话里"忘掉本地能力"的基础。
  * 模块级缓存:每个用例 vi.resetModules() + 动态 import 拿到干净模块。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 beforeEach(() => {

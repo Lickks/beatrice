@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import '@/styles/chatContentDirection.css';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
@@ -1005,6 +1006,7 @@ export function UserMessage({
   // 取自 ChatSessionFileContext(MessageStream 顶层订阅式构造,deviceId 迟到注册时
   // context 更新会穿透 memo 触发重渲,替代旧的 render 期一次性读取)。
   const sessionFileCtx = useChatSessionFile();
+  const fileWorkingDir = sessionFileCtx.workingDir || workingDir;
   const remoteDeviceId = originDeviceId(sessionFileCtx.origin);
   const gitSafetyAutoSnapshotEnabled = useGitSafetyAutoSnapshotEnabledForDevice(remoteDeviceId);
   const remoteMediaOrigin = useMemo(
@@ -1631,7 +1633,7 @@ export function UserMessage({
                             >
                               {renderContent(
                                 segment.text,
-                                workingDir,
+                                fileWorkingDir,
                                 longMessageCollapsed || !allowPrivilegedLinks
                                   ? undefined
                                   : async (abs, name, chip) => {
@@ -1696,7 +1698,7 @@ export function UserMessage({
                         {longMessageCollapsed
                           ? renderContent(
                               displayBubbleBody,
-                              workingDir,
+                              fileWorkingDir,
                               undefined,
                               undefined,
                               t,
@@ -1716,7 +1718,7 @@ export function UserMessage({
                             )
                           : renderContent(
                               displayBubbleBody,
-                              workingDir,
+                              fileWorkingDir,
                               allowPrivilegedLinks
                                 ? async (abs, name, chip) => {
                                     if (!(await shouldOpenTextLightboxForOrigin(sessionFileCtx, abs)))

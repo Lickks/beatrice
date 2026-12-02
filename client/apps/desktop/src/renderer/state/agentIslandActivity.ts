@@ -10,6 +10,7 @@
  * 于是按 sessionId 选择的 hook 在该会话未变时拿到稳定引用,不会无谓重渲染(灵动岛
  * 动画计时器会让 publish 较频繁,这点很关键)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useSyncExternalStore } from 'react';
 

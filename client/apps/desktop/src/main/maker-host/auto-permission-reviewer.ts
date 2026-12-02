@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   AUTO_REVIEW_CONTINUATION_POLICY,
   normalizeAutoReviewUserIntent,

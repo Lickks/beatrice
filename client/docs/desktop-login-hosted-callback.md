@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Desktop 登录托管回调（跨仓契约）
 
 > **状态**：两端均已实现，等待端点清单开启

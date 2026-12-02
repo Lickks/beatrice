@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import type { Schedule, ScheduleRun } from '@cindy/maker-scheduler';

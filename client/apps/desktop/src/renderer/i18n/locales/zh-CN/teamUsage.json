@@ -165,5 +165,20 @@
     "agent_error_provider_quota_limit": "模型额度不足",
     "agent_error_provider_server_error": "模型服务出错",
     "quota_window_exhausted": "Beatrice 5 小时额度用完"
+  },
+  "nodeSubscription": {
+    "title": "节点订阅配额",
+    "refresh": "刷新",
+    "no_node": "此员工尚未分配执行节点。",
+    "node_unavailable": "执行节点暂不可用。",
+    "assignment_changed": "员工已迁移节点，刷新后可查看当前配额。",
+    "gateway": "网关认证没有订阅配额。",
+    "not_configured": "尚未配置订阅。",
+    "no_data": "暂无订阅用量数据。",
+    "stale": "最近一次快照已过期。",
+    "unavailable": "暂时无法读取订阅用量。",
+    "window": "用量窗口",
+    "resetUnknown": "重置时间未知",
+    "collected": "采集于 {{time}}"
   }
 }

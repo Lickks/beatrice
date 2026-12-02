@@ -23,6 +23,7 @@
  * 之所以两者都要：光有门禁，后人看不出为什么必须是 session_id，改回去只会觉得测试无理取闹；
  * 光有事实依据，则拦不住任何回归。
  */
+// Modified by the Beatrice project.
 
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

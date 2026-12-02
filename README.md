@@ -1,170 +1,70 @@
 # Beatrice
 
-小团队共享 Linux 上的 **Claude Code / Codex** 工作台：桌面客户端 **Beatrice** 经应用协议连接 Server；Server 管理每人独立工作区与引擎进程。
+**一份 Claude 订阅，多人共用。每个成员账号独立隔离，订阅、额度和用量由网页管理端统一管理。**
 
-| 层 | 选型 |
-|---|---|
-| 桌面客户端 | **Beatrice** — 基于开源 [Cindy](https://github.com/makecindy/cindy) 桌面 fork（`client/`），产品默认裁剪，不含 Android / iOS |
-| 远程 | **应用协议**（HTTP/WS + Control session / 短期 Node token），**不是 SSH 主路径** |
-| 引擎 | 服务器上的 Claude Code 与 Codex，两个引擎都常驻在 Server；Claude 经 **cc-mgr**（Node Claude SDK WebSocket）接入 |
-| 模式 | **Solo**：个人会话；**Team**：团队空间里的数字员工、任务协作、目标，概念与行为见 [`CONTEXT.md`](CONTEXT.md) |
-| 供给 | Control Plane Admin Web `/admin/`：账号 / 节点 / 隔离；元数据 **MySQL** |
-| 隔离 | 每 Operator 独立 Linux uid + HOME/workspace/state；可选 bwrap 沙箱 |
+Beatrice 是一个面向团队的自托管 AI 工作台。在团队自己的 Linux 服务器上部署一次，成员用各自的 Beatrice 账号登录桌面端，就能在自己的工作区里使用 Claude Code。工作台也支持 Codex。
 
-### 命名
+[部署服务端](docs/ops/部署手册-生产总览.md) · [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [反馈问题](https://github.com/Lickks/beatrice/issues)
 
-| 名称 | 含义 |
-|---|---|
-| **Beatrice** | 对用户展示的桌面客户端 / 产品品牌（`productName`、`BRAND_NAME`） |
-| **Cindy** | 上游开源项目；包名仍多 `@cindy/*`，桌面代码在 `client/` |
-| **AWB / Workbench** | Server + Admin + 协议 + 供给；Beatrice 的远程工作台形态 |
+![Beatrice Solo 桌面工作台](docs/assets/beatrice-solo.png)
 
-### 底座版本（Cindy）
+## 设计理念
 
-桌面工程 `client/` 来自 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork，**不是**从零写的客户端。本仓是单一仓库，不再用 git submodule。
+团队共用的是执行节点上的 **Claude 订阅**。每个人独立使用的是 **Beatrice 账号和工作环境**。
 
-| 项 | 值 |
-|---|---|
-| 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
-| 对齐的官方 tag | **[v0.1.144](https://github.com/makecindy/cindy/releases/tag/v0.1.144)**（2026-11-23） |
-| fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 已挑合的上游改动 | 按 PR 挑合，最新一批对照上游 `main` 的 `e506614b25`（`v0.1.144` 之后），覆盖 11 月 24 日批准的 A、B 档 24 项、C 档 29 项（31 个 PR），并接入 Solo 收件箱。11 月 25 日补接 25 个产品 PR、1 个开发维护 PR，以及文件浏览器 #11392 和 Windows 预览修正 #11694。每轮接入内容见接入手册「接入历史」 |
-| 桌面目录 | `client/`（产品改动直接落在本仓） |
-| 不包含 | Cindy 的 Android / iOS（已从本仓移除） |
+- **订阅和执行都留在服务器。** 管理员在执行节点上完成 Claude 订阅授权。分到同一份订阅的成员，由同一节点上的 Claude Code 使用这份登录并向 Anthropic 发起请求。成员换一台电脑登录 Beatrice，Claude Code 仍在服务器上运行。
+- **每个成员都有自己的隔离环境。** 执行节点给每个 Beatrice 账号分配独立的 Linux 用户、家目录和工作区。AI 以该用户身份在沙箱里运行，其他成员的目录不挂载到它的环境里。项目文件、会话历史和运行进程按账号隔离。
+- **用一个管理端管整个团队。** 成员增减、订阅配置和用量管理都在同一个网页管理端完成。
 
-说明：
+## 系统架构
 
-- 上游更新**按需挑选**合入 `client/`，不要整仓快进 Cindy `main`。接入流程与基线更新记录见 [docs/guides/Cindy上游接入手册.md](docs/guides/Cindy上游接入手册.md)。
+![Beatrice 团队使用架构。桌面端登录控制面后直连执行节点。节点统一管理订阅，每个成员在独立的 Linux 环境里工作。](docs/assets/beatrice-architecture.png)
 
-## 架构
+一套部署由 **一个控制面和一台或多台 Linux 执行节点**组成。控制面负责登录、节点分配、团队协作和网页管理端。执行节点运行 Claude Code 与 Codex、维护共享订阅，并按成员记录用量。登录后，桌面端拿着短期凭证直连成员所属节点。
 
-```text
-Beatrice 桌面 ──HTTPS──► Control Plane ──► Execution Node
-       │                     │                    │
-       └─ Control session    ├─ MySQL（账号 / 节点 / 归属）
-                             └─ 短期 Node token   ├─ MySQL（会话元数据）
-                                                  ├─ /data/operators/<user>/
-                                                  └─ per-operator 引擎进程（Claude Code / Codex）
-```
+| 链路 | 协议与用途 |
+| --- | --- |
+| 桌面端 → 控制面 | **HTTPS** 登录；通过 **SSE** 接收 Team 实时事件。管理浏览器也通过 HTTPS 访问控制面。 |
+| 控制面 ↔ 执行节点 | **HTTP(S)** 心跳、配置同步和节点管理请求。 |
+| 桌面端 ↔ 执行节点 | **HTTP(S)** RPC 和文件上传下载；**WebSocket** 传输对话、交互终端和文件变更通知，启用 TLS 后使用 **WSS**。 |
+| 执行节点 → 引擎 | 通过本地 **Unix Socket** 接入每个成员的引擎进程。Claude 的对话通道使用 cc-mgr 的 **NDJSON** 消息，Codex 使用 app-server 的 **JSON-RPC**。 |
+| 引擎 → 工具 | 通过 **MCP** 调用工具。本地 MCP 服务可走 **stdio**，远程服务可走 **HTTP / SSE**。图中左向虚线表示服务器上的 AI 发起工具调用，由在线的 Beatrice 桌面端在成员电脑上运行命令、读写文件。 |
+| 引擎 → 模型服务 | 订阅模式下，节点上的引擎通过 **HTTPS** 连接 Anthropic 或 OpenAI。 |
 
-- 登录链：账号密码换取 Control session、归属节点地址和短期 Node access token
-- 产品会话：`remoteHostId === 'awb'`，模型目录来自 Server catalog
-- 文件树 / 上传下载 / 审批：走 Server `fs_*` / SSE，不走 SSH
+控制面和执行节点使用 **MySQL** 保存服务端元数据。控制面使用 **MinIO** 保存附件、头像和安装包。工作区留在执行节点的数据卷上，桌面端使用本地 **SQLite** 保存客户端数据。[部署拓扑](docs/ops/部署手册-生产总览.md#1-拓扑)
 
-## 仓库目录结构
+## Solo · 团队里每个人的 AI 工作台
 
-```text
-beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
-├── README.md                  # 产品总览、目录、快速开始、文档索引
-├── AGENTS.md                  # 给 coding agent / 协作者的工作区硬约定
-├── CHANGELOG.md               # 每版发了什么、截止 commit、产物与 SHA256（只给开发对账）
-├── CONTEXT.md                 # Team 模式（数字员工、团队任务协作）的概念与行为
-│
-├── client/                    # 【桌面客户端】Cindy 桌面 fork（不含 Android / iOS）
-│   ├── apps/desktop/          # Electron 主进程 + preload + renderer
-│   ├── packages/              # monorepo 包（maker-core、maker-cc-manager 等）
-│   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
-│
-├── server/                    # 【Beatrice Server】FastAPI 应用协议
-│   ├── control-plane/         # 控制面：前端 + 后端
-│   │   ├── frontend/          #   Admin Web（React），构建产物 → awb_cp/static/admin/
-│   │   ├── docs-site/         #   用户使用文档（VitePress），产物 → awb_cp/static/help/
-│   │   └── awb_cp/            #   后端包：登录、节点归属、控制面库、客户端发版
-│   ├── execution-node/        # 执行节点：只有后端
-│   │   └── awb_node/          #   后端包：RPC、工作区、会话、git、MCP 工具
-│   ├── shared/awb_common/     # 两个角色都加载：配置、鉴权、节点库、隔离、配额、引擎
-│   ├── tests/                 # Server 全部 Python 用例 + smoke_fs
-│   └── requirements.txt
-│
-├── deploy/                    # 【部署底稿】
-│   ├── config.example.toml    # 本地开发配置样例（生产走 Docker + 环境变量）
-│   ├── systemd/               # 宿主 AppArmor 守护 unit（beatrice-apparmor-guard，供 Docker 生产用）
-│   ├── production/            # 生产离线交付模板（应用镜像 / 数据库 SQL）
-│   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
-│
-├── docs/                      # 【文档】规范、手册、在办方案、发版、ADR
-│   ├── guides/                # 给 AI 读的：规范（隔离不变量、隐藏清单）+ 现状（架构、术语、RPC）+ 内部手册
-│   ├── ops/                   # 部署手册（随发布包外发给运维，唯一有仓外读者的文档）
-│   ├── plans/                 # 在办方案与建设清单，做完即删
-│   ├── release/               # 发版说明 / 各版本公告 JSON
-│   └── adr/                   # 架构决策
-│
-├── acceptance/                # 【行为验收】用例清单、lab / 桌面用例、CI 脚本、上线测试记录
-│
-├── scripts/                   # 【仓库级脚本】（不进 Docker 镜像业务路径）
-│   ├── smoke/                 # smoke / e2e，smoke_mvp_all 是总闸
-│   ├── migrate/               # 一次性数据迁移，默认 dry-run
-│   └── upstream_gate.py       # Cindy 上游接入落点门禁
-├── data/                      # 【本地运行数据】operators 文件树等（默认 gitignore）
-└── assets/brand/              # 品牌/素材导出工作区（非运行时依赖）
-```
+一个研发组可以共用一份订阅。有人让 Claude Code 修接口，有人用它跑回归测试，还有人在另一个项目里整理迁移文档。三个人各自登录、各自开会话，管理员能看到每个人用了多少，也能查订阅还剩多少。
 
-| 路径 | 干什么 | 谁在用 |
-|---|---|---|
-| `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
-| `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
-| `server/control-plane/` | 控制面：Admin Web 前端 + 后端（建号、节点归属、隔离 Doctor、用量） | 管理员 |
-| `server/execution-node/` | 执行节点：跑 Claude 的后端 | 运维 / 自动化 |
-| `server/shared/` | 两个角色都加载的公共后端代码 | 后端开发 |
-| `deploy/` | lab 与生产部署样例（Compose / TOML / 宿主 AppArmor 守护 unit） | 运维 |
-| `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
-| `scripts/` | 一键 smoke、契约测试 | CI / 本地验收 |
-| `data/` | 本机/容器挂载的 Personal Root 与运行态 | 运行时 |
+成员可以新建空白项目、上传本机文件夹，或通过 SSH 接入另一台机器上的项目。AI 读了什么文件、改了什么、跑了哪些命令，都能在会话里查看。服务器端任务发出去后可以继续跑，关闭桌面客户端后回来仍能看结果。
 
-**不要搞混：**
+需要打开电脑上的网页、操作桌面软件或上传本机文件时，可以使用 Beatrice 的桌面工具。此类操作在连接的电脑上执行，需要客户端在线。[项目与工作区](server/control-plane/docs-site/solo/projects.md) · [桌面工具](server/control-plane/docs-site/solo/desktop-tools.md)
 
-- 产品窗口叫 **Beatrice**；桌面代码在 `client/`。上游开源项目仍叫 **Cindy**。
-- 包名 `@cindy/*` 是 monorepo 工程标识，**不是**要求用户改口叫 Cindy。
-- `server/control-plane/frontend/` 是管理端；用户日常用的是 `client/` 桌面，不是这个 Web。
+## 管理端 · 订阅和个人额度分别看
 
-## 快速开始
+| 你要管什么 | 在管理端能做什么 |
+| --- | --- |
+| **成员账号** | 开通、停用成员账号，并为成员分配执行节点。 |
+| **节点订阅** | 完成引擎授权，查看节点订阅余量。一个节点可以配置一份或多份订阅。 |
+| **个人用量** | 按成员配置 Beatrice 额度、查看用量，了解共同额度消耗在哪些成员的任务上。 |
 
-本机（Windows）只跑桌面客户端；Server（CP、执行节点、MySQL、MinIO）跑在远程测试机的 Docker lab 里。
+订阅有自己的总额度，共用这份订阅的成员一起消耗它。Beatrice 的个人额度用于限制各成员在平台上的使用量。
 
-- 桌面客户端起停：[`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md)
-- lab 起停、重建、Server 测试：[`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)
+## Team · 每个数字员工有自己的工位
 
-产品模式默认 **ON**（`AWB_PRODUCT_MODE=0` 关闭）。
+Team 的任务协作参考 [Multica](https://multica.ai/docs/zh)。团队可以把任务分给数字员工或小队，在任务里补充要求、查看进度并验收结果。
 
-### 自动化验收
+**每个数字员工以独立的 Linux 用户身份在服务器上运行，有自己的工位。** 研发员工可以在自己的工位修复问题并提交 PR，测试员工在另一个工位复测，把结果写回同一张任务卡。员工所有者和团队管理员可以打开获准访问的工位目录，查看文件或开终端。[Team 使用指南](server/control-plane/docs-site/team/overview.md)
 
-```bash
-bash scripts/smoke/smoke_mvp_all.sh
-# Windows: pwsh scripts/smoke/smoke_mvp_all.ps1
-# 期望最后一行: SMOKE_MVP_ALL_OK
-```
+## 三步开始
 
-分项 smoke（节选）：
+1. **管理员部署并配置订阅。** 按[部署手册](docs/ops/部署手册-生产总览.md)搭建 Beatrice Server，在管理端添加执行节点、完成订阅授权并开通成员账号。
+2. **成员安装并登录。** 从管理员处获取桌面安装包、服务器地址和自己的账号。
+3. **打开项目，发出第一个任务。** 在 Solo 新建项目或导入代码，选择 Claude Code 或 Codex，告诉它要做什么、怎样算完成。[五分钟上手](server/control-plane/docs-site/guide/quickstart.md)
 
-```bash
-python server/tests/smoke_fs.py                      # SMOKE_FS_OK
-python scripts/smoke/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-python scripts/smoke/smoke_awb_hardening.py          # SMOKE_AWB_HARDENING_OK
-node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
-```
+桌面客户端基于 [Cindy](https://github.com/makecindy/cindy)。欢迎通过 [GitHub Issues](https://github.com/Lickks/beatrice/issues) 反馈问题，或 fork 后提交 Pull Request。
 
-## 文档索引
+## 许可证
 
-| 文档 | 内容 |
-|---|---|
-| [`docs/guides/术语表.md`](docs/guides/术语表.md) | 术语（Beatrice / Cindy / AWB） |
-| [`docs/ops/部署手册-生产总览.md`](docs/ops/部署手册-生产总览.md) | **正式上线**（CP / Node 分册见其链接） |
-| [`docs/release/发版说明.md`](docs/release/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
-| [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本机拉起桌面客户端（隔离的 `Beatrice-dev`）做开发验证 |
-| [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md) | 远程测试机上的 Docker lab：起停、重建、数据、Server 测试 |
-| [`CONTEXT.md`](CONTEXT.md) | Team 模式：数字员工、团队任务协作的概念与行为 |
-| [`acceptance/用例清单.md`](acceptance/用例清单.md) | 行为验收用例清单 |
-| [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
-| [`docs/guides/RPC方法.md`](docs/guides/RPC方法.md) | RPC 一览 |
-| [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
-| [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
-| [`docs/adr/0003-应用协议非SSH.md`](docs/adr/0003-应用协议非SSH.md) | ADR：应用协议非 SSH |
-| [`docs/adr/0004-beatrice-ssh-tool.md`](docs/adr/0004-beatrice-ssh-tool.md) | ADR：beatrice_ssh 按用户隔离的 SSH 工具 |
-
-## 运维速记
-
-- 生产使用离线应用镜像包；CP 正式地址为 `http://beatrice.bgintech.local`，由宿主 Nginx 监听 80 并反代到 `127.0.0.1:8788`
-- 生产使用现场共享 MySQL；首次执行 `sql/init-databases.sql` 建库建账号，再用 `init-schema-*.sql` 建表
-- 客户端以账号密码登录；Control session 负责刷新短期 Node token 和登出
-- 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
-- 用户侧客户端名称：**Beatrice**；仓库/包命名里的 Cindy 是上游与工程标识
+Beatrice 源代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。桌面端保留 Cindy 的[许可文本](client/LICENSE)和[署名说明](client/NOTICE)。第三方组件沿用各自的许可证。

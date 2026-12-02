@@ -13,6 +13,7 @@
  * 本模块只做纯字符串折叠(不碰文件系统),同时接受 `/` 与 `\` 分隔符,并保留输入的
  * 分隔符风格 —— 手机端的项目标题 / 副标题直接展示折叠结果,不能被改写成另一种风格。
  */
+// Modified by the Beatrice project.
 
 /** Beatrice 新建托管 worktree 使用的目录名。 */
 export const MANAGED_WORKTREE_DIR_NAME = '.beatrice-worktrees';

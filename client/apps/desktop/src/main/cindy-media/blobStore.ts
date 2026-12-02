@@ -13,6 +13,7 @@
  * 安全模型:resolveSafe 对 URL 做严格形状校验(指纹正则 + 扩展名白名单),
  * 输入字符串只当查找键,不参与任何路径拼接语义;解析结果再做仓内前缀双保险。
  */
+// Modified by the Beatrice project.
 
 import { app } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';

@@ -7,6 +7,7 @@
  * → 内存裁剪 → 立即重发。步骤顺序与参数透传是这里唯一的业务逻辑,全部经
  * DI 假件断言;真实 IPC / store 行为分别由 rewind IPC 测试与 store 测试覆盖。
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';

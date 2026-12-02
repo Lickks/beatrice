@@ -15,6 +15,7 @@
  * 再用 `syncProjects(...)` 推到这里。列表变化时重新扫描，让 Local tree 与
  * CC Agent 项目集合同步。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useState } from 'react';
 import { invalidateSkillSyncRequests, registerSyncStoreSetters } from './useSkillSync';

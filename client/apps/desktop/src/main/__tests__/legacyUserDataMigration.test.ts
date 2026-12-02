@@ -4,6 +4,7 @@
  * Core migration tests use injected in-memory filesystem dependencies. A final
  * subprocess test runs against Electron itself to cover physical .asar access.
  */
+// Modified by the Beatrice project.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';

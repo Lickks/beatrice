@@ -95,8 +95,15 @@ function checkConfig(config) {
   assert(typeof config.skipE2e === 'undefined' || typeof config.skipE2e === 'string' && config.skipE2e.trim(),
     '跳过端到端测试时请记录原因');
   assert(config.target !== 'publish' || !config.skipE2e, '正式发布需要完整端到端测试');
-  const cp = new URL(config.controlPlaneUrl);
-  assert(['http:', 'https:'].includes(cp.protocol) && cp.origin === config.controlPlaneUrl, '填写控制面的 HTTP(S) origin');
+  assert(config.publicBuild === undefined || typeof config.publicBuild === 'boolean', 'publicBuild 必须为布尔值');
+  if (config.publicBuild) {
+    assert(config.target === 'delivery', '公开包使用 delivery，不写入内部管理端');
+    assert(!Object.hasOwn(config, 'controlPlaneUrl'), '公开包由用户在登录时填写服务器地址');
+    assert(!config.skipE2e, '公开包需要完整端到端测试');
+  } else {
+    const cp = new URL(config.controlPlaneUrl);
+    assert(['http:', 'https:'].includes(cp.protocol) && cp.origin === config.controlPlaneUrl, '填写控制面的 HTTP(S) origin');
+  }
   assert(config.target === 'delivery' || config.adminUrl, '草稿和发布需要 adminUrl');
   assert(config.target === 'delivery' || Object.hasOwn(config, 'expectedCurrent'), '草稿和发布需要 expectedCurrent');
   if (config.adminUrl) {
@@ -169,7 +176,8 @@ async function run(config) {
       const variables = {
         BEATRICE_RELEASE_SHA: config.commit,
         BEATRICE_RELEASE_VERSION: config.version,
-        BEATRICE_RELEASE_CP_URL: config.controlPlaneUrl,
+        BEATRICE_RELEASE_CP_URL: config.controlPlaneUrl ?? '',
+        BEATRICE_PUBLIC_BUILD: config.publicBuild ? '1' : '0',
         BEATRICE_RELEASE_SKIP_E2E: config.skipE2e ? '1' : '0',
         BEATRICE_RELEASE_REQUIRE_WINDOWS: config.requireWindowsE2e ? '1' : '0',
         BEATRICE_RELEASE_RUN_ID: state.id,
@@ -236,7 +244,8 @@ async function run(config) {
       const platform = 'win32-x64';
       if (await verify(platform).then(() => true, () => false)) return;
       const env = {
-        ...process.env, BEATRICE_BUILD_FLAVOR: 'awb', AWB_CONTROL_PLANE_URL: config.controlPlaneUrl,
+        ...process.env, BEATRICE_BUILD_FLAVOR: 'awb', AWB_CONTROL_PLANE_URL: config.controlPlaneUrl ?? '',
+        BEATRICE_PUBLIC_BUILD: config.publicBuild ? '1' : '0',
         CINDY_AUTH_REGION: 'cn', XDT_MIGRATION_BASE_REF: 'HEAD', XDT_DESKTOP_LOW_MEMORY_BUILD: '1',
       };
       const cwd = path.join(repo, 'client');
@@ -269,7 +278,8 @@ async function run(config) {
           if (!run) {
             gh(['workflow', 'run', macWorkflow, '--ref', ref, '-f', `version=${config.version}`,
               '-f', `release_id=${state.id}`, '-f', `expected_sha=${config.commit}`,
-              '-f', `control_plane_url=${config.controlPlaneUrl}`, '-f', `live_activity=${Boolean(config.liveActivity)}`,
+              '-f', `control_plane_url=${config.controlPlaneUrl ?? ''}`, '-f', `public_build=${Boolean(config.publicBuild)}`,
+              '-f', `live_activity=${Boolean(config.liveActivity)}`,
               '-f', `skip_update_e2e=${Boolean(config.skipE2e)}`]);
             for (let attempt = 0; !run && attempt < 18; attempt++) {
               await wait(5000);

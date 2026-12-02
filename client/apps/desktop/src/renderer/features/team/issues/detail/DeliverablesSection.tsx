@@ -7,10 +7,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, LayoutGrid, X, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from 'react-i18next';
 
+import { extractExt } from '@/lib/fileTypes';
 import { cn } from '@/lib/utils';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -21,9 +22,10 @@ import { issueDeliverablesOptions } from '../../query/issueDetail';
 import { AttachmentPreviewLayer } from '../attachments';
 import { useImageThumb } from '../attachmentMedia';
 import { useIssueCatalog } from '../catalog';
-import { isThumbnailable, previewKind, structuredKind } from '../previewKind';
+import { isThumbnailable, PREVIEW_MAX_BYTES, previewKind, structuredKind } from '../previewKind';
 import type { TeamAttachment } from '../types';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
+import { VideoFirstFrame } from './VideoFirstFrame';
 
 export interface DeliverableFile {
   key: string;
@@ -79,14 +81,20 @@ function fileIcon(a: TeamAttachment): LucideIcon {
   }
 }
 
-/** 图片产物进视口再读小图，加载失败时仍能按文件名打开。 */
-function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }) {
+function useDeliverableImage(file: DeliverableFile) {
   const a = file.latest;
   const canReadOriginal = isThumbnailable(a);
   const canLoad = file.has_thumbnail || canReadOriginal;
   const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, canLoad, {
     thumbnail: file.has_thumbnail, fallbackToOriginal: canReadOriginal,
   });
+  return { ref, thumb, canLoad };
+}
+
+/** 图片产物进视口再读小图，加载失败时仍能按文件名打开。 */
+function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: (trigger: HTMLButtonElement) => void }) {
+  const a = file.latest;
+  const { ref, thumb, canLoad } = useDeliverableImage(file);
   return (
     <button
       ref={ref}
@@ -94,7 +102,7 @@ function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void
       title={a.filename}
       aria-label={a.filename}
       data-thumb={thumb.state}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
       className={cn(
         'block aspect-[4/3] w-full overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-cover bg-center bg-no-repeat hover:opacity-90',
         canLoad && (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse',
@@ -124,6 +132,65 @@ function FileRow({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }
         </span>
       )}
       <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-[var(--text-tertiary)]">{size(file.latest.size_bytes)}</span>
+    </button>
+  );
+}
+
+function OverviewImage({ file, fallback }: { file: DeliverableFile; fallback: ReactNode }) {
+  const { ref, thumb, canLoad } = useDeliverableImage(file);
+  return (
+    <span
+      ref={ref}
+      data-thumb={thumb.state}
+      className={cn(
+        'pointer-events-none absolute inset-0 flex items-center justify-center bg-cover bg-center bg-no-repeat',
+        canLoad && (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse bg-[var(--surface-chip)]',
+      )}
+      style={{ backgroundImage: thumb.state === 'ready' ? `url("${thumb.url}")` : undefined }}
+    >
+      {thumb.state !== 'ready' && fallback}
+    </span>
+  );
+}
+
+function OverviewTile({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }) {
+  const { t } = useTranslation('teamIssues');
+  const { filename, blob_id, content_type, size_bytes } = file.latest;
+  const category = fileCategory(file.latest);
+  const Icon = fileIcon(file.latest);
+  const fallback = <Icon className="size-7 text-[var(--text-tertiary)]" />;
+  const normalizedName = filename.trim();
+  const extension = extractExt(normalizedName);
+  const typeLabel = extension.length > 1 && extension.length < normalizedName.length
+    ? extension.slice(1).toUpperCase()
+    : '';
+  return (
+    <button
+      type="button"
+      aria-label={filename}
+      title={filename}
+      onClick={onOpen}
+      className="block w-full min-w-0 rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
+    >
+      <span data-deliverable-face aria-hidden="true" className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] hover:border-[var(--text-tertiary)]">
+        {category === 'image' ? (
+          <OverviewImage key={blob_id} file={file} fallback={fallback} />
+        ) : category === 'video' && size_bytes <= PREVIEW_MAX_BYTES ? (
+          <VideoFirstFrame key={blob_id} blobId={blob_id} contentType={content_type} fallback={fallback} />
+        ) : fallback}
+      </span>
+      <span className="mt-1.5 flex min-w-0 items-center gap-1 text-xs">
+        <span className="min-w-0 truncate">{filename}</span>
+        {category !== 'image' && file.versions.length > 1 && (
+          <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[11px] tabular-nums text-[var(--text-secondary)]">
+            {t('deliverables.version', { n: file.versions.length })}
+          </span>
+        )}
+      </span>
+      <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] tabular-nums text-[var(--text-secondary)]">
+        {typeLabel && <><span className="min-w-0 truncate">{typeLabel}</span><span aria-hidden="true">·</span></>}
+        <span className="shrink-0">{size(size_bytes)}</span>
+      </span>
     </button>
   );
 }
@@ -205,13 +272,8 @@ function DeliverablesOverview({
                   </div>
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-3">
                     {[...group].reverse().map((file) => (
-                      <div key={file.key} data-deliverable-id={file.latest.id} className="min-w-0 rounded-md border border-[var(--border-default)] p-2">
-                        {fileCategory(file.latest) === 'image' ? (
-                          <>
-                            <ImageCell file={file} onOpen={() => setPreview(file.latest)} />
-                            <p className="mt-1 truncate text-xs" title={file.latest.filename}>{file.latest.filename}</p>
-                          </>
-                        ) : <FileRow file={file} onOpen={() => setPreview(file.latest)} />}
+                      <div key={file.key} data-deliverable-id={file.latest.id} className="min-w-0">
+                        <OverviewTile file={file} onOpen={() => setPreview(file.latest)} />
                       </div>
                     ))}
                   </div>
@@ -237,8 +299,16 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
   const { t } = useTranslation('teamIssues');
   const { data = EMPTY } = useQuery(issueDeliverablesOptions(issueId), teamQueryClient);
   const [preview, setPreview] = useState<TeamAttachment | null>(null);
+  const imageTrigger = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(true);
   const [overview, setOverview] = useState(false);
+
+  const closePreview = () => {
+    const trigger = imageTrigger.current;
+    imageTrigger.current = null;
+    setPreview(null);
+    if (trigger) requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+  };
 
   const { files } = data;
   useEffect(() => {
@@ -247,7 +317,10 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
     void teamQueryClient.fetchQuery({ ...issueDeliverablesOptions(issueId), staleTime: 0 }).then((latest) => {
       if (cancelled) return;
       const match = latest.files.find((file) => file.latest.filename.trim() === requested);
-      if (match) setPreview(match.latest);
+      if (match) {
+        imageTrigger.current = null;
+        setPreview(match.latest);
+      }
       else toast.error(t('deliverables.linkMissing'));
     }, () => {
       if (!cancelled) toast.error(t('deliverables.linkLoadFailed'));
@@ -275,7 +348,10 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
               <div className="mb-1.5 grid grid-cols-3 gap-1.5">
                 {images.map((f) => (
                   <div key={f.key} className="min-w-0">
-                    <ImageCell key={f.latest.blob_id} file={f} onOpen={() => setPreview(f.latest)} />
+                    <ImageCell key={f.latest.blob_id} file={f} onOpen={(trigger) => {
+                      imageTrigger.current = trigger;
+                      setPreview(f.latest);
+                    }} />
                   </div>
                 ))}
               </div>
@@ -285,7 +361,14 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
             ))}
           </div>
         )}
-        {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
+        {preview && (
+          <AttachmentPreviewLayer
+            file={preview}
+            onClose={closePreview}
+            // Keep image key handling inside the portal before the attachment layer stops bubbling.
+            portalContainer={fileCategory(preview) === 'image' ? document.body : undefined}
+          />
+        )}
       </section>
       {overview && <DeliverablesOverview identifier={identifier ?? ''} files={files}
         onLocate={onLocate && ((commentId) => { setOverview(false); onLocate(commentId); })} />}

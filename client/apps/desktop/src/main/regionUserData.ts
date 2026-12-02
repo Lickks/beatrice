@@ -20,6 +20,7 @@
  *  - 只决定**目录名**,拼绝对路径(appData 基址)留给调用方——本模块保持
  *    零 Electron 依赖,可直接单测。
  */
+// Modified by the Beatrice project.
 
 import {
   BRAND_IDENTITY,

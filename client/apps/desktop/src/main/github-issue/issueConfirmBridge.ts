@@ -16,6 +16,7 @@
  *
  * 本模块保持 electron-free(broadcast 由调用方注入),单测直接 new。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

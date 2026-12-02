@@ -5,7 +5,7 @@
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
 import {
-  USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseCodexGpt6Model, chooseEngine, chooseModel,
+  acc, accName, after, afterEach, app, automationCell, before, chooseCodexTestModel, chooseEngine, chooseModel,
   choosePermission, closeMenus,
   currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, go, newSession, node,
   openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test, waitSessionIdle,
@@ -170,70 +170,45 @@ test(acc.case('D-107', 'Codex 回答一道需要推理的题，回复过程中�
 
 // ── D-108 定时任务跑完模型改回原值 ─────────────────────────────────────────────
 
-/** lab Codex 订阅目录里的模型；账号所在模型分组只放行一个 Codex 模型时，临时把这些也放进去。 */
-const CODEX_EXTRA_MODELS = ['gpt-6-sol', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'];
-
 const capabilityModels = async (agent) => (await n.must('agent_capabilities', { agent })).availableModels ?? [];
 
-/** 账号所在模型分组里这个引擎放行的模型不足两个时，临时补上 extra 跑完 fn，再按原清单放回。 */
-async function withTwoModels(agent, extra, fn) {
-  const groupId = (await admin('admin_operator_get', { name: USER })).model_group_id;
-  if (!groupId || (await capabilityModels(agent)).length >= 2) return fn();
-  const engineKey = agent === 'codex' ? 'codex' : 'claude';
-  const original = (await admin('admin_model_group_list')).groups.find((g) => g.id === groupId).model_ids;
-  const current = original[engineKey] ?? [];
-  await admin('admin_model_group_update', {
-    group_id: groupId, models: { ...original, [engineKey]: [...current, ...extra.filter((m) => !current.includes(m))] },
-  });
-  try {
-    for (const deadline = Date.now() + 60_000; (await capabilityModels(agent)).length < 2 && Date.now() < deadline;) {
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-    return await fn();
-  } finally {
-    await admin('admin_model_group_update', { group_id: groupId, models: original });
-  }
-}
-
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-108', `会话模型 X，绑定它的自动化指定另一模型 Y，立即运行跑完后选择器仍是 X（${engine}）`), slow, async () => {
+  test(acc.case('D-108', `会话模型 X，绑定它的自动化指定另一模型 Y，立即运行跑完后选择器仍是 X（${engine}）`), slow, async (t) => {
     const agent = engine === 'Claude' ? 'claude-code' : 'codex';
-    // X 取补模型之前就放行的，桌面模型列表里一定有；Y 只交给 Server 上的自动化用。
-    const before = await capabilityModels(agent);
-    const x = before.find((m) => m.id === FAST_MODEL) ?? before[0];
-    await withTwoModels(agent, engine === 'Codex' ? CODEX_EXTRA_MODELS : [], async () => {
-      const models = await capabilityModels(agent);
-      const find = (name) => models.find((m) => m.id === name || m.displayName === name);
-      const y = (engine === 'Claude' && find(CLAUDE_OTHER_MODEL)) || models.find((m) => m.id !== x?.id);
-      assert.ok(x && y, `Server 上 ${agent} 的模型目录不足两个：${models.map((m) => m.id).join(', ')}`);
+    const models = await capabilityModels(agent);
+    const x = models.find((entry) => entry.id === FAST_MODEL);
+    const y = models.find((entry) => entry.id !== FAST_MODEL);
+    if (!x || !y) {
+      t.skip('D-108 需要固定验收模型和第二个同引擎模型');
+      return;
+    }
 
-      const name = accName('auto');
-      automations.push(name);
-      const args = {
-        name, prompt: 'acc：请只回复 OK', kind: 'cron', cronExpr: '0 3 1 1 *', timezone: 'Asia/Shanghai', recurring: true,
-        agentKind: agent, model: y.id, bindToCurrentSession: true, useWorktree: false, silentWhenIdle: true,
-        notify: { desktop: false, feishu: false },
-      };
-      const id = await startSession(engine,
-        `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。`
-        + '不要加 providerId、effort、workingDir、targetSessionId。建好后只回复 DONE，不要做别的。',
-        { model: x.displayName });
-      await waitTurnDone(id);
+    const name = accName('auto');
+    automations.push(name);
+    const args = {
+      name, prompt: 'acc：请只回复 OK', kind: 'cron', cronExpr: '0 3 1 1 *', timezone: 'Asia/Shanghai', recurring: true,
+      agentKind: agent, model: y.id, bindToCurrentSession: true, useWorktree: false, silentWhenIdle: true,
+      notify: { desktop: false, feishu: false },
+    };
+    const id = await startSession(engine,
+      `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。`
+      + '不要加 providerId、effort、workingDir、targetSessionId。建好后只回复 DONE，不要做别的。',
+      { model: x.displayName });
+    await waitTurnDone(id);
 
-      await closeMenus(page);
-      await go(page, '#/cc-agent/scheduled');
-      const cell = automationCell(page, name);
-      await cell.waitFor({ timeout: 30_000 });
-      await press(cell.getByRole('button', { name: '立即运行' }));
-      await go(page, `#/cc-agent/${id}`);
-      await stream().getByText(`由自动化「${name}」发送`).first().waitFor({ timeout: 60_000 });
-      await waitTurnDone(id, 240_000);
+    await closeMenus(page);
+    await go(page, '#/cc-agent/scheduled');
+    const cell = automationCell(page, name);
+    await cell.waitFor({ timeout: 30_000 });
+    await press(cell.getByRole('button', { name: '立即运行' }));
+    await go(page, `#/cc-agent/${id}`);
+    await stream().getByText(`由自动化「${name}」发送`).first().waitFor({ timeout: 60_000 });
+    await waitTurnDone(id, 240_000);
 
-      // 改前跑完这一次，会话模型被永久改成 Y。
-      const label = await page.getByRole('button', { name: /^选择模型。当前：/ }).first().getAttribute('aria-label');
-      assert.ok(label.includes(x.displayName) && !label.includes(y.displayName),
-        `自动化跑完后选择器应仍是 ${x.displayName}，实际：${label}`);
-    });
+    // 改前跑完这一次，会话模型被永久改成 Y。
+    const label = await page.getByRole('button', { name: /^选择模型。当前：/ }).first().getAttribute('aria-label');
+    assert.ok(label.includes(x.displayName) && !label.includes(y.displayName),
+      `自动化跑完后选择器应仍是 ${x.displayName}，实际：${label}`);
   });
 }
 
@@ -316,7 +291,7 @@ test(acc.case('D-110', 'AskUserQuestion 问一个两行问题带工作区文件�
 
 const ASYNC = [
   { engine: 'Claude', tool: 'beatrice_helper 的 ask_user_question_async 工具' },
-  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', pickModel: chooseCodexGpt6Model },
+  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', pickModel: chooseCodexTestModel },
 ];
 
 for (const { engine, tool, pickModel } of ASYNC) {

@@ -7,6 +7,7 @@
  * 错误分类:隧道 `[CODE] message` 编码与本机 err.code 收敛到同一套
  * (LEARN_BUSY → learn-busy;CHANNEL_NOT_ALLOWED/NOT_FOUND → remote-unsupported)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 

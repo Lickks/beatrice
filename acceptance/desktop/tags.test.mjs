@@ -128,7 +128,7 @@ async function deleteTag(name) {
   await closeMenus(page);
 }
 
-/** 按标准命令重启 Beatrice-dev（和 AGENTS.md 里的同一条），等它回来再附着。 */
+/** 在 227 重启本轮验收客户端，等它回来再附着。 */
 async function restartDesktop() {
   await detach();
   execFileSync('bash', ['-lc', 'bun run restart:desktop:remote --region=global --isolated=dev'], {
@@ -155,8 +155,9 @@ async function restartDesktop() {
   throw new Error('重启后 180 秒内没能重新附着 Beatrice-dev');
 }
 
-for (const [kind, gate] of [['AWB', weekly], ['SSH', weekly]]) {
-  test(acc.case('D-37', `新建标签打到会话上，按标签筛选只剩它，重启桌面后仍在（${kind} 项目）`), gate, async () => {
+const restartWeekly = process.platform === 'win32' ? { skip: '需重启客户端，在 227 执行' } : weekly;
+for (const kind of ['AWB', 'SSH']) {
+  test(acc.case('D-37', `新建标签打到会话上，按标签筛选只剩它，重启桌面后仍在（${kind} 项目）`), restartWeekly, async () => {
     const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
     const id = await newSession(project, kind === 'AWB' ? {} : { worktree: null });
     const name = tagName();

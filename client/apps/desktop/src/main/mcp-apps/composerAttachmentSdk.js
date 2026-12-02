@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { McpUiResourceTeardownResultSchema } from '@modelcontextprotocol/ext-apps';
 
 const key = 'cindy/composer-attachment';

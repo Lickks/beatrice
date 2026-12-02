@@ -12,6 +12,7 @@
  * 多列 DOM 本身仍按列分组；每个卡片 wrapper 会标出 row-major 顺序，供
  * getVisibleSidebarSessionIds 维持 shift 多选 / 删除跳转的共享 pinned 顺序。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import Sortable from 'sortablejs';

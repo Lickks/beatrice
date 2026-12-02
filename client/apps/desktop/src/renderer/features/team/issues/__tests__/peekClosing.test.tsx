@@ -28,7 +28,7 @@ function List() {
   const peek = useIssuePeek();
   const peekClick = useIssuePeekClick(peek);
   return (
-    <IssuePeekHost peek={peek}>
+    <IssuePeekHost peek={peek} mode="list">
       {['a', 'b'].map((id) => (
         <div key={id} data-issue-id={id}>
           <button type="button" onClick={(e) => peekClick(id, e)}>
@@ -54,10 +54,14 @@ describe('任务预览面板的退场', () => {
     fireEvent.click(screen.getByText('open b'), { shiftKey: true });
     await waitFor(() => expect(screen.getByTestId('peek-body').textContent).toBe('b'));
     expect(panel()?.getAttribute('data-state')).toBe('open');
+    const highlight = () => document.querySelector('[data-peek-open] > style')?.textContent;
+    expect(highlight()).toContain('background-color:');
+    expect(highlight()).not.toContain('box-shadow:');
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(panel()?.getAttribute('data-state')).toBe('closed');
     expect(screen.getByTestId('peek-body').textContent).toBe('b');
+    expect(highlight()).toBeUndefined();
 
     fireEvent(panel()!, new Event('webkitAnimationEnd', { bubbles: true }));
     expect(panel()).toBeNull();

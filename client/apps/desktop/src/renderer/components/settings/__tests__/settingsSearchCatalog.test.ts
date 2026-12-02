@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createInstance, type TFunction } from 'i18next';
 import { TAB_IDS, TAB_LABEL_KEY } from '@/lib/tabLabels';

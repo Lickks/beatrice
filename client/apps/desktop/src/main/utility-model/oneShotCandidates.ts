@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 
 import { toSdkModelString, type AgentKind, type Maker } from '@cindy/maker-core';

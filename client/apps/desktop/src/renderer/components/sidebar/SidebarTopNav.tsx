@@ -20,6 +20,7 @@
  *
  * rail(收窄)态不渲染本组件(同 HorizontalTabbar,仅 !isRail 时显示)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback } from 'react';
 import { CirclePlus, Plug, Timer } from 'lucide-react';

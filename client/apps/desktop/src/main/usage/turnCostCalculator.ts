@@ -1,6 +1,7 @@
 /**
  * 单轮费用计算。定价先看实际 billing route，再看模型；模型名不再决定来源。
  */
+// Modified by the Beatrice project.
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 

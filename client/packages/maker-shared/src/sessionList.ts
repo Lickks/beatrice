@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { isDialogueWorkdir } from './dialogueWorkdir.js';
 import { messageContentToPreview } from './messageNormalize.js';
 import { stripTrailingPathSeparators } from './pathText.js';

@@ -4,6 +4,7 @@
  * 忙闲仍由 relaunchBusyActivity 的布尔决定。这里只把已有来源标签翻译成固定类别，
  * 不接收会话 id、路径或提示词。读不全时返回空类别，调用方保留通用警告。
  */
+// Modified by the Beatrice project.
 
 export const RELAUNCH_ACTIVITY_CATEGORIES = [
   'conversation',

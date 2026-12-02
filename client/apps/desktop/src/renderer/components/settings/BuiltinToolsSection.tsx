@@ -19,6 +19,7 @@
  *     .claude/settings.json)
  *   - 首次渲染空白，数据到后一次性渲染（无 loading 闪屏）
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';

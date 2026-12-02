@@ -16,6 +16,7 @@
 // 所以默认走复制，与开发者已有的其他 hook 共存。
 //
 // hook 是纯本地便利设施：不改远端、不改 core.hooksPath，删掉已安装的文件即卸载。
+// Modified by the Beatrice project.
 
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';

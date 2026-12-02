@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import policy0145 from "./native-auto-review-policy-0.145.0.md?raw";
 import policy0153 from "./native-auto-review-policy-0.153.4.md?raw";
 import policy0158 from "./native-auto-review-policy-0.158.0.md?raw";

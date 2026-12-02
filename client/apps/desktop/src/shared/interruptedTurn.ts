@@ -21,6 +21,7 @@
  * 语义索引 embedder)用 isSyntheticTriggerText 排除(review P2:漏一处就会把
  * 隐藏英文指令暴露给用户或索引进语义历史)。
  */
+// Modified by the Beatrice project.
 export {
   APP_EXIT_INTERRUPTED_REASON,
   UI_ACTION_TRIGGER_PREFIX,

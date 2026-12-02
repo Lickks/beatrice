@@ -318,18 +318,8 @@
     "delete": "删除自动化",
     "replay": "重放",
     "replayed": "已重放这次投递",
-    "versions": "规则版本",
-    "ruleStatus": "启用状态",
-    "systemActor": "系统",
     "statusSwitch": "启用自动化",
-    "versionCreated": "新建",
     "createdVia": "{{employee}}（代 {{creator}} 创建）",
-    "onBehalf": "{{employee}}（代 {{creator}}）",
-    "versionStatus": {
-      "active": "恢复",
-      "paused": "暂停",
-      "archived": "删除"
-    },
     "lastRunFailed": "最近一次运行失败",
     "retried": "已开始重试",
     "retrying": "运行中…",

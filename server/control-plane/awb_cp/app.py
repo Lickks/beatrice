@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from threading import RLock
@@ -807,9 +808,16 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         )
 
+    def _check_migration_available(user: dict[str, Any]) -> None:
+        team_admin.refuse_while_busy(_tctx(), user)
+
     def _migrate(params: dict[str, Any]) -> dict[str, Any]:
-        team_admin.refuse_while_busy(_tctx(), service.operator_view(operator_identifier(params)))
-        return service.start_operator_migration(params)
+        _check_migration_available(service.operator_view(operator_identifier(params)))
+        return service.start_operator_migration(params, check_available=_check_migration_available)
+
+    from awb_cp.operator_migration_batches import OperatorMigrationBatches
+
+    migration_batches = OperatorMigrationBatches(service, _check_migration_available)
 
     def _team_rpc(fn: Any, *keys: str) -> Any:
         def call(params: dict[str, Any]) -> Any:
@@ -995,9 +1003,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     )
             return {"plan": plan, "stage": stage}
 
-        def commit(self, node_id: str, user_id: str) -> dict[str, Any]:
+        def commit(self, node_id: str, user_id: str, migration_id: str) -> dict[str, Any]:
             return _node_admin_call(
-                node_id, "user_data_commit", {"user_id": user_id}, timeout=COMMIT_TIMEOUT
+                node_id, "user_data_commit", {"user_id": user_id, "migration_id": migration_id}, timeout=COMMIT_TIMEOUT
             )
 
         def clear_staging(self, node_id: str, user_id: str) -> Any:
@@ -1005,11 +1013,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 node_id, "user_data_staging_clear", {"user_id": user_id}, timeout=STOP_TIMEOUT
             )
 
-        def clear_user_data(self, node_id: str, user_id: str) -> Any:
+        def clear_user_data(self, node_id: str, user_id: str, migration_id: str) -> Any:
             return _node_admin_call(
                 node_id,
                 "user_data_cleanup",
-                {"user_id": user_id, "scopes": ["runtime", "ledger", "files"]},
+                {"user_id": user_id, "scopes": ["runtime", "ledger", "files"], "migration_rollback_id": migration_id},
                 timeout=COMMIT_TIMEOUT,
             )
 
@@ -1230,27 +1238,35 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _operator_node_call(params: dict[str, Any], method: str) -> Any:
         current = service.operator_view(operator_identifier(params))
-        node_id = str(current.get("home_node_id") or "")
-        if not node_id:
-            raise ControlPlaneError("user has no assigned execution node")
-        identifier_key = next(
-            (key for key in ("user_id", "id", "name") if params.get(key)),
-            None,
-        )
-        node_params = {
-            key: value
-            for key, value in params.items()
-            if key not in {"node_id", "home_node_id", "username", "operator", identifier_key}
-        }
-        node_params["user_id"] = current["id"]
-        if method == "user_workspace_create":
-            team_admin.refuse_ai(_tctx(), current)
-        elif method == "user_runtime_stop":
-            team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
-        result = _node_admin_call(node_id, method, node_params)
-        if method == "user_quota_set":
-            _quota_changed([current["id"]], {node_id})
-        return result
+        cleanup = method == "user_data_cleanup"
+        guard = store.operator_guard(current["id"]) if cleanup else nullcontext()
+        with guard:
+            if cleanup:
+                service.refuse_while_migrating(current["id"])
+                current = service.operator_view(current["id"])
+            node_id = str(current.get("home_node_id") or "")
+            if not node_id:
+                raise ControlPlaneError("user has no assigned execution node")
+            identifier_key = next(
+                (key for key in ("user_id", "id", "name") if params.get(key)),
+                None,
+            )
+            node_params = {
+                key: value
+                for key, value in params.items()
+                if key not in {"node_id", "home_node_id", "username", "operator", "migration_rollback_id", identifier_key}
+            }
+            node_params["user_id"] = current["id"]
+            if method == "user_workspace_create":
+                team_admin.refuse_ai(_tctx(), current)
+            elif method == "user_runtime_stop":
+                team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
+            result = _node_admin_call(node_id, method, node_params, timeout=COMMIT_TIMEOUT) if cleanup else (
+                _node_admin_call(node_id, method, node_params)
+            )
+            if method == "user_quota_set":
+                _quota_changed([current["id"]], {node_id})
+            return result
 
     def _quota_changed(user_ids: list[str], node_ids: set[str]) -> None:
         if not user_ids:
@@ -1305,20 +1321,22 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         反过来先删控制面，节点上的残留就再也对不上号了。
         """
         current = service.operator_view(operator_identifier(params))
-        service.refuse_while_migrating(current["id"])
-        tctx = _tctx()
-        is_ai = current.get("kind") == "ai"
-        if not is_ai:
-            team_admin.check_human_deletable(tctx, current["id"])
-        else:
-            # 团队里还在的数字员工到团队空间删（节点清理 + 清引用）；这里只清没档案的遗留账号
-            team_admin.refuse_live_ai(tctx, current["id"])
-        node_id = str(current.get("home_node_id") or "")
-        if node_id:
-            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
-        result = service.delete_operator(current["id"])
-        if not is_ai:
-            team_admin.leave_all_spaces(tctx, current["id"])
+        with store.operator_guard(current["id"]):
+            current = service.operator_view(current["id"])
+            service.refuse_while_migrating(current["id"])
+            tctx = _tctx()
+            is_ai = current.get("kind") == "ai"
+            if not is_ai:
+                team_admin.check_human_deletable(tctx, current["id"])
+            else:
+                # 团队里还在的数字员工到团队空间删（节点清理 + 清引用）；这里只清没档案的遗留账号
+                team_admin.refuse_live_ai(tctx, current["id"])
+            node_id = str(current.get("home_node_id") or "")
+            if node_id:
+                _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
+            result = service.delete_operator(current["id"])
+            if not is_ai:
+                team_admin.leave_all_spaces(tctx, current["id"])
         try:
             # 账号迁走过的节点还留着它的历史用量，控制面一删号就没有主了，顺手收走。
             _node_orphan_cleanup({})
@@ -1936,6 +1954,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_set_model_group": _set_operator_model_group,
         "admin_operator_migration_plan": lambda p: service.operator_migration_plan(p),
         "admin_operator_migrate": _migrate,
+        "admin_operator_migration_batch_preview": migration_batches.preview,
+        "admin_operator_migration_batch_start": migration_batches.start,
+        "admin_operator_migration_batch_status": migration_batches.status,
+        "admin_operator_migration_batch_list": migration_batches.list,
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
         "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
         "admin_operator_migrate_cancel": lambda p: service.cancel_operator_migration(p),
@@ -2589,6 +2611,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ),
         push_projection=_push_user_projection,
     )
+    service.migration_dispatch_guard = lambda: team_ctx.services["runs"].migration_dispatch_guard()
     # 空间清理规则的定时触发挂在同一个后台任务调度器上
     def _daily_space_cleanup() -> float | None:
         space.tick(set())

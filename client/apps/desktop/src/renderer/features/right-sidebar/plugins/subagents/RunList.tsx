@@ -12,6 +12,7 @@
  * or stopped run keeps it, because there the summary is the reason, which is
  * worth having without opening the detail.
  */
+// Modified by the Beatrice project.
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';

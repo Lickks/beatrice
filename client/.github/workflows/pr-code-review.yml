@@ -1,3 +1,4 @@
+# Modified by the Beatrice project.
 name: pr-code-review
 
 # Claude Code 自动 code review。审阅逻辑、prompt 与工具白名单都在被调用的

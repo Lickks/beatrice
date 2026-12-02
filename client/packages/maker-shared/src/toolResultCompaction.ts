@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const PRESERVED_TOOL_DIAGNOSTIC_CODES = [
   'minimized_or_hidden_window',
   'target_focus_unconfirmed',

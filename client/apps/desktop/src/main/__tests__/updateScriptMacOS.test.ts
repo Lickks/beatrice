@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { execFileSync } from 'node:child_process';
 import { expect, it } from 'vitest';
 import { buildMacOSUpdateScript } from '../updateScriptMacOS';

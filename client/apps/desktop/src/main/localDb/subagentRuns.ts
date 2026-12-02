@@ -1,4 +1,5 @@
 /** Host-owned durable projection of Subagent activity. */
+// Modified by the Beatrice project.
 
 import { createId } from '@paralleldrive/cuid2';
 import {

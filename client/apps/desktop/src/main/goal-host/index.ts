@@ -5,6 +5,7 @@
  * ensureReady 之后),由 bootstrap-electron 调 startGoalController。启动时 resume
  * 所有 active goal(重挂 listener、空闲则再踢一轮)。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { TFunction } from 'i18next';
 
 import type { TurnUsageDetails } from '../../shared/turnUsageDetails';

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 ## Access policy
 
 OS isolation, workspace roots, and the gateway already enforce hard boundaries.

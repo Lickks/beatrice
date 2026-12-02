@@ -4,6 +4,7 @@
  * 观察器只读 proxy 响应元数据，不改写响应；coordinator 在确认会话仍为 Auto 后，
  * 只把运行期 reviewer 切到 Beatrice，不改用户设置、不广播 Auto→Ask，也不弹确认。
  */
+// Modified by the Beatrice project.
 
 import type { PermissionMode } from '@cindy/maker-core';
 import type { ResponseObserver, ResponseObserverCtx } from '@cindy/anthropic-compat-proxy';

@@ -13,6 +13,7 @@
  * payload 里的 `botAppId` key 语义 = IdentityKey.botContextId(历史 key 名,
  * 兼容已发出的旧卡片, 见 cardBuilders 头注释)。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 

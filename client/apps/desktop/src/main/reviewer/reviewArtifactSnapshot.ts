@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createHash } from 'node:crypto';
 import { constants, promises as fs, type Stats } from 'node:fs';
 import os from 'node:os';

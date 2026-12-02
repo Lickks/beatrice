@@ -55,7 +55,7 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
 }));
 vi.mock('../../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: unknown }) => children,
-  useIssueCatalog: () => ({ spaceId: 's1', employees: [], actorName: () => '', actorAvatar: () => undefined, status: () => undefined }),
+  useIssueCatalog: () => ({ spaceId: 's1', employees: [], employeeProfileIds: new Set(), actorName: () => '', actorAvatar: () => undefined, status: () => undefined }),
 }));
 vi.mock('../../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ defaults }: { defaults: Record<string, unknown> }) => (

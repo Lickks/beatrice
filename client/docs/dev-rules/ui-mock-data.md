@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # UI 模拟数据：免登录看真实界面
 
 > **读取时机**：要在 Desktop 上检查界面、截图、做 UI 回归，又不想登录真实账号或碰真实数据时；

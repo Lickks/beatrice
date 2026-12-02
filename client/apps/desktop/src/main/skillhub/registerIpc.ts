@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Maker } from '@cindy/maker-core';

@@ -6,6 +6,7 @@
  * 快照就是清单本身;「静态 first-wins」语义只对 legacy 远端目录(仍带静态条目的 v1
  * OSS 文件)生效,用 fixture 模拟。
  */
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {

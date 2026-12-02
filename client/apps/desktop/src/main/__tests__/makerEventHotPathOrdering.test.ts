@@ -5,6 +5,7 @@
  * 契约守住顺序：先把事件广播给 renderer，再做 usage/context 这类同步 SQLite
  * 或额外广播 side effect，避免 turn 结束时把 final/done 送达延后。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

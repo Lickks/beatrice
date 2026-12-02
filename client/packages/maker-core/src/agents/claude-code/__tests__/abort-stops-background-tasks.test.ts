@@ -15,6 +15,7 @@
  *  - stopTask 单个失败 → 不阻塞 interrupt,abort 正常返回
  *  - 老 SDK / 老远端 daemon 没有 stopTask 方法 → 降级 interrupt-only 不抛错
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

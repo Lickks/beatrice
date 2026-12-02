@@ -26,6 +26,7 @@
  * Selected file is encoded in URL search param `?file=<relPath>`. The sidebar's
  * FileTreeView reads / writes the same param — single source of truth.
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';

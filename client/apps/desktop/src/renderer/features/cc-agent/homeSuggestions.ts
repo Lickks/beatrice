@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export const HOME_SUGGESTION_BATCH_SIZE = 4;
 export const HOME_SUGGESTIONS_HIDDEN_KEY = 'cindy.homeSuggestions.hidden';
 

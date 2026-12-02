@@ -36,6 +36,7 @@
  * 只处理 Anthropic SSE;非流式 JSON 响应不改写(CC 主循环恒走流式,未实测到
  * 非流式携带 tool_use 的上游,fail-open 与扩展前行为一致)。
  */
+// Modified by the Beatrice project.
 
 import { Transform, type TransformCallback } from 'node:stream';
 

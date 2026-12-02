@@ -23,6 +23,7 @@
  * renderer 仍负责准备可序列化的附件 / mention 数据，因为输入 UI 属于 renderer。
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
+// Modified by the Beatrice project.
 
 import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type AutoReviewUserIntent } from '@cindy/maker-core';
 import { normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';

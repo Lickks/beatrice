@@ -11,6 +11,7 @@
  * 验证（`validateCustomMcpConfig`）是纯函数，便于单测；CRUD 经 `getDbClient().drizzle`
  * （测试用 `setCurrentDbClient` 注入内存 db，见 __tests__）。
  */
+// Modified by the Beatrice project.
 
 import { asc, eq, sql } from 'drizzle-orm';
 

@@ -3,6 +3,7 @@
  *
  * 语言选项使用单个下拉菜单，避免未来增加语言后设置卡片被横向选项撑开。
  */
+// Modified by the Beatrice project.
 
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';

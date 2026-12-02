@@ -2,7 +2,7 @@ import { useAdminEvents } from "../adminEvents";
 // 账号：/operators 是列表页（关键数字 + 满宽账号表格），/operators/:name 是账号详情页。两者共用同一份数据加载与事件刷新。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { listModelGroups, listNodes, listOperators, listTokenQuotas, type ControlPlaneNode, type ModelGroup } from "../api";
+import { listModelGroups, listNodes, listOperators, listTokenQuotas, type ControlPlaneNode, type MigrationBatch, type ModelGroup } from "../api";
 import { useAuth } from "../auth";
 import PasswordModal from "../components/PasswordModal";
 import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader } from "../components/ui";
@@ -10,6 +10,7 @@ import { IconPlus, IconRefresh } from "../icons";
 import "../styles/accounts.css";
 import { message, operatorPath, type OperatorRow } from "./operatorShared";
 import CreateOperatorModal from "./operators/CreateOperatorModal";
+import { MigrationBatchConfirm, MigrationBatchProgress } from "./operators/MigrationBatchDialog";
 import NodeChangeDialog from "./operators/NodeChangeDialog";
 import OperatorDetail from "./operators/OperatorDetail";
 import OperatorListView from "./operators/OperatorListView";
@@ -34,6 +35,8 @@ export default function OperatorsPage() {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ username: string; password: string } | null>(null);
   const [nodeChange, setNodeChange] = useState<{ operator: OperatorRow; targetId: string } | null>(null);
+  const [migrationSelection, setMigrationSelection] = useState<OperatorRow[] | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{ initial: MigrationBatch | null } | null>(null);
   const seq = useRef(0);
 
   const loadOperators = useCallback(async () => {
@@ -130,6 +133,7 @@ export default function OperatorsPage() {
                 <button type="button" className="secondary" disabled={busy} onClick={() => { void load(); setRev((n) => n + 1); }}>
                   <IconRefresh />刷新
                 </button>
+                <button type="button" className="secondary" onClick={() => setBatchProgress({ initial: null })}>批量迁移进度</button>
                 <button type="button" onClick={() => setCreating(true)}><IconPlus />新建账号</button>
               </>
             }
@@ -147,6 +151,7 @@ export default function OperatorsPage() {
                 onOpen={(id) => navigate(operatorPath(id))}
                 onReload={load}
                 onError={setError}
+                onMigrate={setMigrationSelection}
                 onDropNode={(operator, targetId) => setNodeChange({ operator, targetId })}
               />
             )}
@@ -154,6 +159,15 @@ export default function OperatorsPage() {
         </>
       )}
 
+      {migrationSelection && token && (
+        <MigrationBatchConfirm token={token} accounts={migrationSelection} nodes={nodes}
+          onClose={() => setMigrationSelection(null)}
+          onStarted={(batch) => { setMigrationSelection(null); setBatchProgress({ initial: batch }); }}
+        />
+      )}
+      {batchProgress && token && (
+        <MigrationBatchProgress token={token} nodes={nodes} initial={batchProgress.initial} onClose={() => setBatchProgress(null)} />
+      )}
       {creating && token && (
         <CreateOperatorModal
           token={token}

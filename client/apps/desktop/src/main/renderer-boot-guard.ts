@@ -14,6 +14,7 @@
  *
  * 一旦收到过存活信号,看门狗永久解除 —— 不会在正常运行中误触发 reload。
  */
+// Modified by the Beatrice project.
 
 /** 看门狗操作的窗口面(仅取所需方法,便于单测注入 fake)。 */
 export interface BootGuardTarget {

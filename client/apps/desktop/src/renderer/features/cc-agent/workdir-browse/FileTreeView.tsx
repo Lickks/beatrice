@@ -48,6 +48,7 @@
  *   - Composer mention drag stays on COMPOSER_MENTION_MIME; tree move uses
  *     TREE_MOVE_MIME + a module-level active payload for dragover.
  */
+// Modified by the Beatrice project.
 
 import {
   forwardRef,

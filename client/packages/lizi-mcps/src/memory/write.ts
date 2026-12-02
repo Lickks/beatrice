@@ -13,6 +13,7 @@
  * 与 warningDetail (sizeBytes/softLimitBytes;hardLimitBytes 仅分片警告带,
  * 索引警告无硬上限), LLM 按超限幅度决定不动 / 微剪 / memory_consolidate 瘦身。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

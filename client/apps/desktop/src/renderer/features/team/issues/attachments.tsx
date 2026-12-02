@@ -376,10 +376,11 @@ export const useOpenPreviewItem = () => useContext(OpenAtContext);
  * 一页里的附件排成一串（任务页：描述 + 每条评论；对话：每条消息）。串里能预览的附件点开后用同一个预览弹窗，可翻上一个 / 下一个，
  * 到头 / 到尾禁用不绕回。打开时冻结这一串——新评论、流式回复不断进来，翻页中的「3 / 7」不能跟着变。
  */
-export function PreviewSequenceProvider({ items, children, portalContainer }: {
+export function PreviewSequenceProvider({ items, children, portalContainer, localSequenceKeys }: {
   items: SequenceFile[];
   children: ReactNode;
   portalContainer?: HTMLElement;
+  localSequenceKeys?: boolean;
 }) {
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -396,6 +397,7 @@ export function PreviewSequenceProvider({ items, children, portalContainer }: {
     ? {
         index: open.index,
         total: open.list.length,
+        localSequenceKeys,
         onPrev: open.index > 0 ? () => setOpen({ ...open, index: open.index - 1 }) : undefined,
         onNext: open.index < open.list.length - 1 ? () => setOpen({ ...open, index: open.index + 1 }) : undefined,
       }

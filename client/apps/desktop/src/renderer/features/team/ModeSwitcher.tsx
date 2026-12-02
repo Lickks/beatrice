@@ -3,7 +3,7 @@
  * 切模式和切团队是同一个动作。它显示哪个模式，就把哪个模式记为「上次所在」。
  * 展开的侧栏里它独占标题栏下面一整行；侧栏收起时缩成头像放在标题栏。
  *
- * 按钮上的数字是「别处」团队空间的未读总数（Solo 里是全部团队空间，Team 里不算当前空间——它的数在收件箱那行），
+ * 按钮上的数字是其它模式或空间的未读总数（Solo 里是全部团队空间，Team 里合入个人未读，当前空间在收件箱单列），
  * 悬停逐个空间列出。菜单里当前空间只打对勾、不重复挂它的未读数。
  * 点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
  * 「新建团队空间」进整页的新建流程（onboarding/TeamOnboarding：建空间 → 启用 Amadeus），取消时回到点之前的页面。
@@ -23,6 +23,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/contexts/AuthContext';
+import { useCCSessions } from '@/hooks/useCCSessions';
+import { isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import { useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
+import { isAutomationGeneratedSession } from '@/features/cc-agent/lib/scheduledSessionGrouping';
+import { isReviewSessionSource } from '../../../shared/sessionSource';
 import { cn } from '@/lib/utils';
 import { TruncatedTooltip } from '@/components/ui/truncated-tooltip';
 import { Avatar } from '@/components/avatar/Avatar';
@@ -54,16 +59,38 @@ function readSpaceOrder(key: string): string[] {
   }
 }
 
-export function ModeSwitcher({
-  current,
-  state,
-  compact = false,
-}: {
+type ModeSwitcherProps = {
   current: AppMode;
   state: TeamSpacesState;
-  /** 侧栏收起时放在标题栏：只显示头像（28px 见方），名字挪进悬停提示 */
+  /** 侧栏收起时放在标题栏：只显示头像，名字挪进悬停提示 */
   compact?: boolean;
-}) {
+};
+
+export function ModeSwitcher(props: ModeSwitcherProps) {
+  const { dataOwnerId } = useAuth();
+  return props.current !== 'solo' && dataOwnerId
+    ? <TeamModeSwitcher key={dataOwnerId} {...props} />
+    : <ModeSwitcherView {...props} soloUnread={0} />;
+}
+
+function TeamModeSwitcher(props: ModeSwitcherProps) {
+  const { sessions } = useCCSessions();
+  const attention = useSessionAttentionKinds();
+  const soloUnread = sessions.filter((session) => (
+    attention.get(session.id) === 'done'
+    && session.status === 'active'
+    && session.source !== 'side-chat'
+    && session.source !== 'orca-side-chat'
+    && !isReviewSessionSource(session.source)
+    && !isOrcaWorkerSession(session)
+    && !isAutomationGeneratedSession(session)
+  )).length;
+  return <ModeSwitcherView {...props} soloUnread={soloUnread} />;
+}
+
+function ModeSwitcherView({
+  current, state, compact = false, soloUnread,
+}: ModeSwitcherProps & { soloUnread: number }) {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
@@ -121,8 +148,9 @@ export function ModeSwitcher({
   const soloAvatar = <Avatar kind="member" name={user?.name ?? ''} avatar={user?.avatar} />;
   const currentName = currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : soloName;
   const elsewhere = state.spaces.filter((s) => s.id !== currentSpaceId && (state.unread[s.id] ?? 0) > 0);
-  const otherUnread = elsewhere.reduce((sum, s) => sum + state.unread[s.id], 0);
+  const otherUnread = elsewhere.reduce((sum, s) => sum + state.unread[s.id], soloUnread);
   const unreadLines = elsewhere.map((s) => t('switcher.unreadInSpace', { name: s.name, count: state.unread[s.id] }));
+  if (soloUnread > 0) unreadLines.unshift(t('switcher.unreadInSpace', { name: soloName, count: soloUnread }));
   const tipLines = compact ? [currentName, ...unreadLines] : unreadLines;
 
   /**
@@ -146,6 +174,7 @@ export function ModeSwitcher({
           <button
             type="button"
             aria-label={t('switcher.label')}
+            aria-description={soloUnread > 0 ? unreadLines.join(', ') : undefined}
             className={cn(
               'relative flex min-w-0 items-center rounded-md text-sm text-[var(--sidebar-nav-text)]',
               'transition-colors focus-visible:outline-none',
@@ -179,7 +208,7 @@ export function ModeSwitcher({
         <DropdownMenuItem onSelect={() => go('solo')}>
           {soloAvatar}
           <span className="ml-2 flex-1 truncate">{soloName}</span>
-          {current === 'solo' && <Check size={14} className="ml-2 shrink-0" />}
+          {current === 'solo' ? <Check size={14} className="ml-2 shrink-0" /> : <UnreadBadge count={soloUnread} className="ml-2" />}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t('switcher.spaces')}</DropdownMenuLabel>

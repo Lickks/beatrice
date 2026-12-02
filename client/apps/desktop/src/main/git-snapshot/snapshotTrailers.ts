@@ -14,6 +14,7 @@
  * - X-Beatrice-*: shadow savepoint(挂在 refs/cindy/savepoints/<sessionId>
  *   隐藏引用下, 不移动 HEAD)使用的前缀。
  */
+// Modified by the Beatrice project.
 
 /** 保存点 / rollback 提交的受控来源。 */
 const SNAPSHOT_KIND_VALUES = [

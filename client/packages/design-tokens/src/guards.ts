@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { posix } from 'node:path';

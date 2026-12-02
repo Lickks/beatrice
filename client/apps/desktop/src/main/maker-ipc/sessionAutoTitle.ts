@@ -21,6 +21,7 @@
  * 调用标题模型**:模型拿不到实质内容会返回「我没有看到用户消息的内容」这类回复,
  * 线上出现过。这类占位记进归属表,等用户真正打字时再替换成他写的内容。
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind } from '@cindy/maker-core';
 import { normalizeAutoTitle } from '@cindy/maker-shared/session-title';

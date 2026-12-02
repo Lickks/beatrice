@@ -1,6 +1,7 @@
 /**
  * textOneshotPinOptions.test.ts — 快问快答目录钉的编码、清单构建与声明解析。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 import type { Catalog, CatalogModel, Provider } from '@cindy/model-providers';

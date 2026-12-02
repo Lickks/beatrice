@@ -4,6 +4,7 @@
  * GoalController 放在 main、只消费 Session 的公共 API,所以这里用 `SessionLike`
  * 把依赖收敛成一个结构子集 —— 真 Session 结构上满足它,单测可注入 fake(规则 14)。
  */
+// Modified by the Beatrice project.
 
 import type {
   AgentEvent,

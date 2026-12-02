@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ClipboardEvent } from 'react';
 
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';

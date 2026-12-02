@@ -9,6 +9,7 @@
  *   - initGlobalListeners 的活动熄灭触发:active:false → 延迟拉快照对账;
  *     active:true 取消;远程会话豁免;无 running 条目不发 IPC。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';

@@ -30,7 +30,7 @@ import { TeamTip } from '../components/TeamTip';
 import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { ActorFace, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { useIssueCatalog } from '../issues/catalog';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -366,7 +366,7 @@ function EmployeeName({ id, name, archived }: { id: string; name: string; archiv
           <Lock size={13} />
         </span>
       ) : (
-        <ActorFace type="employee" id={id} name={name} size="md" />
+        <EmployeeProfileFace id={id} name={name} size="md" />
       )}
       <span className={cn('min-w-0 truncate', restricted && 'italic text-[var(--text-secondary)]')} title={label}>{label}</span>
       {archived && <span className="shrink-0 text-11 text-[var(--text-tertiary)]">{t('leaderboard.archived')}</span>}
@@ -809,7 +809,7 @@ function FailedRuns({ title, runs, hidden, onClose }: {
                 </button>
                 </TeamTip>
                 <span className="hidden max-w-[160px] shrink-0 items-center gap-1.5 text-12 text-[var(--text-secondary)] sm:flex" title={r.employee_name}>
-                  <ActorFace type="employee" id={r.employee_id} name={r.employee_name} />
+                  <EmployeeProfileFace id={r.employee_id} name={r.employee_name} />
                   <span className="min-w-0 truncate">{r.employee_name}</span>
                 </span>
                 <span className="max-w-[180px] shrink-0 truncate text-12 text-[var(--error-fg)]" title={r.error ?? r.reason}>

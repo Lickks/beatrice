@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+// Modified by the Beatrice project.
 
 interface ImportMetaEnv {
   readonly VITE_CINDY_AUTH_REGION: 'cn' | 'global' | 'dev';
@@ -3061,7 +3062,7 @@ interface ElectronAPI {
    * 图片 lightbox:另存为。本地源直接复制,http(s)/data: 先取字节;用户取消
    * 保存对话框返回 `{ canceled: true }`,不算错误。
    */
-  saveMediaAs: (params: { url: string; kind?: 'video' }) => Promise<{ canceled: boolean; savedPath?: string }>;
+  saveMediaAs: (params: { url: string; kind?: 'video'; suggestedName?: string }) => Promise<{ canceled: boolean; savedPath?: string }>;
 
   /**
    * 图片 lightbox "发送到对话":把图片复制成目标会话的一份新 `xdt-image://`
@@ -4481,6 +4482,14 @@ interface ElectronAPI {
        * 单字段 bump：把 user_send_at 设为 atMs（默认当前时间）。
        * fire-and-forget；renderer 应在 emitPatch userSendAt 之后调用，作为持久化兜底。
        */
+      moveProject: (
+        id: string,
+        source: string,
+        target: string,
+      ) => Promise<
+        | { ok: true; patch: { workingDir: string; remoteHostId: string } }
+        | { ok: false; reason: 'busy' | 'attached' | 'unavailable' | 'unconfirmed' }
+      >;
       touchUserSend: (id: string, atMs?: number) => Promise<void>;
       /** 置顶段切到卡片模式才生成/回填任务摘要。 */
       setPinnedCardSummaries: (enabled: boolean) => Promise<void>;

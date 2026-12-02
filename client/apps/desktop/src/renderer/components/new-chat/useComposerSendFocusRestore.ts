@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useRef } from 'react';
 
 import { isInteractiveFocusedElement } from './composerBlankPointerFocus';

@@ -9,6 +9,7 @@
  * 并在末尾按约定吐裁决块。是否续跑、预算、空轮、终态等确定性逻辑全在
  * controller / verdict 的代码里(规则 9)。
  */
+// Modified by the Beatrice project.
 
 import type { GoalVerdictStatus } from './verdict.js';
 

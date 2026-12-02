@@ -6,6 +6,7 @@
  * 取代手填 key;手填保留为灰度/故障兜底。服务端契约见服务端仓
  * docs/model-access-server.md。
  */
+// Modified by the Beatrice project.
 
 /** 凭据同步状态机(main 侧 credentialsSync 维护,经 push 通道广播给 renderer)。 */
 export type ModelAccessSyncState =

@@ -23,6 +23,7 @@
  * 外部安装的 claude/codex 或另一个 Beatrice 实例的进程(与 claude-orphan-reaper
  * 同一套 marker 策略)。所有失败 best-effort,永不影响 agent 功能。
  */
+// Modified by the Beatrice project.
 
 import { execFile } from 'node:child_process';
 import os from 'node:os';

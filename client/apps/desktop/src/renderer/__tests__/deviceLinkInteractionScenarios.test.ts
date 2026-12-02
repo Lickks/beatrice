@@ -14,6 +14,7 @@
  * ask(answers)、interaction-dismissed 清 pending、多请求并存、以及**本机会话零回归**
  * (未注册 origin → resolve 走本机 IPC,不经隧道)。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

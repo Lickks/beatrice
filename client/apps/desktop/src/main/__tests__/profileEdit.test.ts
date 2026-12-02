@@ -4,6 +4,7 @@
  * (keep / set / reset)的 OSS 直传与 PATCH 组装、体积与格式校验、
  * 上传 / PATCH 失败的错误码映射、无变化零请求。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi } from 'vitest';
 

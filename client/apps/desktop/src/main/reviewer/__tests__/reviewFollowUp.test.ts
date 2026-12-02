@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { setMainLocale } from '../../i18n.js';

@@ -2,15 +2,15 @@
 // Claude 走 beatrice_helper 的 ask_user_question_async，Codex 走 codex 原生的 request_user_input_async。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel, choosePermission, currentEngine,
+  acc, accName, after, app, before, chooseCodexTestModel, chooseEngine, chooseModel, choosePermission, currentEngine,
   deleteSession, detach, ensureFixtureProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
-/** Claude 用出字快、照指令走的模型；Codex 用模型目录里声明了异步提问的 gpt-6 模型（订阅下是 gpt-6-luna，网关下是 gpt-6-sol）。 */
+/** 两个引擎使用同一个验收模型，分别核对各自的异步提问工具。 */
 const FAST_MODEL = 'glm-5.3-flash';
 const ENGINES = [
   { engine: 'Claude', tool: 'beatrice_helper 的 ask_user_question_async 工具', chooseModel: (p) => chooseModel(p, FAST_MODEL) },
-  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', chooseModel: chooseCodexGpt6Model },
+  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', chooseModel: chooseCodexTestModel },
 ];
 
 let page;

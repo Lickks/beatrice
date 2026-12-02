@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ReactElement } from 'react';
 
 import { Tip } from '@/components/ui/tooltip';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ipcMain } from 'electron';
 import { and, desc, inArray, ne } from 'drizzle-orm';
 

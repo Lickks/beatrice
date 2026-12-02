@@ -11,6 +11,7 @@
  * electron 在此 mock(stub app.getPath)纯粹是为了让 import 链(auth-adapters 顶层单例)能在
  * 无 electron 的 vitest 里加载;真正的凭证 / fetch / 会话 provider 全部经 deps 注入,不碰真实实现。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

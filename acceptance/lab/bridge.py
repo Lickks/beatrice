@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
-from lab import Node, acc_name
+from lab import TEST_MODEL, Node, acc_name
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
@@ -564,7 +564,7 @@ class CodexBridge:
 
 
 # =============================================================================
-# 模型选择：按引擎取目录，挑一个便宜/默认的。
+# 模型选择：按引擎核对固定的 227 验收模型。
 # =============================================================================
 
 
@@ -589,18 +589,9 @@ def retry_on_disconnect(fn: Callable[[], Any], *, attempts: int = 2, delay: floa
 
 
 def pick_cheap_model(node: Any, agent: str) -> str:
-    """从节点 ``agent_capabilities`` 目录里挑一个便宜/默认的模型 id。"""
+    """从节点 ``agent_capabilities`` 目录核对固定的验收模型。"""
     caps = node.must("agent_capabilities", {"agent": agent})
     models = caps.get("availableModels") or []
     ids = [m["id"] for m in models if m.get("id")]
-    if not ids:
-        raise AssertionError(f"agent_capabilities({agent}) 返回了空模型目录: {caps!r:.300}")
-    # glm-*-flash 实测比 deepseek-flash 稳(deepseek 网关在这套 lab 里常见 500 重试)。
-    for cheap_hint in ("glm", "flash", "mini", "haiku"):
-        for mid in ids:
-            if cheap_hint in mid.lower():
-                return mid
-    default_model = caps.get("defaultModel")
-    if default_model and default_model in ids:
-        return default_model
-    return ids[0]
+    assert TEST_MODEL in ids, f"{agent} 的验收目录缺少 {TEST_MODEL}：{ids}"
+    return TEST_MODEL

@@ -1,5 +1,6 @@
 // A fixed-size page centered in a narrow panel can overflow on both sides.
 // scrollWidth alone misses the part that lies to the left of the viewport.
+// Modified by the Beatrice project.
 let installed = false;
 
 export function installHtmlPreviewFit(remotePreview = false): void {

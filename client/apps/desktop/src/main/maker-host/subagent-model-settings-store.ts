@@ -3,6 +3,7 @@
  *
  * 文件：<userData>/subagent-model-settings.json。默认值为 null，表示完全沿用 agent 原生逻辑。
  */
+// Modified by the Beatrice project.
 
 import {
   SUBAGENT_MODEL_SETTINGS_DEFAULTS,

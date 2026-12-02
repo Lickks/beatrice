@@ -598,8 +598,6 @@ export interface TranscriptItem {
   action?: string;
   /** 团队工具的关键参数（「UX-16」） */
   arg?: string;
-  /** 工具输出超过服务端上限，只存了开头一段 */
-  outputTruncated?: boolean;
 }
 
 const TEAM_CALL_TOOL = new Set(['mcp__beatrice_team__call_tool', 'mcp:beatrice_team:call_tool']);
@@ -709,9 +707,8 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
       const owner = m.call_id ? byCall.get(m.call_id) : undefined;
       if (owner) {
         owner.output = m.output ?? '';
-        owner.outputTruncated = m.output_truncated || undefined;
       } else {
-        out.push({ seq: m.seq, kind: 'tool', at, toolName: m.tool || 'tool_result', input: null, output: m.output ?? '', outputTruncated: m.output_truncated || undefined });
+        out.push({ seq: m.seq, kind: 'tool', at, toolName: m.tool || 'tool_result', input: null, output: m.output ?? '' });
       }
     } else if (m.type === 'error') {
       const text = norm(m.content);
@@ -732,7 +729,7 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
 }
 
 const sameItem = (a: TranscriptItem, b: TranscriptItem) =>
-  a.seq === b.seq && a.kind === b.kind && a.at === b.at && a.toolName === b.toolName && a.input === b.input && a.output === b.output && a.content === b.content && a.team === b.team && a.outputTruncated === b.outputTruncated;
+  a.seq === b.seq && a.kind === b.kind && a.at === b.at && a.toolName === b.toolName && a.input === b.input && a.output === b.output && a.content === b.content && a.team === b.team;
 
 /** 重建事件列表后，内容没变的条目沿用上一次的对象，TranscriptRow 的 memo 才挡得住（一批新消息只重画新增和变了的几行） */
 export function reuseItems(prev: readonly TranscriptItem[], next: TranscriptItem[]): TranscriptItem[] {
@@ -860,11 +857,6 @@ export const TranscriptRow = memo(function TranscriptRow({
           }}
         >
           <AgentActionRow message={message} toolResult={result} showRawCommand status={item.output == null && active ? 'running' : 'done'} />
-          {item.outputTruncated && (
-            <p className="mx-2 mb-1 text-xs text-[var(--text-tertiary)]" data-truncated>
-              {t('outputTruncated')}
-            </p>
-          )}
           {item.team && (
             <Collapse open={open}>
               <RawDataDisclosure label={t('rawData')} text={[pretty(item.input), pretty(item.output)].filter(Boolean).join('\n\n')} />

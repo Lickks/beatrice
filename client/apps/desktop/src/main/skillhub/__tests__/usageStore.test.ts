@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import * as usageStore from '../usageStore';

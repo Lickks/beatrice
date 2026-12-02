@@ -13,6 +13,7 @@
  * idle 时图标照常显示——让用户一眼看出"这是哪一个 agent"。
  *
  */
+// Modified by the Beatrice project.
 
 import type { ReactNode } from 'react';
 import { Archive, Pencil, RadioTower, UsersRound } from 'lucide-react';

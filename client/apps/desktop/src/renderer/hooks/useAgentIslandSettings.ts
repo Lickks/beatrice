@@ -4,6 +4,7 @@
  * 与通知设置同源存储在 localStorage,默认关闭;用户显式开启后才持久化。renderer 是
  * 用户偏好的持久化位置;main 进程通过轻量 IPC 接收当前开关。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 

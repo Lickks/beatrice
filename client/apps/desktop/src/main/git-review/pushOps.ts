@@ -4,6 +4,7 @@
  * Pushes use normal Git credential helpers and pre-push hooks. The caller must
  * hold gitRepoWriteQueue for the repo root before invoking this module.
  */
+// Modified by the Beatrice project.
 
 import { isDefaultBranchRef } from './branchReader.js';
 import { GitRunError, runGit } from './gitRunner.js';

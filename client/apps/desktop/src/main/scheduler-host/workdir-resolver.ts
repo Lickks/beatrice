@@ -14,6 +14,7 @@
  * 显示开关）。回收按本机登记表找 meta，而 Server 侧的副本进不了那张表，建了就没人
  * 删。要支持得先让它走统一 worktree 层（`../worktree/index.ts` 已按 awb:// 分派）。
  */
+// Modified by the Beatrice project.
 
 import type { Schedule } from '@cindy/maker-scheduler';
 import { resolveFreshSourceBranch, WorktreeManager, WorktreePool } from '../worktree';

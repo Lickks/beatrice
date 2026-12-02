@@ -15,6 +15,7 @@
  * tools 之后 —— 请求前缀逐轮一致,不破坏 prompt 缓存(见
  * `docs/dev-rules/maker-core-and-agent-behavior.md` §3.1「会话中途不得增删/重排 tool」)。
  */
+// Modified by the Beatrice project.
 
 import type { ResponsesServerTool } from '@cindy/anthropic-responses-bridge';
 

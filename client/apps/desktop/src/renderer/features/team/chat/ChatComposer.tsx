@@ -140,10 +140,11 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
   );
 }
 
-export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' } | { files: File[] };
+export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' };
 export interface ChatComposerHandle {
   prepareSend: () => boolean;
   flushDraft: () => void;
+  attachImage: (file: File, signal: AbortSignal) => Promise<boolean>;
 }
 
 export function ChatComposer({
@@ -226,7 +227,7 @@ export function ChatComposer({
   autoFocus?: boolean;
   /** 每加一次就聚焦输入框并把光标放到末尾（点开场建议填好内容后用，照 Multica requestInputFocus） */
   focusRequest?: number;
-  /** 消息流里「添加到当前对话」：每换一个对象就往输入框里放一次（Markdown 插进正文；文件和回形针一样挂成附件） */
+  /** 消息流里「添加到当前对话」：每换一个对象就插入一次 Markdown。 */
   insertRequest?: ComposerInsert | null;
 }) {
   const { t } = useTranslation('teamChat');
@@ -243,16 +244,8 @@ export function ChatComposer({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const picker = useMentionPicker({ spaceId, placement: menuSide === 'bottom' ? 'below' : 'above' });
   const editor = picker.editor;
-  useImperativeHandle(ref, () => ({
-    flushDraft() { editor.current?.flush(); },
-    prepareSend() {
-      const busy = hasActiveUploads();
-      if (busy) setUploadError(t('input.sendWaitUpload'));
-      if (disabled || busy || sending) return false;
-      editor.current?.flush();
-      return true;
-    },
-  }), [disabled, editor, hasActiveUploads, sending, t]);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   const slash = useSkillSlash({
     editor,
     skills: employees.find((e) => e.id === employeeId)?.skills ?? [],
@@ -271,8 +264,7 @@ export function ChatComposer({
 
   useEffect(() => {
     if (!insertRequest) return;
-    if ('files' in insertRequest) void pickFiles(insertRequest.files).then(() => editor.current?.focus());
-    else editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
+    editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insertRequest]);
 
@@ -301,8 +293,9 @@ export function ChatComposer({
     files: File[],
     dropped?: ReturnType<typeof getDroppedFileItems>,
     deferredDirectory?: Promise<File | null>,
+    previewSignal?: AbortSignal,
   ): Promise<boolean> => {
-    if (disabled || (!files.length && !dropped && !deferredDirectory)) return false;
+    if (disabled || previewSignal?.aborted || (!files.length && !dropped && !deferredDirectory)) return false;
     const owner = rendererDataOwnerStamp();
     const draftUpload = attachmentDraftKey === undefined ? undefined : commentDrafts.beginAttachmentUpload(attachmentDraftKey);
     const target = draftUpload ?? {
@@ -312,7 +305,8 @@ export function ChatComposer({
         onAttachments(latest.current);
       },
     };
-    const isCurrent = () => target.isCurrent() && isDataOwnerPushStampCurrent(owner);
+    const isCurrent = () => target.isCurrent() && isDataOwnerPushStampCurrent(owner) &&
+      (previewSignal === undefined || (!previewSignal.aborted && !disabledRef.current));
     const showUploadError = (message: string | null) => {
       if (editor.current) setUploadError(message);
       else if (message) toast.error(message);
@@ -357,6 +351,20 @@ export function ChatComposer({
       else setUploadsInFlight(--activeUploads.current);
     }
   };
+  useImperativeHandle(ref, () => ({
+    flushDraft() { editor.current?.flush(); },
+    prepareSend() {
+      const busy = hasActiveUploads();
+      if (busy) setUploadError(t('input.sendWaitUpload'));
+      if (disabled || busy || sending) return false;
+      editor.current?.flush();
+      return true;
+    },
+    async attachImage(file, signal) {
+      return pickFiles([file], undefined, undefined, signal);
+    },
+  }));
+
   const onFileTransfer = (transfer: DataTransfer): boolean => {
     const deferred = getDeferredDropDirectory(transfer);
     if (deferred) {

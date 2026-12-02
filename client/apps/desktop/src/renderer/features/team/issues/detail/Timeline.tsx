@@ -30,7 +30,7 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import { createContext, forwardRef, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { createContext, forwardRef, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso';
 
@@ -56,6 +56,7 @@ import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCa
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { useConditionNames } from '../../wakeups/useConditionNames';
 import { AttachmentCards, useAttachmentRemoval } from '../attachments';
+import { unreferencedAttachments } from '../markdownMedia';
 import { useIssueCatalog } from '../catalog';
 import { catalogProject } from '../../projects/model';
 import { PriorityIcon, StatusIcon } from '../icons';
@@ -65,7 +66,7 @@ import { useStatusLabel } from '../pickers';
 import { platformSentence } from '../../platformText';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
-import { DeferredTimelineReply } from './DeferredTimelineReply';
+import { cancelReplyScrollCompensation, DeferredTimelineReply, onTimelineScrollInput } from './DeferredTimelineReply';
 import { LazyReplyComposer } from './LazyReplyComposer';
 import { revealThread } from './reveal';
 import { landOnRun, registerTimelineNav } from './timelineNav';
@@ -944,8 +945,12 @@ const CommentCard = memo(function CommentCard({
             )}
           </>
         )}
-        {/* 从正文嵌入的图 / 文件卡片在正文里显示，不在这里再列 */}
-        <AttachmentCards attachments={comment.attachments.filter((a) => !a.embedded)} {...removal} imageLayout={imageLayout} separateMediaRows />
+        <AttachmentCards
+          attachments={unreferencedAttachments(open && !editing && !runError ? text : '', comment.attachments, { keepLinked: true, readOnlyMarkdown: true })}
+          {...removal}
+          imageLayout={imageLayout}
+          separateMediaRows
+        />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
         {supplement && (
           <div className={cn('mt-1 text-xs', SUPPLEMENT_TONE[supplement.status])} data-supplement={supplement.status}>
@@ -970,6 +975,7 @@ const Thread = memo(function Thread({
   repeat,
   liveRuns,
   runTargeted,
+  replyTarget,
   onChanged,
   scroller,
 }: {
@@ -980,6 +986,7 @@ const Thread = memo(function Thread({
   /** 由这一串里某条评论叫起来、该在回复框上方画运行块的运行 */
   liveRuns: TeamRun[];
   runTargeted?: boolean;
+  replyTarget?: string;
   supplements: Record<string, TeamSupplement>;
   /** 首条是合并过的运行报错时，它一共出现了几次 */
   repeat?: number;
@@ -992,6 +999,7 @@ const Thread = memo(function Thread({
   const [expanded, setExpanded] = useResolvedExpanded(issue.id, root.id);
   const edits = useContext(TimelineEditsContext);
   const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
+  const [jumpOpened, setJumpOpened] = useState(false);
   const { target } = useCommentFocus();
   // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
@@ -1006,29 +1014,41 @@ const Thread = memo(function Thread({
   const annotate = useCommentAnnotations({
     draftKey, sources, onAdded: focusReply,
     onSendRequested: () => {
+      setJumpOpened(false);
       setExpanded(true);
       if (threadFolded) toggleThread();
     },
   });
   const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
-  const thread = resolveThreadVisibility(resolved, expanded, root.conclusion_comment_id, Boolean(root.quick_action_id));
-  // 直接打开某条历史评论时可以临时展开它所在的讨论。查找只在可见范围中选择。
+  const visibilityBeforeJump = resolveThreadVisibility(resolved, expanded, root.conclusion_comment_id, Boolean(root.quick_action_id));
+  const jumpToReply = replyTarget !== undefined && replyTarget !== target;
+  useLayoutEffect(() => {
+    if (jumpToReply && (threadFolded || visibilityBeforeJump.summaryOnly
+        || (visibilityBeforeJump.onlyReplyId !== undefined && visibilityBeforeJump.onlyReplyId !== replyTarget))) {
+      setJumpOpened(true);
+    }
+  }, [jumpToReply, replyTarget, threadFolded, visibilityBeforeJump.onlyReplyId, visibilityBeforeJump.summaryOnly]);
+  const thread = resolveThreadVisibility(resolved, expanded || jumpOpened, root.conclusion_comment_id, Boolean(root.quick_action_id));
+  // A deep link or find controls temporary expansion through CommentFocus.
   const targeted = runTargeted || Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
   const targetHidden = targeted && (thread.summaryOnly
     || (thread.onlyReplyId !== undefined && (runTargeted || (target !== root.id && target !== thread.onlyReplyId))));
-  const folded = threadFolded && !targeted;
+  const folded = threadFolded && !targeted && !jumpOpened;
   const barFolded = thread.summaryOnly && !targetHidden;
   const onlyReplyId = targetHidden ? undefined : thread.onlyReplyId;
   const shown = onlyReplyId === undefined ? replies : replies.filter((r) => r.id === onlyReplyId);
-  const deferReplies = shown.length > 12 || (shown.length > 1 && shown.reduce((length, reply) =>
+  const deferReplies = shown.length >= 30 || (shown.length > 1 && shown.reduce((length, reply) =>
     length + (reply.deleted_at ? 0 : reply.content.length), 0) >= 12_000);
   const shownRuns = onlyReplyId === undefined ? liveRuns
     : liveRuns.filter((r) => r.trigger_comment_id === root.id || r.trigger_comment_id === onlyReplyId);
   const hidden = replies.length - shown.length;
   const rootFold = useMemo(
-    () => ({ folded, replyCount: replies.length, onToggle: toggleThread }),
-    [folded, replies.length, toggleThread],
+    () => ({ folded, replyCount: replies.length, onToggle: () => {
+      setJumpOpened(false);
+      if (!jumpOpened || !threadFolded) toggleThread();
+    } }),
+    [folded, replies.length, jumpOpened, threadFolded, toggleThread],
   );
   const card = (c: TeamComment) =>
     c.quick_action_id && !c.deleted_at ? (
@@ -1086,7 +1106,7 @@ const Thread = memo(function Thread({
                 <div className="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
                   {shown.map((c) => (
                     <DeferredTimelineReply key={c.id} id={c.id} revision={c.revision} className={pad}
-                      targeted={target === c.id} scroller={scroller} virtualize={deferReplies}>
+                      targeted={target === c.id || replyTarget === c.id} scroller={scroller} virtualize={deferReplies}>
                       {card(c)}
                     </DeferredTimelineReply>
                   ))}
@@ -1102,11 +1122,11 @@ const Thread = memo(function Thread({
                   {t('comment.showReplies', { count: hidden })}
                 </button>
               )}
-              {resolved && expanded && (
+              {resolved && (expanded || jumpOpened) && (
                 <button
                   type="button"
                   className={cn('flex w-full items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline', pad)}
-                  onClick={() => setExpanded(false)}
+                  onClick={() => { setJumpOpened(false); setExpanded(false); }}
                 >
                   <ChevronDown className="h-3 w-3" />
                   {t('comment.collapse')}
@@ -1289,6 +1309,7 @@ export const Timeline = memo(function Timeline({
     [lastActivities],
   );
   const items = useMemo<Item[]>(() => [...blocks, ...loose.map((run): Item => ({ kind: 'loose', run }))], [blocks, loose]);
+  const [replyTarget, setReplyTarget] = useState<{ id: string; root: string }>();
   const renderItem = useCallback(
     (_index: number, b: Item) => {
       if (b.kind === 'activities') {
@@ -1321,59 +1342,118 @@ export const Timeline = memo(function Timeline({
             repeat={merged.repeats.get(b.root.id)}
             liveRuns={byThread.get(b.root.id) ?? NO_RUNS}
             runTargeted={Boolean(unreadRunId && byThread.get(b.root.id)?.some((run) => run.id === unreadRunId))}
+            replyTarget={replyTarget?.root === b.root.id ? replyTarget.id : undefined}
             onChanged={onChanged}
             scroller={scroller}
           />
         </div>
       );
     },
-    [toggled, lastActivities, toggleActivity, onChanged, replies, issue, runs, supplements, merged, byThread, scroller, unreadRunId],
+    [toggled, lastActivities, toggleActivity, onChanged, replyTarget, replies, issue, runs, supplements, merged, byThread, scroller, unreadRunId],
   );
   const virtuoso = useRef<VirtuosoHandle>(null);
   const virtual = Boolean(scroller);
-  // 小地图跳到没挂在 DOM 里的评论：按索引让 Virtuoso 滚过去；回复要等它所在的讨论画出来再对齐到它自己
+  const navigationData = useRef({ entries, items, byThread });
+  useLayoutEffect(() => { navigationData.current = { entries, items, byThread }; }, [entries, items, byThread]);
+
   useEffect(() => {
-    if (!virtual || !scroller) return;
-    const rootOf = new Map<string, string>();
-    for (const e of entries) if (e.type === 'comment') rootOf.set(e.id, e.thread_root_id);
-    /** 让 Virtuoso 先把第 index 项画出来，再等 DOM 里出现 selector 对应的元素后对齐 / 高亮它 */
-    const reveal = (index: number, find: () => HTMLElement | undefined, land: (el: HTMLElement) => void) => {
-      virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
-      let frames = 0;
-      const settle = () => {
-        const el = find();
-        if (el) land(el);
-        else if (++frames < 30) requestAnimationFrame(settle);
-      };
-      requestAnimationFrame(settle);
+    if (!scroller) return;
+    let frame: number | undefined;
+    let request = 0;
+    const cancelComment = () => {
+      request++;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      setReplyTarget(undefined);
+      cancelReplyScrollCompensation(scroller);
     };
-    return registerTimelineNav(issue.id, {
-      comment: (commentId) => {
-        const rootId = rootOf.get(commentId) ?? commentId;
-        const index = items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId);
+    const detachInput = onTimelineScrollInput(scroller, cancelComment);
+    const unregister = registerTimelineNav(issue.id, {
+      cancelComment,
+      comment: (commentId, mountOnly) => {
+        cancelComment();
+        const current = request;
+        const { entries, items } = navigationData.current;
+        const comment = entries.find((entry) => entry.type === 'comment' && entry.id === commentId);
+        const root = comment?.type === 'comment' ? comment.thread_root_id : commentId;
+        const index = items.findIndex((item) => item.kind === 'thread' && item.root.id === root);
         if (index < 0) return;
-        if (commentId === rootId) {
+        if (commentId === root) {
           virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
           return;
         }
-        reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-reply-anchor], [data-comment-id]')]
-          .find((x) => (x.dataset.replyAnchor ?? x.dataset.commentId) === commentId),
-          (el) => { scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16; });
+
+        const find = (selector: string, attribute: 'replyAnchor' | 'commentId') =>
+          [...scroller.querySelectorAll<HTMLElement>(selector)].find((node) => node.dataset[attribute] === commentId);
+        const align = (node: HTMLElement) => {
+          cancelReplyScrollCompensation(scroller);
+          const offset = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+          if (Math.abs(offset) >= 1) scroller.scrollTop += offset;
+          return scroller.scrollTop;
+        };
+        const anchor = find('[data-reply-anchor]', 'replyAnchor');
+        if (!anchor) {
+          if (!mountOnly) setReplyTarget({ id: commentId, root });
+          virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
+        }
+        let prepositioned = false;
+        let last: number | undefined;
+        let stableFrames = 0;
+        let attempts = 0;
+        const settle = () => {
+          const card = find('[data-comment-id]', 'commentId');
+          if (card) {
+            if (mountOnly) {
+              cancelComment();
+              return;
+            }
+            const position = align(card);
+            stableFrames = last !== undefined && Math.abs(position - last) < 1 ? stableFrames + 1 : 0;
+            last = position;
+          } else {
+            const anchor = find('[data-reply-anchor]', 'replyAnchor');
+            if (anchor && !prepositioned) {
+              align(anchor);
+              prepositioned = true;
+              if (!mountOnly) setReplyTarget({ id: commentId, root });
+            }
+          }
+          if (stableFrames >= 2 || ++attempts >= 30) cancelComment();
+          else frame = requestAnimationFrame(settle);
+        };
+        frame = requestAnimationFrame(settle);
+        return () => {
+          if (current === request) cancelComment();
+        };
       },
       run: (runId, flash = true) => {
+        const { items, byThread } = navigationData.current;
         const rootId = [...byThread].find(([, rs]) => rs.some((r) => r.id === runId))?.[0];
         const index = rootId
           ? items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId)
           : items.findIndex((it) => it.kind === 'loose' && it.run.id === runId);
         if (index < 0) return false;
+        cancelComment();
+        virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
         if (flash) {
-          reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-inline-run]')].find((x) => x.dataset.inlineRun === runId),
-            landOnRun);
-        } else virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
+          let frames = 0;
+          const settle = () => {
+            const el = [...scroller.querySelectorAll<HTMLElement>('[data-inline-run]')]
+              .find((node) => node.dataset.inlineRun === runId);
+            if (el) landOnRun(el);
+            else if (++frames < 30) frame = requestAnimationFrame(settle);
+          };
+          frame = requestAnimationFrame(settle);
+        }
         return true;
       },
-    });
-  }, [virtual, scroller, entries, items, issue.id, byThread]);
+    }, scroller);
+    return () => {
+      cancelComment();
+      detachInput();
+      unregister();
+    };
+  }, [scroller, issue.id]);
   return (
     <TimelineEditsContext.Provider value={edits}>
       <NewRunIdsContext.Provider value={newRunIds}>

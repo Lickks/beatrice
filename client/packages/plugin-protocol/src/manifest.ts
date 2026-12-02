@@ -1,4 +1,5 @@
 /** `.cindy` 包根目录中的 manifest 文件名。 */
+// Modified by the Beatrice project.
 export const GHOST_MANIFEST_FILE = 'ghost.json';
 
 /** 意识文件扩展名。 */

@@ -6,6 +6,7 @@
  * 容器 12px radius + --confirm-bg + --confirm-shadow，表单对话框放宽到 460px；
  * 单行输入 pill、多行输入 8px 内层 radius，按钮全部 pill。
  */
+// Modified by the Beatrice project.
 import { useCallback, useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronRight } from 'lucide-react';

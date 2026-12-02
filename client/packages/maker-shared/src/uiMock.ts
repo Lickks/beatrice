@@ -7,6 +7,7 @@
  * See docs/dev-rules/ui-mock-data.md.
  */
 /** Every seeded id starts with this prefix, except the `visual-` ids below. */
+// Modified by the Beatrice project.
 export const UI_MOCK_ID_PREFIX = 'ui-mock-';
 
 export interface UiMockProject {

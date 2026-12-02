@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { canUseLocalAttachmentPicker } from '../components/new-chat/localAttachmentPicker';

@@ -4,11 +4,13 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 
-import { jumpToTimelineComment } from './timelineNav';
+import { cancelTimelineCommentJump, jumpToTimelineComment } from './timelineNav';
 import type { TimelineEntry } from '../types';
 
-export function JumpToLatest({ issueId, viewerId, scroller, entries }: {
+export function JumpToLatest({ issueId, viewerId, scroller, entries, anchored, focusAfterJump }: {
   issueId: string; viewerId?: string; scroller: HTMLElement | null; entries: TimelineEntry[];
+  anchored?: boolean;
+  focusAfterJump?: HTMLElement | null;
 }) {
   const { t } = useTranslation('teamIssues');
   const [away, setAway] = useState(false);
@@ -65,14 +67,18 @@ export function JumpToLatest({ issueId, viewerId, scroller, entries }: {
       type="button"
       size="sm"
       variant="secondary"
-      className="absolute bottom-5 right-9 z-30 shadow-sm"
+      className={anchored ? 'absolute bottom-full right-0 z-30 mb-2 shadow-sm' : 'absolute bottom-5 right-9 z-30 shadow-sm'}
       data-find-ignore
-      onClick={() => {
+      onClick={(event) => {
+        if (event.currentTarget === scroller.ownerDocument.activeElement) {
+          focusAfterJump?.focus({ preventScroll: true });
+        }
         if (unseen.length) {
           followingEnd.current = null;
-          jumpToTimelineComment(issueId, unseen[0].id);
+          jumpToTimelineComment(issueId, unseen[0].id, scroller);
           setSeen(last);
         } else {
+          cancelTimelineCommentJump(scroller);
           scroller.scrollTop = scroller.scrollHeight;
           followingEnd.current = scroller.scrollTop;
           setSeen(last);

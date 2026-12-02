@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ScheduleRun } from '@cindy/maker-scheduler';
 
 type RunUnreadFields = Pick<ScheduleRun, 'readAt' | 'status'>;

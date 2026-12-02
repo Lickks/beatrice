@@ -29,6 +29,7 @@
  *  - **零系统依赖**:全部能力都不要求用户预先安装 LibreOffice / Office 或任何外部程序。
  *  - 所有文件路径钳制在当前 tool-call 解析出来的会话 workingDir 内(见 cindy-docs/_paths.ts)。
  */
+// Modified by the Beatrice project.
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 

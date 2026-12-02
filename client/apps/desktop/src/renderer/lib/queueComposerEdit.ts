@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readAgentInputReferences } from '@cindy/maker-shared/agent-input-projection';
 import type { JSONContent } from '@tiptap/core';
 

@@ -5,6 +5,7 @@
  * 描述(文件名 / @mention / 被引用会话标题)只能当占位标题 —— 把它发给模型只会
  * 得到「我没有看到用户消息的内容」这类回复(见 PR #296 的线上表现)。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { deriveAutoTitleSeed, type AgentInputQueuedMessage } from '../agentInputQueue';

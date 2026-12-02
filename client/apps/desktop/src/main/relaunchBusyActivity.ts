@@ -46,6 +46,7 @@
  *
  * 依赖全注入,便于单测(规则 14)。
  */
+// Modified by the Beatrice project.
 
 export interface RelaunchBusyActivitySources {
   /** 是否有任意 session 正在跑逻辑 turn。 */

@@ -1,5 +1,5 @@
 # Beatrice 行为验收流水线。用例与档位见 acceptance/用例清单.md。
-# 普通 push 只跑清单门禁。新增端到端用例的入库规则见 acceptance/用例清单.md。
+# 普通 push 仅在用例、清单或校验配置有变更时跑清单门禁。新增端到端用例的入库规则见 acceptance/用例清单.md。
 # 定时任务：每晚 01:00 重建 lab 跑快档（ACC_SCHEDULE=nightly），每周日 22:00 重建 lab 跑全量；发版前跑一次全量。
 # 防雪崩：单条用例有时限（快档 3 分钟、每周档 10 分钟，个别长等待用例单独给），超时判失败接着跑下一条；
 # 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
@@ -29,7 +29,14 @@ cases:
       when: never
     - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "Beatrice" && $TEAM_BATCH_SHA =~ /^[0-9a-f]{40}$/'
       when: never
-    - if: $CI_PIPELINE_SOURCE != "schedule"
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+      changes:
+        - .gitlab-ci.yml
+        - acceptance/用例清单.md
+        - acceptance/**/*.py
+        - acceptance/**/*.ts
+        - acceptance/**/*.mjs
+    - if: '$CI_PIPELINE_SOURCE =~ /^(api|web)$/'
   script:
     - python3 acceptance/check_cases.py
 

@@ -11,6 +11,7 @@
  *   - 输出长度:标题 ≤40 字符;推荐 ≤140 字符。
  *   - 错误处理:失败静默返回 null,不 fallback 任何默认文案。
  */
+// Modified by the Beatrice project.
 
 import type { AgentKind } from '@cindy/maker-core';
 

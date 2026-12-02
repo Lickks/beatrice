@@ -3,6 +3,7 @@ id: scheduler
 title: Scheduling automated tasks
 summary: Run a prompt automatically on a schedule (recurring or one-off) against a chosen working directory.
 ---
+<!-- Modified by the Beatrice project. -->
 The Scheduler runs prompts for you on a schedule — recurring (cron-style) or one-off (a specific time).
 
 **Creating a task:**

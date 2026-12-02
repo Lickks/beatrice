@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentEvent } from '@cindy/maker-core';
 
 export interface GeneratedImageDeliveryMessageBody {

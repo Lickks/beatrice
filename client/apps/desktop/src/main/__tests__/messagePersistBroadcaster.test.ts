@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { materializeToolProcessMedia } from '../cindy-media/toolProcessMedia.js';
 import { snapshotOf } from '../../test/vitest/teamConversationReplay';
 import { TeamConversationReplayService, type TeamRawConversationEvent } from '../team/teamConversation.js';

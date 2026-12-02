@@ -14,6 +14,7 @@
  * 样式与 UserMessage 的 @file chip 同一套 token(--chat-input-chip-*),
  * inline-flex 不打断文本流;不硬编码颜色(规则 16)。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { AppWindow, CornerDownRight } from 'lucide-react';

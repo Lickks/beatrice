@@ -4,6 +4,7 @@
  * 字节仓 + 假的队列/快照取证。覆盖:stats 统计、scan 的草稿保护贯通、cleanup
  * 全类别执行与执行时重新取证、reconcile 只报不删、查询型失败 fallback。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import Database from 'better-sqlite3';

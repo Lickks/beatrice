@@ -36,6 +36,7 @@
  *   macOS 不保存 setAsDefaultProtocolClient 的 Windows-only path / args，冷启动 stock
  *   Electron.app 会丢失项目入口。URL / argv 接收和解析仍可测试；系统唤起用 packaged build。
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow } from 'electron';
 import path from 'node:path';

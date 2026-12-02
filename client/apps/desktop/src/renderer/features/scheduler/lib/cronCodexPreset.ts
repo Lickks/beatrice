@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { TFunction } from 'i18next';
 import { SUPPORTED_INTERVAL_MINUTES } from '@cindy/maker-shared';
 

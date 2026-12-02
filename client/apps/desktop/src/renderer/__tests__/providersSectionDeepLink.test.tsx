@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Modified by the Beatrice project.
 
 /**
  * ProvidersSection — 深链定位(?connect / ?wizard)关键不变量:

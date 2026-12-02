@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import * as Dialog from '@radix-ui/react-dialog';
 import { Bot, ChevronRight, GitBranch, MessageSquare, Pi, Sparkles, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';

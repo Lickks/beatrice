@@ -36,7 +36,7 @@ import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import type { Engine } from '../employees/types';
 import { useIssueCatalog } from '../issues/catalog';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -911,7 +911,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, fileCount
                     <button type="button" title={e.name}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
                       onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}>
-                      <ActorFace type="employee" id={e.id} name={e.name} size="md" />
+                      <EmployeeProfileFace id={e.id} name={e.name} size="md" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-[var(--text-primary)]">{e.name}</span>
                         {description && <span className="block truncate text-[var(--text-secondary)]">{description}</span>}

@@ -4,6 +4,7 @@
  * PAT 只由 Ghost network slot 注入；本模块仅经 call_tool 调 get_current_user /
  * create_issue。身份在确认前解析，并在真正创建前再次核对，防止确认期间切号。
  */
+// Modified by the Beatrice project.
 
 import type { GithubIssuePostBody, GithubIssuePostResponse } from './githubIssueSubmitService';
 import type { IssueSubmissionChoices, IssueSubmissionIdentity } from './issueConfirmBridge';

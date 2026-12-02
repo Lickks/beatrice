@@ -18,6 +18,7 @@
  *   API、输出参数等明确写出位置;候选除存在性外,还必须满足「文件 mtime 落在本轮时间窗内」才出 chip;窗口不可得
  *   (消息无 createdAt / 远程会话无法 stat)时宁可不出。tool 来源保持原判定。
  */
+// Modified by the Beatrice project.
 
 import { describeToolUse } from '@cindy/maker-shared';
 

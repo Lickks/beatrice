@@ -10,6 +10,7 @@
  * ClaudeCodeAgent.forkSdkSession 里 (内部跑 sdk.forkSession + 两次
  * sdk.getSessionMessages + 建 uuidMap)。本测试 mock maker-host 即可, 不必 mock SDK 本身。
  */
+// Modified by the Beatrice project.
 
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

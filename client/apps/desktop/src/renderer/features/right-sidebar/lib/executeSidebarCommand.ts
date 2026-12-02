@@ -1,4 +1,5 @@
 /** 执行 main 已裁决并推给当前 renderer host 的 RSB command。 */
+// Modified by the Beatrice project.
 
 import type { RsbWindowCommand } from '../../../../shared/rightSidebarWindow';
 import { openTerminalInHost } from '@/features/workspace-terminal/actions';

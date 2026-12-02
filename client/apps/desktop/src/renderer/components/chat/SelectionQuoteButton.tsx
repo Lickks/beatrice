@@ -20,6 +20,7 @@
  * - 宿主不限于聊天流:文件浏览器(FileBodyView)以自己的正文容器 + 当前
  *   文件相对路径复用同一交互,引用随消息携带来源文件。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversationMessageBackend } from './ConversationMessageBackend';

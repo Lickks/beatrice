@@ -4,6 +4,7 @@
  * 分支统一写入 `beatrice/<name>`。这里仅管理 worktree 分支，不涉及
  * `refs/xdt/*` 快照引用。
  */
+// Modified by the Beatrice project.
 export const MANAGED_WORKTREE_BRANCH_PREFIX = 'beatrice';
 
 /** 写入前缀本身若已是分支，Git 无法再创建其下任何 `beatrice/*` ref。 */

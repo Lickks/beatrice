@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, expect, it, vi } from 'vitest';
 import { createFileTransferProgressReporter } from '../transfer-progress';
 

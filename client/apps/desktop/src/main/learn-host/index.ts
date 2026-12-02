@@ -6,6 +6,7 @@
  * 启动时 resume:中断的 run 转 failed、超龄/丢 staging 的待审提案转 expired、
  * sweep 孤儿 staging 目录。
  */
+// Modified by the Beatrice project.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';

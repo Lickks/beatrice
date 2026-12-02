@@ -3,6 +3,7 @@
 // 这些 helper 是整个 de-LFS 改动的正确性核心：必须拒绝 LFS pointer / 过小占位，
 // 才能保证按需下载逻辑不会把半成品当成"已就位"而跳过。用 node 内置 test runner，
 // 不依赖 vitest / 任何 deps，可直接 `node --test scripts/__tests__/`。
+// Modified by the Beatrice project.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

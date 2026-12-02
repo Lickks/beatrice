@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 

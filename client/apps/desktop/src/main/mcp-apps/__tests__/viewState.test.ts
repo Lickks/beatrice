@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readFileSync, readdirSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it } from 'vitest';

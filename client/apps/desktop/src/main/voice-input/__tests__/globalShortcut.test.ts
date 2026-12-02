@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BrowserWindow } from 'electron';
@@ -252,6 +253,24 @@ describe('voice input global shortcut registration', () => {
       'voice-input:global-shortcut-trigger',
       expect.objectContaining({ id: expect.any(String) }),
     );
+  });
+
+  it.each([
+    { awbMode: '1', shouldPrewarm: false },
+    { awbMode: '0', shouldPrewarm: true },
+  ])('registers the shortcut with AWB mode $awbMode', async ({ awbMode, shouldPrewarm }) => {
+    vi.stubEnv('AWB_PRODUCT_MODE', awbMode);
+    try {
+      await registerIpc();
+      const setShortcut = mocks.handlers.get('voice-input:global-shortcut:set');
+      mocks.setStoredShortcut(f16Shortcut);
+      expect(await setShortcut?.({}, f16Shortcut)).toEqual({ ok: true });
+      expect(mocks.registeredShortcuts.has('F16')).toBe(true);
+      const scheduledWarmup = vi.mocked(setTimeout).mock.calls.some(([, delay]) => delay === 1500);
+      expect(scheduledWarmup).toBe(shouldPrewarm);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('keeps the previous Electron shortcut registered when the replacement is rejected', async () => {

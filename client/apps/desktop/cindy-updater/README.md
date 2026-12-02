@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # cindy-updater
 
 > 源码目录、二进制与产物均已统一为 `cindy-updater`（经 owner 确认，

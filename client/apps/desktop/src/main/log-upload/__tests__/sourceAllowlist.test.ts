@@ -7,6 +7,7 @@
  *  - **排除表优先于放行表**，以及设备互联那组的**精确匹配**（根放行会让新增子 scope 默认放行，
  *    方向与 deny-by-default 相反——`device-link:ipc` 就是这么漏出去的）。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { isAllowedScope, __testing } from '../sourceAllowlist';

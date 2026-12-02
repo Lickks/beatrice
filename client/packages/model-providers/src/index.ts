@@ -6,6 +6,7 @@
  * - source：目录源解析与加载（公共 API / 旧 OSS / 本地 / bundled 兜底，IO 由 host 注入）
  * - registry：连接状态合成、按 agent 算可见性、resolveRoute 解析路由素材
  */
+// Modified by the Beatrice project.
 
 export type {
   AgentKind,

@@ -3,6 +3,7 @@
  *
  * open / close 由可信 Beatrice 页面调用；ready 还会核验 sender 确实属于当前资源窗口。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain } from 'electron';
 

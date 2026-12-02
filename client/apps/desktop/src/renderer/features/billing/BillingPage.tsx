@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SettingsPageHeader } from '@/components/settings/SettingsPageHeader';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';

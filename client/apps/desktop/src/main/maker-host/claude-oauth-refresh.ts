@@ -41,6 +41,7 @@
  *     无望,经 onInvalidGrant 通知 adapter 走 invalidate 广播让 UI 提示重登,
  *     不让用户停在「显示已连接、会话连环 401」的假状态。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import os from 'node:os';

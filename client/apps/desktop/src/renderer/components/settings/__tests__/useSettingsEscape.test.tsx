@@ -3,6 +3,7 @@
  * 弹窗 / 菜单、插件详情、帮助面板与输入法组字先认领，输入框第一下只失焦。
  * @vitest-environment jsdom
  */
+// Modified by the Beatrice project.
 import * as Dialog from '@radix-ui/react-dialog';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState, type ReactNode } from 'react';

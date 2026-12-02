@@ -29,6 +29,7 @@
  *   askUser bookkeeping). The composer draft is a UI/input concern. Mixing
  *   them blurs responsibility — keep this small and focused.
  */
+// Modified by the Beatrice project.
 
 import type { AttachedFile } from '@/lib/fileTypes';
 import { rendererDataOwnerStamp } from '@/contexts/dataOwnerGeneration';

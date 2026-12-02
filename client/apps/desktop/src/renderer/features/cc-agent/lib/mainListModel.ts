@@ -22,6 +22,7 @@
  *     active:2 / idle:3,2026-08-13 用户裁决"参考 Codex"):此前三档把「等你
  *     回答」和「跑完没看」混在同一档,完成未读一多就把真正要回应的淹掉。
  */
+// Modified by the Beatrice project.
 
 import type { Session } from '@/lib/ccAgent.types';
 

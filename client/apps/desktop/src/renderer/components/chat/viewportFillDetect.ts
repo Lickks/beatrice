@@ -25,6 +25,7 @@
  *  - 决策逻辑清晰,与 React effect 的副作用解耦
  *  - 跟 scrollAnchoringDetect 同样的 pattern,方便维护
  */
+// Modified by the Beatrice project.
 
 /**
  * 自动拉取的最大尝试次数(per MessageStream mount)。

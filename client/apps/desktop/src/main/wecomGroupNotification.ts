@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { ipcMain, net } from 'electron';
 
 import {

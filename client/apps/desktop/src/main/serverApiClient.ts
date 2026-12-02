@@ -8,6 +8,7 @@
  *   业务 server"了,每个调用方显式指向自己的独立服务(device-link relay /
  *   model-access / oauth-broker / github-server / skillhub-server ...)。
  */
+// Modified by the Beatrice project.
 
 import { net } from 'electron';
 import * as authManager from './authManager';

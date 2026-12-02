@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Activity, ArrowDown, X } from 'lucide-react';

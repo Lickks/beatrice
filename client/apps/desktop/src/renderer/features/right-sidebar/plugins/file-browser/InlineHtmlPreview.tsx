@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBrowserWebview } from '../../hooks/useBrowserWebview';

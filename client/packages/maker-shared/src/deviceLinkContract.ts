@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { BRAND_NAME } from './branding.js';
 
 export const DEVICE_LINK_SUBSCRIBE_CHANNEL = 'device-link:subscribe';

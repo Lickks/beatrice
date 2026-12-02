@@ -15,6 +15,7 @@
  *     secret 加密文件 best-effort 清除(该功能无存量真实用户, 迁移从简)。
  *   - 工厂注入 filePath / log, 单测内存 harness 直接驱动(规则 14)。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

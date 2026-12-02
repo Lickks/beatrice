@@ -9,6 +9,7 @@
  *
  * 用法:node scripts/dev-local-env.mjs <command> [args...]
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';

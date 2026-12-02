@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import path from 'node:path';
 
 import type { AgentKind, CreateSessionOptions } from '@cindy/maker-core';

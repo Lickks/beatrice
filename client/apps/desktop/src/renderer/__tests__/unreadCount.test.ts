@@ -4,6 +4,7 @@
  * #2194 之后外部入口注入的 user 消息不再抢视口，必须计入未读，否则离底
  * 阅读时新到内容在屏幕外无声无息（Codex review P2）。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it } from 'vitest';
 
 import { collectUnreadKeys } from '../components/chat/unreadCount';

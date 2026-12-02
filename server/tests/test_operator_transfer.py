@@ -801,10 +801,10 @@ def test_orphan_cleanup_purges_history_only_for_accounts_the_control_plane_delet
 def _ops_for(store: Store) -> "NodeOperations":
     from awb_common.node_ops import NodeOperations
 
-    ops = NodeOperations.__new__(NodeOperations)
-    ops.store = store
-    ops.admin = MagicMock()
-    return ops
+    from awb_common.config import Settings
+
+    return NodeOperations(store, projections=MagicMock(), resources=None, ccmgr=None, codex=None,
+                          settings=Settings(data_dir=store.operators_root.parent), admin=MagicMock())
 
 
 def test_cleanup_files_scope_wipes_user_data_but_keeps_skeleton_and_runtime_state(
@@ -1064,3 +1064,29 @@ def test_commit_records_repair_for_projection_only_after_success(tmp_path, monke
         marker, _ = admin._repair_marker(target, settings)
         assert stat.S_IMODE(marker.stat().st_mode) == 0o600
         assert stat.S_IMODE(marker.parent.stat().st_mode) == 0o700
+
+
+def test_delayed_duplicate_rollback_never_cleans_new_target_files(tmp_path: Path) -> None:
+    from awb_common.node_ops import NodeOpsError
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "rollback")
+    ops = _ops_for(store)
+    params = {"user_id": operator.id, "scopes": ["runtime", "ledger", "files"], "migration_rollback_id": "mig_once"}
+    home = Path(operator.personal_root) / "home"
+    home.mkdir(parents=True)
+    old = home / "old.txt"
+    old.write_text("old", encoding="utf-8")
+
+    with ops.migration_write_guard(operator), pytest.raises(NodeOpsError, match="still writing"):
+        ops.user_data_cleanup(params)
+    assert old.exists()
+    assert ops.user_data_cleanup(params)["ok"] is True
+    assert not old.exists()
+
+    fresh = home / "new.txt"
+    fresh.write_text("new", encoding="utf-8")
+    assert ops.user_data_cleanup(params)["ok"] is True
+    with pytest.raises(NodeOpsError, match="already rolled back"):
+        ops.user_data_commit({"user_id": operator.id, "migration_id": "mig_once"})
+    assert fresh.read_text(encoding="utf-8") == "new"

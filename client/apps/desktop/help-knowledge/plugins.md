@@ -4,6 +4,7 @@ title: Plugins (extending what the agent can do)
 summary: Install Claude native plugins into your Beatrice Server account from the Plugins page; they add tools and slash commands to every session.
 tab: ghosts
 ---
+<!-- Modified by the Beatrice project. -->
 Plugins extend what the agent can do — they add AI-callable tools and slash commands. Beatrice uses **Claude's native plugin format**; a plugin is a folder (or a packaged archive of one) containing commands, skills, agents, and MCP definitions.
 
 **Where they live:**

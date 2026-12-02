@@ -13,6 +13,7 @@
  * 复用:bridge (codexEnvironment 单例) 与 remote-forward (per-host 固定
  * 端口, 与 codex daemon 共用同一条) 与 codex 路径完全一致。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs';
 import path from 'node:path';

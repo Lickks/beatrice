@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { Effort, PermissionMode } from '@/lib/userPreferences.types';
 import type { SessionSource } from '../../shared/sessionSource';
 import type { TurnUsageDetails } from '../../shared/turnUsageDetails';
@@ -232,6 +233,7 @@ export interface Session {
   userId: string;
   title: string;
   workingDir: string | null;
+  projectFileHistory?: readonly import('../../shared/sessionProjectFileHistory').SessionProjectFileBoundary[] | null;
   /** 仅侧边栏展示用、不落库:该会话所属项目已被隐藏,按「对话」呈现(见 `isDialogueSession`)。 */
   sidebarAsDialogue?: true;
   model: string;

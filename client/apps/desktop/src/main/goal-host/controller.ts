@@ -13,6 +13,7 @@
  * 交给模型的是"目标算不算完成 / 是否应 blocked"的语义判断;上限的确定 / 激活 /
  * 持久化全代码驱动。
  */
+// Modified by the Beatrice project.
 
 import { isTerminalAgentErrorEvent, SessionRuntimeRetiredError } from '@cindy/maker-core';
 import type { AgentEvent } from '@cindy/maker-core';

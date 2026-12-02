@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

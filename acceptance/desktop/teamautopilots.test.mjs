@@ -1,4 +1,4 @@
-// 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」。
+// 自动化详情、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」。
 // 运行历史里 Webhook 运行的事件预览。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
@@ -202,6 +202,7 @@ test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败�
   const history = page.getByRole('region', { name: '运行历史', exact: true });
   await history.waitFor();
   await until(() => inView(history), '从列表点进来「运行历史」不在视野里');
+  assert.equal(await page.getByRole('region', { name: '规则版本', exact: true }).count(), 0);
   await seen(page.getByRole('heading', { level: 1 }).getByRole('button', { name: '最近一次运行失败' }), '标题行没有「最近一次运行失败」');
 
   const failedRow = history.locator('tr[data-run-status="failed"]').first();

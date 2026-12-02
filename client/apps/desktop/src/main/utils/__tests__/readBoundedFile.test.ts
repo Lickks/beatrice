@@ -3,6 +3,7 @@
  * 重点:符号链接一律拒(POSIX 走 O_NOFOLLOW,无该 flag 的平台走
  * lstat+dev/ino 回退闸),超限/非普通文件返回 null。
  */
+// Modified by the Beatrice project.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

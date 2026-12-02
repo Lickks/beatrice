@@ -3,6 +3,7 @@
  *
  * Flow mirrors market install final-switch + learn apply registry write, without Hub download.
  */
+// Modified by the Beatrice project.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';

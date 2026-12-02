@@ -28,6 +28,7 @@
  * Record<CindyRegion, …> 是 exhaustiveness 哨兵:`CindyRegion` 新增取值时本对象
  * 会编译报错,提醒一并决定新区域标不标、补齐各链路的四语 key。
  */
+// Modified by the Beatrice project.
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 

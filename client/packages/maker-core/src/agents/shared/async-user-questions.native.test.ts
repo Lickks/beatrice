@@ -1,4 +1,5 @@
 /** Opt-in: real harnesses, isolated homes and a loopback fake model; no account or API spend. */
+// Modified by the Beatrice project.
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

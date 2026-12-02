@@ -28,9 +28,10 @@ export async function runIssueUpdate(
   try {
     const saved = await send(() => {
       const snapshot = snapshotIssueLists(qc, spaceId);
-      cancelledFetch = applyOptimisticIssuePatch(qc, spaceId, { ...local, id: issue.id });
+      const patch = { ...local, id: issue.id };
+      cancelledFetch = applyOptimisticIssuePatch(qc, spaceId, patch);
       rollback = () => {
-        restoreIssueLists(qc, snapshot);
+        restoreIssueLists(qc, snapshot, patch);
         void invalidate();
       };
     });

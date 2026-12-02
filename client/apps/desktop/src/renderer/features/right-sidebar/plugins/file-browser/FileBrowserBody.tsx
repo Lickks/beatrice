@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useDocumentVisible } from '@/hooks/useWindowVisible';
 import { isWindowHidden } from '@/lib/hiddenAnimationGate';
 import { Button } from '@/components/ui/button';

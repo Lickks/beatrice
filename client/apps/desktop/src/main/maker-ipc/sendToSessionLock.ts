@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 // 当前异步链已持有的锁记录。ALS 沿 await/回调自动传播，用于识别同链重入：

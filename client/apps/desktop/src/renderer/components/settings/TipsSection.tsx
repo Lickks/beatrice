@@ -12,6 +12,7 @@
  * 新增 cell 直接加在 container 内, divider 由相邻选择器 `[&>*+*]:border-t` 自动
  * 应用, 不需要修改任何 cell 组件。
  */
+// Modified by the Beatrice project.
 
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';

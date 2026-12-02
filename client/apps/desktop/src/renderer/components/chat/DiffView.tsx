@@ -8,6 +8,7 @@
  * rule and paints the returned rows. Large row sets use @tanstack/react-virtual
  * so the lightbox never mounts thousands of DOM nodes at once.
  */
+// Modified by the Beatrice project.
 
 import { CHAT_COMPACT_CODE_CLASS } from './chatChrome';
 import { useEffect, useMemo, useRef, useState } from 'react';

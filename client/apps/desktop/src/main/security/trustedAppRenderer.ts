@@ -5,6 +5,7 @@
  * 只能由 Beatrice 自己创建并登记过的应用窗口顶层页面调用；子 frame、WebView、
  * Ghost 页面和导航到其它地址的窗口一律失败关闭。
  */
+// Modified by the Beatrice project.
 
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';

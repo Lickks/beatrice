@@ -2,6 +2,7 @@
  * lightboxMediaActions 单测:URL 分类 / 文件名推导纯函数 + 三个 handler body
  * (注入内存 fake deps,不启动 Electron)。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 import * as path from 'node:path';
@@ -276,6 +277,18 @@ describe('saveAs', () => {
       url: `data:image/png;base64,${payload}`,
     });
     expect(deps.writeFile).toHaveBeenCalledWith('/downloads/out.png', Buffer.from('hello'));
+  });
+
+  it('keeps the snapshot bytes and uses a basename for the proposed native save path', async () => {
+    const deps = makeDeps();
+    const image = Buffer.from('displayed snapshot');
+    await createLightboxMediaHandlers(deps).saveAs({
+      url: `data:image/png;base64,${image.toString('base64')}`,
+      suggestedName: '..\\shared/preview.png',
+    });
+    expect(deps.showSaveDialog).toHaveBeenCalledWith({ defaultPath: path.join('/downloads', 'preview.png') });
+    expect(deps.writeFile).toHaveBeenCalledWith('/downloads/out.png', image);
+    expect(deps.fetchRemoteImage).not.toHaveBeenCalled();
   });
 
   it('rejects unsupported sources with INVALID_PARAMS', async () => {

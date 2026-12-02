@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';

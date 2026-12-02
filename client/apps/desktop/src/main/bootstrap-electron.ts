@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { startMacDesktopWidgets } from './mac-desktop-widgets';
 import { disposeMacRegionRecording, recordMacRegion, stopMacRegionRecording } from './mac-region-recording';
 import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../shared/macLocalNetwork';
@@ -208,16 +209,7 @@ import { RendererBootGuard } from './renderer-boot-guard';
 import yaml from 'js-yaml';
 import matter from 'gray-matter';
 import type { Maker } from '@cindy/maker-core';
-import {
-  im,
-  feishuIm,
-  telegramIm,
-  registerTelegramBotConfigIpc,
-  startImOrchestrators,
-  startImConnection,
-  stopImConnection,
-} from './im';
-import { setTelegramRemoteSource } from './device-link/telegramRemoteControl';
+import { feishuIm, initDesktopIm, startImConnection, stopImConnection } from '@beatrice/desktop-im';
 import * as authManager from './authManager';
 import { hasPersistedSessionHint } from './authSessionHint';
 import { warmStaleProcessProvenance } from './ownerNamespaceMigration.js';
@@ -496,7 +488,7 @@ import { clearXaiRateLimitSnapshot } from './usageBroadcaster.js';
 import {
   ensureAnthropicCompatProxyReady,
   disposeAnthropicCompatProxy,
-} from './maker-host/anthropic-compat-proxy-host.js';
+} from '@beatrice/local-claude-proxy';
 import {
   onClaudeSessionRouteChange,
   readClaudeSessionRoute,
@@ -1524,10 +1516,12 @@ authManager.setAuthSessionTeardown(teardownAuthAccountBoundary);
 // ── agent 进程优先级降档 watcher(agent 资源占用治理)─────────────────────
 // 设置(processPriority)为 normal 且无欠恢复进程时,每 tick 零成本(不扫进程表);
 // interval 已 unref,进程退出不被它拖住。所有失败 best-effort,不影响启动。
-try {
-  startAgentProcessPriorityWatcher();
-} catch (err) {
-  createLogger('agent-process-priority').warn('watcher start threw', { error: String(err) });
+if (!isAwbProductModeEnabled()) {
+  try {
+    startAgentProcessPriorityWatcher();
+  } catch (err) {
+    createLogger('agent-process-priority').warn('watcher start threw', { error: String(err) });
+  }
 }
 
 // ── 启动诊断 (issue #758) ────────────────────────────────────────────────
@@ -3353,17 +3347,18 @@ const createWindow = () => {
     }
     if (!app.isPackaged) markDesktopDevWindowReady();
     void runComputerUseSmokeIfRequested();
-    // 资源用量窗口不应与主窗口首帧争 CPU。主窗口可见后再后台完成 BrowserWindow、
-    // renderer 和首份进程快照预热；回调绑定当代主窗口，重建/退出后不会创建孤儿窗。
-    resourceUsagePrewarmTimer = setTimeout(() => {
-      resourceUsagePrewarmTimer = null;
-      if (isQuitting || mainWindowRef !== mainWindow || mainWindow.isDestroyed()) return;
-      resourceUsageWindowController.setLocale(
-        currentApplicationMenuLocale ?? getPreferredApplicationLocale(),
-      );
-      resourceUsageWindowController.prewarm();
-    }, 1_500);
-    resourceUsagePrewarmTimer.unref?.();
+    // 资源用量入口只在非 AWB 模式显示。等主窗首帧后再为该入口预热。
+    if (!isAwbProductModeEnabled()) {
+      resourceUsagePrewarmTimer = setTimeout(() => {
+        resourceUsagePrewarmTimer = null;
+        if (isQuitting || mainWindowRef !== mainWindow || mainWindow.isDestroyed()) return;
+        resourceUsageWindowController.setLocale(
+          currentApplicationMenuLocale ?? getPreferredApplicationLocale(),
+        );
+        resourceUsageWindowController.prewarm();
+      }, 1_500);
+      resourceUsagePrewarmTimer.unref?.();
+    }
     // 日志上报的启动补传:采集 + 脱敏是同步的重活,必须让主窗口先出来(内部再延迟 15s,
     // 避开首帧的 IO 争用)。没有待补传标记时是零成本 no-op；补传之后接着试一次当天例行
     // 上报（短会话等不到定时器第一跳）。
@@ -5002,7 +4997,7 @@ const registerIpcHandlers = () => {
     // 订阅直连(chatgpt/ / xai/ 前缀)以 localHandler 形态插在本 proxy 的 routingTransform 里
     // (见 anthropic-compat-proxy-host / anthropic-responses-bridge-host),纯内存懒装配,
     // 无独立 server、无启动 / 关停生命周期。
-    await ensureAnthropicCompatProxyReady();
+    if (!isAwbProductModeEnabled()) await ensureAnthropicCompatProxyReady();
     // codex proxy 两种 spawn 形态(oauth-bearer / env-key)都经它出口,首个 codex session spawn 时
     // 由 prepareCodexExtraSpawnConfig 懒启动(幂等);此处不再按全局开关 eager-start。
     try {
@@ -5095,13 +5090,15 @@ const registerIpcHandlers = () => {
       // log.warn, 不阻塞 bootstrap 后续步骤。注意必须在 registerRemoteSshIpc
       // 之后, 因为 startAutoConnect 内部走 ensureHydrated, 而 pool 是 IPC
       // 注册时初始化的。
-      void startAutoConnectHostsBackground().catch((err) => {
-        // 兜底防止 unhandled promise — startAutoConnect 内部已 allSettled, 这里
-        // 只可能是 ensureHydrated 自己炸了 (磁盘故障级), warn 即可。
-        createLogger('remote-ssh:auto-connect').warn('startAutoConnectHostsBackground threw', {
-          error: String(err),
+      if (!isAwbProductModeEnabled()) {
+        void startAutoConnectHostsBackground().catch((err) => {
+          // 兜底防止 unhandled promise — startAutoConnect 内部已 allSettled, 这里
+          // 只可能是 ensureHydrated 自己炸了 (磁盘故障级), warn 即可。
+          createLogger('remote-ssh:auto-connect').warn('startAutoConnectHostsBackground threw', {
+            error: String(err),
+          });
         });
-      });
+      }
       // Hook 连接(外部 hook server 接入): IPC 注册 + 按配置拉起启用的连接。
       // 出厂连接列表为空 —— 没配过的用户此处除一次空文件读取外零行为。
       registerHookControlIpc();
@@ -6734,7 +6731,7 @@ const registerIpcHandlers = () => {
     ipcMain.handle('media:open-with-default-app', (_event, params: { url: string }) =>
       lightboxMedia.openWithDefaultApp(params),
     );
-    ipcMain.handle('media:save-as', (_event, params: { url: string; kind?: 'video' }) =>
+    ipcMain.handle('media:save-as', (_event, params: Parameters<typeof lightboxMedia.saveAs>[0]) =>
       lightboxMedia.saveAs(params),
     );
     ipcMain.handle(
@@ -7889,23 +7886,8 @@ app.on('ready', async () => {
       );
     }
   }
-  // IM channels (@cindy/im): 完全独立 workspace 包，跟随 app 生命周期。
-  // 注册 IPC handlers 必须在 init 之前——init 失败时 emit 的状态事件依赖 IPC bridge 转发。
-  // IPC handlers 必须无条件注册:用户在 Settings 页保存凭证时, renderer 走这些
-  // channel 跟 main 通信, 跟用户登录态无关。
-  im.registerIpc();
-  // Telegram 个人 bot 行为/人格/群参与配置的 IPC(设置卡数据面),与 im.registerIpc
-  // 同期无条件注册;不能放 host.ts 模块顶层(mock electron 的单测收集期会炸)。
-  registerTelegramBotConfigIpc();
-  // 把 telegram transport 注入 device-link 的跨设备上下线执行器。用注入而非
-  // 静态 import: device-link 侧直接引 im/host 会把整个 IM 子系统拽进它的依赖链
-  // (host.ts 模块顶层就调 app.getPath / ipcMain.handle),而 main 进程又禁止运行时
-  // 动态 import(架构不变式 §2)——注入是唯一合规且不破坏单测收集的接法。
-  setTelegramRemoteSource(telegramIm);
-  // 挂业务 orchestrator: 订阅 feishuIm.onMessage / .onCardAction。orchestrator
-  // 必须在 createWindow 前挂好,避免 renderer 起来后第一波 IPC / event 找不到
-  // handler。FeishuBot 的 WS 长连接必须等当前用户 localDb ready 后再启动。
-  startImOrchestrators();
+  // 上游桌面机器人在首个窗口创建前注册 handler，登录后连接。
+  if (!isAwbProductModeEnabled()) initDesktopIm();
   // Renderer → main 的 "应用真正就绪" 兼容信号。LocalDbGate 在
   // localDb.ensureReady 成功之后调一次。Hook 与 FeishuBot 的权威启动已由
   // localDb onReady 排到 provider readiness 之后；这里同样等待屏障，再为旧时序
@@ -7917,8 +7899,6 @@ app.on('ready', async () => {
     startImConnection();
     return { ok: true };
   });
-  // 强制引用避免 tree-shaking 干掉 feishuIm（imHost 已通过 im 间接持有，但 main/im 也直接用它）
-  void feishuIm;
   // 端点清单已就绪、IPC 已注册,此后 second-instance / activate 允许按需建窗。
   // 使用统计(TapDB)的同意闸:必须在 createWindow **之前**注册。renderer 的
   // tapdbClient 一挂载就 invoke analytics:settings-get 来决定是否初始化 SDK,

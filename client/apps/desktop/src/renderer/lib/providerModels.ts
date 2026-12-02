@@ -10,6 +10,7 @@
  * 顺序契约：按 `providers` 数组序（= catalog 序：anthropic → openai → xd → 自定义…）flatMap
  * 各 provider 的 `models[agent]`，按 id 首见胜出去重。
  */
+// Modified by the Beatrice project.
 
 import {
   findCatalogModel,

@@ -14,6 +14,7 @@
  *
  * Loading 期间不触发 navigate,显示加载占位。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';

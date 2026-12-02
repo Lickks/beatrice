@@ -22,6 +22,7 @@
  *
  * 更新方式:PiAgent 每次 startSession 覆写该文件;改这里 = 改下次会话的桥行为。
  */
+// Modified by the Beatrice project.
 
 import {
   REVIEW_SENSITIVE_CREDENTIAL_GLOB_PATTERNS,

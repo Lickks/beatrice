@@ -6,6 +6,7 @@
  * 侧 SQLite 汇总，实时增量走 usage:message-turn-cost。旧 turnCostUsd 只作为
  * 历史 USD 候选；与当前会话账本币种不兼容时由统一展示投影丢弃。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 

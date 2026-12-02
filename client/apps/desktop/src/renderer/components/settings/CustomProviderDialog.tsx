@@ -13,6 +13,7 @@
  * 抬升,这是收敛进 SettingsTextInput 之前就有的底色,原样保留。共享组件的默认底色是
  * DESIGN.md §4 规定的 `--surface-elevated`(压在 ivory settings 卡上的输入必须用它)。
  */
+// Modified by the Beatrice project.
 
 import * as Dialog from '@radix-ui/react-dialog';
 import {

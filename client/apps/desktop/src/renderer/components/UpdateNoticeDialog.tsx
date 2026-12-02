@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { Flame, Zap, Wrench, Flower, ChevronDown, Sparkles } from 'lucide-react';
 import {

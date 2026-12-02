@@ -18,6 +18,7 @@
  *
  * 返回值:Promise<boolean>。true = 放行执行切换;false = 阻止。
  */
+// Modified by the Beatrice project.
 
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';

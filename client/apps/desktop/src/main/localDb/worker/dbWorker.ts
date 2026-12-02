@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createRequire } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
 import type Database from 'better-sqlite3';

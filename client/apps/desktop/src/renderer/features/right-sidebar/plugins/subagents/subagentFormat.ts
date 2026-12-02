@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 /**
  * Presentation helpers shared by the Subagent list and detail views.

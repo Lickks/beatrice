@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export * from './agentCapabilities.js';
 export * from './agentInputProjection.js';
 export * from './agentTask.js';

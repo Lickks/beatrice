@@ -2,6 +2,7 @@
 //  - 国区构建(cn/dev)+ 个人账号 cloud 登录:无 Cindy 分栏、无 Discord/Lark
 //  - 企业账号 / global 构建:全量
 //  - 国区本地模式 / 未登录:Lark 隐藏;global 仍显示
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 import {

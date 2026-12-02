@@ -25,6 +25,7 @@
  * Visual contract is intentionally aligned with DiffView so the message
  * stream looks coherent regardless of which path produced the diff.
  */
+// Modified by the Beatrice project.
 
 import { useMemo, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';

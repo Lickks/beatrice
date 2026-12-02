@@ -7,7 +7,6 @@ W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import time
@@ -17,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name, fake, http
+from lab import CP_URL, TEST_MODEL, Cp, Node, Resp, acc_name, fake, http
 from test_team_spaces import listen
 
 
@@ -25,8 +24,7 @@ def operators(cp: Cp) -> list[dict[str, Any]]:
     res = cp.must("admin_operator_list")
     return res.get("operators", []) if isinstance(res, dict) else res
 
-# Team 用例建 Claude 数字员工用的模型：不填会落到网关目录第一个 deepseek-flash，lab 上常 500
-TEAM_MODEL = os.environ.get("ACC_TEAM_MODEL", "gpt-6-sol")
+TEAM_MODEL = TEST_MODEL
 TARGET_HOST = "beatrice-sshd-lab"
 TARGET_USER = "sshtest"
 TARGET_PASSWORD = "sshtest123"
@@ -67,17 +65,10 @@ def wait_ai_users_gone(cp: Cp, made: list[dict[str, Any]], timeout: float = 300)
 
 
 def lab_model(owner: Node, sid: str, engine: str) -> str:
-    """lab 网关上 deepseek-flash 常 500：优先 TEAM_MODEL，目录里没有再挑 glm / flash。"""
+    """确认当前引擎提供固定的 Team 验收模型。"""
     ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine={engine}", owner), "列模型")["models"]]
-    if not ids:  # marcus 的模型分组可能没绑这个引擎在当前认证模式下的模型；网关两引擎同一份清单
-        ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine=claude", owner), "列模型")["models"]]
-    if TEAM_MODEL in ids:
-        return TEAM_MODEL
-    for hint in ("glm", "flash", "mini", "haiku"):
-        for mid in ids:
-            if hint in mid.lower():
-                return mid
-    return ids[0] if ids else ""
+    assert TEAM_MODEL in ids, f"{engine} 的 Team 验收目录缺少 {TEAM_MODEL}：{ids}"
+    return TEAM_MODEL
 
 
 def new_employee(owner: Node, sid: str, made: list[dict[str, Any]], **body: Any) -> dict[str, Any]:
@@ -369,10 +360,9 @@ def draft_models(owner: Node, sid: str, engine: str) -> dict[str, Any]:
 
 
 def draft_turn(owner: Node, sid: str, engine: str, message: str, **extra: Any) -> dict[str, Any]:
-    """起草一轮；没指定模型就用目录默认的那个（新建页打开时右栏自动选上的）。"""
+    """未指定模型的起草用例使用固定的测试模型。"""
     if "model" not in extra:
-        catalog = draft_models(owner, sid, engine)
-        extra["model"] = catalog["default_model"] or catalog["models"][0]["id"]
+        extra["model"] = lab_model(owner, sid, engine)
     return must(team("POST", f"/spaces/{sid}/employees/draft", owner, {"message": message, "engine": engine, **extra}), "AI 起草")
 
 
@@ -454,9 +444,9 @@ def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: 
         assert r.status == 404, f"非成员标取消应 404: {r.status} {r.body!r:.200}"
 
         must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
-        catalog = draft_models(me, sid, engine)
+        model = lab_model(me, sid, engine)
         r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": DRAFT_STANDUP, "engine": engine,
-                                                              "model": catalog["models"][0]["id"], "turn_id": "acc-turn-1"})
+                                                              "model": model, "turn_id": "acc-turn-1"})
         assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
 
@@ -478,7 +468,7 @@ def test_draft_runs_on_the_picked_model_and_sets_model_and_access(cp: Cp, me: No
         assert (r.status, r.code) == (400, "team_employee_model_invalid"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被拒的起草不该留下草稿") == []
 
-        picked = catalog["models"][0]
+        picked = next(model for model in catalog["models"] if model["id"] == TEAM_MODEL)
         long_instructions = "\n".join(
             f"## {sec}\n" + "\n".join(f"- {sec}第 {i} 条：审查前端合并请求时按团队约定逐项核对，结论写进评论，拿不准的点名找人确认。"
                                          for i in range(1, 6))

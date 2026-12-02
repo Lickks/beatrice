@@ -1,4 +1,5 @@
 /** OS-owned login startup setting; only the local desktop may change it. */
+// Modified by the Beatrice project.
 export interface LoginItemState {
   available: boolean;
   /** Only installed (packaged) builds own a stable executable path to register. */

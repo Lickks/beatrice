@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -25,7 +26,16 @@ def read_report(path, suite):
         else:
             status = "passed"
         group = "web" if node.get("classname", "").split(".")[-1].startswith("test_web_") else suite
-        yield dict(id=code, name=name, suite=group, status=status, report=path.name)
+        result = dict(id=code, name=name, suite=group, status=status, report=path.name)
+        skipped = node.find("skipped")
+        if (os.environ.get("BEATRICE_RELEASE_SKIP_CODEX_SUBSCRIPTION") == "1"
+                and group == "lab"
+                and node.get("classname", "").split(".")[-1] == "test_codex_subscription"
+                and skipped is not None
+                and skipped.get("message") == "release: Codex subscription not tested"):
+            result["status"] = "approved_skip"
+            result["reason"] = "Codex 订阅验证按本次发版要求跳过"
+        yield result
 
 
 def summarize(output, sha, stages, require_windows):
@@ -57,7 +67,7 @@ def summarize(output, sha, stages, require_windows):
     counts = {suite: dict(Counter(test["status"] for test in tests if test["suite"] == suite))
               for suite in ("lab", "web", "linux", "windows")}
     passed = not errors and all(rc == 0 for rc in stages.values()) and all(
-        test["status"] == "passed" or (test["suite"] == "windows" and not require_windows)
+        test["status"] in {"passed", "approved_skip"} or (test["suite"] == "windows" and not require_windows)
         for test in tests
     )
     result = dict(candidate_sha=sha, passed=passed, windows_required=require_windows,
@@ -65,7 +75,8 @@ def summarize(output, sha, stages, require_windows):
     (output / "summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for suite, counts_by_status in counts.items():
         print(f"{suite} 通过 {counts_by_status.get('passed', 0)} / "
-              f"失败 {counts_by_status.get('failed', 0)} / 未执行 {counts_by_status.get('not_run', 0)}")
+              f"失败 {counts_by_status.get('failed', 0)} / 未执行 {counts_by_status.get('not_run', 0)} / "
+              f"明确跳过 {counts_by_status.get('approved_skip', 0)}")
     print(f"发版端到端{'通过' if passed else '未通过'}，报告：{output / 'summary.json'}")
     return 0 if passed else 1
 

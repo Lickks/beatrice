@@ -5,6 +5,7 @@
  * widgets. File quotes must therefore use the editor document selection text,
  * while the DOM selection remains only the ownership / geometry signal.
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

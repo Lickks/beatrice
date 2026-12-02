@@ -23,6 +23,7 @@
  * 下行(P4)预留 readFileBase64 方法位,届时内容 base64 进 JSON string,单帧
  * 上限由 MAX_FILE_BYTES(2 MiB → base64 ~2.7 MB)兜底,decoder 缓冲远大于此。
  */
+// Modified by the Beatrice project.
 
 import type {
   DirEntry,

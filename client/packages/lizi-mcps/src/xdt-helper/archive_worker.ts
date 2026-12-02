@@ -2,6 +2,7 @@
  * xdt-helper/archive_worker.ts —— 归档单个 worker (abort + close SDK + archive DB)。
  * 不影响同 workflow 其他 worker。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

@@ -4,6 +4,7 @@
  * 批次在一次 MCP 调用内顺序执行，因而能准确汇总逐项终态，并在首次命中
  * hard limit 后停止调用 host，避免同批剩余项继续产生无效重试。
  */
+// Modified by the Beatrice project.
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';

@@ -6,6 +6,7 @@
  * 默认保留 Chromium 后台节流，避免 idle 后台常驻活跃；只有 active turn 或
  * terminal grace 期间临时关闭节流，确保隐藏窗口里的 renderer timer/frame 继续被调度。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';

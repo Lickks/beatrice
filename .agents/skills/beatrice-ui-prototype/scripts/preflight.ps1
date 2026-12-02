@@ -2,13 +2,13 @@
 # 用法：pwsh -File <本机检出>\.agents\skills\beatrice-ui-prototype\scripts\preflight.ps1
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')
 
+$lock = 'C:\Temp\beatrice-dev.lock'
+if (Test-Path $lock) { "dev-lock: 被占 —— $(Get-Content "$lock\owner" -ErrorAction SilentlyContinue)" } else { "dev-lock: 空闲" }
+
 try {
   $v = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:9222/json/version).Content | ConvertFrom-Json
   "cdp: ok ($($v.'User-Agent' -replace '.*(BeatriceDev/\S+).*','$1'))"
-} catch { "cdp: 不通 —— Beatrice-dev 没在跑，按 AGENTS.md「手动重启」起 dev" }
-
-$lock = 'C:\Temp\beatrice-dev.lock'
-if (Test-Path $lock) { "dev-lock: 被占 —— $(Get-Content "$lock\owner" -ErrorAction SilentlyContinue)" } else { "dev-lock: 空闲" }
+} catch { "cdp: 暂不可达。先核对 dev 锁和 desktop-whoami 的实例状态，正在启动时等待就绪。" }
 
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;

@@ -2,6 +2,7 @@
  * githubIssueSubmitService 单测 —— 确认门(cancelled/timeout 时 postIssue 零调用)、
  * 用户编辑版优先、env 块拼装与 fallback locale、clamp、错误映射。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

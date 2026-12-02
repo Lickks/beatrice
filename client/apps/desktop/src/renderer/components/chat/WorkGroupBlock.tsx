@@ -18,6 +18,7 @@
  *
  * 时长缺失(老历史数据没有 createdAt)时退化为「工作过程」文案,不显示时间。
  */
+// Modified by the Beatrice project.
 
 import { CHAT_CHEVRON_TRANSITION_CLASS } from './chatChrome';
 import {

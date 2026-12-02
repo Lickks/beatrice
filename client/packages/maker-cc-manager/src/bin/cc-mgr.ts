@@ -11,6 +11,7 @@
  *
  * The bundled file gets shipped to remote via bootstrap-script.ts (Phase 4).
  */
+// Modified by the Beatrice project.
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

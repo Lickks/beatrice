@@ -4,6 +4,7 @@
  * 不透明。Windows 11 22H2 起 BEATRICE family 启用 Electron backgroundMaterial，
  * 更早的 Windows 和 Linux 使用不透明背景。
  */
+// Modified by the Beatrice project.
 import type { BrowserWindow } from 'electron';
 import { createLogger } from './logger.js';
 

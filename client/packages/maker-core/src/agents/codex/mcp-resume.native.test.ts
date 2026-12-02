@@ -1,4 +1,5 @@
 /** Opt-in native MCP recovery check. No credentials or external requests. */
+// Modified by the Beatrice project.
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

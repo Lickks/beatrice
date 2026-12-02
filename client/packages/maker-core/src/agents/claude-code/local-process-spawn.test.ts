@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

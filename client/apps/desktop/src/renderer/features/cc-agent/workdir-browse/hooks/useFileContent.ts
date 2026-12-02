@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { resolveSessionFileOrigin } from '@/lib/sessionFileOrigin';
 /**
  * useFileContent — fetches one file's contents via main IPC.

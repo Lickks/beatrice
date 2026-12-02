@@ -10,6 +10,7 @@
  * intent/projection facade. Transaction behavior lives in
  * `agent-input-coordinator.test.ts`.
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInputProjection, AgentInputQueuedMessage } from '../../shared/agentInputQueue';

@@ -9,6 +9,7 @@
  *
  * 排序、过滤、selectedId 都在 SchedulerPage 处理；本组件只负责渲染。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { useCallback, useMemo, useState } from 'react';

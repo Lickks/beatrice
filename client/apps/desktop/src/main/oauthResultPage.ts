@@ -3,6 +3,7 @@
  * flows. These pages run in the system browser, so renderer theme tokens are
  * unavailable; the inlined values mirror docs/design-rules/cindy-design-system.md's default light/dark theme.
  */
+// Modified by the Beatrice project.
 
 import { DEEP_LINK_URL_PREFIX } from '../shared/deepLinkSchemes';
 import { getChibiVisualDataUri } from './assets/chibiVisualAssets';

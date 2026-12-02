@@ -9,6 +9,7 @@
  *
  * 卡片样式与 NotificationSection / FeishuBotSection 同级 (rounded-xl / Board border)。
  */
+// Modified by the Beatrice project.
 
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { useEffect, useState } from 'react';

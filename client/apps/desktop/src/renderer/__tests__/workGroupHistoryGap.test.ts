@@ -17,6 +17,7 @@
  *
  * Node 环境(buildRenderItems / groupWorkRuns 都是纯函数)。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import {

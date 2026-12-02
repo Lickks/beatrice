@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, BrowserWindow, ipcMain } from 'electron';
 
 import { SESSION_ATTENTION_CLEARED_CHANNEL, type SessionAttentionClearIntent } from '../shared/sessionAttention';

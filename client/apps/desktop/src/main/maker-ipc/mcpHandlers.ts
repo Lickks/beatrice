@@ -10,6 +10,7 @@
  * 保存后的刷新、广播和延迟生效状态由共用的 applyChanges 流程负责，
  * handler body 可脱 Electron 用 IpcHarness + 内存 db 直接 invoke 单测（规则 14）。
  */
+// Modified by the Beatrice project.
 
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {

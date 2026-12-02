@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { materializeToolProcessMedia } from './cindy-media/toolProcessMedia.js';
 import { flushPendingToolResults, mergeToolProcessMedia, projectToolResult, projectToolProcessMedia, type PendingToolResult } from '../shared/conversationProjection.js';
 import { withToolProcessMedia, type ProcessMediaRef, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';

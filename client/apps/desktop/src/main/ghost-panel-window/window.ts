@@ -11,6 +11,7 @@
  *  - 启动参数 `?ghostPanelWindow=<id>` + hash `/ghost-panel-window`:renderer
  *    单入口,router 据此只挂 GhostPanelWindowLayout。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, app, nativeTheme } from 'electron';
 import path from 'node:path';

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Iterator
 
@@ -203,6 +204,8 @@ def _codex_mode(cp: Cp) -> str:
 
 @pytest.fixture
 def codex_subscription(cp: Cp, me: Node) -> Iterator[None]:
+    if os.environ.get("BEATRICE_RELEASE_SKIP_CODEX_SUBSCRIPTION") == "1":
+        pytest.skip("release: Codex subscription not tested")
     before = _codex_mode(cp)
     cp.must("admin_platform_settings_set", {"codex_auth_mode": "claude_subscription"})
     try:

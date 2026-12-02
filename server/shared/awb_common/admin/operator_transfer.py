@@ -314,9 +314,15 @@ class OperatorTransfer:
 
     def clear_staging(self, operator: Any) -> dict[str, Any]:
         stage = self._stage_dir(operator)
-        existed = stage.exists()
-        shutil.rmtree(stage, ignore_errors=True)
-        return {"ok": True, "removed": existed}
+        try:
+            shutil.rmtree(stage)
+        except FileNotFoundError:
+            if stage.exists():
+                raise
+            return {"ok": True, "removed": False}
+        except OSError as error:
+            raise TransferError(str(error), "cleanup_incomplete") from error
+        return {"ok": True, "removed": True}
 
     # ── 源节点 ─────────────────────────────────────────────────────────
     def manifest_chunks(self, operator: Any) -> Iterator[bytes]:

@@ -24,6 +24,7 @@
  * of the process) to avoid hammering CDN when the user re-opens the dialog
  * from the sidebar.
  */
+// Modified by the Beatrice project.
 
 import { StringDecoder } from 'node:string_decoder';
 

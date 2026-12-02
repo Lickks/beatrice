@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Maker Memory
 
 You have a persistent, file-based memory system shared across Claude Code and Codex sessions for this workdir. Operations go through the `beatrice_memory` MCP server's `memory_*` tools.

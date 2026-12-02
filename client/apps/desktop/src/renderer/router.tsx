@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createHashRouter, Navigate } from 'react-router-dom';
 
 import { MainLayout } from '@/components/layout/MainLayout';

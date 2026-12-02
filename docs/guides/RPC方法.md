@@ -53,6 +53,7 @@ CP `admin_*` RPC 分组：
 | `admin_node_*` | 节点创建 / 查询 / 更新 / 自注册审批（`admin_node_registration_list` 待审批列表、`admin_node_registration_approve` 批准、`admin_node_registration_refuse` 拒绝）；以及经 node admin token 代理到节点的运行时快照、资源、设置、模型目录与连通性、Claude 凭据（status / sync / verify / clear）、用量、会话列表、停会话 |
 | `admin_operator_*` | 用户增删改查、指派节点、重置密码、生命周期（suspend / resume / archive / set_active）；以及代理到归属节点的用户详情、工作区、配额、doctor、provision、runtime stop、用量、数据清理、会话与进程列表 |
 | `admin_operator_migration_*` | 用户跨节点迁移：`admin_operator_migration_plan`（预检）、`admin_operator_migrate`（启动后台作业）、`admin_operator_migration_status`（按 migration_id 或 user_id 查进度）、`admin_operator_migrate_cleanup_source`（成功后删源节点上的账号和数据，只留历史日汇总）、`admin_operator_migrate_cancel`（冻结前取消，删目标暂存）、`admin_operator_migrate_discard`（失败后放弃续传，删目标暂存） |
+| `admin_operator_migration_batch_*` | 管理端批量账号迁移。 `preview` 对单个 `user_id` 和 `target_node_id` 返回预检、源节点及归属版本。 `start` 用同一目标、UUID `request_id` 和确认后的 `items` 提交，最多 50 个账号。同一标识和相同请求返回原批次。 `list` 查最近批次，`status` 按 `batch_id` 查逐项结果。每项实际启动时重新预检，控制面重启时把尚未启动的项目标为未执行。 |
 | `admin_usage_overview` | 跨节点用量汇总 |
 | `admin_platform_settings_*` | 全局平台设置 |
 | `admin_global_model_*` | 全局模型目录刷新、连通性测试、override 增删 |

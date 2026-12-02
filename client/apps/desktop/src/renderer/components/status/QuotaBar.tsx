@@ -1,6 +1,7 @@
 /**
  * QuotaBar — 额度进度条，统一展示当前额度使用比例及预警等级。
  */
+// Modified by the Beatrice project.
 
 import React from 'react';
 

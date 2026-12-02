@@ -7,6 +7,7 @@
  *（绑定 session 的 workDir 是权威），submit 时不发送；model/effort 则照常发送 ——
  * runner 在 heartbeat fire 时 schedule.model 优先于 session meta（用户改了要生效）。
  */
+// Modified by the Beatrice project.
 
 import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { useCallback, useRef, useState } from 'react';

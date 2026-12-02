@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # @cindy/im
 
 Pure-Node IM transport package. Provides a `BaseIM` abstraction and ready-to-use channel implementations (currently feishu) for hosts that want to expose an IM bot interface — chat in feishu, work happens in the host.

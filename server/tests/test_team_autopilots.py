@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import null, select
 
 from awb_cp.team import models as tm
+from awb_cp.team.autopilots import RULE_VERSION_ACTION
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
 from awb_cp.team.cron import CronError, parse
 from team_harness import TeamHarness
@@ -979,6 +980,17 @@ def test_webhook_per_trigger_budget_counts_only_dispatched_deliveries() -> None:
     assert [x["status"] for x in e.runs(ap["id"])] == ["ignored"]  # 超额的投递不落库
 
 
+def _rule_version_activities(e: Env, autopilot_id: str) -> list[tm.TeamActivity]:
+    with e.h.ctx.session() as session:
+        rows = list(session.scalars(select(tm.TeamActivity).where(
+            tm.TeamActivity.space_id == e.space,
+            tm.TeamActivity.issue_id.is_(None),
+            tm.TeamActivity.action == RULE_VERSION_ACTION,
+        ).order_by(tm.TeamActivity.created_at.desc())))
+        session.expunge_all()
+    return [row for row in rows if row.details_json["autopilot_id"] == autopilot_id]
+
+
 def test_rule_versions_follow_multica_publishes() -> None:
     e = Env()
     ap = e.autopilot()
@@ -992,15 +1004,21 @@ def test_rule_versions_follow_multica_publishes() -> None:
            json={"signing_secret": "s3cret-s3cret-s3cret"})  # 换密钥不算
     e.call("DELETE", f"/autopilots/{ap['id']}/triggers/{trig['id']}")
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "active"})
     e.call("DELETE", f"/autopilots/{ap['id']}")
-    versions = e.call("GET", f"/autopilots/{ap['id']}")["rule_versions"]
-    assert [v["changed"] for v in versions] == [
-        ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
+    detail = e.call("GET", f"/autopilots/{ap['id']}")
+    assert detail["description"] == "New runbook"
+    assert detail["status"] == "archived"
+    assert "rule_versions" not in detail
+    versions = _rule_version_activities(e, ap["id"])
+    assert [v.details_json["changed"] for v in versions] == [
+        ["status"], ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
         ["execution_mode", "description"],
         ["assignee_type", "assignee_id", "status", "execution_mode", "description", "issue_title_template"]]
-    assert versions[0]["config_summary"] == {"assignee_type": "employee", "assignee_id": e.emp, "status": "archived",
-                                             "execution_mode": "run_only"}
-    assert versions[0]["actor_type"] == "member" and versions[0]["actor_name"]
+    assert versions[0].details_json["config_summary"] == {
+        "assignee_type": "employee", "assignee_id": e.emp, "status": "archived", "execution_mode": "run_only"}
+    assert [v.details_json["config_summary"]["status"] for v in versions[:3]] == ["archived", "active", "paused"]
+    assert (versions[0].actor_type, versions[0].actor_id) == ("member", e.alice["id"])
 
 
 def test_auto_pause_records_system_rule_version() -> None:
@@ -1008,9 +1026,10 @@ def test_auto_pause_records_system_rule_version() -> None:
     noisy = e.autopilot(execution_mode="run_only")
     _seed_runs(e, noisy["id"], failed=50, completed=0)
     assert e.h.ctx.services["autopilots"].failure_monitor() == [noisy["id"]]
-    latest = e.call("GET", f"/autopilots/{noisy['id']}")["rule_versions"][0]
-    assert (latest["actor_type"], latest["changed"], latest["config_summary"]["status"]) == ("system", ["status"],
-                                                                                             "paused")
+    latest = _rule_version_activities(e, noisy["id"])[0]
+    assert latest.actor_type == "system"
+    assert latest.details_json["changed"] == ["status"]
+    assert latest.details_json["config_summary"]["status"] == "paused"
 
 
 # ---------------------------------------------------------------------------
@@ -1054,8 +1073,9 @@ def test_employee_creates_autopilot_with_triggers_in_one_call() -> None:
     got = e.call("GET", f"/autopilots/{created['id']}")
     assert (got["created_by"], got["created_via_employee_id"], got["created_via_employee_name"]) == (
         e.alice["id"], e.emp, "Bot")
-    version = got["rule_versions"][-1]
-    assert (version["actor_type"], version["actor_name"], version["on_behalf_of_name"]) == ("employee", "Bot", "Alice")
+    version, = _rule_version_activities(e, created["id"])
+    assert (version.actor_type, version.actor_id, version.details_json["on_behalf_of"]) == (
+        "employee", e.emp, e.alice["id"])
     # 人在页面上建的没有代建人
     assert e.autopilot()["created_via_employee_id"] is None
     # 时间表缺 cron、webhook 带 cron 都拒；拒了不留半截自动化
@@ -1145,6 +1165,54 @@ def test_independent_run_keeps_project_and_cannot_change_it_through_tools() -> N
     assert e.tool(token, "autopilot_update", {"autopilot_id": rule["id"], "project": ""}).status_code == 403
     e.call("PATCH", f"/autopilots/{rule['id']}", json={"project_id": other["id"]})
     assert e.tool(token, "autopilot_list", {}).status_code == 403
+
+
+@pytest.mark.parametrize("bound,ssh_enabled", [(True, True), (True, False), (False, True)])
+def test_run_only_ssh_uses_the_saved_project_and_rechecks_access(bound: bool, ssh_enabled: bool) -> None:
+    e = Env()
+    projects = [e.call("POST", f"/spaces/{e.space}/projects", json={"title": title, "visibility": "private"})
+                for title in ("Batch", "Other")]
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).ssh_enabled = ssh_enabled
+        for i, project in enumerate(projects):
+            host = f"lab-{i}"
+            session.add(tm.TeamProjectResource(
+                id=f"tpr_lab_{i}", project_id=project["id"], space_id=e.space, kind="ssh",
+                label=host, position=0, secret=f"test-password-{i}",
+                created_by=e.alice["id"], created_at=iso(),
+                ref_json={"host_id": f"dev@{host}", "host": host, "port": 22, "user": "dev", "auth": "password"},
+            ))
+
+    rule = e.autopilot(project_id=projects[0]["id"] if bound else None, execution_mode="run_only")
+    path = f"/autopilots/{rule['id']}"
+    execution = e.call("POST", path + "/trigger")
+    run_id = execution["run_id"]
+    with e.h.ctx.session() as session:
+        runs = e.h.ctx.services["runs"]
+        run = session.get(tm.TeamRun, run_id)
+        spec = runs._workspace_spec(session, run)
+        dispatch = runs._dispatch(session, run, e.h.default_node["id"], spec)
+    assert spec["type"] == "scratch"
+    granted = bound and ssh_enabled
+    assert dispatch["ssh_machines"] == ([{"host_id": "dev@lab-0", "label": "lab-0"}] if granted else [])
+    assert "test-password" not in json.dumps(dispatch)
+    e.h.start_dispatch(dispatch, {})
+    target_path = f"/team/node/v1/runs/{run_id}/ssh-targets"
+    token = {"token": dispatch["run_token"]}
+    headers = e.h.default_node["headers"]
+    response = e.h.client.post(target_path, headers=headers, json=token)
+    assert response.status_code == 200, response.text
+    assert [(row["host_id"], row["secret"]) for row in response.json()["result"]] == (
+        [("dev@lab-0", "test-password-0")] if granted else []
+    )
+    if granted:
+        with e.h.ctx.session() as session:
+            session.delete(session.get(tm.TeamProjectResource, "tpr_lab_0"))
+        assert e.h.client.post(target_path, headers=headers, json=token).json()["result"] == []
+        with e.h.ctx.session() as session:
+            member = session.get(tm.TeamProjectMember, (projects[0]["id"], e.alice["id"]))
+            session.delete(member)
+        assert e.h.client.post(target_path, headers=headers, json=token).status_code == 404
 
 
 def test_legacy_history_backfill_uses_original_task_project() -> None:

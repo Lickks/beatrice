@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
  * GeneratedFilesCard — 每个 user turn 结尾的「本轮产出文件」卡。

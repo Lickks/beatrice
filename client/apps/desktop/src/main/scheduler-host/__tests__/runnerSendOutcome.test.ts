@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { ScheduledModelSelection } from '../../maker-ipc/scheduledModelSelection';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 

@@ -39,6 +39,7 @@
  * any runner (Windows path semantics are exercised via `path.win32` when
  * `platform === 'win32'`, independent of the host OS).
  */
+// Modified by the Beatrice project.
 
 import * as fsSync from 'node:fs';
 import * as os from 'node:os';

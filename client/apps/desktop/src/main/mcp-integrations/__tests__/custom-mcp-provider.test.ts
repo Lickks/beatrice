@@ -2,6 +2,7 @@
  * CustomMcpProvider —— toClaudeSdkConfig / toCodexMcpConfig / getExtraEnv 在
  * http/sse、有无 token 下的输出。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it } from 'vitest';
 

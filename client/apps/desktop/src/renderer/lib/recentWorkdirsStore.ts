@@ -16,6 +16,7 @@
  * 不订阅 sessionsPush.onPatched —— 字段变更 (rename / pin / archive) 不影响
  * recent_workdirs 表。
  */
+// Modified by the Beatrice project.
 
 import {
   getDataOwnerGeneration,

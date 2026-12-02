@@ -19,6 +19,7 @@
  *   - Separation keeps each lightbox's concerns minimal and easy to reason
  *     about.
  */
+// Modified by the Beatrice project.
 
 import {
   CHAT_LIGHTBOX_ICON_BUTTON_CLASS,

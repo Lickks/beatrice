@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export type RemoteScheduleStatus = 'active' | 'paused' | 'expired';
 export type RemoteScheduleAgentKind = 'claude-code' | 'codex' | 'pi';
 export type RemoteScheduleRunStatus = 'running' | 'success' | 'failed' | 'aborted' | 'interrupted' | 'skipped';

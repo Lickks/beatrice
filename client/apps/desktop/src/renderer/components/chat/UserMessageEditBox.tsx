@@ -24,6 +24,7 @@
  * 附件:v1 不支持编辑态增删,原消息附件由编排层原样重建重发(chips 在
  * UserMessage 里保持只读展示)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

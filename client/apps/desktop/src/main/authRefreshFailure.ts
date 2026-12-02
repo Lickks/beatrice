@@ -8,6 +8,7 @@
  * 用户永久登出。只有下面这组「确定性」错误码才代表 refresh token 本身确实无效、应当清除并要求
  * 重新登录;其余一律视为瞬时失败、保留 token,留待下次启动 / refresh 自愈。
  */
+// Modified by the Beatrice project.
 
 /** 服务端判定 refresh token 本身无效、必须清除本地凭据的确定性错误码。 */
 export const DEFINITIVE_REFRESH_FAILURE_CODES: ReadonlySet<string> = new Set([

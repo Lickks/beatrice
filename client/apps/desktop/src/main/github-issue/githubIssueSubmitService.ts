@@ -9,6 +9,7 @@
  *
  * 模块保持 electron-free,全部依赖注入(规则 14),单测直接调 submitGithubIssueWithConfirm。
  */
+// Modified by the Beatrice project.
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 

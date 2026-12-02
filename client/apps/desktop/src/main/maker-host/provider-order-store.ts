@@ -6,6 +6,7 @@
  * subsequently adjusted by explicit drag operations. Beatrice AI seeds an empty list;
  * every other newly visible provider appends at the end.
  */
+// Modified by the Beatrice project.
 
 import {
   mergeObservedProviderOrder,

@@ -8,6 +8,7 @@
  * 改写已经发布的 companion TS runtime script。
  */
 /* global process */
+// Modified by the Beatrice project.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';

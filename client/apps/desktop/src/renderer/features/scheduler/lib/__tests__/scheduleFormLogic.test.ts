@@ -15,6 +15,7 @@
  *
  * @vitest-environment node
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Schedule, ScheduleTemplate } from '@cindy/maker-scheduler';

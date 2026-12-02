@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 export type IssueAgentKind = 'claude-code' | 'codex';
 
 export type IssueHarness = 'Claude Code' | 'Codex';

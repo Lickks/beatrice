@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { RateLimitSnapshot } from '../usageBroadcaster.js';
 import {
   createSubscriptionUsageRefreshPolicy,

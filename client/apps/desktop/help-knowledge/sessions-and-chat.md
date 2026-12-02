@@ -3,6 +3,7 @@ id: sessions-and-chat
 title: Sessions and the chat thread
 summary: Create sessions, send / stop / queue messages, clear context, and switch between sessions in the sidebar.
 ---
+<!-- Modified by the Beatrice project. -->
 Each **session** is a persistent chat thread driven by one agent. All your chats live as sessions in the left sidebar.
 
 **Starting a session:**

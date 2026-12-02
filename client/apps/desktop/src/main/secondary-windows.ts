@@ -14,6 +14,7 @@
  * 解析目标窗口(主窗 close=app.quit、副窗 close=只关自己)。副窗启动参数带
  * `?secondaryWindow=1`,renderer 据此默认折叠侧栏 + 关闭走"只关本窗"语义。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, app, nativeTheme, screen, shell } from 'electron';
 import path from 'node:path';

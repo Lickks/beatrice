@@ -5,6 +5,7 @@
  * **工具执行期间刻意不计时**,所以工具自己 hang(MCP 卡住 / stdio 通道 wedge)时
  * turn 可以永久挂着。这一层不区分球在谁手里,只看"还有没有动静"。
  */
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 
 import {

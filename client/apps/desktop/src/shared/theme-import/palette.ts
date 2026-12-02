@@ -24,6 +24,7 @@
  * 豁免边界——比"先大量产出再过滤"安全。`protected-tokens.ts` 只作为回归断言的
  * 第二道闸。
  */
+// Modified by the Beatrice project.
 
 import {
   contrastRatio,

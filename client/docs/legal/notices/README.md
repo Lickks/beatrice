@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Third-party notices
 
 本目录位于 `docs/legal/notices/`。`bun run licenses:generate` 根据锁定依赖生成

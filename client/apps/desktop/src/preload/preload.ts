@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { WINDOWS_TRAY_PANEL_ACTIVATE, WINDOWS_TRAY_PANEL_CLOSED, WINDOWS_TRAY_PANEL_OPEN, WINDOWS_TRAY_PANEL_READY } from '../shared/windowsTrayPanel';
 import type { SoloWebhookConnection, SoloWebhookStatus } from '../shared/soloWebhook.js';
 import type { InterruptedResumeCandidate } from '../shared/interruptedTurn';
@@ -3936,7 +3937,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('media:open-with-default-app', params),
 
   // 另存为:弹系统保存对话框;用户取消返回 { canceled: true },不算错误。
-  saveMediaAs: (params: { url: string; kind?: 'video' }): Promise<{ canceled: boolean; savedPath?: string }> =>
+  saveMediaAs: (params: { url: string; kind?: 'video'; suggestedName?: string }): Promise<{ canceled: boolean; savedPath?: string }> =>
     ipcRenderer.invoke('media:save-as', params),
 
   // "发送到对话":把图片复制成目标会话的一份新 xdt-image:// 缓存(draft
@@ -5165,6 +5166,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('local-db:sessions:restore-if-archived', id, expected),
       update: (id: string, patch: unknown): Promise<unknown> =>
         ipcRenderer.invoke('local-db:sessions:update', id, patch),
+      moveProject: (id: string, source: string, target: string): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:sessions:move-project', id, source, target),
       touchUserSend: (id: string, atMs?: number): Promise<void> =>
         ipcRenderer.invoke('local-db:sessions:touchUserSend', id, atMs),
       setPinnedCardSummaries: (enabled: boolean): Promise<void> =>

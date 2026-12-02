@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 ### 浏览器操作工作流
 
 按任务需要选择读取、交互或诊断。常规操作可直接调用 `call_tool({name:"browser", args:{action,…}})`。

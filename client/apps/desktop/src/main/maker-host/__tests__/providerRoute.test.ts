@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
 const { mockGetAppCapabilities } = vi.hoisted(() => ({

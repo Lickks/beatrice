@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { SettingsPageHeader } from './SettingsPageHeader';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

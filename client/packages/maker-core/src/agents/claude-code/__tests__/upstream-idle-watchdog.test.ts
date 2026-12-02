@@ -15,6 +15,7 @@
  *    重新起表、走满开火;
  *  - turn 正常结束 → 清表,不再开火。
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

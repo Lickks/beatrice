@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 import {

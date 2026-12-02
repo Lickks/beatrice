@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # cindy-updater 高风险模块
 
 > **状态**：权威开发规则（authoritative）

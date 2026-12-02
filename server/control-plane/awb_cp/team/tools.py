@@ -2245,7 +2245,7 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "ssh_enabled": _p("boolean", "SSH tool switch: whether it can reach the hosts registered for it "
                                         "(employee_ssh_host_*). Only a person acting as themselves"),
            "memory_enabled": _p("boolean", "Memory switch. Only a person acting as themselves"),
-           "host_enabled": _p("boolean", "Full access to host tools on the run originator’s desktop. Only a person acting as themselves"),
+           "host_enabled": _p("boolean", "Full access to host tools on the run originator’s desktop. Trusted handoffs on the same issue can retain the originating device. Only a person acting as themselves"),
            "docs_enabled": _p("boolean", "Document tools switch (Word / Excel / PPT / PDF). Only a person acting as "
                                          "themselves"),
            "allow_manage_employees": _p("boolean", "Whether it may create / copy / manage digital employees. Only a "
@@ -2613,6 +2613,23 @@ def employee_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args
     return {"id": user_id, "deleted": True}
 
 
+@_tool("employee_subscription_usage", "employee",
+       "Read Claude Code and Codex shared subscription quota windows available to a digital employee on its current "
+       "execution node. Only signed-in people who manage that employee. Reports usage percentages, reset and collection "
+       "times when available. This does not expose credentials, account identifiers, or personal token quotas.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",), visible=_person)
+def employee_subscription_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import subscription_usage_for_employee
+
+    _person_only(ident, "view node subscription usage")
+    target, viewer_id = _manageable(session, ctx, ident, args["employee_id"])
+    viewer = session.get(cm.User, viewer_id)
+    epoch = int(viewer.session_epoch or 1) if viewer is not None else None
+    employee_id = target.user_id
+    session.commit()
+    return subscription_usage_for_employee(ctx, employee_id, viewer_id, session_epoch=epoch)
+
+
 @_tool("employee_disk_usage", "employee", "How much disk a digital employee's workspace and home take on its node "
        "(what deleting it would free); bytes is null when the node cannot tell. Same permission as employee_update.",
        {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
@@ -2675,6 +2692,7 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
        "A digital employee can download private attachments from its current chat. "
        "The file is streamed into output_dir (default: your working directory) and its path is returned. "
        "Folders sent in Team chat arrive as ZIP attachments. "
+       "The desktop app previews HTML attachments up to 8 MiB; larger HTML files can be downloaded. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
            "attachment_id": _p("string", "Attachment id (or blob id) from a task, comment, or chat message; the <id> of an `attachment://<id>` link"),

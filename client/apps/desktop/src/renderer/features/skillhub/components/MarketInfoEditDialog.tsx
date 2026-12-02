@@ -3,6 +3,7 @@
  * 列表卡片菜单与详情页「编辑信息」共用;弹窗形态,关闭即回到来源页,
  * 替代旧的整页 SkillhubMarketManageView 跳转(取消固定回详情页的问题)。
  */
+// Modified by the Beatrice project.
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as Dialog from '@radix-ui/react-dialog';

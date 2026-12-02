@@ -4,6 +4,7 @@
  * 这里只消费 log-upload 的最终安全记录，不直接读取日志文件，也不把原始日志交给
  * issue 提交链路。这样来源白名单、字段白名单、脱敏和长度限制始终只有一套事实源。
  */
+// Modified by the Beatrice project.
 
 import { redactSensitive } from '../learn-host/redaction';
 import { redact } from '../log-upload/redact';

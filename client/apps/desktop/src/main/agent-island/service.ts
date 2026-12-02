@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
 import { showOpenDialog } from '../openDialog.js';
 import path from 'node:path';

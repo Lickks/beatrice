@@ -2,6 +2,7 @@
  * regenerateMakerSessionTitle 单测——重命名输入框 Magic 按钮的 main 侧业务体。
  * 通过 RegenerateTitleDeps 注入内存实现,不触电 electron / DB / LLM。
  */
+// Modified by the Beatrice project.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const logger = vi.hoisted(() => ({

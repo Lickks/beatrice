@@ -13,6 +13,7 @@
  * 安全字段、外链守卫与崩溃隔离登记完全相同,只有启动参数、尺寸、位置记忆文件与
  * 展示时机不同。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, app, nativeTheme } from 'electron';
 import path from 'node:path';

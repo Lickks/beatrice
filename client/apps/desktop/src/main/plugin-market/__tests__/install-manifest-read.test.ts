@@ -3,6 +3,7 @@
  * 详情展示后、确认安装前,本地市场目录仍是用户可写的活目录;按路径无界
  * readFile 会被换成超大文件或符号链接绕过发现层的闸。
  */
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

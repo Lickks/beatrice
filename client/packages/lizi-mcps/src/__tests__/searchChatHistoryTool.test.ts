@@ -2,6 +2,7 @@
  * search_chat_history 工具单测 —— schema 校验 + payload 整形(host 回调 mock 掉)。
  * 验证工具层契约: 默认值、ISO 转换、omit-when-null、向量诊断字段、游标往返、错误码映射。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

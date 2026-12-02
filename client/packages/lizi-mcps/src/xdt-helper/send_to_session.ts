@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { BRAND_NAME } from "@cindy/maker-shared/branding";
 import { z } from "zod";
 

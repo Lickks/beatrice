@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Folder, LayoutGrid, List } from 'lucide-react';
@@ -10,6 +11,8 @@ import { Button } from '@/components/ui/button';
 import { pickFileIcon } from '@/components/ui/file-type-icon';
 import type { DirEntry } from '@/features/cc-agent/workdir-browse/hooks/useFileTree';
 import { basename, formatBytes, toOsAbsolutePath } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
+
+const entryNameCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 function EntryIcon({ entry, localPath }: { entry: DirEntry; localPath?: string }) {
   const [src, setSrc] = useState<string | null>(null);
@@ -79,8 +82,7 @@ export function DirectoryContents({
       [...(entries ?? [])].sort(
         (a, b) =>
           Number(b.type === 'directory') - Number(a.type === 'directory') ||
-          b.mtimeMs - a.mtimeMs ||
-          a.name.localeCompare(b.name),
+          entryNameCollator.compare(a.name, b.name),
       ),
     [entries],
   );

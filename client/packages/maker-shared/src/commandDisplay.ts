@@ -1,4 +1,5 @@
 /** Minimal token shape shared by the platform wrapper readers. */
+// Modified by the Beatrice project.
 interface ShellToken {
   text: string;
   end: number;

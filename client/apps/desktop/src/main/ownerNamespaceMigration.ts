@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app } from 'electron';
 import { execFile } from 'node:child_process';
 import fsSync from 'node:fs';

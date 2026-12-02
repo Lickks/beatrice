@@ -9,6 +9,7 @@
  * 省略 worker_id 时读取调用方自己的输入队列:调用方忙时收到的协同消息(Lead 收到的
  * Worker 回报,或 Worker 收到的 Lead 消息)排在这里(source=worker),可转插话或调整顺序。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

@@ -4,6 +4,7 @@
  * 严格约束：本包零 Electron 依赖。所有 IO（safeStorage / userData / spawn 路径）
  * 由 host 层（apps/desktop/src/main/maker-host/）实现并通过依赖注入传入。
  */
+// Modified by the Beatrice project.
 
 export const VERSION = '0.0.0';
 export { createTeamEngineAdapter } from './team-engine-adapter.js';

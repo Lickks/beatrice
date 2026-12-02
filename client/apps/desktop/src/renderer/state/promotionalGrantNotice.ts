@@ -14,6 +14,7 @@
  *
  * 一次性语义:读过(或点过「查看用量」)就永不再出,不随余额变化回弹。
  */
+// Modified by the Beatrice project.
 
 const STORAGE_KEY = 'promotionalGrantNotice.acknowledgedKeys';
 

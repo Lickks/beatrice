@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogModel, ProviderView } from '@cindy/model-providers';
 import { applyScheduledModelSelection, assertScheduledHarnessSupported, createScheduledModelScope, resolveAwbScheduledModelSelection, restoresWithoutRuntimeChange, resolveScheduledModelSelection, ScheduledModelSelectionBusyError, type ScheduledModelSelection } from '../scheduledModelSelection';

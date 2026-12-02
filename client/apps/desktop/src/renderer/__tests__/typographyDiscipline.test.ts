@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import config from '../../../tailwind.config';
 import { UI_TEXT_TOKEN_SIZES, SCALED_TAILWIND_TOKENS, NUMERIC_TEXT_CLASSES } from '../styles/generated/token-mappings';
 import { cn } from '../lib/utils';

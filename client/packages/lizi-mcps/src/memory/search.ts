@@ -8,6 +8,7 @@
  * 适用场景: LLM 知道想找的内容大概是什么 (关键词), 但不知道哪个文件; 用 search
  * 拿候选 + snippet, 再走 memory_read 拿全文。
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 

@@ -20,6 +20,7 @@
  *
  * 纯逻辑 + 注入式 IO(readFile / resolveImageUrl), 单测不碰真盘(规则 14)。
  */
+// Modified by the Beatrice project.
 
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
@@ -30,7 +31,7 @@ import {
   collectXdtImageRefs,
   normalizeXdtAbsPath,
   transformXdtRefs,
-} from '@cindy/im';
+} from '@cindy/im/xdt-refs';
 
 const MAX_OUT_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_OUT_FILE_BYTES = 10 * 1024 * 1024;

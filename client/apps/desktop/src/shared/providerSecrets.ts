@@ -16,6 +16,7 @@
  *   - 新供应商按 `provider_key_<id>` 约定;键名必须匹配 /^[a-zA-Z0-9_-]+$/
  *     (safe-storage IPC 的合法键名校验,见 bootstrap-electron isValidKey)。
  */
+// Modified by the Beatrice project.
 
 /** 供应商密钥的稳定标识。新增供应商时在此扩展。 */
 export type ProviderSecretId =

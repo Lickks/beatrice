@@ -4,6 +4,7 @@
  *   - sshExistingProjects:本地会话按 host 过滤去重 → 项目
  *   - loadDeviceLinkExistingProjects:命中正确隧道 channel/args 并映射
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/ccAgent.types';
 import {

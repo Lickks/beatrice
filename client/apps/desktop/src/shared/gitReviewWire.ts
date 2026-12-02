@@ -4,6 +4,7 @@
  * Keep process-local dependencies and callbacks out of this file; main-only
  * service deps live in main/git-review/types.ts.
  */
+// Modified by the Beatrice project.
 
 export type ReviewSource = 'unstaged' | 'staged' | 'commit' | 'branch' | 'last-turn';
 

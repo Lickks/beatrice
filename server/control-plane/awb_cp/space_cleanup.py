@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -221,17 +222,47 @@ class SpaceCleanup:
                                 "cleaned": [], "skipped": [], "failed": [], "freed_bytes": 0}
         try:
             if target.get("node_id"):
-                body = {"scope": "node", "order_id": order["id"], "paths": target["paths"]}
-                result = self.node_call(target["node_id"], "space_clean", body, timeout=CLEAN_TIMEOUT)
+                result = self._clean_node_paths(order["id"], target["node_id"], target["paths"])
             else:
-                user = self._user(target["user_id"])
-                base.update(username=user["username"], node_id=user["home_node_id"])
-                body = {"order_id": order["id"], **{k: v for k, v in target.items() if k != "user_id"}}
-                result = self._call(user, "space_clean", body, CLEAN_TIMEOUT)
+                user_id = self._user(target["user_id"])["id"]
+                with self.store.operator_guard(user_id):
+                    self.service.refuse_while_migrating(user_id)
+                    user = self._user(user_id)
+                    base.update(username=user["username"], node_id=user["home_node_id"])
+                    body = {"order_id": order["id"], **{k: v for k, v in target.items() if k != "user_id"}}
+                    result = self._call(user, "space_clean", body, CLEAN_TIMEOUT)
         except Exception as error:  # noqa: BLE001 — 一个目标失败不影响下一个
             log.warning("space clean failed order=%s target=%s: %s", order["id"], target.get("user_id") or target.get("node_id"), error)
             return {**base, "status": "failed", "error": str(error)}
         return {**base, **result, "status": "done"}
+
+    def _clean_node_paths(self, order_id: str, node_id: str, paths: list[str]) -> dict[str, Any]:
+        # The node browser also exposes files inside a known account's personal root.
+        account_paths: dict[str, str] = {}
+        accounts_by_dir: dict[str, Any] = {}
+        for path in paths:
+            parts = path.split("/", 2)
+            if len(parts) < 2 or parts[0] != "operators":
+                continue
+            name = parts[1]
+            if name not in accounts_by_dir:
+                # The directory basename is the projection's username, even if it looks like another account's ID.
+                accounts_by_dir[name] = self.store.get_user_by_username(name) or self.store.get_user(name)
+            if user := accounts_by_dir[name]:
+                account_paths[path] = user["id"]
+        with ExitStack() as guards:
+            account_ids = sorted(set(account_paths.values()))
+            for user_id in account_ids:
+                guards.enter_context(self.store.operator_guard(user_id))
+            occupied = {user_id for user_id in account_ids if self.store.active_migration_for_user(user_id)}
+            skipped = [{"path": path, "reason": "space_account_migrating"} for path in paths
+                       if account_paths.get(path) in occupied]
+            allowed = [path for path in paths if account_paths.get(path) not in occupied]
+            if not allowed:
+                return {"skipped": skipped}
+            body = {"scope": "node", "order_id": order_id, "paths": allowed}
+            result = self.node_call(node_id, "space_clean", body, timeout=CLEAN_TIMEOUT)
+            return {**result, "skipped": [*skipped, *result.get("skipped", [])]}
 
     def order_get(self, params: dict[str, Any]) -> dict[str, Any]:
         order = self.store.get_space_order(str(params.get("order_id") or ""))

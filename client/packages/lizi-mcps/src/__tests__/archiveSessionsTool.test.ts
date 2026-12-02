@@ -1,6 +1,7 @@
 /**
  * archive_sessions / unarchive_sessions 工具单测 —— schema 护栏 + host 透传 + 当前会话保护。
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

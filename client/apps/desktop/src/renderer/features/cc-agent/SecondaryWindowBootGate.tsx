@@ -18,6 +18,7 @@
  * 解析期间(resolveSessionRoute 内部要 await IPC,worker 还要查 getByWorkerSession)
  * 渲染中性占位(content-area 底色),不出现空白帧。bootSession 缺失时回落 /cc-agent。
  */
+// Modified by the Beatrice project.
 
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';

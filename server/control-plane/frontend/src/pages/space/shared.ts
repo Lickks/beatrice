@@ -28,6 +28,7 @@ export const REASON_LABEL: Record<Exclude<SpaceProtectReason, "root">, [string, 
 export const SKIP_REASON: Record<string, string> = {
   space_path_protected: "受保护",
   space_in_use: "有进程正在使用",
+  space_account_migrating: "账号正在迁移，稍后再清理",
   space_path_missing: "已不存在",
   space_path_invalid: "路径中间有软链",
 };

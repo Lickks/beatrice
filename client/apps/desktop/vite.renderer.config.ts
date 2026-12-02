@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
@@ -310,6 +311,10 @@ export default defineConfig(({ command, mode }) => {
   const aliases = {
     ...rendererConfig.resolve.alias,
     '@beatrice/login-page': loginPage,
+    '@beatrice/local-settings-sections': path.resolve(
+      __dirname,
+      `src/renderer/components/settings/LocalSettingsSections.${flavor}.ts`,
+    ),
   };
   if (command !== 'build') {
     const marker = process.env.BEATRICE_SELFTEST_SHA_FILE;

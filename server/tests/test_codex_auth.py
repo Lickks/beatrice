@@ -266,6 +266,34 @@ class UsageAndCatalogTests(_LoginDirCase):
         self.assertFalse(recovered.get("stale"))
         self.assertGreaterEqual(recovered["collected_at"], first["collected_at"])
 
+    def test_replacing_the_mounted_login_does_not_reuse_its_old_windows(self) -> None:
+        expires = time.time() + 86400
+        _write_auth(self.home, _access_token(exp=expires), account="account-a")
+        old = codex_auth.usage_snapshot()
+        assert old is not None
+        self.assertEqual(old["rate_limit"]["primary_window"]["used_percent"], 12)
+        with patch.object(codex_auth, "run_login_app_server", side_effect=codex_auth.CodexAuthError("offline")):
+            self.assertTrue(codex_auth.usage_snapshot(force=True)["stale"])
+
+        _write_auth(self.home, _access_token(exp=expires, nonce="b"), account="account-b")
+        fresh = {"rateLimits": {"primary": {"usedPercent": 32, "windowDurationMins": 300}}}
+        with patch.object(codex_auth, "run_login_app_server", return_value=[fresh]) as probe:
+            new = codex_auth.usage_snapshot()
+        probe.assert_called_once()
+        self.assertEqual(new["rate_limit"]["primary_window"]["used_percent"], 32)
+
+    def test_discards_windows_collected_during_login_replacement(self) -> None:
+        expires = time.time() + 86400
+        _write_auth(self.home, _access_token(exp=expires), account="account-a")
+
+        def read(*_args, **_kwargs):
+            _write_auth(self.home, _access_token(exp=expires, nonce="b"), account="account-b")
+            return [{"rateLimits": {"primary": {"usedPercent": 81}}}]
+
+        with patch.object(codex_auth, "run_login_app_server", side_effect=read):
+            self.assertIsNone(codex_auth.usage_snapshot())
+        self.assertIsNone(codex_auth.cached_usage_snapshot())
+
     def test_usage_is_unavailable_without_a_login(self) -> None:
         self.assertIsNone(codex_auth.usage_snapshot())
 

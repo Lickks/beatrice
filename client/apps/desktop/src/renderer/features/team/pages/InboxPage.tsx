@@ -430,7 +430,11 @@ const InboxRow = memo(function InboxRow({
       </span>
       <div className="min-w-0 flex-1">
         {/* 标题行：标题 + 状态图标 + 未读点（和对话列表行的状态点同一位置） */}
-        <div className={cn('flex items-center gap-1.5', canSnooze && 'group-hover:pr-7 group-focus-within:pr-7 group-has-[[aria-expanded=true]]:pr-7')}>
+        <div className={cn(
+          'flex items-center gap-1.5',
+          // 两个绝对定位按钮和间距占 52px，额外留 4px 给标题。
+          canSnooze && 'group-hover:pr-14 group-focus-within:pr-14 group-has-[>button[aria-expanded=true]]:pr-14',
+        )}>
           {compact && statusMark}
           <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}
             title={compact ? (item.failed ? failureLabel(t, item.failure_text, lang) : title) : undefined}>{title}</span>
@@ -450,7 +454,12 @@ const InboxRow = memo(function InboxRow({
               </span>
             </TeamTip>
           )}
-          <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
+          <span className={cn(
+            'flex shrink-0 items-center gap-1.5',
+            canSnooze
+              ? 'group-hover:hidden group-focus-within:hidden group-has-[>button[aria-expanded=true]]:hidden'
+              : LIST_ROW_HOVER_HIDE,
+          )}>
             {unread && (
               <TeamTip text={t('list.unread')}>
                 <span className={LIST_ROW_DOT_SLOT}>

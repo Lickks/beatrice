@@ -5,6 +5,7 @@
  * 用同一份逻辑校验「文档是否与术语表同步」。两边共用一个渲染函数,才不会出现
  * 「校验说同步了、实际生成出来不一样」的假绿。
  */
+// Modified by the Beatrice project.
 
 /** 术语表在人读文档里的展示顺序:已裁决在前(按 id),待讨论在后(按 id)。 */
 function sortTerms(terms) {

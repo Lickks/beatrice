@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import net from 'node:net';
 import path from 'node:path';
 

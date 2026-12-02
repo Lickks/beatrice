@@ -9,6 +9,7 @@
  * `renderer/__tests__/agentActionsI18n.test.ts` 显式断言兜底
  * (i18nCompleteness 静态扫描认不出 `t(变量)`)。
  */
+// Modified by the Beatrice project.
 
 import type { CommandIntentAction } from '@cindy/maker-shared';
 import type { ToolRowVerbKey } from '@cindy/maker-shared/message-presentation';

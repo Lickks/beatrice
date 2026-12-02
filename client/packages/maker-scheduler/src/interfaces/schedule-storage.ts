@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { Schedule, ScheduleRun, ListFilter } from '../types.js';
 
 export interface ScheduleStorage {

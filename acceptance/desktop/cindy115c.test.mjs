@@ -444,6 +444,7 @@ test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中�
   const popup = await findPopup(30_000);
   assert.ok(popup, '应出现一个单独的页签窗口');
   const mergeBack = popup.getByTestId('sidebar-tab-window-merge-back');
+  await popup.getByPlaceholder('筛选当前文件夹…').fill(file, { timeout: 30_000 });
   const directoryEntry = popup.getByRole('button', { name: new RegExp(file.replace(/\./g, '\\.')) });
   await directoryEntry.waitFor({ timeout: 30_000 });
   const gridToggle = popup.getByRole('button', { name: '缩略图', exact: true });

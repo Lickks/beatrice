@@ -15,6 +15,7 @@
  *   - 结果超一页会截断,并在返回值里显式标出,不静默丢。
  *   - 依赖全注入、模块 electron-free,单测不碰网络与 Electron。
  */
+// Modified by the Beatrice project.
 
 import type {
   GithubEnhancementSource,

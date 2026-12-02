@@ -14,6 +14,7 @@
  *  - env 是 spawn 期快照:改设置只影响新启动的 agent 会话进程。
  *  - 只对本机 spawn 注入;远端(SSH)机器的核数与资源不归本设置管。
  */
+// Modified by the Beatrice project.
 
 import os from 'node:os';
 

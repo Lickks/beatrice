@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 插件渐进式发现与花名册注入（Ghost Progressive Discovery）
 
 > **适用**：修改插件发现链（花名册注入、`ghost_list` / `ghost_info` / `ghost_call`）、

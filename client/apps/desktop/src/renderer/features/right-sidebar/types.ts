@@ -6,6 +6,7 @@
  *
  * Plugin 解耦原则:壳子 / TabBar / 持久层永远不感知具体 kind,只通过 registry 拿 plugin 渲染。
  */
+// Modified by the Beatrice project.
 
 import type { FC } from 'react';
 import type { LucideIcon } from 'lucide-react';

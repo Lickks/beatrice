@@ -15,6 +15,7 @@
  *   localStorage.setItem('sidebar.collapse.projectLimit', '30')         // 项目列表
  * 删除对应 key 即恢复默认。非法值(非数字/负数)自动回落默认。
  */
+// Modified by the Beatrice project.
 
 const PROJECT_SESSION_LIMIT_KEY = 'sidebar.collapse.projectSessionLimit';
 const DIALOGUE_LIMIT_KEY = 'sidebar.collapse.dialogueLimit';

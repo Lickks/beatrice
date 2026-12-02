@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { VideoSitePreview } from '../VideoSitePreview';
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';

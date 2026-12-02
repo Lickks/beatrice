@@ -12,6 +12,7 @@
  *    cron parser 验证不通过时 scheduler.create() 抛 'invalid timezone' →
  *    INVALID_PARAMS
  */
+// Modified by the Beatrice project.
 
 import { z } from 'zod';
 import { webhookTriggerSchema } from './webhook.js';

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Browser Control Runtime — Status
 
 > 维护细节(架构、踩坑、上游同步)在 **`MAINTAINING.md`**,本文件只记交付现状。

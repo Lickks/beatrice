@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # OpenAI Chat Completions 厂商双通道实施方案
 
 > 状态：待实施。

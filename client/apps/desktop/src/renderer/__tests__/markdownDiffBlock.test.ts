@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { colorRegistry } from '../themes/color-registry';
 import '../themes/colors';
 /**

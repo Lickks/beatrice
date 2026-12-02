@@ -6,6 +6,7 @@
  *
  * 静态扫描风格,与 newCcsToastWhenExists.test.ts 一致——避免组件级 mock 链路过深。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

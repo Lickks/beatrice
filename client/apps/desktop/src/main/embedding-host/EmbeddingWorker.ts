@@ -21,6 +21,7 @@
  *   - 不持久 lock (单进程, locked_at 字段留作 future use)
  *   - 不做 dim 校验 (consumer 自己保证 vec_table 的 dim 匹配 model.dim)
  */
+// Modified by the Beatrice project.
 
 import type { EmbeddingClient } from '@cindy/embedding-client';
 import { EmbeddingError, listEmbeddingModels } from '@cindy/embedding-client';

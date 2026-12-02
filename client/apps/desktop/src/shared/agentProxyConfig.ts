@@ -5,6 +5,7 @@
  * 消除手写镜像类型的结构漂移风险 (变体字段不同, 漏同步时结构化类型会让
  * renderer 静默吞掉新字段)。纯类型 + 纯函数, 不依赖 electron / node API。
  */
+// Modified by the Beatrice project.
 
 /**
  * Agent 流量走 Proxy 的 per-host 配置, 两种模式:

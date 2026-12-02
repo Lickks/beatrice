@@ -18,6 +18,7 @@
  * provider-oauth-header: upstreamOverride 到供应商自家上游,并用 host 保存的 provider OAuth
  * token 覆盖 authorization,避免把子进程里其它供应商的 OAuth bearer 泄漏过去(如 Codex → xAI)。
  */
+// Modified by the Beatrice project.
 
 import {
   actualSourceIdForModel,

@@ -13,6 +13,7 @@
  *  - 下一次 send 重建 Query 时，新 model / permissionMode 自然带上（buildQuery 读闭包最新值）
  *  - rewind 窗口内 setPlanMode 武装计划模式同样不抛，重建后以 plan 档起步
  */
+// Modified by the Beatrice project.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

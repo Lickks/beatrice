@@ -9,6 +9,7 @@
  * 显示层此前散落着三份 `session.title === 'New Maker' && messages === 0` 的硬编码
  * 判定(侧边栏行 / 卡片 / 会话头),既容易漏,也让英文哨兵直接漏到界面上。
  */
+// Modified by the Beatrice project.
 
 import { isDefaultDraftSessionTitle } from '@cindy/maker-shared/session-title';
 

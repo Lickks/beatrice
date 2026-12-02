@@ -7,6 +7,7 @@
  * Keeping these transforms free of React/Tiptap runtime objects makes the
  * draft store deterministic and directly testable.
  */
+// Modified by the Beatrice project.
 import type { JSONContent } from '@tiptap/core';
 import type { AgentInputReference } from '../../shared/agentInputQueue';
 import { parseChatQuoteSegments, type ChatQuote, type ChatQuoteSegment } from '@/lib/chatQuotes';

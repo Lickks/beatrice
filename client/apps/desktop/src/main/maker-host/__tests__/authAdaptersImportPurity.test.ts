@@ -11,6 +11,7 @@
  * 修复后的约定(本测试固化):import auth-adapters 不允许产生任何文件系统写入 ——
  * 目录/软链/硬链/marker 一律不许出现;预热统一走显式 warmUp()(maker-host 装配时调)。
  */
+// Modified by the Beatrice project.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy 设计决策史(design-decision-log)
 
 > `DESIGN.md` 只保留「现行有效」的规范;历史决策、被推翻的方案、勘误过程按日期

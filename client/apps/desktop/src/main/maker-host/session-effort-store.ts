@@ -14,6 +14,7 @@
  * 布尔,量级 = 本次运行触过的会话数,不做关闭清理(与 session-provider-store 同取舍;重启即清,
  * 复开会话由 bootstrapSession / IM turnRunner 从 DB 重新 hydrate 覆盖)。
  */
+// Modified by the Beatrice project.
 
 const bySession = new Map<string, string>();
 const fastBySession = new Set<string>();

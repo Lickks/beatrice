@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { matchPath } from 'react-router-dom';
 
 const NON_SESSION_CC_AGENT_SEGMENTS = new Set([
@@ -18,6 +19,14 @@ export function resolveAgentIslandVisibleSessionIdFromPath(
   const sessionId = sessionMatch?.params.sessionId;
   if (!sessionId || NON_SESSION_CC_AGENT_SEGMENTS.has(sessionId)) return null;
   return sessionId;
+}
+
+/** Personal tasks also count as viewed in Orca and in the session's files view. */
+export function resolveViewedSoloSessionId(pathname: string): string | undefined {
+  return matchPath('/cc-agent/orca/:sessionId', pathname)?.params.sessionId
+    ?? matchPath('/cc-agent/files/:sessionId', pathname)?.params.sessionId
+    ?? resolveAgentIslandVisibleSessionIdFromPath(pathname)
+    ?? undefined;
 }
 
 /**

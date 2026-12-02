@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
 /** Window-local draft shared by the inline and collapsed sidebar search.

@@ -17,6 +17,7 @@
  *   - ABORTED    → keep .part + .meta.json (caller asked to pause).
  *   - DISK       → keep .part + .meta.json (caller decides; cleanup() exists).
  */
+// Modified by the Beatrice project.
 
 import { net, session } from 'electron';
 import fs from 'node:fs';

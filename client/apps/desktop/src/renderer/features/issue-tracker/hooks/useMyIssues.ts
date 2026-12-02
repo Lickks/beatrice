@@ -11,6 +11,7 @@
  * **fresh 与快照分开存**,不要把快照塞进同一个 data:快照里的空列表只说明上次没查到,
  * 不能推出「你从未提交」。空态标题只认这一轮真查过的结果(hasFreshData)。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 

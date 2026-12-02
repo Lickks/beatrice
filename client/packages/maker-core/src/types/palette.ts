@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { PiRuntimeCapabilityStatus } from './pi-runtime-capabilities.js';
 
 export type SlashCommandSource = 'user' | 'skill' | 'plugin';

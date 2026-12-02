@@ -3,6 +3,7 @@
  * Beatrice-managed snapshot directory, then launch the same browser binary against
  * that copy. This is consent-gated convenience, not an isolation boundary.
  */
+// Modified by the Beatrice project.
 
 export type ChromiumKind = 'chrome' | 'edge' | 'brave' | 'chromium';
 

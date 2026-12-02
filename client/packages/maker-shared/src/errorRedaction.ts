@@ -2,6 +2,7 @@
  * Remove credentials and credential-like values from user-visible or persisted
  * error text while keeping the surrounding diagnostic context.
  */
+// Modified by the Beatrice project.
 export function redactSensitiveText(input: string): string {
   if (!input) return input;
 

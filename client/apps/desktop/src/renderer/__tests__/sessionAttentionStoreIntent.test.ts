@@ -3,6 +3,7 @@
  * sessionAttentionStore 的 intent 语义:被动清除(默认)不允许吞掉 'error' 红角标,
  * 显式清除(explicit)可清任何 kind,并把 intent 随 IPC 桥接给 main。
  */
+// Modified by the Beatrice project.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -15,6 +16,7 @@ import {
   hasSessionAttention,
   noteRemoteSessionSyncCompleted,
   noteRemoteSessionSyncStarted,
+  resetSessionAttentionForOwnerChange,
   setRemoteReceiptDisplayReady,
   setRemoteTerminalErrorProbe,
 } from '@/lib/sessionAttentionStore';
@@ -42,6 +44,24 @@ describe('sessionAttentionStore clear intents', () => {
     clearSessionAttentionMany(['s1', 's2', 's3', 'rs1'], { intent: 'explicit' });
     remoteProjectsStore.setDeviceSessions('dev1', 'Dev', []);
     vi.clearAllMocks();
+  });
+
+  it('projects Team completion locally without marking or clearing the OS badge', () => {
+    addSessionAttention('s1', 'done', { localOnly: true });
+    expect(getSessionAttentionKind('s1')).toBe('done');
+    expect(ipcMarkMock).not.toHaveBeenCalled();
+
+    expect(clearSessionAttention('s1')).toBe(true);
+    expect(ipcClearMock).not.toHaveBeenCalled();
+  });
+
+  it('drops the outgoing owner snapshot without acknowledging it as read', () => {
+    addSessionAttention('s1', 'done', { localOnly: true });
+    addSessionAttention('s2', 'error');
+    resetSessionAttentionForOwnerChange();
+    expect(hasSessionAttention('s1')).toBe(false);
+    expect(hasSessionAttention('s2')).toBe(false);
+    expect(ipcClearMock).not.toHaveBeenCalled();
   });
 
   it('passive clear (default) refuses to remove an error badge and sends no IPC', () => {

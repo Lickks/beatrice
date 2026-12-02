@@ -15,6 +15,7 @@
  *   由 UI 层用本地化兜底文案补齐。
  * - 本文件签名是并行开发契约,不得改动。
  */
+// Modified by the Beatrice project.
 
 import {
   agentTaskProvider,

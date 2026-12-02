@@ -5,10 +5,12 @@ import logging
 import time
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, RLock, local
 from typing import Any
+from weakref import WeakValueDictionary
 
 from awb_common import json_codec
 from awb_common.admin.admin_service import AdminService
@@ -393,6 +395,9 @@ class NodeOperations:
         self._engine_progress: dict[str, dict[str, Any]] = {}
         self._provision_retry: set[str] = set()
         #: 角色专属的管理操作（如执行节点的 team_*），由节点启动时挂进来
+        self._migration_locks = WeakValueDictionary()
+        self._migration_locks_guard = Lock()
+        self._migration_rollbacks: dict[tuple[str, str], bool] = {}
         self.extra_handlers: dict[str, Any] = {}
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -437,6 +442,7 @@ class NodeOperations:
             "codex_credential_verify": lambda p: self._codex_credential_call(p, "verify"),
             "codex_credential_clear": lambda p: self._codex_credential_call(p, "clear"),
             "codex_usage": self.codex_usage,
+            "user_subscription_usage": self.user_subscription_usage,
             "user_detail": self.user_detail,
             "user_workspace_list": self.user_workspace_list,
             "user_workspace_create": self.user_workspace_create,
@@ -1093,6 +1099,27 @@ class NodeOperations:
             return {"available": False, "reason": "codex_usage_unavailable"}
         return {"available": True, "account": codex_auth.PRIMARY, **usage}
 
+    def user_subscription_usage(self, params: dict[str, Any]) -> dict[str, Any]:
+        if set(params) != {"user_id"} or not isinstance(params["user_id"], str) or not params["user_id"]:
+            raise NodeOpsError("user_subscription_usage requires user_id", "bad_params")
+        # The control-plane user ID is stored as the name of the local projection.
+        operator = self.store.get_operator_by_name(params["user_id"])
+        if operator is None:
+            raise NodeOpsError("user not found", "not_found")
+
+        from awb_common.engine import subscription_usage
+
+        def read(engine: str) -> dict[str, Any]:
+            try:
+                return subscription_usage.read(engine, operator.id)
+            except Exception:  # noqa: BLE001 — one provider must not hide the other
+                log.warning("could not read %s subscription usage", engine)
+                return {"status": "unavailable"}
+
+        engines = (ENGINE_CLAUDE, ENGINE_CODEX)
+        with ThreadPoolExecutor(max_workers=len(engines)) as executor:
+            return dict(zip(engines, executor.map(read, engines), strict=True))
+
     def user_detail(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
         result = self.admin.get_operator(operator.id)
@@ -1252,6 +1279,20 @@ class NodeOperations:
         history_rows = self.store.purge_orphan_usage_history(known)
         return {"ok": not failed, "removed": removed, "failed": failed, "history_rows": history_rows}
 
+    @contextmanager
+    def migration_write_guard(self, operator: Operator):
+        """A timed-out control-plane request can still be writing on the execution node."""
+        with self._migration_locks_guard:
+            lock = self._migration_locks.get(operator.name)
+            if lock is None:
+                lock = self._migration_locks[operator.name] = Lock()
+        if not lock.acquire(blocking=False):
+            raise NodeOpsError("another migration operation is still writing this account", "migration_write_busy")
+        try:
+            yield
+        finally:
+            lock.release()
+
     def user_data_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
         scopes_raw = params.get("scopes")
         if not isinstance(scopes_raw, list):
@@ -1260,11 +1301,37 @@ class NodeOperations:
         allowed = {"runtime", "sessions", "workspaces", "ledger", "files", "isolation", "account"}
         if not scopes or scopes - allowed:
             raise NodeOpsError("unsupported or empty cleanup scopes", "bad_params")
+        if "account" in scopes and len(scopes) > 1:
+            raise NodeOpsError("account scope cannot be combined", "bad_params")
+        rollback_id = params.get("migration_rollback_id")
+        if rollback_id is not None and (
+            not isinstance(rollback_id, str) or not rollback_id.startswith("mig_")
+            or len(rollback_id) > 64 or scopes != {"runtime", "ledger", "files"}
+        ):
+            raise NodeOpsError("invalid migration rollback", "bad_params")
+        try:
+            operator = self._operator(params)
+        except NodeOpsError as error:
+            if scopes == {"account"} and error.code == "not_found":
+                return {"ok": True, "removed": False}
+            raise
+        with self.migration_write_guard(operator):
+            if rollback_id is None:
+                return self._cleanup_user_data(operator, scopes)
+            key = (operator.name, rollback_id)
+            if self._migration_rollbacks.get(key):
+                return {"ok": True}
+            self._migration_rollbacks[key] = False
+            result = self._cleanup_user_data(operator, scopes)
+            self._transfer_call(lambda transfer: transfer.clear_staging(operator))
+            # A delayed duplicate from the same CP rollback must not clean a newer move.
+            # Process lifetime is sufficient: node restart also kills all older requests.
+            self._migration_rollbacks[key] = True
+            return result
+
+    def _cleanup_user_data(self, operator: Operator, scopes: set[str]) -> dict[str, Any]:
         if "account" in scopes:
-            if len(scopes) > 1:
-                raise NodeOpsError("account scope cannot be combined", "bad_params")
-            return self._remove_account_keep_history(params)
-        operator = self._operator(params)
+            return self._remove_account_keep_history(operator)
         stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces", "ledger", "files"} else {}
         deleted: dict[str, Any] = {}
         if "workspaces" in scopes:
@@ -1318,14 +1385,8 @@ class NodeOperations:
             "isolation": isolation,
         }
 
-    def _remove_account_keep_history(self, params: dict[str, Any]) -> dict[str, Any]:
-        """账号迁走后清源节点：整个删账号，只留本节点的历史用量。已经删过就当成功。"""
-        try:
-            operator = self._operator(params)
-        except NodeOpsError as error:
-            if error.code != "not_found":
-                raise
-            return {"ok": True, "removed": False}
+    def _remove_account_keep_history(self, operator: Operator) -> dict[str, Any]:
+        """账号迁走后清源节点，保留本节点的历史用量。"""
         result = self.admin.delete_operator(operator.id, keep_history=True)
         if not result.get("ok"):
             raise NodeOpsError(str(result.get("error") or "user delete failed"), "node_operation_failed")
@@ -1354,13 +1415,20 @@ class NodeOperations:
         目标 operator 由控制面投影先建好（拿到本节点的 uid/gid）；暂存树由
         ``/internal/admin/transfer/{plan,stage}`` 逐轮同步好，最后一轮在冻结之后。
         """
+        migration_id = params.get("migration_id")
+        if not isinstance(migration_id, str) or not migration_id.startswith("mig_") or len(migration_id) > 64:
+            raise NodeOpsError("migration_id required", "bad_params")
         operator = self._operator(params)
-        return self._transfer_call(lambda transfer: transfer.commit(operator))
+        with self.migration_write_guard(operator):
+            if (operator.name, migration_id) in self._migration_rollbacks:
+                raise NodeOpsError("this migration already rolled back", "migration_rolled_back")
+            return self._transfer_call(lambda transfer: transfer.commit(operator))
 
     def user_data_staging_clear(self, params: dict[str, Any]) -> dict[str, Any]:
         """删掉本节点上这个用户的迁移暂存（取消迁移、放弃续传时用）。"""
         operator = self._operator(params)
-        return self._transfer().clear_staging(operator)
+        with self.migration_write_guard(operator):
+            return self._transfer_call(lambda transfer: transfer.clear_staging(operator))
 
     def _transfer_call(self, call: Any) -> Any:
         """迁移原语的 TransferError 统一成 NodeOpsError，控制面才看得到 code。"""
@@ -1377,15 +1445,16 @@ class NodeOperations:
         迁移 flip 之后控制面靠它驱逐源节点，不必等下一次心跳对账。
         """
         operator = self._operator(params)
-        stopped = self.admin._stop_operator_runtime(operator)
-        removed = self.projections.remove(operator.name)
-        return {
-            "ok": True,
-            "user_id": operator.name,
-            "operator_id": operator.id,
-            "projection_removed": removed,
-            "stopped": stopped,
-        }
+        with self.migration_write_guard(operator):
+            stopped = self.admin._stop_operator_runtime(operator)
+            removed = self.projections.remove(operator.name)
+            return {
+                "ok": True,
+                "user_id": operator.name,
+                "operator_id": operator.id,
+                "projection_removed": removed,
+                "stopped": stopped,
+            }
 
     def user_lifecycle_set(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 /**
  * SchedulerPage — /schedules 主路由（master-detail 改版）

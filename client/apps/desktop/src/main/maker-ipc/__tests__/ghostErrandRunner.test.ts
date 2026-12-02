@@ -3,6 +3,7 @@
  * 覆盖:配置解析与权限档钳制、专属会话建/复用/关键配置变更重建、忙检、
  * 投递失败映射、queued 竞态如实报 BUSY、turn 收口取文、DB 兜底取文、超时。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi } from 'vitest';
 

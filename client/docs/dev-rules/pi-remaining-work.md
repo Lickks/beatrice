@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # PI harness 剩余工作 / 续做指南
 
 > 本文件是 `sandbox/pi-live` 分支的交接记录:已交付什么、还差什么、每一项**怎么接着做**

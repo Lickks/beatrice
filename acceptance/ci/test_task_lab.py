@@ -23,7 +23,10 @@ class TaskLabTest(unittest.TestCase):
                 "base_url": task_lab.SHARED_MODEL_URL,
                 "fingerprint": hashlib.sha256(b"test-key").hexdigest()[:12],
                 "engines": {"claude": "gateway", "codex": "gateway"},
-                "model_overrides": {"claude": {}, "codex": {}},
+                "model_overrides": {
+                    "claude": {task_lab.TEST_MODEL: {"context_window": 128_000}, "other-model": {"manual": True}},
+                    "codex": {"other-model": {"manual": True}},
+                },
             }
             result = subprocess.CompletedProcess([], 0, json.dumps(settings), "")
             upstream_fingerprint = subprocess.CompletedProcess(
@@ -36,7 +39,9 @@ class TaskLabTest(unittest.TestCase):
                     "gateway_base_url": task_lab.TASK_MODEL_URL,
                     "gateway_api_key": "test-key",
                     "auth_mode": "gateway", "codex_auth_mode": "gateway",
-                    "model_overrides": {"claude": {}, "codex": {}},
+                    "model_overrides": {
+                        "claude": {task_lab.TEST_MODEL: {"context_window": 128_000}}, "codex": {},
+                    },
                 })
                 env_file.write_text("ANTHROPIC_API_KEY=outdated-key\n")
                 with self.assertRaisesRegex(RuntimeError, "部署密钥与生效模型配置不一致"):

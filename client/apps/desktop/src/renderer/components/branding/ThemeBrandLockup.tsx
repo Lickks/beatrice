@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 插件运行时安全与作者契约
 
 > **状态**：权威开发规则（authoritative）

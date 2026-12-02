@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 
 import { formToProjectConfig, projectAutomationConfigPath, scheduleToProjectConfig } from '../projectAutomationConfig';

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { Minus, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 

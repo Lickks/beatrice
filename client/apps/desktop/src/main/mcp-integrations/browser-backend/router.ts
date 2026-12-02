@@ -13,6 +13,7 @@
 // in-flight calls) become product-relevant once the toggle UI ships in Phase 5;
 // for Phase 1 there is only one backend so the path is exercised but never
 // switches.
+// Modified by the Beatrice project.
 
 import type { BackendKind, BackendRequest, BackendResult, BrowserBackend } from './types.js';
 

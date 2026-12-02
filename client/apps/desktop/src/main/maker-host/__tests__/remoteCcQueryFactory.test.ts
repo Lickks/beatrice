@@ -10,6 +10,7 @@
  *  2. remoteQuery.close 必须先 mcpCleanup 再 dispose (query close 注销
  *     session ctx; detach 不清, 重连时 factory 重新注册)。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

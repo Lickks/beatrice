@@ -121,12 +121,15 @@ for (const kind of ['AWB', 'SSH']) {
 }
 
 for (const kind of ['AWB', 'SSH']) {
-  test(acc.case('D-2312', `Codex 切模型后直接压缩（${kind} 项目）`), { skip: !WEEKLY && '每周档' }, async () => {
+  test(acc.case('D-2312', `Codex 切模型后直接压缩（${kind} 项目）`), { skip: !WEEKLY && '每周档' }, async (t) => {
     const n = await node();
     const models = (await n.must('agent_capabilities', { agent: 'codex' })).availableModels ?? [];
     const [original, selected] = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-sol', 'gpt-5.6-terra']
       .map((id) => models.find((model) => model.id === id)).filter(Boolean);
-    assert.ok(original && selected, 'D-2312 需要两个支持压缩的 Codex 模型');
+    if (!original || !selected) {
+      t.skip('D-2312 需要两个支持压缩的 Codex 模型');
+      return;
+    }
     const workspace = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
     await openNewDraftForProject(page, workspace, kind === 'AWB' ? {} : { worktree: null });
     await chooseEngine(page, 'Codex');

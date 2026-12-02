@@ -7,6 +7,7 @@
  * 注意：Maker 单例是 lazy-init 的 —— 第一次调用 getMaker() 时才构造。
  * 这样可以确保 localDb.ensureReady(userId) 已经完成才能用 SessionStorage。
  */
+// Modified by the Beatrice project.
 
 import { app, BrowserWindow } from 'electron';
 import path from 'node:path';
@@ -121,7 +122,7 @@ import {
   getClaudeEndpoint,
   setClaudeProxyGatewayKeyReader,
   setClaudeProxyOAuthSpawnChecker,
-} from './anthropic-compat-proxy-host.js';
+} from '@beatrice/local-claude-proxy';
 import { resolveRemoteClaudeRoute } from './remote-claude-route.js';
 import { claudeSubagentUsageBridge } from './claude-subagent-usage-bridge.js';
 import { createAutoPermissionReviewer } from './auto-permission-reviewer.js';

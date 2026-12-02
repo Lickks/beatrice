@@ -20,6 +20,7 @@
  *
  * mock 策略参考 lifecycle.test.ts: vi.mock('electron') 喂最小桩。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -12,6 +12,7 @@
  *   deriveProjectWorkingDir(p)    === main.deriveProjectWorkingDir(p)
  * for every absolute path in the fixture set.
  */
+// Modified by the Beatrice project.
 
 export type SkillScope = 'global' | 'project';
 

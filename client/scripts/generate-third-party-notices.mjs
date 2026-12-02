@@ -17,6 +17,7 @@
  * 用法:bun run licenses:generate
  * (依赖必须已 bun install;脚本纯离线,只读 node_modules。)
  */
+// Modified by the Beatrice project.
 
 import fs from "node:fs";
 import path from "node:path";

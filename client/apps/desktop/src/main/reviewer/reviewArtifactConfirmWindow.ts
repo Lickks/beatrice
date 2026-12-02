@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { BrowserWindow, nativeTheme, type BrowserWindowConstructorOptions } from 'electron';
 
 import { resolveAppThemeIsDark } from '../resolved-app-theme.js';

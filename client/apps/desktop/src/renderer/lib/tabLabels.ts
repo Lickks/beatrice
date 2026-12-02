@@ -6,6 +6,7 @@
  * AWB product-mode tab filtering is applied at the SettingsView visible-tab layer
  * (not here), so deep-link types and unit order tests stay stable.
  */
+// Modified by the Beatrice project.
 
 export type SettingsTab =
   | 'general'

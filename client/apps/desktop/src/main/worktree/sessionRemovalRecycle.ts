@@ -13,6 +13,7 @@
  * 启动时 reconcileWorktreesForDeletedSessions() 对账清理(只认 deleted/行已缺失,
  * archived 不在启动期回收——归档回收错过就保留,偏保守)。
  */
+// Modified by the Beatrice project.
 
 import { eq, inArray } from 'drizzle-orm';
 

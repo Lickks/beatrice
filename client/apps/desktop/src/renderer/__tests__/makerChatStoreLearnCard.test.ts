@@ -2,6 +2,7 @@
  * learn 状态卡的 store 行为:runId 幂等插入 + 提案就绪时移到消息流末尾
  * (卡片在 /learn 发出时插入,长叙述后停在顶部会被用户错过 —— Chris 实测反馈)。
  */
+// Modified by the Beatrice project.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const transportMocks = vi.hoisted(() => ({

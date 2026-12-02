@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 function isHostCanvasImageBacked(): boolean {
   const { dataset } = document.documentElement;
   return dataset.wallpaperActive === 'true' || dataset.desktopBackground === 'true';

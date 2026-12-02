@@ -38,6 +38,7 @@
  *
  * 颜色全走主题 token(规则 16),文案全走 i18n(规则 18)。
  */
+// Modified by the Beatrice project.
 
 import { useRef, type ReactNode, type Ref } from 'react';
 import {

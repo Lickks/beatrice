@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';

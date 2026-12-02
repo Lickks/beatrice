@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 客户端日志上报（Desktop）需求文档
 
 > 状态：草案（待评审）　最后更新：2026-08-03　范围：`apps/desktop`

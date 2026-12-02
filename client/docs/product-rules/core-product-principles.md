@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # Cindy 核心产品原则
 
 > **状态**：权威产品规则（authoritative）

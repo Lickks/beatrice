@@ -5,6 +5,7 @@
  * 查询失败退回全量复制(fail-open)。git 层 mock(不 spawn 真进程),fs 夹具建在
  * os.tmpdir。
  */
+// Modified by the Beatrice project.
 
 import fs from 'node:fs/promises';
 import os from 'node:os';

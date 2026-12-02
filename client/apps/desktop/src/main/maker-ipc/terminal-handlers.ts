@@ -10,6 +10,7 @@
  *
  * channels：TERMINAL_INVOKE / TERMINAL_PUSH（见 channels.ts）。
  */
+// Modified by the Beatrice project.
 
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron';
 

@@ -6,6 +6,7 @@
  * - AgentRuntimeConfig 装"接入端点"（proxy URL）+ host 侧业务行为配置
  * - 这样 CLI host 可以一行配置切换不走 proxy；业务 flag 也能交给用户 settings 调
  */
+// Modified by the Beatrice project.
 
 import type { SubagentModelDiagnostic } from '../agents/claude-code/subagent-model-default.js';
 import type { AgentCredentialMode } from './auth-adapter.js';

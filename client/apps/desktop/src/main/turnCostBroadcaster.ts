@@ -19,6 +19,7 @@
  * 折算晚到也成立)。先落库后广播,保证多窗口 / 后开窗口(走历史加载读 agent_meta)
  * 同源同值。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow } from 'electron';
 import type { SendOrigin } from '@cindy/maker-core';

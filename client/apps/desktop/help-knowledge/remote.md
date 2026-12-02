@@ -4,6 +4,7 @@ title: SSH hosts and SSH projects
 summary: Register SSH hosts in Settings > Remote, then open a project on one — the agent still runs on Beatrice Server and reaches the host over SSH.
 tab: remote-control
 ---
+<!-- Modified by the Beatrice project. -->
 Settings > **Remote** manages the SSH hosts your agent can operate.
 
 **Adding a host:**

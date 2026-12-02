@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { SettingsSearchContext } from './settingsSearchTypes';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';

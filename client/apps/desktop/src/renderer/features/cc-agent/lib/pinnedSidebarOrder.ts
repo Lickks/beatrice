@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { PinnedSortBy } from '../hooks/helpers/sidebarFilterCore';
 
 /** A display sort only. Manual positions remain the tie-breaker. */

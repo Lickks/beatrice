@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { createPortal } from 'react-dom';
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { DismissableLayer, DismissableLayerBranch } from '@radix-ui/react-dismissable-layer';

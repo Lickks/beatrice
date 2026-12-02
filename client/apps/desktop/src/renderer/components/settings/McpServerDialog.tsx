@@ -12,6 +12,7 @@
  * 说明:token 和自定义请求头用于远程 HTTP MCP；SSE 配置仅 Claude 支持。stdio 没有鉴权概念,
  * 需要的密钥/口令走 env 字段,由用户自己决定放什么。
  */
+// Modified by the Beatrice project.
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -9,6 +9,7 @@
  * 3. create 分支的 session created 广播必须跟 accepted 持久化边界一致。
  * 4. WindowControls 的 any-session-in-turn 判定必须覆盖 Session.send reservation 窗口。
  */
+// Modified by the Beatrice project.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

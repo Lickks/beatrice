@@ -36,6 +36,7 @@
  * I/O 开销可忽略。pid 复用理论上可能让死进程被误判"还活着"而漏报一次,概率极低
  * 且只影响诊断不影响功能,接受。
  */
+// Modified by the Beatrice project.
 
 import { app, crashReporter } from 'electron';
 import fs from 'node:fs';

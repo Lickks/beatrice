@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind } from '@cindy/maker-core';
 import { describe, expect, it, vi } from 'vitest';
 

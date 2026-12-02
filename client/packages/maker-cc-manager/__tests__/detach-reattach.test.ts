@@ -7,6 +7,7 @@
  *   - buffer capacity drop → replayLossy flag
  *   - client B replaces client A, A receives 'replaced' notification, B gets replay
  */
+// Modified by the Beatrice project.
 
 import { describe, expect, it, vi } from 'vitest';
 

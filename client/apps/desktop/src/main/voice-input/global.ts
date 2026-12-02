@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import {
   app,
   BrowserWindow,
@@ -24,6 +25,7 @@ import { openMainWindowVoiceSettings } from '../deepLink.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { prewarmVoiceInputProvider } from './index.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import {
   voiceInputShortcutNeedsMacNativeListener,
   type VoiceInputSettings,
@@ -822,12 +824,12 @@ async function setVoiceInputGlobalShortcut(shortcut: VoiceInputShortcut | null):
   registeredAccelerator = accelerator;
   registeredShortcut = shortcut;
   log.info('global shortcut registered', { accelerator });
-  // First-press warmup: read auth.json now so the very first shortcut press
-  // does not pay for it on the critical path.
-  void prewarmVoiceInputProvider();
-  // Pre-create only a hidden idle overlay. It preserves the latency win without
-  // letting app activation restore the overlay for normal menu shortcuts.
-  setTimeout(() => prewarmGlobalVoiceInputOverlay(), 1500);
+  // AWB only needs the shortcut at startup. The first press warms the provider
+  // and creates the overlay, which is destroyed when dismissed.
+  if (!isAwbProductModeEnabled()) {
+    void prewarmVoiceInputProvider();
+    setTimeout(() => prewarmGlobalVoiceInputOverlay(), 1500);
+  }
   return { ok: true };
 }
 

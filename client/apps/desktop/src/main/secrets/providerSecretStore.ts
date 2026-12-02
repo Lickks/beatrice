@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';

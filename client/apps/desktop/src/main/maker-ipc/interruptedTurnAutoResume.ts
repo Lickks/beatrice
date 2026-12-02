@@ -23,6 +23,7 @@
  * （即 SDK 自己不重试这一形态），turn 直接判死，用户只能手点 banner 的「继续」。
  * 社区同型：anthropics/claude-code#38905（SSE 静默中断）。
  */
+// Modified by the Beatrice project.
 
 import { hasUserVisibleText } from '../../shared/visibleText.js';
 

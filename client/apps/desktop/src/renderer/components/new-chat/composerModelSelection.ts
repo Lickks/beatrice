@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { AgentKind } from '@/hooks/useAgentCapabilities';
 import type { Effort } from '@/lib/userPreferences.types';
 

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

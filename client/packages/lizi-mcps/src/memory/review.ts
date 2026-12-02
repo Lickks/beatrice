@@ -8,6 +8,7 @@
  * 内部走 manager.runReview 跑一次 host 端 oneShot (默认 claude haiku, 最便宜)。
  * 大概几秒钟返回一段 markdown 建议。
  */
+// Modified by the Beatrice project.
 
 import { withStore } from './_shared.js';
 import type { MemoryMcpDeps } from '../types.js';

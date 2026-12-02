@@ -11,6 +11,7 @@
  * 注意 MakerVendor 还含 'orca',但它不是用户可选的引擎(已被 ChatInput 底部的
  * 协同 toggle 取代),故不在此表内。
  */
+// Modified by the Beatrice project.
 
 import type { MakerVendor } from './ccAgent.types';
 

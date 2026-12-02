@@ -6,6 +6,7 @@
  * The downloader exposes ONLY a TS API (no IPC, no events emitter). All
  * progress / retry / resume signals flow through callbacks on `DownloadOptions`.
  */
+// Modified by the Beatrice project.
 
 export interface DownloadOptions {
   /** Absolute HTTP(S) URL to fetch. */

@@ -4,6 +4,7 @@
  * 生产入口负责解析 drizzle 目录与备份；这里只维护迁移回放语义，
  * 让 main 进程和测试共享同一套执行规则。
  */
+// Modified by the Beatrice project.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';

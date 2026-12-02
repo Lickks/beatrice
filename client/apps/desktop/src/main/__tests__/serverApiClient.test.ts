@@ -2,6 +2,7 @@
  * serverApiClient retry contract: auth refresh may switch memberships, so
  * dynamic request bodies must be rebuilt together with the refreshed token.
  */
+// Modified by the Beatrice project.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

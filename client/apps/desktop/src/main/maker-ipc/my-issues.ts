@@ -7,6 +7,7 @@
  * 返回 { success } 风格:查询失败时 renderer 仍要能渲染(至少给出错误态与空列表),
  * 属于 engineering-conventions §2 明确允许的查询型例外。
  */
+// Modified by the Beatrice project.
 
 import { BrowserWindow, ipcMain } from 'electron';
 

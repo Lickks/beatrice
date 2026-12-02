@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readProviderErrorExplanation } from '@cindy/maker-shared/error-redaction';
 import { toast } from '@/lib/toast';
 import type { TFunction } from 'i18next';

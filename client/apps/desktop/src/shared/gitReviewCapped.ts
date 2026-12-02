@@ -4,6 +4,7 @@
  * Main owns git IO, but renderer also needs the exact capped decision when it
  * narrows an already-capped worktree diff to a last-turn subset.
  */
+// Modified by the Beatrice project.
 
 import type {
   ReviewCappedDiffData,

@@ -11,6 +11,7 @@
  *   4. Claude Code / Codex / Pi 的 Full Access 对 attachments / dir / save_dir
  *      自动过户，降档恢复确认；缺会话、查询失败、远程会话 fail closed。
  */
+// Modified by the Beatrice project.
 
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { createHash } from 'node:crypto';

@@ -11,6 +11,7 @@
  * 两处条件漂移(ImBotSection 已 import ImDefaultSettingsSection,把条件放
  * 组件文件里会成环)。
  */
+// Modified by the Beatrice project.
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 
@@ -61,4 +62,11 @@ export function showLarkBot(identity: ImBotIdentity): boolean {
 export function showTelegramBot(identity: ImBotIdentity): boolean {
   if (awbImOff()) return false;
   return !isCnPersonalIdentity(identity);
+}
+
+/** 「IM 机器人」页面分区 id(与 ?imGroup= 参数共用)。 */
+export type ImBotSettingsGroup = 'cindy' | 'personal';
+
+export function isImBotSettingsGroup(value: string | null): value is ImBotSettingsGroup {
+  return value === 'cindy' || value === 'personal';
 }

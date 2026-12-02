@@ -6,6 +6,7 @@
  * shell tasks, or workflows; only updates carrying a valid marker are durable
  * Subagent observations.
  */
+// Modified by the Beatrice project.
 
 export type SubagentObservationKind = 'spawn' | 'progress' | 'terminal';
 

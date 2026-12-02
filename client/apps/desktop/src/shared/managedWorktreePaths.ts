@@ -4,6 +4,7 @@
  * 事实源在 `@cindy/maker-shared/worktree-paths` —— 手机端的项目分组要用同一套折叠口径,
  * 词表分叉会让两端对「这是哪个项目」给出不同答案。本文件只保留桌面侧的历史导出名。
  */
+// Modified by the Beatrice project.
 import { managedWorktreeBaseRepo } from '@cindy/maker-shared/worktree-paths';
 
 export {

@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -59,8 +60,7 @@ describe('session menu parity across header and sidebar variants', () => {
     expect(sessionItemSource).toContain("from './menuStyles'");
     expect(sessionCardSource).toContain("from './menuStyles'");
     for (const source of [headerSource, sessionItemSource, sessionCardSource]) {
-      expect(source).not.toContain('SessionProjectMoveSubmenu');
-      expect(source).not.toContain('ccAgent.sidebar.sessionMenu.moveToProject');
+      expect(source).toContain('<SessionProjectMoveSubmenu');
       expect(source).toContain('SessionShareExportDialog');
     }
   });

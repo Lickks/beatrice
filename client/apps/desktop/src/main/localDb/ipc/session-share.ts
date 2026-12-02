@@ -9,6 +9,7 @@
  * 超限提供"排除媒体重试",符合 docs/dev-rules/engineering-conventions.md 的查询型例外);其余错误一律
  * throwIpcError。密码只经参数传递,不落日志。
  */
+// Modified by the Beatrice project.
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 客户端日志上报（Desktop）实现方案
 
 > 状态：**已落地**（P0 + P1 + 例行自动上报已实现）

@@ -1,3 +1,4 @@
+<!-- Modified by the Beatrice project. -->
 # 开发工作流：worktree、提 PR 与 Review
 
 > **状态**：权威开发规则（authoritative）

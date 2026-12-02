@@ -10,6 +10,7 @@
  * handler can dispatch correctly. videoProtocol returned `null` for both,
  * which would silently collapse the 416 branch.
  */
+// Modified by the Beatrice project.
 
 import * as path from 'node:path';
 

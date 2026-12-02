@@ -2,6 +2,7 @@
  * Codex ask_user 是 turn 间可存活交互：code-mode 可能在提问未答时就
  * turn/completed。done 不得把卡片标 expired；真正放弃仍走 dismissal。
  */
+// Modified by the Beatrice project.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

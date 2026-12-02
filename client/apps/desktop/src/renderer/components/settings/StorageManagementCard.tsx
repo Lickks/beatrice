@@ -15,6 +15,7 @@
  * ("扫描中…")曾导致按钮宽度跳 + 区块拆装的闪烁(用户实测反馈)。防重复
  * 点击用 ref 标志,不产生任何视觉变化。
  */
+// Modified by the Beatrice project.
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

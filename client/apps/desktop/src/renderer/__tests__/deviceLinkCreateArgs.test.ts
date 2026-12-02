@@ -9,6 +9,7 @@
  * 归属一致的断言因此变成**双向**的 —— 有目录就带目录,无目录就是对话,
  * 且无目录时不能把 workingDir 塞进 payload(否则被控端会拿空串去校验路径)。
  */
+// Modified by the Beatrice project.
 import { describe, it, expect } from 'vitest';
 
 import type { CatalogModel, ProviderView } from '@cindy/model-providers';

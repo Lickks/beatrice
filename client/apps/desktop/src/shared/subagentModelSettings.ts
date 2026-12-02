@@ -23,6 +23,7 @@
  * 跟随会话自身路由。providerId 用于选择器按来源选模型与回显真实来源，不改写子代理
  * 请求的凭证路由。
  */
+// Modified by the Beatrice project.
 export interface SubagentModelSettings {
   claudeCode: string | null;
   claudeCodeProviderId: string | null;

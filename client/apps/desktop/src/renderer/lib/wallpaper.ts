@@ -1,3 +1,4 @@
+// Modified by the Beatrice project.
 import type { WallpaperId } from '@/../shared/appearanceSettings';
 import cindyWindow from '@/assets/wallpapers/cindy-window.webp';
 import cindyStudio from '@/assets/wallpapers/cindy-studio.webp';
