@@ -297,6 +297,28 @@ def test_installation_grants_reconcile_out_of_order_and_after_resume(env: Env, m
         assert github_vcs.active_grants(session, env.space, 812)
 
 
+def test_upstream_grant_expansion_needs_explicit_space_reauthorization(env: Env, monkeypatch: pytest.MonkeyPatch):
+    from awb_cp.team.github_app import GitHubApp
+
+    callback(env)
+    expanded = {**GRANT, "813": {"name": "acme/new-private", "private": True}}
+    monkeypatch.setattr(GitHubApp, "current_repositories", lambda *_args: expanded)
+    github_vcs.install_event(env.h.ctx, APP, 99, "added")
+    path = f"/spaces/{env.space}/github/pause"
+    assert env.call("PUT", path, json={"paused": True}) == {"paused": True}
+    assert env.call("PUT", path, json={"paused": False}) == {"paused": False}
+    with env.h.ctx.session() as session:
+        assert github_vcs.active_grants(session, env.space, 812)
+        assert not github_vcs.active_grants(session, env.space, 813)
+
+    monkeypatch.setattr(GitHubApp, "approve_installation", lambda _app, iid, _code, **_kw: (iid, "acme", expanded))
+    _setup, result, _params = callback(env)
+    assert result.status_code == 200
+    with env.h.ctx.session() as session:
+        assert github_vcs.active_grants(session, env.space, 813)
+        assert session.query(tm.TeamGitHubInstallation).count() == 1
+
+
 def test_delivery_ack_after_durable_write_and_retry(env: Env, monkeypatch: pytest.MonkeyPatch):
     import hmac
 

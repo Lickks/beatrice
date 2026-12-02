@@ -54,6 +54,19 @@ def can_refresh(session: Session, pr: tm.TeamPullRequest) -> bool:
         active_grants(session, pr.space_id, pr.github_repo_id))
 
 
+def update_grants(session: Session, binding: tm.TeamGitHubInstallation,
+                  repositories: dict[str, gh.RepositoryGrant]) -> None:
+    binding.repositories = {repo_id: repositories[repo_id]
+                            for repo_id in binding.approved_repo_ids if repo_id in repositories}
+    binding.updated_at = iso()
+    for private in (True, False):
+        matching = [int(repo_id) for repo_id, repo in binding.repositories.items() if repo["private"] == private]
+        if matching:
+            session.execute(update(tm.TeamPullRequest).where(
+                tm.TeamPullRequest.space_id == binding.space_id, tm.TeamPullRequest.github_repo_id.in_(matching)
+            ).values(github_private=private))
+
+
 def read_pr(app: gh.GitHubApp, installation: int, repo_id: int, repo: str, number: int) -> tuple[str, str, dict]:
     token = app.installation_token(installation)
     base = f"/repos/{quote(repo, safe='/')}"
@@ -307,14 +320,7 @@ def install_event(ctx: TeamContext, app: gh.GitHubApp, installation: int, action
             if action == "deleted":
                 session.delete(binding)
             else:
-                binding.repositories = repos
-                binding.updated_at = iso()
-                for private in (True, False):
-                    matching = [int(repo_id) for repo_id, repo in repos.items() if repo["private"] == private]
-                    if matching:
-                        session.execute(update(tm.TeamPullRequest).where(
-                            tm.TeamPullRequest.space_id == space_id, tm.TeamPullRequest.github_repo_id.in_(matching)
-                        ).values(github_private=private))
+                update_grants(session, binding, repos)
             _refresh_event(session, space_id)
 
 
@@ -611,8 +617,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if {(row.id, row.updated_at) for row in rows} != {(key, value[0]) for key, value in refreshed.items()}:
                     raise TeamError("GitHub connections changed; try again", "team_github_changed", status=409)
                 for row in rows:
-                    row.repositories = refreshed[row.id][1]
-                    row.updated_at = iso()
+                    update_grants(session, row, refreshed[row.id][1])
             space.settings_json = {**(space.settings_json or {}), "vcs_github_paused": desired}
             _refresh_event(session, space_id)
         return ok({"paused": body["paused"]})
@@ -715,7 +720,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if row is None:
                     row = tm.TeamGitHubInstallation(id=new_id("tghi"), space_id=space_id, installation_id=installation_id)
                     session.add(row)
-                row.account_login, row.repositories, row.connected_by, row.updated_at = account, repos, user_id, iso()
+                row.account_login, row.connected_by = account, user_id
+                row.approved_repo_ids = sorted(repos)
+                update_grants(session, row, repos)
                 setup_row.status = "connected"
                 _refresh_event(session, space_id)
         except TeamError as error:

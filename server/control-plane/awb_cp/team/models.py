@@ -1542,6 +1542,7 @@ class TeamGitHubInstallation(ControlBase):
     installation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     account_login: Mapped[str] = mapped_column(String(256), nullable=False)
     repositories: Mapped[Any] = mapped_column(JSON, nullable=False)
+    approved_repo_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     connected_by: Mapped[str] = _id()
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

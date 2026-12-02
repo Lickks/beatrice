@@ -753,6 +753,7 @@ CREATE TABLE IF NOT EXISTS team_github_installations (
 	installation_id BIGINT NOT NULL,
 	account_login VARCHAR(256) NOT NULL,
 	repositories JSON NOT NULL,
+	approved_repo_ids JSON NOT NULL,
 	connected_by VARCHAR(64) NOT NULL,
 	updated_at VARCHAR(40) NOT NULL,
 	PRIMARY KEY (id),
