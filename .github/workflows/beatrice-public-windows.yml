@@ -53,6 +53,7 @@ jobs:
           '@ | bun -
             if ($LASTEXITCODE) { throw 'Public entry configuration failed' }
           } finally { Pop-Location }
+          $env:PSModulePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
           bun run release:package -- --region cn --version $env:RELEASE_VERSION --no-sign
           if ($LASTEXITCODE) { throw 'Installer build failed' }
           $app = 'apps/desktop/out/Beatrice-win32-x64/resources/app.asar'
