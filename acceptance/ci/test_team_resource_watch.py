@@ -62,6 +62,21 @@ class ResourceRecoveryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.change("recover-claim", "B", run_id="duplicate", previous_ticket="A", previous_run="run-a")
 
+    def test_busy_holder_defers_in_place_and_only_new_ticket_is_signalled(self):
+        self.enroll()
+        self.now += 61
+        self.assertEqual([r["ticket"] for r in self.poll()["reserved"]], ["A"])
+        self.change("claim", "A", run_id="owner")
+        with self.assertRaises(ValueError):
+            self.change("defer", "A", run_id="other", next_ticket="A2")
+        for _ in range(2):
+            self.assertEqual(self.change("defer", "A", run_id="owner", next_ticket="A2")["ticket"], "A2")
+        self.now += 61
+        self.assertIsNone(self.poll(lambda mode: False))
+        self.assertEqual(self.change("status", "B")["ready"], [])
+        self.assertEqual([r["ticket"] for r in self.poll()["reserved"]], ["A2"])
+        self.assertEqual(self.change("status", "B")["state"], "waiting")
+
     def test_missed_finish_notification_reports_queue_head(self):
         self.enroll()
         self.change("claim", "A", run_id="run-a")
