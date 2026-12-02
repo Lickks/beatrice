@@ -347,7 +347,14 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
             ))}
           </div>
         )}
-        {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
+        {preview && (
+          <AttachmentPreviewLayer
+            file={preview}
+            onClose={() => setPreview(null)}
+            // Keep image key handling inside the portal before the attachment layer stops bubbling.
+            portalContainer={fileCategory(preview) === 'image' ? document.body : undefined}
+          />
+        )}
       </section>
       {overview && <DeliverablesOverview identifier={identifier ?? ''} files={files}
         onLocate={onLocate && ((commentId) => { setOverview(false); onLocate(commentId); })} />}
