@@ -1,10 +1,20 @@
-# Beatrice
+<p align="center">
+  <img src="docs/assets/beatrice-readme-banner.png" alt="Beatrice" width="920">
+</p>
 
-**一份 Claude 订阅，多人共用。每个成员账号独立隔离，订阅、额度和用量由网页管理端统一管理。**
+<h1 align="center">Beatrice</h1>
 
-Beatrice 是一个面向团队的自托管 AI 工作台。在团队自己的 Linux 服务器上部署一次，成员用各自的 Beatrice 账号登录桌面端，就能在自己的工作区里使用 Claude Code。工作台也支持 Codex。
+<p align="center"><strong>面向团队的自托管 AI 工作台</strong></p>
+<p align="center">一份 Claude 订阅，多人共用 · 独立账号和工作区 · 网页管理端</p>
 
-[部署服务端](docs/ops/部署手册-生产总览.md) · [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [反馈问题](https://github.com/Lickks/beatrice/issues)
+<p align="center">
+  <a href="docs/ops/部署手册-生产总览.md"><strong>Docker 部署</strong></a> ·
+  <a href="https://github.com/Lickks/beatrice/releases"><strong>版本下载</strong></a> ·
+  <a href="server/control-plane/docs-site/guide/quickstart.md">五分钟上手</a> ·
+  <a href="LICENSE">Apache-2.0</a>
+</p>
+
+Claude Code 和 Codex 跑在你自己的 Linux 服务器上。团队成员用各自的 Beatrice 账号登录桌面端，管理员统一配置订阅、分配额度和查看用量。
 
 ![Beatrice Solo 桌面工作台（演示数据）](docs/assets/beatrice-solo-demo.png)
 
