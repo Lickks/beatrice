@@ -34,9 +34,10 @@ export default defineConfig(({ mode }) => {
     Object.prototype.hasOwnProperty.call(process.env, key)
       ? process.env[key] ?? ''
       : allEnv[key] ?? '';
-  const controlPlaneUrl = readMainEnv('AWB_CONTROL_PLANE_URL').trim().replace(/\/+$/, '');
+  const publicBuild = process.env.BEATRICE_PUBLIC_BUILD === '1';
+  const controlPlaneUrl = publicBuild ? '' : readMainEnv('AWB_CONTROL_PLANE_URL').trim().replace(/\/+$/, '');
   const controlPlane = controlPlaneUrl ? new URL(controlPlaneUrl) : null;
-  if (!controlPlane || !['http:', 'https:'].includes(controlPlane.protocol)) {
+  if (!publicBuild && (!controlPlane || !['http:', 'https:'].includes(controlPlane.protocol))) {
     throw new Error('AWB_CONTROL_PLANE_URL must be an HTTP or HTTPS URL');
   }
   const flavor = process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? 'upstream' : 'awb';
