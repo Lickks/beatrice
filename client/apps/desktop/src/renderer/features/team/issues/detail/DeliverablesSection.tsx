@@ -7,7 +7,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, LayoutGrid, X, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from '@/lib/toast';
 import { useTranslation } from 'react-i18next';
 
@@ -92,7 +92,7 @@ function useDeliverableImage(file: DeliverableFile) {
 }
 
 /** 图片产物进视口再读小图，加载失败时仍能按文件名打开。 */
-function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }) {
+function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: (trigger: HTMLButtonElement) => void }) {
   const a = file.latest;
   const { ref, thumb, canLoad } = useDeliverableImage(file);
   return (
@@ -102,7 +102,7 @@ function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void
       title={a.filename}
       aria-label={a.filename}
       data-thumb={thumb.state}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
       className={cn(
         'block aspect-[4/3] w-full overflow-hidden rounded-md border border-[var(--border-default)] bg-[var(--surface-chip)] bg-cover bg-center bg-no-repeat hover:opacity-90',
         canLoad && (thumb.state === 'idle' || thumb.state === 'loading') && 'animate-pulse',
@@ -299,8 +299,16 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
   const { t } = useTranslation('teamIssues');
   const { data = EMPTY } = useQuery(issueDeliverablesOptions(issueId), teamQueryClient);
   const [preview, setPreview] = useState<TeamAttachment | null>(null);
+  const imageTrigger = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(true);
   const [overview, setOverview] = useState(false);
+
+  const closePreview = () => {
+    const trigger = imageTrigger.current;
+    imageTrigger.current = null;
+    setPreview(null);
+    if (trigger) requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+  };
 
   const { files } = data;
   useEffect(() => {
@@ -309,7 +317,10 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
     void teamQueryClient.fetchQuery({ ...issueDeliverablesOptions(issueId), staleTime: 0 }).then((latest) => {
       if (cancelled) return;
       const match = latest.files.find((file) => file.latest.filename.trim() === requested);
-      if (match) setPreview(match.latest);
+      if (match) {
+        imageTrigger.current = null;
+        setPreview(match.latest);
+      }
       else toast.error(t('deliverables.linkMissing'));
     }, () => {
       if (!cancelled) toast.error(t('deliverables.linkLoadFailed'));
@@ -337,7 +348,10 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
               <div className="mb-1.5 grid grid-cols-3 gap-1.5">
                 {images.map((f) => (
                   <div key={f.key} className="min-w-0">
-                    <ImageCell key={f.latest.blob_id} file={f} onOpen={() => setPreview(f.latest)} />
+                    <ImageCell key={f.latest.blob_id} file={f} onOpen={(trigger) => {
+                      imageTrigger.current = trigger;
+                      setPreview(f.latest);
+                    }} />
                   </div>
                 ))}
               </div>
@@ -350,7 +364,7 @@ export function DeliverablesSection({ issueId, identifier, requested, onLocate }
         {preview && (
           <AttachmentPreviewLayer
             file={preview}
-            onClose={() => setPreview(null)}
+            onClose={closePreview}
             // Keep image key handling inside the portal before the attachment layer stops bubbling.
             portalContainer={fileCategory(preview) === 'image' ? document.body : undefined}
           />
