@@ -583,7 +583,8 @@ class TriggerService:
     def on_comment_created(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str, actor_id: str,
         suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
-        run_id: str | None = None, outcomes: list[Any] | None = None, steer_allowed: bool = True, **_: Any,
+        run_id: str | None = None, outcomes: list[Any] | None = None, steer_allowed: bool = True,
+        include_run_id: bool = False, **_: Any,
     ) -> None:
         """``steer_allowed=False``（带附件）时任何人的评论都不插话，只排运行。"""
         if self.platform_comment(comment):
@@ -614,7 +615,7 @@ class TriggerService:
                                                  "reason": "human", "comment_id": comment.id, "run_id": author_run.id})
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
                    set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [],
-                   steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE)
+                   steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE, include_run_id=include_run_id)
 
     def on_comment_updated(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, prev_content: str,
@@ -716,6 +717,7 @@ class TriggerService:
         self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment, targets: list[Target],
         blocked: list[dict[str, str]], actor_type: str, actor_id: str, run_id: str | None,
         suppressed: set[str], steer_run_ids: list[str], outcomes: list[Any], steer_by_employee: bool = False,
+        include_run_id: bool = False,
     ) -> None:
         outcomes.extend(blocked)
         self._notice_denied(session, issue, comment, blocked)
@@ -741,12 +743,12 @@ class TriggerService:
                         and run.status == "running" \
                         and (not target.squad_id or (run.is_leader and run.squad_id == target.squad_id)) \
                         and runs.steer(session, run, comment, actor_id) is not None:
-                    result = {"status": "steered", "reason": "steered"}
+                    result = {"status": "steered", "reason": "steered", "run_id": run.id}
                     break
             if result is None and steer_by_employee:
                 run = self._steerable_run(session, issue, target, actor_id)
                 if run is not None and runs.steer(session, run, comment, actor_id) is not None:
-                    result = {"status": "steered", "reason": "steered"}
+                    result = {"status": "steered", "reason": "steered", "run_id": run.id}
             if result is None:
                 result = runs.enqueue(
                     session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,
@@ -776,7 +778,10 @@ class TriggerService:
             from awb_cp.team.inbox import archive_on_agent_trigger
             archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
             for target_type, target_id in target.names:
-                outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
+                receipt = _outcome(target_type, target_id, result["status"], result["reason"])
+                if include_run_id and result.get("run_id"):
+                    receipt["run_id"] = result["run_id"]
+                outcomes.append(receipt)
 
     # ------------------------------------------------------------------
     # 预览（与写入路径同一份判定，无副作用）

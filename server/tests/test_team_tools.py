@@ -168,10 +168,10 @@ def test_list_tools_categories() -> None:
     # 任务运行使用员工身份，个人快捷操作只在 Solo 工具列表出现。
     assert set(cats) == expected - {"quick_action"}
     assert {"issue", "comment", "project", "label", "property", "space", "employee", "attachment", "repo"} <= expected
-    assert cats["comment"] == 6
+    assert cats["comment"] == 7
     tools = e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "comment"},
                             headers=e.h.default_node["headers"]).json()["result"]["tools"]
-    assert {t["name"] for t in tools} >= {"issue_comment_add", "issue_comment_list"}
+    assert {t["name"] for t in tools} >= {"issue_comment_add", "issue_comment_list", "issue_comment_receipt"}
     assert all(t["input_schema"]["type"] == "object" for t in tools)
 
 
