@@ -51,6 +51,7 @@ import {
   type AgentTaskTerminalStatus,
 } from '@cindy/maker-shared/agent-task';
 import {
+  attachCompletedWorkDetails,
   groupWorkRuns,
   isCompletedAssistantMessage,
   messageTs,
@@ -61,6 +62,7 @@ import {
   type ToolSegmentRenderItem,
   type AgentTaskRenderItem,
   type ForkOriginRenderItem,
+  type CompletedWorkDetails,
 } from './messageWorkGroups';
 /** 消息内容列的默认封顶宽；Team 输入框按它算宽（+20px），两边取同一个值。 */
 export const DEFAULT_CONTENT_MAX_WIDTH = 880;
@@ -2569,6 +2571,9 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
   // 具体折叠 / 直接详情逻辑全部复用 WorkGroupBlock。
   const toWorkGroupChild = (child: WorkGroupChildItem): WorkGroupChild => {
     if (child.type === 'work_group') {
+      if (child.detailsRunId) {
+        return { kind: 'rendered', key: child.key, renderNode: () => <WorkGroupRenderItemView item={child} context={context} /> };
+      }
       return {
         kind: 'group',
         key: child.key,
@@ -2598,6 +2603,11 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
     };
   };
   const childItems = item.children.map(toWorkGroupChild);
+  const runId = item.detailsRunId;
+  const renderDetails = context.conversation?.renderWorkDetails;
+  if (runId && renderDetails) {
+    childItems.push({ kind: 'rendered', key: 'run-details', renderNode: () => renderDetails(runId) });
+  }
   return (
     // data-message-client-ids:组折叠时子卡片/聚合块整体 unmount,
     // 精确锚点消失 —— 后台任务面板「点行跳聊天」经 ~= 回退查询
@@ -2606,6 +2616,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
     <div
       key={item.key}
       data-render-item-key={item.key}
+      data-work-run-id={runId}
       className="scroll-mt-20"
       data-message-client-ids={collectWorkGroupClientIds(item.children).join(' ')}
     >
@@ -2908,6 +2919,8 @@ export interface ConversationStreamContract extends ConversationMessageBackend {
   toolPresentation: NonNullable<import('./AgentActionRow').AgentActionRowProps['conversation']>;
   turnChangeSets?: readonly TurnChangeSetSummary[];
   turnChangeActions?: import('./TurnChangesCard').TurnChangesCardActions;
+  completedWorkDetails?: ReadonlyMap<string, CompletedWorkDetails>;
+  renderWorkDetails?: (runId: string) => ReactNode;
   loadAround: (clientId: string) => Promise<boolean>;
 }
 
@@ -3223,14 +3236,12 @@ function CompleteMessageStream({
   // work-group pass:把最终回答前的工作过程折叠成 work_group,无最终回答时
   // 继续走旧的 tool_segment + thinking 折叠兼容路径。
   // Recompute when the work-group activity or items change, in one O(n) pass.
-  const allRenderItems = useMemo(
-    () =>
-      insertForkOriginItem(
-        workGroupProjection(ungroupedRenderItems, isWorkGroupStreaming),
-        forkOrigin,
-      ),
-    [ungroupedRenderItems, isWorkGroupStreaming, forkOrigin, workGroupProjection],
-  );
+  const completedWorkDetails = conversation?.completedWorkDetails;
+  const allRenderItems = useMemo(() => {
+    const grouped = workGroupProjection(ungroupedRenderItems, isWorkGroupStreaming);
+    const items = completedWorkDetails ? attachCompletedWorkDetails(grouped, completedWorkDetails) : grouped;
+    return insertForkOriginItem(items, forkOrigin);
+  }, [ungroupedRenderItems, isWorkGroupStreaming, forkOrigin, workGroupProjection, completedWorkDetails]);
   const renderMetadataItems = renderMetadataProjection(allRenderItems);
   const entranceSignature = allRenderItems.flatMap(item => item.type === 'message'
     && (item.message.role === 'user' || item.message.role === 'assistant') && !item.message.systemCardType

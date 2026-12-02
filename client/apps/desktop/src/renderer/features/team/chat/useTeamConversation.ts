@@ -9,6 +9,8 @@ import type { TeamConversationEvent, TeamConversationAnchor, TeamConversationMed
 import type { TurnChangeSetDetail } from '../../../../shared/turnChangeSet';
 import { useTeamEvents } from '../events';
 import type { ChatMessage } from './model';
+import type { TeamRunMessage } from '../issues/types';
+import type { CompletedWorkDetails } from '@/components/chat/messageWorkGroups';
 
 export interface NativeConversation {
   state: SessionChatState | null;
@@ -334,6 +336,54 @@ export function chatMetadataIndex(
     const row = messagesById.get(message.clientId) ?? (lastReply === message.clientId && runId ? firstAssistantByRun.get(runId) : undefined);
     return [message.clientId, row] as const;
   }));
+}
+
+export function completedNativeWorkDetails(
+  messages: readonly NativeMessage[],
+  messageRuns: NativeConversation['messageRuns'],
+  metadataById: ReadonlyMap<string, ChatMessage | undefined>,
+  runs: ReadonlyMap<string, ConversationRunMetadata>,
+): Map<string, CompletedWorkDetails> {
+  const detailsByRun = new Map<string, CompletedWorkDetails>();
+  for (const message of messages) {
+    if (!isConversationMetadataReply(message) || message.isStreaming) continue;
+    const runId = messageRuns[message.clientId];
+    const metadata = metadataById.get(message.clientId);
+    if (!runId || metadata?.run_id !== runId || metadata.failure_reason || metadata.stopped || runs.get(runId)?.status !== 'completed') continue;
+    detailsByRun.set(runId, { runId, finalClientId: message.clientId, durationMs: metadata.elapsed_ms ?? undefined });
+  }
+  const byMessage = new Map<string, CompletedWorkDetails>();
+  for (const message of messages) {
+    const details = detailsByRun.get(messageRuns[message.clientId]);
+    if (details) byMessage.set(message.clientId, details);
+  }
+  return byMessage;
+}
+
+/** Project only already-visible messages from the selected native run. */
+export function nativeWorkTranscript(
+  messages: readonly NativeMessage[],
+  messageRuns: NativeConversation['messageRuns'],
+  runId: string,
+): TeamRunMessage[] {
+  const rows: TeamRunMessage[] = [];
+  for (const message of messages) {
+    if (messageRuns[message.clientId] !== runId || message.systemCardType || message.thinkingRedacted) continue;
+    const role = message.role;
+    if (role !== 'assistant' && role !== 'thinking' && role !== 'tool_use' && role !== 'tool_result' && role !== 'error') continue;
+    rows.push({
+      run_id: runId,
+      seq: rows.length + 1,
+      type: role === 'assistant' ? 'text' : role,
+      tool: message.toolName ?? null,
+      call_id: message.toolUseId ?? null,
+      content: role === 'tool_result' ? null : message.content,
+      input: message.toolInput ?? null,
+      output: role === 'tool_result' ? message.content : null,
+      created_at: message.createdAt,
+    });
+  }
+  return rows;
 }
 
 /** Only CP user metadata owns visible turn cards; replay row ids are not user ids. */

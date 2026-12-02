@@ -283,10 +283,16 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-pong' });
   await reply.waitFor({ timeout: 300_000 });
   await status.waitFor({ state: 'detached', timeout: 60_000 });
-  await press(reply.getByRole('button', { name: /^已工作 / }));
-  await press(reply.getByRole('button', { name: '查看详情', exact: true }));
+  const completed = await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/messages`)).messages
+    .find((message) => message.role === 'assistant' && message.content === 'acc-pong'),
+  '续聊回复未保存');
+  assert.notEqual(completed.run_id, active.run_id);
+  const work = page.locator(`[data-work-run-id="${completed.run_id}"]`);
+  await press(work.getByRole('button', { name: /^已工作 / }));
+  await press(work.getByRole('button', { name: '查看详情', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
-  await dialog.locator('[data-seq]').first().waitFor({ timeout: 30_000 });
+  await dialog.locator('[data-seq]').getByText('acc-pong', { exact: true }).waitFor({ timeout: 30_000 });
+  assert.equal(await dialog.locator('[data-seq]').getByText('sleep 60').count(), 0);
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
 

@@ -106,6 +106,66 @@ interface WorkGroupRenderItem {
    *  (用户消息/上一句正文,可能早于段内首个活动),边界缺失时退回首个活动
    *  时间戳 —— 与 durationMs 的段起点同源(见 createWorkGroup)。 */
   startedAtMs?: number;
+  detailsRunId?: string;
+}
+
+export interface CompletedWorkDetails {
+  runId: string;
+  finalClientId: string;
+  durationMs?: number;
+}
+
+/** Attach one details entry per completed run, including answers with no work items. */
+export function attachCompletedWorkDetails(
+  items: RenderItem[],
+  completedByMessage: ReadonlyMap<string, CompletedWorkDetails>,
+): RenderItem[] {
+  if (!completedByMessage.size) return items;
+  const groupByRun = new Map<string, WorkGroupRenderItem>();
+  const ownerByGroup = new Map<string, string>();
+  const owner = (item: WorkGroupChildItem): string | undefined => {
+    if (item.type === 'message') return completedByMessage.get(item.message.clientId)?.runId;
+    if (item.type === 'agent_task') return item.toolCall && completedByMessage.get(item.toolCall.clientId)?.runId;
+    const runs = item.type === 'tool_segment'
+      ? item.toolCalls.map((call) => completedByMessage.get(call.clientId)?.runId)
+      : item.children.map(owner);
+    const runId = runs[0];
+    return runId && runs.every(id => id === runId) ? runId : undefined;
+  };
+  const collectGroups = (item: RenderItem) => {
+    if (item.type !== 'work_group' || item.isStreaming) return;
+    const runId = owner(item);
+    if (runId) {
+      ownerByGroup.set(item.key, runId);
+      groupByRun.set(runId, item);
+    } else {
+      item.children.forEach(collectGroups);
+    }
+  };
+  items.forEach(collectGroups);
+  const decorate = <T extends RenderItem>(rows: readonly T[]): (T | WorkGroupRenderItem)[] => rows.flatMap((item): (T | WorkGroupRenderItem)[] => {
+    if (item.type === 'work_group') {
+      const runId = ownerByGroup.get(item.key);
+      if (runId && groupByRun.get(runId) === item) return [{ ...item, detailsRunId: runId }];
+      if (runId || item.isStreaming) return [item];
+      const children = decorate(item.children);
+      return children.length === item.children.length && children.every((child, i) => child === item.children[i])
+        ? [item]
+        : [{ ...item, children }];
+    }
+    if (item.type !== 'message') return [item];
+    const details = completedByMessage.get(item.message.clientId);
+    if (!details || details.finalClientId !== item.message.clientId || groupByRun.has(details.runId)) return [item];
+    return [{
+      type: 'work_group',
+      key: `work-details-${details.runId}`,
+      children: [],
+      durationMs: details.durationMs,
+      isStreaming: false,
+      detailsRunId: details.runId,
+    }, item];
+  });
+  return decorate(items);
 }
 
 export type RenderItem =
@@ -522,9 +582,8 @@ function createCompletedWorkGroup(
   }
   flushActivityRun(nextItem);
 
-  const outer = createWorkGroup(run, nextItem, false, prevBoundaryTs);
   return {
-    ...outer,
+    ...createWorkGroup(run, nextItem, false, prevBoundaryTs),
     key: `work-summary-${workGroupClientId(run)}`,
     children,
     isStreaming: false,
