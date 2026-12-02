@@ -2,6 +2,7 @@
 // D-844 右栏拖宽并记住。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉；改过的本机显示偏好（右栏宽度、子任务行属性）放回原值。
 import assert from 'node:assert/strict';
+import { dirname, join } from 'node:path';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
@@ -33,6 +34,51 @@ async function createSpace() {
 
 const createIssue = (space, body = {}) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
 const postComment = (issue, content, parent_id) => api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content, parent_id } });
+
+async function capture(name) {
+  if (process.env.ACC_REPORT_PATH) {
+    await page.screenshot({ path: join(dirname(process.env.ACC_REPORT_PATH), name + '.png') });
+  }
+}
+
+function findHighlights(key) {
+  return page.evaluate((name) => Array.from(CSS.highlights?.get(name) ?? [], (range) => {
+    const element = range.startContainer.parentElement;
+    const rect = range.getBoundingClientRect();
+    const view = element?.closest('[data-team-page-body]')?.getBoundingClientRect();
+    const title = element?.closest('[aria-label="标题"]');
+    return {
+      text: range.toString(),
+      comment: element?.closest('[data-comment-id]')?.getAttribute('data-comment-id') ?? null,
+      region: title ? '标题' : element?.closest('[data-outline="overview"]') ? '概览' : '讨论',
+      line: element?.textContent?.slice(0, 100),
+      visible: !!view && rect.height > 0 && rect.bottom > view.top && rect.top < view.bottom,
+    };
+  }), key);
+}
+
+async function longDiscussion(space) {
+  const issue = await createIssue(space);
+  const root = await postComment(issue, 'acc 长讨论');
+  const replies = [];
+  for (let i = 0; i < 30; i += 1) {
+    const lines = i % 5 === 0 ? Array.from({ length: 40 }, (_, line) => '测试长回复第 ' + line + ' 行') : ['短回复。'.repeat(99)];
+    if (i === 10) lines[30] += ' accitka39first';
+    if (i === 25) lines[30] += ' accitka39second';
+    replies.push(await postComment(issue, ['acc 复测回复 ' + i, ...lines].join('\n\n'), root.id));
+  }
+  return { issue, replies };
+}
+
+function replyCard(reply) {
+  return page.locator(`[data-comment-id="${reply.id}"]`);
+}
+
+async function readingPosition(reply) {
+  const [view, card] = await Promise.all([body().boundingBox(), replyCard(reply).boundingBox()]);
+  return view && card && card.y < view.y + view.height && card.y + card.height > view.y
+    ? card.y - view.y : null;
+}
 
 async function until(pred, label, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
@@ -110,6 +156,16 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   await postComment(issue, 'acc 回复一', root.id);
   const hidden = await postComment(issue, `acc 回复 ${needle}`, root.id);
   await api('POST', `/team/v1/comments/${root.id}/resolve`);
+  const issuePath = `/team/v1/issues/${issue.id}`;
+  const [saved, comments] = await Promise.all([api('GET', issuePath), api('GET', issuePath + '/comments')]);
+  const fixtures = {
+    title: saved.title?.includes(needle) ?? false,
+    description: saved.description?.includes(needle) ?? false,
+    longComment: comments.some((comment) => comment.id === long.id && comment.content.includes(needle)),
+    resolvedReply: comments.some((comment) => comment.id === hidden.id && comment.content.includes(needle)),
+  };
+  console.log('[D-840] 已保存夹具', JSON.stringify(fixtures));
+  assert.ok(Object.values(fixtures).every(Boolean), '四处查找夹具须全部保存');
   await openIssue(space, issue);
   const longBody = page.locator(`[data-comment-content="${long.id}"]`);
   const reply = page.locator(`[data-comment-id="${hidden.id}"]`);
@@ -122,15 +178,100 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   await input.waitFor();
   await input.fill(needle);
   const counter = bar.locator('[aria-live="polite"]');
-  await until(async () => (await counter.textContent()) === '1/4', `计数不是 1/4：${await counter.textContent()}`);
-  await longBody.waitFor();
-  await reply.waitFor();
+  const failures = [];
+  await until(async () => (await counter.textContent()) === '1/4', '四处命中未全部出现').catch(() => {
+    failures.push('四处命中未全部出现');
+  });
+  console.log('[D-840] 初始计数', await counter.textContent(), '高亮', JSON.stringify(await findHighlights('team-issue-find')),
+    '长评论 ID', long.id, '已解决回复 ID', hidden.id);
+  await capture('ITKA-39_D-840_01_四处命中计数');
+  if (!failures.length) {
+    await longBody.waitFor();
+    await reply.waitFor();
+  }
   await input.press('Enter');
-  await until(async () => (await counter.textContent()) === '2/4', `Enter 后计数不是 2/4：${await counter.textContent()}`);
+  const next = await counter.textContent();
+  console.log('[D-840] Enter 后计数', next, '当前命中', JSON.stringify(await findHighlights('team-issue-find-active')));
+  if (next !== '2/4') failures.push('Enter 后预期 2/4，实际 ' + next);
+  await capture('ITKA-39_D-840_02_切换命中');
   await input.press('Escape');
   await bar.waitFor({ state: 'detached' });
   await longBody.waitFor({ state: 'detached' });
   await reply.waitFor({ state: 'detached' });
+  await capture('ITKA-39_D-840_03_关闭查找');
+  assert.deepEqual(failures, []);
+});
+
+test(acc.case('D-2813', '长讨论快速换词后定位到新的命中文字'), async () => {
+  const space = await createSpace();
+  const { issue, replies } = await longDiscussion(space);
+  await openIssue(space, issue);
+  await page.keyboard.press('Control+F');
+  const input = page.locator('[data-issue-find]').getByPlaceholder('查找…');
+  try {
+    await input.fill('accitka39first');
+    await input.fill('accitka39second');
+    await until(async () => {
+      const [hit] = await findHighlights('team-issue-find-active');
+      return hit?.text === 'accitka39second' && hit.comment === replies[25].id && hit.visible;
+    }, '新词未在目标回复正文中高亮');
+    assert.deepEqual((await findHighlights('team-issue-find')).map(({ text }) => text), ['accitka39second']);
+  } finally {
+    await capture('ITKA-39_D-2813_01_换词落点');
+    await input.press('Escape');
+  }
+  await input.waitFor({ state: 'detached' });
+  assert.deepEqual(await findHighlights('team-issue-find'), []);
+  assert.deepEqual(await findHighlights('team-issue-find-active'), []);
+  assert.equal(await page.locator(`[data-comment-content="${replies[25].id}"]`).count(), 0);
+  await capture('ITKA-39_D-2813_02_退出恢复');
+});
+
+test(acc.case('D-2814', '小地图提纲跳到长讨论里的嵌套回复'), async () => {
+  const space = await createSpace();
+  const { issue, replies } = await longDiscussion(space);
+  await openIssue(space, issue);
+  const target = replies[25];
+  const ticks = page.locator('[data-thread-minimap] [data-tick="reply"]');
+  await ticks.last().waitFor();
+  assert.equal(await readingPosition(target), null, '点击前目标必须在视口外');
+  await ticks.last().hover();
+  const outline = page.getByRole('list', { name: '快捷跳转' });
+  await press(outline.getByRole('button', { name: /acc 复测回复 25/ }));
+  try {
+    await until(async () => await readingPosition(target) !== null &&
+      await replyCard(target).locator('[data-comment-preview], [data-comment-content]').count() > 0,
+    '目标回复的正文或预览没有进入视口');
+  } finally {
+    await capture('ITKA-39_D-2814_01_嵌套回复落点');
+  }
+});
+
+test(acc.case('D-2815', '重访长讨论后保留中段回复的位置'), async () => {
+  const space = await createSpace();
+  const { issue, replies } = await longDiscussion(space);
+  await openIssue(space, issue);
+  const target = replies[14];
+  const anchor = page.locator(`[data-reply-anchor="${target.id}"]`);
+  await anchor.waitFor({ state: 'attached' });
+  await anchor.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await until(async () => await readingPosition(target) !== null, '中段回复未显示');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const before = await readingPosition(target);
+  assert.notEqual(before, null);
+  await capture('ITKA-39_D-2815_01_离开前位置');
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: /^视图：/ }).waitFor();
+  await openIssue(space, issue);
+  try {
+    await until(async () => {
+      const after = await readingPosition(target);
+      return after !== null && Math.abs(after - before) <= 24;
+    }, '重访后没有回到原回复附近');
+  } finally {
+    console.log('[D-2815] 回复相对视口上沿的像素', before, await readingPosition(target));
+    await capture('ITKA-39_D-2815_02_重访位置');
+  }
 });
 
 test(acc.case('D-841', '快捷跳转小地图：正文栏右缘最上面一道「概览」，接着每条讨论一道刻度、每条回复一道短刻度；悬停出提纲，点一条跳到那条讨论'), async () => {
