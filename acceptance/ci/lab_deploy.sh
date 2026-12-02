@@ -14,7 +14,8 @@ if [ -z "${ACC_DEPLOY_COPY:-}" ]; then
   cp "$0" "$tmp"
   ACC_DEPLOY_COPY="$tmp" exec sh "$tmp" "$@"
 fi
-trap 'rm -f "$ACC_DEPLOY_COPY"' EXIT
+obscura_override=
+trap 'rm -f -- "$ACC_DEPLOY_COPY"; [ -z "$obscura_override" ] || rm -f -- "$obscura_override"' EXIT
 # 用例要的凭据（LDAP 绑定密码这类）放测试机的 ~/.config/beatrice-acc.env（600），不进仓库
 if [ -f "$HOME/.config/beatrice-acc.env" ]; then set -a; . "$HOME/.config/beatrice-acc.env"; set +a; fi
 
@@ -73,12 +74,31 @@ with pymysql.connect(host=env['AWB_MYSQL_HOST'], port=int(env['AWB_MYSQL_PORT'])
                    (int(env['AWB_LAB_SCHEMA_WANT']),) * 2)
 PYTHON
 
-compose="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab"
+obscura_dir=${AWB_TASK_LAB_OBSCURA_DIR:-$HOME/beatrice-obscura-release}
+if [ -f "$obscura_dir/obscura.tar.gz" ]; then
+  BEATRICE_LAB_OBSCURA_CONTEXT=$(cd "$obscura_dir" && pwd -P)
+  export BEATRICE_LAB_OBSCURA_CONTEXT
+  obscura_override=$(mktemp)
+  cat >"$obscura_override" <<'YAML'
+services:
+  execution-node-a:
+    build:
+      additional_contexts:
+        obscura_source: "${BEATRICE_LAB_OBSCURA_CONTEXT:?}"
+YAML
+  echo "使用本机 Obscura 归档构建执行节点，Dockerfile 校验 SHA-256"
+fi
+compose() {
+  if [ -n "$obscura_override" ]; then
+    set -- -f "$obscura_override" "$@"
+  fi
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab "$@"
+}
 # 加假模型之前的分支没有 fake-model 服务（部署旧分支时也要能用）。
-fake=$($compose config --services | grep -x fake-model || true)
-$compose up --build -d $fake control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
+fake=$(compose config --services | grep -x fake-model || true)
+compose up --build -d $fake control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
 # 假模型的脚本是挂进去的，容器配置没变时 up 不会重启它；每次部署都重启一下，拿到这个提交的脚本。
-[ -z "$fake" ] || $compose restart fake-model
+[ -z "$fake" ] || compose restart fake-model
 
 for port in 8787 8789 8790; do
   i=0
