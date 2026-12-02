@@ -272,6 +272,18 @@ def test_merge_request_registration_rejects_unrelated_or_closed_requests(gitlab:
     assert e.detail(goal["id"])["merge_requests"] == []
 
 
+def test_registration_accepts_the_url_advertised_by_gitlab(gitlab: Calls) -> None:
+    e = Env()
+    _, _, token = mr_setup(e, gitlab)
+    advertised = "https://gitlab-public.example.com/acme/app/-/merge_requests/7"
+    connected_args = gitlab.mr(7, web_url=advertised)
+
+    mr = e.tool(token, "merge_request_register", {"mr_url": advertised})
+
+    assert mr["mr_url"] == advertised
+    assert e.tool(token, "merge_request_register", connected_args)["id"] == mr["id"]
+
+
 def test_merge_request_registration_reports_missing_request(gitlab: Calls) -> None:
     e = Env()
     goal, _, token = mr_setup(e, gitlab)

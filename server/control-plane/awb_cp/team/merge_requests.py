@@ -298,7 +298,7 @@ def register_merge_request(session: Session, ctx: TeamContext, ident: RunIdentit
         parsed_url = urlparse(mr_url)
     except ValueError:
         link, parsed_url = None, None
-    if (link is None or parsed_url is None or parsed_url.hostname != host
+    if (link is None or parsed_url is None or parsed_url.scheme not in ("http", "https")
             or parsed_url.username is not None or link[1] <= 0 or link[1] > 2_147_483_647):
         raise TeamError("pass the GitLab merge request URL for this project's repository", "team_merge_request_invalid")
     _, iid = link
@@ -313,7 +313,11 @@ def register_merge_request(session: Session, ctx: TeamContext, ident: RunIdentit
     if not isinstance(data, dict) or data.get("iid") != iid:
         raise TeamError("GitLab did not return the requested merge request", "team_merge_request_invalid")
     canonical_url = check_len(str(data.get("web_url") or ""), "mr_url", 2048)
-    if (vcs.normalize_pr_url(canonical_url) != link
+    # GitLab can advertise its public hostname while the team connects by LAN address.
+    canonical_link = vcs.normalize_pr_url(canonical_url)
+    connected = urlparse(conn.instance_url)
+    connected_link = vcs.normalize_pr_url(f"{connected.scheme}://{connected.netloc}{urlparse(canonical_url).path}")
+    if (canonical_link is None or link not in (canonical_link, connected_link)
             or not data.get("source_project_id") or data["source_project_id"] != data.get("target_project_id")):
         raise TeamError("pass a merge request within the task's GitLab repository", "team_merge_request_invalid")
 
