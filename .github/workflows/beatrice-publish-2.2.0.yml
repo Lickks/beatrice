@@ -1,0 +1,170 @@
+name: Publish Beatrice 2.2.0
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify Windows and Docker assets and publish
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/publish-beatrice.sh" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          root=${1:?missing staging directory}
+          mkdir -p "$root"
+          trap 'code=$?; printf "%s\n" "$code" >"$root/publish.exit"; exit "$code"' EXIT
+          IFS= read -r token
+          [[ -n $token ]]
+          base=https://api.github.com/repos/Lickks/beatrice
+          run=46872357961
+          release=463181490
+          desktop_sha=6d796450e32cb7b4303ba92ed3941fcda15b2ba4
+          server_sha=1838211f5fc1c15d23004254d4bd029a7d64212a
+          archive_name=beatrice-public-windows-2.2.0
+          installer=beatrice-2.2.0-Setup.exe
+          docker=beatrice-release-2.2.0.tar.gz
+          headers() { printf 'header = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github+json"\n' "$token"; }
+          get() { headers | curl --config - -fsS --retry 2 --connect-timeout 15 --max-time 45 "$1"; }
+          last=
+          for ((attempt=0; attempt<180; attempt++)); do
+            get "$base/actions/runs/$run" >"$root/run.json"
+            status=$(python3 - "$root/run.json" "$desktop_sha" <<'PY'
+          import json,sys
+          j=json.load(open(sys.argv[1]))
+          assert j["id"] == 46872357961 and j["head_sha"]==sys.argv[2] and j["event"] == "workflow_dispatch"
+          print(j["status"], j["conclusion"] or "")
+          PY
+          )
+            if [[ $status != "$last" ]]; then printf 'Windows build: %s\n' "$status"; last=$status; fi
+            [[ $status != 'completed ' ]] || exit 1
+            if [[ $status == completed* ]]; then break; fi
+            sleep 30
+          done
+          [[ $status == 'completed success' ]]
+          get "$base/actions/runs/$run/artifacts?per_page=100" >"$root/artifacts.json"
+          artifact_id=$(python3 - "$root/artifacts.json" "$archive_name" "$desktop_sha" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          matches=[row for row in data["artifacts"] if row["name"]==sys.argv[2] and not row["expired"]]
+          assert len(matches)==1
+          a=matches[0]
+          assert not a.get("workflow_run") or a["workflow_run"]["head_sha"] == sys.argv[3]
+          print(a["id"])
+          PY
+          )
+          headers | curl --config - -fLsS --retry 2 --connect-timeout 15 --max-time 540 \
+            "$base/actions/artifacts/$artifact_id/zip" -o "$root/windows.zip.part"
+          mv "$root/windows.zip.part" "$root/windows.zip"
+          python3 - "$root" "$installer" "$desktop_sha" <<'PY'
+          from pathlib import Path
+          import hashlib, json, shutil, sys, zipfile
+          root,installer,commit=Path(sys.argv[1]),sys.argv[2],sys.argv[3]
+          files={installer,installer+".sha256","build-info.json"}
+          with zipfile.ZipFile(root/"windows.zip") as z:
+              assert set(z.namelist())==files and len(z.namelist())==len(files)
+              for name in sorted(files):
+                  entry=z.getinfo(name)
+                  assert 0 < entry.file_size < 700_000_000
+                  with z.open(name) as source, (root/name).open("wb") as outfile:
+                      shutil.copyfileobj(source,outfile)
+          info=json.loads((root/"build-info.json").read_text(encoding="utf-8-sig"))
+          assert (info["version"],info["commitSha"],info["platformKey"])==("2.2.0",commit,"win32-x64")
+          exe=root/installer
+          with exe.open("rb") as f:
+              assert f.peek(2)[:2]==b"MZ"
+              hasher=hashlib.sha256()
+              for block in iter(lambda:f.read(1024*1024),b""):
+                  hasher.update(block)
+              digest=hasher.hexdigest()
+          metadata=next(row for row in info["files"] if row["role"]=="installer")
+          assert metadata["name"]==installer and exe.stat().st_size==metadata["size"]
+          assert digest==metadata["sha256"]==(root/(installer+".sha256")).read_text().split()[0]
+          print("Windows Setup digest and fixed source verified:",digest)
+          PY
+          url="$base/releases/$release"
+          get "$url" >"$root/draft.json"
+          python3 - "$root/draft.json" "$docker" "$server_sha" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert r["draft"] and r["target_commitish"]==sys.argv[3]
+          assets={a["name"]:a for a in r["assets"] if a["state"]=="uploaded"}
+          assert assets[sys.argv[2]]["digest"]=="sha256:40c4ac2cef9f4677bd8f911cd60792bc68e70099dbf1bdfad045096982eb93bc"
+          assert assets[sys.argv[2]+".sha256"]["digest"]=="sha256:ec8f52c392f65ea8b3e39033158b23bcedd41a3edfb05f8947451f200a1540cd"
+          PY
+          for name in "$installer" "$installer.sha256"; do
+            hash=$(sha256sum "$root/$name" | cut -d' ' -f1)
+            if python3 - "$root/draft.json" "$name" "$hash" <<'PY'
+          import json,sys
+          assets=[a for a in json.load(open(sys.argv[1]))["assets"] if a["name"]==sys.argv[2]]
+          if not assets:
+              sys.exit(1)
+          sys.exit(0 if len(assets)==1 and assets[0]["state"]=="uploaded" and assets[0].get("digest")=="sha256:"+sys.argv[3] else 2)
+          PY
+            then continue
+            elif [[ $? != 1 ]]; then echo "Existing asset differs: $name" >&2; exit 2
+            fi
+            headers | curl --config - --fail-with-body --silent --show-error --connect-timeout 15 --max-time 600 \
+              --header 'Content-Type: application/octet-stream' --request POST --upload-file "$root/$name" \
+              "https://uploads.github.com/repos/Lickks/beatrice/releases/$release/assets?name=$name" >"$root/upload-$name.json"
+            python3 - "$root/upload-$name.json" "$name" "$hash" <<'PY'
+          import json,sys
+          a=json.load(open(sys.argv[1]))
+          assert a["name"]==sys.argv[2] and a["state"]=="uploaded" and a["digest"]=="sha256:"+sys.argv[3]
+          print("Verified draft asset:",a["name"],a["size"])
+          PY
+          done
+          get "$url" >"$root/draft-ready.json"
+          python3 - "$root" "$installer" "$docker" "$desktop_sha" "$server_sha" <<'PY'
+          from pathlib import Path
+          import hashlib,json,sys
+          root,installer,docker,desktop,server=Path(sys.argv[1]),*sys.argv[2:]
+          r=json.loads((root/"draft-ready.json").read_text())
+          assert r["draft"] and r["target_commitish"]==server
+          by_name={a["name"]:a for a in r["assets"] if a["state"]=="uploaded"}
+          for n in (installer,installer+".sha256",docker,docker+".sha256"):
+              assert by_name[n]["size"] > 0 and by_name[n]["digest"].startswith("sha256:")
+          for n in (installer,installer+".sha256"):
+              with (root/n).open("rb") as f:
+                  hasher=hashlib.sha256()
+                  for block in iter(lambda:f.read(1024*1024),b""):
+                      hasher.update(block)
+                  assert by_name[n]["digest"]=="sha256:"+hasher.hexdigest()
+          body=f"""## 下载与安装
+
+          - **Windows x64 桌面端**：下载 `{installer}` 和对应的 SHA256 文件。Setup 未签名。安装后打开 Beatrice，填写你自己的控制面地址和成员账号。
+          - **Linux x86_64 Docker 服务端**：下载 `{docker}` 和对应的 SHA256 文件。包内有控制面和执行节点镜像、节点签名、MySQL 初始化与升级 SQL、节点部署脚本和部署手册。运行需要 Docker、MySQL 8.0 和 MinIO。
+
+          ### 验证范围
+
+          Docker 包已通过签名、SHA256 和全新安装检查，控制面与执行节点均达到就绪状态。Windows Setup 已通过打包自检、服务器地址检查和 SHA256 核对。本版以预发布提供，完整跨平台回归尚未完成。
+
+          - Windows 构建提交 `{desktop}`
+          - Docker 构建提交 `{server}`
+
+          """
+          payload={"draft":False,"prerelease":True,"make_latest":"false","tag_name":"v2.2.0","target_commitish":desktop,
+                   "name":"Beatrice 2.2.0 · Docker 与 Windows 预发布","body":body+(r.get("body") or "")}
+          (root/"publish-request.json").write_text(json.dumps(payload),encoding="utf-8")
+          PY
+          headers | curl --config - --fail-with-body --silent --show-error --connect-timeout 15 --max-time 60 \
+            --header 'Content-Type: application/json' --request PATCH --data-binary "@$root/publish-request.json" "$url" >"$root/published.json"
+          curl -fsS --retry 3 --connect-timeout 15 --max-time 60 -H 'Cache-Control: no-cache' \
+            "$base/releases/tags/v2.2.0?verify=$(date +%s)" >"$root/public-release.json"
+          python3 - "$root/public-release.json" "$installer" "$docker" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert r["id"]==463181490 and not r["draft"] and r["prerelease"] and r["tag_name"]=="v2.2.0"
+          assets={a["name"] for a in r["assets"] if a["state"]=="uploaded"}
+          assert all(n in assets for n in (sys.argv[2],sys.argv[2]+".sha256",sys.argv[3],sys.argv[3]+".sha256"))
+          print("PUBLIC_RELEASE_VERIFIED",r["html_url"])
+          PY
+          unset token
+          SCRIPT
+          printf '%s\n' "$GH_TOKEN" | bash "$RUNNER_TEMP/publish-beatrice.sh" "$RUNNER_TEMP/beatrice-release-2.2.0"
