@@ -47,6 +47,26 @@ async function makeHarness(
 
 describe('createBrowserMcpServer', () => {
 
+  it('offers Team the external-browser operations without browser configuration or file access', async () => {
+    const h = await makeHarness({ teamDesktop: true, supportsResourceDownloads: () => false });
+    try {
+      const run = (args: Record<string, unknown>) => h.client.callTool({
+        name: 'call_tool', arguments: { name: 'browser', args },
+      });
+      for (const args of [
+        { action: 'setBackend', backend: 'rsb-webview' }, { action: 'start', proxyServer: 'http://localhost:8000' },
+        { action: 'upload' }, { action: 'saveRecipe' },
+        { action: 'act', request: { kind: 'evaluate', fn: '() => 1' } },
+        { action: 'act', request: { kind: 'saveResource' } },
+      ]) {
+        expect((await run(args)).isError).toBe(true);
+      }
+      expect(h.calls).toEqual([]);
+      expect((await run({ action: 'open', url: 'https://example.com' })).isError).toBe(false);
+      expect(h.calls).toMatchObject([{ action: 'open', url: 'https://example.com' }]);
+    } finally { await h.cleanup(); }
+  });
+
   it('binds a batch to the opened tab across navigation', async () => {
     const h = await makeHarness({}, (request) => {
       if (request.action === 'open') return { tabId: 'first-tab' };

@@ -1174,7 +1174,8 @@ class RunService:
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
             "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled),
-                              "host": bool(employee.host_enabled) and desktop_host.bound_device(run) is not None},
+                              "host": bool(employee.host_enabled) and desktop_host.bound_device(run) is not None,
+                              "browser": desktop_host.bound_device(run) is not None},
             "ssh_machines": [
                 {k: v for k, v in m.items() if k in ("host_id", "label", "dir")}
                 for m in machines if m["kind"] == "ssh"

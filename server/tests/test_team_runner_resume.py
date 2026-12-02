@@ -14,7 +14,7 @@ def _request(monkeypatch: pytest.MonkeyPatch, tmp_path, engine: str, resume: dic
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, eng, model: model)
-    payload = {"run_id": "r1", "builtin_tools": {"ssh": False, "docs": False}, "engine": engine, "model": "m", "run_token": "t", "prompt": "RESUMED",
+    payload = {"run_id": "r1", "builtin_tools": {"ssh": False, "host": False, "browser": False, "docs": False}, "engine": engine, "model": "m", "run_token": "t", "prompt": "RESUMED",
                "fresh_prompt": "FRESH", "resume": resume}
     return runner.build_turn_request(SimpleNamespace(), payload, cwd=cwd, node_session_id="s", ssh=None)
 

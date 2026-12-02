@@ -38,11 +38,11 @@ import urllib.error
 import urllib.request
 import uuid
 
-DESKTOP_HOST = "--desktop-host" in sys.argv[1:]
-SERVER_NAME = "beatrice_host" if DESKTOP_HOST else "beatrice_team"
+DESKTOP_TOOL = next((tool for tool in ("host", "browser") if f"--desktop-{tool}" in sys.argv[1:]), None)
+SERVER_NAME = f"beatrice_{DESKTOP_TOOL}" if DESKTOP_TOOL else "beatrice_team"
 SERVER_VERSION = "1.0.0"
 DEFAULT_PROTOCOL = "2025-06-18"
-TIMEOUT_SEC = 590 if DESKTOP_HOST else 120
+TIMEOUT_SEC = 590 if DESKTOP_TOOL else 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 CATEGORIES = ["issue", "view", "comment", "project", "workflow", "label", "property", "space", "employee", "skill",
@@ -484,9 +484,48 @@ def handle_call(msg_id, params: dict) -> None:
     send({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
 
-def handle_host(msg_id, method: str, params: dict) -> None:
+def save_browser_screenshot(result: dict) -> None:
+    """Save the screenshot in the employee's temporary directory for attachment_upload."""
+    suffixes = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+    for block in result.get("content", []):
+        if not isinstance(block, dict) or block.get("type") != "image":
+            continue
+        mime_type = block.get("mimeType")
+        suffix = suffixes.get(mime_type) if isinstance(mime_type, str) else None
+        encoded = block.get("data")
+        if not suffix or not isinstance(encoded, str) or len(encoded) > 200_000:
+            break
+        try:
+            image = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            break
+        if not image:
+            break
+        with tempfile.NamedTemporaryFile(prefix="browser-screenshot-", suffix=suffix, delete=False) as out:
+            out.write(image)
+        result["content"].append({"type": "text", "text": f"截图文件：{out.name}"})
+        return
+    raise ToolError("浏览器没有返回可保存的截图。请重新截图。", "BROWSER_SCREENSHOT_INVALID")
+
+
+def handle_desktop_tool(msg_id, method: str, params: dict) -> None:
     try:
-        result = post("desktop-host", {"method": method, "params": params})
+        result = post("desktop-host", {"tool": DESKTOP_TOOL, "method": method, "params": params})
+        if DESKTOP_TOOL == "browser" and method == "tools/call" and not result.get("isError"):
+            arguments = params.get("arguments", {})
+            args = arguments.get("args")
+            # The browser's JSON argument accepts either an object or encoded JSON.
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = None
+            if (params.get("name") == "call_tool" and arguments.get("name") == "browser"
+                    and isinstance(args, dict) and args.get("action") == "screenshot"):
+                try:
+                    save_browser_screenshot(result)
+                except OSError:
+                    raise ToolError("截图无法写入本次运行的临时目录，请重试。", "BROWSER_SCREENSHOT_SAVE_FAILED") from None
     except ToolError as error:
         if method == "tools/list":
             send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": str(error)}})
@@ -509,8 +548,8 @@ def handle(message: dict) -> None:
         }})
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
-    elif DESKTOP_HOST and method in ("tools/list", "tools/call"):
-        worker = threading.Thread(target=handle_host, args=(msg_id, method, params), daemon=True)
+    elif DESKTOP_TOOL and method in ("tools/list", "tools/call"):
+        worker = threading.Thread(target=handle_desktop_tool, args=(msg_id, method, params), daemon=True)
         _calls.append(worker)
         worker.start()
     elif method == "tools/list":

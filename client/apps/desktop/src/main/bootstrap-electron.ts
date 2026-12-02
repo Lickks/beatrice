@@ -498,6 +498,7 @@ import {
   getCodexProxyAuthInjectionState,
 } from './maker-host/codex-proxy-host.js';
 import {
+  createTeamBrowserMcpServer,
   disposeBrowserRuntime,
   registerBrowserBackendIpc,
   setBrowserSessionUploadRootResolver,
@@ -1877,7 +1878,13 @@ async function enterMainLocalSession(): Promise<authManager.AuthState> {
 }
 registerTeamIpc();
 void app.whenReady().then(() => {
-  if (isAwbProductModeEnabled()) startTeamDesktopHost(() => getPluginRegistry().isEnabled('host-exec'));
+  if (isAwbProductModeEnabled()) {
+    startTeamDesktopHost({
+      hostEnabled: () => getPluginRegistry().isEnabled('host-exec'),
+      browserEnabled: () => getPluginRegistry().isEnabled('browser'),
+      createBrowserServer: createTeamBrowserMcpServer,
+    });
+  }
 });
 
 // ── 资源用量面板 IPC ─────────────────────────────────────────────────

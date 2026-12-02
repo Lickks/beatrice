@@ -201,7 +201,7 @@ def test_turn_env_carries_run_marker(monkeypatch: pytest.MonkeyPatch) -> None:
                         credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     for engine in ("claude", "codex"):
-        payload = {"run_id": "trn_real", "builtin_tools": {"ssh": False, "docs": False}, "engine": engine,
+        payload = {"run_id": "trn_real", "builtin_tools": {"ssh": False, "host": False, "browser": False, "docs": False}, "engine": engine,
                    "model": "m", "run_token": "t", "env": {reaper.RUN_ENV: "spoof"}}
         monkeypatch.setattr(runner, "_claude_options", lambda: {})
         env = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).env

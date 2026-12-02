@@ -1,4 +1,4 @@
-"""Route an employee's host MCP to the desktop that initiated this run."""
+"""Route an employee's desktop MCP tools to the desktop that initiated this run."""
 
 from __future__ import annotations
 
@@ -119,6 +119,7 @@ class Call:
     node_id: str
     target: tuple[str, str]
     method: str
+    tool: str
     params: dict
     result: asyncio.Future
     delivered: bool = False
@@ -147,7 +148,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamForbidden("当前桌面没有有效的设备标识。请重新登录 Beatrice。", "host_device_required")
         return target
 
-    def validate(run_token: str, node_id: str) -> tuple[tm.TeamRun, tuple[str, str]]:
+    def validate(run_token: str, node_id: str, tool: str) -> tuple[tm.TeamRun, tuple[str, str]]:
         from awb_cp.team.runs import ACTIVE
 
         with ctx.session() as session:
@@ -158,7 +159,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             employee = session.get(tm.TeamEmployee, run.employee_id)
             if failure := ctx.services["runs"].access_failure(session, run):
                 raise TeamForbidden("任务权限已变更，本次运行不能使用本机工具。", failure[0])
-            if employee is None or not employee.host_enabled:
+            if tool == "host" and (employee is None or not employee.host_enabled):
                 raise TeamForbidden("数字员工的「本机命令执行」已关闭。请在员工能力中开启后重试。", "host_employee_disabled")
             device = bound_device(run)
             if not device or not run.originator_user_id:
@@ -197,7 +198,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                 pass
                             if await request.is_disconnected():
                                 raise TeamError("本机文件回传请求已取消。", "host_call_unavailable", status=409)
-                            _, target = await asyncio.to_thread(validate, call.run_token, call.node_id)
+                            _, target = await asyncio.to_thread(validate, call.run_token, call.node_id, call.tool)
                             if target != call.target:
                                 raise TeamForbidden("本机工具请求已失效。", "host_call_unavailable")
                             online_device(target)
@@ -234,7 +235,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 call_id = device.pending.pop()
                 if call := calls.get(call_id):
                     call.delivered = True
-                    return ok({"id": call_id, "runId": call.run_id, "method": call.method, "params": call.params})
+                    return ok({"id": call_id, "runId": call.run_id, "method": call.method,
+                               "tool": call.tool, "params": call.params})
             return ok(None)
         finally:
             device.poll = False
@@ -245,12 +247,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         call = own_call(call_id)
         if call.method != _CALL or call.prepared:
             raise TeamForbidden("本机工具请求不能重复准备。", "host_call_unavailable")
-        run, target = await asyncio.to_thread(validate, call.run_token, call.node_id)
+        run, target = await asyncio.to_thread(validate, call.run_token, call.node_id, call.tool)
         if target != call.target or calls.get(call_id) is not call or call.prepared:
             raise TeamForbidden("本机工具请求已失效。", "host_call_unavailable")
         call.prepared = True
         name = call.params.get("name")
-        if name not in _FILE_TOOLS:
+        if call.tool != "host" or name not in _FILE_TOOLS:
             return ok(None)
         args = call.params.get("arguments", {})
         path = args.get("serverPath")
@@ -268,6 +270,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/desktop-host/{call_id}/result")
     async def result(call_id: str, body: dict = Body()) -> Any:
         call = own_call(call_id)
+        if call.tool == "browser":
+            _, target = await asyncio.to_thread(validate, call.run_token, call.node_id, call.tool)
+            if target != call.target or calls.get(call_id) is not call or call.result.done():
+                raise TeamForbidden("浏览器请求已失效。", "host_call_unavailable")
         value = body.get("result")
         if not isinstance(value, dict):
             raise TeamError("本机工具返回的数据格式有误。", "host_result_invalid")
@@ -300,20 +306,24 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         node_id = await asyncio.to_thread(authenticate_node, ctx, request, authorization)
         token = body.get("token")
         method = body.get("method")
+        tool = body.get("tool")
         params = body.get("params", {})
-        if not isinstance(token, str) or method not in (_LIST, _CALL) or not isinstance(params, dict):
+        if (not isinstance(token, str) or method not in (_LIST, _CALL)
+                or tool not in ("host", "browser") or not isinstance(params, dict)):
             raise TeamError("本机工具请求参数有误。", "host_request_invalid")
         if method == _CALL and (not isinstance(params.get("name"), str)
                                 or not isinstance(params.get("arguments", {}), dict)):
             raise TeamError("本机工具请求参数有误。", "host_request_invalid")
-        run, target = await asyncio.to_thread(validate, token, node_id)
+        if tool == "browser" and method == _CALL and params["name"] not in ("list_tools", "call_tool"):
+            raise TeamError("未知的浏览器工具。", "host_request_invalid")
+        run, target = await asyncio.to_thread(validate, token, node_id, tool)
         loop = asyncio.get_running_loop()
         device = online_device(target)
-        call = Call(run.id, token, node_id, target, method, params, loop.create_future())
+        call = Call(run.id, token, node_id, target, method, tool, params, loop.create_future())
         if call.is_download:
             deadline = loop.time() + _CALL_TIMEOUT
             async with download_turn(request, device, call):
                 return await dispatch(device, call, deadline - loop.time())
-        if any(active.target == target and active.method == method and not active.is_download for active in calls.values()):
+        if any(active.target == target and active.tool == tool and active.method == method and not active.is_download for active in calls.values()):
             raise TeamError("发起设备正在处理另一个本机工具请求。请稍后重试。", "host_device_busy", status=409)
         return await dispatch(device, call, 30 if method == _LIST else _CALL_TIMEOUT)

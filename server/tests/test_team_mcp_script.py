@@ -83,8 +83,8 @@ class FakeNode:
         return 200, {"result": {"echo": name, "args": args}}
 
 
-def run_session(messages: list[dict], env: dict[str, str], cwd: Path) -> tuple[dict[Any, dict], str, str]:
-    proc = subprocess.run([sys.executable, str(SCRIPT)], input="".join(json.dumps(m) + "\n" for m in messages),
+def run_session(messages: list[dict], env: dict[str, str], cwd: Path, *args: str) -> tuple[dict[Any, dict], str, str]:
+    proc = subprocess.run([sys.executable, str(SCRIPT), *args], input="".join(json.dumps(m) + "\n" for m in messages),
                           capture_output=True, text=True, env={**os.environ, **env}, cwd=cwd, timeout=60)
     by_id = {}
     for line in proc.stdout.splitlines():
@@ -100,6 +100,32 @@ def call(i: int, name: str, args: Any) -> dict:
 
 def payload(msg: dict) -> dict:
     return json.loads(msg["result"]["content"][0]["text"])
+
+
+def test_browser_relay_keeps_image_and_saves_attachable_file_outside_worktree(tmp_path: Path) -> None:
+    image = b"\x89PNG\r\n\x1a\n"
+    block = {"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/png"}
+
+    class BrowserNode(FakeNode):
+        def answer(self, path: str, body: dict) -> tuple[int, dict]:
+            assert path.endswith("/desktop-host") and body["tool"] == "browser" and body["token"] == TOKEN
+            return 200, {"result": {"content": [block]}}
+
+    node = BrowserNode()
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+    try:
+        out, _, _ = run_session([call(1, "browser", '{"action":"screenshot"}')],
+                                {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN,
+                                 "TMPDIR": str(tmp_path)}, workdir, "--desktop-browser")
+        screenshot, file = out[1]["result"]["content"]
+        assert screenshot == block
+        path = Path(file["text"].removeprefix("截图文件："))
+        assert path.parent == tmp_path and path.read_bytes() == image
+        assert not list(workdir.iterdir())
+    finally:
+        node.server.shutdown()
+        node.server.server_close()
 
 
 def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:

@@ -568,6 +568,8 @@ export interface ResolvedBrowserScreenshot {
 
 /** Browser automation MCP host deps. Core browser execution is injected by host. */
 export interface BrowserMcpDeps {
+  /** Team runs use the desktop's external Agent browser and its existing settings. */
+  teamDesktop?: boolean;
   getRuntime(): BrowserControlRuntime;
   /** Increments when the host replaces the active backend. */
   getBackendRevision?(): number;

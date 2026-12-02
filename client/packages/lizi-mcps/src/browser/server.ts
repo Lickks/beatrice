@@ -11,6 +11,13 @@ import browserWorkflowRules from './prompts/rules/browser-workflow.md?raw';
 /** key → markdown body. Bundled into list_tools responses ONCE per category. */
 const RULES: Record<string, string> = {
   'browser-workflow': browserWorkflowRules,
+  'team-browser-workflow': [
+    '浏览器在发起任务的桌面运行，使用外置 Agent 专用窗口。',
+    '用 open + afterSnapshot 获取元素 ref，点击或填写后重新观察页面。',
+    '用 read 读可见正文，extract 取结构化数据，screenshot 截图。',
+    '需要登录时，可请用户先在 Agent 专用浏览器登录，再继续当前任务。',
+    '批量操作用 batch (最多八步)，失败后先确认页面状态，再继续操作。',
+  ].join('\n'),
 };
 
 const D_LIST_TOOLS =
@@ -27,10 +34,10 @@ const D_CALL_TOOL =
 
 const CATEGORY_ENUM = ['browser'] as const;
 
-function registerListToolsEntry(server: McpServer, registry: BrowserToolRegistry): void {
+function registerListToolsEntry(server: McpServer, registry: BrowserToolRegistry, teamDesktop?: boolean): void {
   server.tool(
     'list_tools',
-    D_LIST_TOOLS,
+    teamDesktop ? '查看外置 Agent 浏览器的用法和规则。' : D_LIST_TOOLS,
     {
       category: z.enum(CATEGORY_ENUM).optional().describe('工具类目。不传时返回所有类目概览。'),
     },
@@ -88,10 +95,10 @@ function registerListToolsEntry(server: McpServer, registry: BrowserToolRegistry
   );
 }
 
-function registerCallToolEntry(server: McpServer, registry: BrowserToolRegistry): void {
+function registerCallToolEntry(server: McpServer, registry: BrowserToolRegistry, teamDesktop?: boolean): void {
   server.tool(
     'call_tool',
-    D_CALL_TOOL,
+    teamDesktop ? '调用 browser 操作任务绑定桌面的外置 Agent 浏览器。用 open、snapshot、act、read、screenshot 或 batch。' : D_CALL_TOOL,
     {
       name: z.string().describe('工具名，浏览器操作传 browser'),
       args: jsonObjectArg('工具参数(JSON 对象)。不确定 schema 时可先传 {} 触发错误反馈。'),
@@ -107,7 +114,7 @@ export function createBrowserMcpServer(deps: BrowserMcpDeps): McpServer {
   });
   const registry = new BrowserToolRegistry();
   registerBrowserTools(registry, deps);
-  registerListToolsEntry(server, registry);
-  registerCallToolEntry(server, registry);
+  registerListToolsEntry(server, registry, deps.teamDesktop);
+  registerCallToolEntry(server, registry, deps.teamDesktop);
   return server;
 }

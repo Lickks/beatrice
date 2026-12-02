@@ -2,6 +2,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { expect, it, vi } from 'vitest';
 
 type FilePermission = () => { token: string };
@@ -70,10 +71,10 @@ it('keeps concurrent file grants isolated within the same run', async () => {
   mocks.request.mockImplementation(async (route: string, payload: unknown, signal: AbortSignal) => {
     if (route === 'poll') {
       polls += 1;
-      if (polls === 1) return { id: 'upload', runId: 'same-run', method: 'tools/call', params: { name: 'host_upload' } };
+      if (polls === 1) return { id: 'upload', runId: 'same-run', tool: 'host', method: 'tools/call', params: { name: 'host_upload' } };
       if (polls === 2) {
         await started.promise;
-        return { id: 'download', runId: 'same-run', method: 'tools/call', params: { name: 'host_download' } };
+        return { id: 'download', runId: 'same-run', tool: 'host', method: 'tools/call', params: { name: 'host_download' } };
       }
       signal.throwIfAborted();
       return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
@@ -86,13 +87,67 @@ it('keeps concurrent file grants isolated within the same run', async () => {
   });
 
   try {
-    startTeamDesktopHost(() => true);
+    startTeamDesktopHost({
+      hostEnabled: () => true,
+      browserEnabled: () => false,
+      createBrowserServer: () => { throw new Error('Browser tool was not requested'); },
+    });
     await expect(results.download.promise).resolves.toMatchObject({ result: { content: [{ text: 'download' }] } });
     release.resolve();
     await expect(results.upload.promise).resolves.toMatchObject({ result: { content: [{ text: 'upload,upload' }] } });
   } finally {
     release.resolve();
-    mocks.onQuit.mock.calls[0]?.[1]();
+    mocks.onQuit.mock.lastCall?.[1]();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+it('routes browser calls independently of host permissions and checks the browser switch', async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), 'beatrice-team-browser-'));
+  const results = { open: deferred<unknown>(), closed: deferred<unknown>() };
+  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'external browser' }] }));
+  let polls = 0;
+  let browserEnabled = true;
+  const request = { runId: 'same-run', tool: 'browser', method: 'tools/call', params: { name: 'call_tool' } };
+  mocks.request.mockClear();
+  mocks.getPath.mockReturnValue(profile);
+  mocks.request.mockImplementation(async (route: string, payload: unknown, signal: AbortSignal) => {
+    if (route === 'poll') {
+      polls += 1;
+      if (polls === 1) return { ...request, id: 'open' };
+      if (polls === 2) {
+        await results.open.promise;
+        browserEnabled = false;
+        return { ...request, id: 'closed' };
+      }
+      signal.throwIfAborted();
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    }
+    if (route === 'open/prepare') return null;
+    if (route === 'open/result') results.open.resolve(payload);
+    else if (route === 'closed/result') results.closed.resolve(payload);
+    else throw new Error(`Unexpected request: ${route}`);
+    return null;
+  });
+
+  try {
+    startTeamDesktopHost({
+      hostEnabled: () => false,
+      browserEnabled: () => browserEnabled,
+      createBrowserServer: () => {
+        const server = new McpServer({ name: 'browser-test', version: '1.0.0' });
+        server.tool('call_tool', execute);
+        return server;
+      },
+    });
+    await expect(results.open.promise).resolves.toMatchObject({ result: { content: [{ text: 'external browser' }] } });
+    await expect(results.closed.promise).resolves.toMatchObject({
+      result: { isError: true, content: [{ text: expect.stringContaining('关闭了「浏览器」') }] },
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(mocks.request.mock.calls.map(([route]) => route)).not.toContain('closed/prepare');
+  } finally {
+    mocks.onQuit.mock.lastCall?.[1]();
     await rm(profile, { recursive: true, force: true });
   }
 });

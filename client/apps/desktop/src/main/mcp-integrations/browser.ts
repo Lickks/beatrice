@@ -18,7 +18,7 @@ import {
   type BrowserControlRuntime,
 } from '@cindy/browser-control-runtime';
 
-import type { BrowserMcpDeps } from '@cindy/mcps';
+import { createBrowserMcpServer, type BrowserMcpDeps } from '@cindy/mcps';
 
 import { createLogger } from '../logger.js';
 import { genericOAuthSecretIo } from '../secrets/providerSecretStore.js';
@@ -522,6 +522,19 @@ export function getBrowserMcpDeps(): {
     supportsSemanticQueries: () => backendController.kind === 'rsb-webview',
     logger,
   };
+}
+
+export function createTeamBrowserMcpServer() {
+  const { resolveScreenshot, compressInlineImage, logger } = getBrowserMcpDeps();
+  return createBrowserMcpServer({
+    teamDesktop: true,
+    getRuntime: () => externalBackend,
+    resolveScreenshot,
+    compressInlineImage,
+    supportsResourceDownloads: () => false,
+    supportsSemanticQueries: () => false,
+    logger,
+  });
 }
 
 /**

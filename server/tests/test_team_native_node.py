@@ -861,7 +861,7 @@ def test_explicit_claude_fork_keeps_resume_across_workspace_change(monkeypatch, 
     monkeypatch.setattr(runner, '_claude_options', lambda: {})
     anchor = {'session_id': 'source-sdk', 'assistant_uuid': 'selected-assistant', 'fork_session': True}
     data = {**payload(), 'prompt': 'RESUMED', 'fresh_prompt': 'FRESH',
-        'builtin_tools': {'ssh': False, 'docs': False},
+        'builtin_tools': {'ssh': False, 'host': False, 'browser': False, 'docs': False},
         'resume': {'session_id': 'source-sdk', 'work_dir': '/source-work', 'resume_anchor': anchor}}
     request = runner.build_turn_request(SimpleNamespace(), data, cwd='/target-work', node_session_id='target', ssh=None)
     assert request.resume_id == 'source-sdk' and request.prompt == 'RESUMED'

@@ -104,6 +104,11 @@ const ACTIONS = [
   'batch',
 ] as const;
 
+const TEAM_ACTIONS = [
+  'status', 'tabs', 'open', 'focus', 'close', 'snapshot', 'screenshot',
+  'navigate', 'dialog', 'act', 'extract', 'read', 'batch',
+] as const satisfies readonly (typeof ACTIONS)[number][];
+
 const batchFields: Partial<Record<(typeof ACTIONS)[number], readonly string[]>> = {
   open: ['action', 'url', 'afterSnapshot'],
   navigate: ['action', 'url', 'afterSnapshot', 'timeoutMs'],
@@ -641,8 +646,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
   }
   const actKind = actKindSchema(deps);
   const elementQuery = elementQuerySchema(deps);
+  const actionSchema: z.ZodType<(typeof ACTIONS)[number]> = deps.teamDesktop ? z.enum(TEAM_ACTIONS) : z.enum(ACTIONS);
   const inputShape = {
-    action: z.enum(ACTIONS).describe('浏览器操作类型'),
+    action: actionSchema.describe('浏览器操作类型'),
     steps: z.array(z.record(z.string(), z.unknown())).min(1).max(8).optional()
       .describe('仅 batch 使用。第一步 open，或在批次参数提供 targetId。支持 navigate、snapshot、extract、read 和 act（click、select、type、wait）；wait 使用 selector、textGone、loadState 或 timeMs。'),
     backend: z
@@ -882,8 +888,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
   const tool = {
     name: 'browser',
     category: 'browser' as const,
-    description:
-      '浏览器自动化统一入口。通过 action 选择 status/start/tabs/navigate/snapshot/screenshot/act 等操作; ' +
+    description: deps.teamDesktop
+      ? '操作任务绑定桌面上的外置 Agent 浏览器。用 open 与 afterSnapshot 获取元素 ref，随后用 act 操作。也可以读取页面、截图或用 batch 连续操作。'
+      : '浏览器自动化统一入口。通过 action 选择 status/start/tabs/navigate/snapshot/screenshot/act 等操作; ' +
       'status 返回实际浏览器模式; setBackend 切换并保存全局浏览器模式(内置 rsb-webview / 外置 external)。' +
       '两种浏览器直连时均可访问用户电脑可达的内网 HTTP(S) 地址。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。' +
       'batch 在同一标签页顺序执行最多 8 个已知步骤，任一步失败即停止。' +
@@ -891,10 +898,13 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       '优先使用 snapshot 返回的 ref 执行 click/type/press,不要猜测 CSS selector。' +
       'act/open/navigate/upload 可带 afterSnapshot:{}，一次返回动作结果和精简快照；可用 selector 限定区域。' +
       '注意:直接调用本工具时,wait/evaluate/saveResource 不是顶层 action(会报 INVALID_ARGS),它们只能作为 act 的 request.kind 子操作(配方 steps 里仅 wait/evaluate 是合法 DSL action,saveResource 在配方中同样不可用)。',
-    rules: ['browser-workflow'],
+    rules: [deps.teamDesktop ? 'team-browser-workflow' : 'browser-workflow'],
     inputShape,
     handler: async (args: Args, signal?: AbortSignal, assertBatchActive?: () => void): Promise<BrowserToolResult> => {
       try {
+        if (deps.teamDesktop && (args.request?.kind === 'evaluate' || args.request?.fn !== undefined)) {
+          return errorResult(args.action, '请通过 snapshot、read 或 extract 读取页面。');
+        }
         if (args.action === 'batch') return await runBatch(args, signal);
         if (args.steps !== undefined) return errorResult(args.action, 'steps 仅用于 batch');
         if (args.afterSnapshot && (!['act', 'open', 'navigate', 'upload'].includes(args.action)

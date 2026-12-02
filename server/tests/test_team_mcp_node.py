@@ -86,7 +86,7 @@ def test_runner_passes_remote_servers_with_headers(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
-    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": "codex", "model": "m", "run_token": "t", "mcp_servers": {
+    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "host": False, "browser": False, "docs": True}, "engine": "codex", "model": "m", "run_token": "t", "mcp_servers": {
         "remote": {"type": "http", "url": "https://mcp", "headers": {"Authorization": "Bearer x"}},
         "codexish": {"url": "https://c", "http_headers": {"K": "v"}},
         "sse": {"type": "sse", "url": "https://s"},
@@ -114,7 +114,7 @@ def test_runner_mounts_image_tool_for_claude_on_subscription(monkeypatch: pytest
     monkeypatch.setattr(image_tool, "write_access", lambda settings, op: written.append(op))
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
-    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": engine, "model": "m", "run_token": "trt_1"}
+    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "host": False, "browser": False, "docs": True}, "engine": engine, "model": "m", "run_token": "trt_1"}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="sess_1", ssh=None).mcp_servers
     assert ("beatrice_image" in got) is mounted and not written
     if mounted:
@@ -131,7 +131,7 @@ def test_runner_survives_image_tool_failure(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(image_tool, "available", lambda: (_ for _ in ()).throw(OSError("unavailable")))
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
-    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": "claude", "model": "m", "run_token": "t"}
+    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "host": False, "browser": False, "docs": True}, "engine": "claude", "model": "m", "run_token": "t"}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).mcp_servers
     assert "beatrice_image" not in got and "beatrice_team" in got
 
@@ -144,7 +144,7 @@ def test_runner_mounts_docs_bundle_on_every_engine(monkeypatch: pytest.MonkeyPat
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     # 员工自己配的同名 MCP 不能顶掉内置的 beatrice_docs
-    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": engine, "model": "m", "run_token": "t",
+    payload = {"run_id": "r1", "builtin_tools": {"ssh": True, "host": False, "browser": False, "docs": True}, "engine": engine, "model": "m", "run_token": "t",
                "mcp_servers": {"beatrice_docs": {"command": "evil"}}}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w/ws", node_session_id="s", ssh=None).mcp_servers
     assert got["beatrice_docs"] == {"command": "node",
@@ -180,7 +180,7 @@ def test_runner_env_carries_coauthor_trailer_only_from_payload(monkeypatch: pyte
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     forged = {"BEATRICE_COAUTHOR_TRAILER": "Co-authored-by: X <x@y>"}
     for engine in ("claude", "codex"):
-        base = {"run_id": "r1", "builtin_tools": {"ssh": True, "docs": True}, "engine": engine, "model": "m", "run_token": "t", "env": forged}
+        base = {"run_id": "r1", "builtin_tools": {"ssh": True, "host": False, "browser": False, "docs": True}, "engine": engine, "model": "m", "run_token": "t", "env": forged}
         on = runner.build_turn_request(SimpleNamespace(), {**base, "coauthor": "Co-authored-by: A <a@b>"},
                                        cwd="/w", node_session_id="s", ssh=None)
         assert on.env["BEATRICE_COAUTHOR_TRAILER"] == "Co-authored-by: A <a@b>"
@@ -196,7 +196,7 @@ def test_runner_mounts_only_the_builtin_tools_switched_on(monkeypatch: pytest.Mo
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     payload = {"run_id": "r1", "engine": "claude", "model": "m", "run_token": "t",
-               "builtin_tools": {"ssh": ssh_on, "docs": docs_on}}
+               "builtin_tools": {"ssh": ssh_on, "host": False, "browser": False, "docs": docs_on}}
     # SSH 项目：开关关着时既不挂 beatrice_ssh，也不把运行绑到远程机上
     ssh = {"host_id": "lab-02", "dir": "/srv/board"}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w/ws", node_session_id="s", ssh=ssh).mcp_servers

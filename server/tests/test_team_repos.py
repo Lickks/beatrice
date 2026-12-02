@@ -479,7 +479,7 @@ def test_agent_git_carries_the_token_only_to_gitlab(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     monkeypatch.setattr(runner, "_claude_options", lambda: {})
     for engine in ("claude", "codex"):
-        payload = {"run_id": "r1", "builtin_tools": {"ssh": False, "docs": False}, "engine": engine, "model": "m",
+        payload = {"run_id": "r1", "builtin_tools": {"ssh": False, "host": False, "browser": False, "docs": False}, "engine": engine, "model": "m",
                    "run_token": "t", "gitlab_hosts": ["http://10.0.9.222"],
                    "env": {"GITLAB_TOKEN": "glpat-x", "GITLAB_URL": "http://10.0.9.222/"}}
         env = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).env
