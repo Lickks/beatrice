@@ -6,6 +6,8 @@ Beatrice 是一个面向团队的自托管 AI 工作台。在团队自己的 Lin
 
 [部署服务端](docs/ops/部署手册-生产总览.md) · [五分钟上手](server/control-plane/docs-site/guide/quickstart.md) · [反馈问题](https://github.com/Lickks/beatrice/issues)
 
+![Beatrice Solo 桌面工作台（演示数据）](docs/assets/beatrice-solo-demo.png)
+
 ## 设计理念
 
 团队共用的是执行节点上的 **Claude 订阅**。每个人独立使用的是 **Beatrice 账号和工作环境**。
