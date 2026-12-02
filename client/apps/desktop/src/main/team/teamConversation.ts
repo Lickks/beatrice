@@ -70,8 +70,8 @@ interface ChatState {
   pendingLive: number;
   /** 还没收到 team_run_finished 的 run；有就说明这个对话还在跑，LRU 不回收 */
   activeRuns: Set<string>;
-  /** Recent successful node runs and their positions in the visible history. */
-  completedRuns: Map<string, number>;
+  /** Recent runs whose replies have ended, and their positions in the visible history. */
+  replyFinishedRuns: Map<string, number>;
   /** 最近一次读取投影的时间，用于 LRU 排序 */
   lastAccess: number;
   /** 上次回放返回的快照（数组已切片，可安全复用）；没有变化时直接返回它 */
@@ -200,7 +200,7 @@ export class TeamConversationReplayService {
     let chat = this.chats.get(chatId);
     if (!chat) {
       chat = { adapter: this.deps.createAdapter(), cursor: 0, generation: '', revision: 0, highWatermark: 0,
-        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), turnChangeStates: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve(), hydrated: false, needsSync: true, syncVersion: 0, pendingLive: 0, activeRuns: new Set(), completedRuns: new Map(), lastAccess: 0, dirty: true };
+        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), turnChangeStates: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve(), hydrated: false, needsSync: true, syncVersion: 0, pendingLive: 0, activeRuns: new Set(), replyFinishedRuns: new Map(), lastAccess: 0, dirty: true };
       this.chats.set(chatId, chat);
     }
     // 打开 / 对账都算一次访问；顺带把超出上限、久未打开且不在跑的投影 LRU 回收
@@ -241,7 +241,7 @@ export class TeamConversationReplayService {
           // 增量只切出新 seq 的那一小段（二分定位）；完整快照把流式增量压实
           events: reset ? compactStreamDeltas(state.events) : state.events.slice(firstEventAfterSeq(state.events, after)),
           anchors: state.anchors.slice(),
-          visibleRunIds: [...state.visibleRuns.keys()], completedRunIds: [...state.completedRuns.keys()], media: state.media.slice(),
+          visibleRunIds: [...state.visibleRuns.keys()], replyFinishedRunIds: [...state.replyFinishedRuns.keys()], media: state.media.slice(),
           turnChangeSets: [...state.turnChangeSets.values()].map(value => value.detail),
           next_cursor: state.cursor, high_watermark: state.highWatermark, generation: state.generation,
           revision: state.revision, ...(reset ? { reset: true as const } : {}) };
@@ -368,7 +368,7 @@ export class TeamConversationReplayService {
     state.cursor = 0; state.generation = ''; state.revision = 0; state.highWatermark = 0; state.resetSeq = 0;
     state.turnChangeSets.clear(); state.turnChangeStates.clear(); state.userAnchors.clear(); state.nativeSnapshots.clear();
     state.events = []; state.anchors = []; state.media = []; state.runAnchors.clear(); state.codexAnchors.clear(); state.visibleRuns.clear(); state.runs.clear(); state.runSeqs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.activeRuns.clear();
-    state.completedRuns.clear();
+    state.replyFinishedRuns.clear();
     state.dirty = true; state.lastSnapshot = undefined; state.epoch++;
   }
 
@@ -442,8 +442,8 @@ export class TeamConversationReplayService {
         }
         for (const [id, anchor] of state.userAnchors) if (!keep(anchor.seq)) state.userAnchors.delete(id);
         state.nativeSnapshots.clear();
-        for (const [runId, seq] of state.completedRuns) {
-          if (!keep(seq)) state.completedRuns.delete(runId);
+        for (const [runId, seq] of state.replyFinishedRuns) {
+          if (!keep(seq)) state.replyFinishedRuns.delete(runId);
         }
         for (const [runId, seq] of state.visibleRuns) {
           if (!keep(seq) || (raw.event.mode === 'before' && runId === raw.event.anchor_run_id)) state.visibleRuns.delete(runId);
@@ -479,6 +479,18 @@ export class TeamConversationReplayService {
         state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
         continue;
       }
+      const replyFinished = raw.event.type === 'team_reply_finished';
+      if (raw.direction === 'inbound' && (replyFinished ||
+          (raw.event.type === 'team_run_finished' && raw.event.status === 'completed')) &&
+          !state.replyFinishedRuns.has(raw.run_id)) {
+        state.replyFinishedRuns.set(raw.run_id, raw.seq);
+        // A stale pending head is recent. Keep history replay and IPC payload bounded.
+        if (state.replyFinishedRuns.size > 64) state.replyFinishedRuns.delete(state.replyFinishedRuns.keys().next().value!);
+      }
+      if (replyFinished) {
+        state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
+        continue;
+      }
       const firstEvent = state.events.length;
       if (raw.event.type === 'team_history_message') {
         // 存量已经翻译好的记录单独投影，绝不包装成虚构的 SDK 消息。
@@ -504,11 +516,6 @@ export class TeamConversationReplayService {
       if (raw.event.type === 'team_run_finished') {
         const status = raw.event.status;
         if (status !== 'completed' && status !== 'failed' && status !== 'cancelled') throw new Error('Invalid Team run status');
-        if (status === 'completed' && !state.completedRuns.has(raw.run_id)) {
-          state.completedRuns.set(raw.run_id, raw.seq);
-          // A stale pending head is recent. Keep history replay and IPC payload bounded.
-          if (state.completedRuns.size > 64) state.completedRuns.delete(state.completedRuns.keys().next().value!);
-        }
         events.push(...state.adapter.finish({ run_id: raw.run_id, generation: raw.generation, status,
           ...(typeof raw.event.error === 'string' ? { error: raw.event.error } : {}) }));
       } else if (raw.event.type !== 'team_run_started') {
@@ -796,6 +803,8 @@ export class TeamConversationReplayService {
       ...(incoming.source ? { source: incoming.source } : {}), ...(incoming.agentMeta ? { agentMeta: incoming.agentMeta } : {}) };
     const data = record(event.data) ? event.data : {};
     const prefix = `team:${raw.chat_id}:${raw.generation}:${raw.run_id}`;
+    const legacyMessage = raw.event.type === 'team_history_message' ? raw.event.message : null;
+    const legacyMessageId = record(legacyMessage) && typeof legacyMessage.id === 'string' ? legacyMessage.id : undefined;
     let persistId: string | undefined;
     let resolvedContent: string | undefined;
     let resultState = state.results.get(prefix);
@@ -839,6 +848,7 @@ export class TeamConversationReplayService {
     }
     this.attachAnchor(state, raw, persistId);
     state.events.push({ event, ...(persistId ? { persistId } : {}), ...(resolvedContent !== undefined ? { resolvedContent } : {}),
+      ...(legacyMessageId ? { legacyMessageId } : {}),
       createdAt: Date.parse(raw.created_at), runId: raw.run_id, seq: raw.seq, eventIndex: 0, generation: raw.generation, engine: raw.engine });
   }
 }

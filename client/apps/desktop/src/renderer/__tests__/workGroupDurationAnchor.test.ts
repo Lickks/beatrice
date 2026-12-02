@@ -18,6 +18,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { buildRenderItems, groupWorkRuns } from '../components/chat/MessageStream';
+import { attachCompletedWorkDetails, type RenderItem } from '../components/chat/messageWorkGroups';
 import type { ChatMessage } from '@/lib/makerChatStore';
 
 // ── 时间线基准(镜像真实 DB 证据的间隔) ─────────────────────────────────────
@@ -38,6 +39,64 @@ const mkAssistant = (id: string, content: string, createdAt?: string): ChatMessa
   role: 'assistant',
   content,
   ...(createdAt ? { createdAt } : {}),
+});
+
+it('provides one completed run detail entry for a plain reply or an existing work group', () => {
+  const assistant = { ...mkAssistant('answer', 'done', iso(3000)), turnCompleted: true };
+  const completion = { runId: 'run', finalClientId: 'answer', durationMs: 3000 };
+  const details = new Map([['answer', completion], ['thought', completion]]);
+  const base = mkUser('request', iso(0));
+  const withoutWork = groupWorkRuns(buildRenderItems([base, assistant]).items, false);
+  expect(attachCompletedWorkDetails(withoutWork, new Map())).toBe(withoutWork);
+  expect(attachCompletedWorkDetails(withoutWork, details).at(-2))
+    .toMatchObject({ type: 'work_group', detailsRunId: 'run', children: [], durationMs: 3000 });
+
+  const withWork = groupWorkRuns(buildRenderItems([base, mkThinking('thought', iso(1500), 700), assistant]).items, false);
+  const decorated = attachCompletedWorkDetails(withWork, details);
+  expect(decorated).toHaveLength(withWork.length);
+  expect(decorated.filter(item => item.type === 'work_group')).toMatchObject([
+    { type: 'work_group', detailsRunId: 'run', children: [{ type: 'message' }] },
+  ]);
+});
+
+it('attributes a queued work group to its children instead of the following run', () => {
+  const first = { runId: 'r1', finalClientId: 'reply-1', durationMs: 3000 };
+  const second = { runId: 'r2', finalClientId: 'reply-2', durationMs: 4000 };
+  const grouped = groupWorkRuns(buildRenderItems([
+    mkUser('send-1', iso(0)),
+    mkUser('send-2', iso(500)),
+    mkThinking('thought-1', iso(1700), 700),
+    { ...mkAssistant('reply-1', 'one', iso(3000)), turnCompleted: true },
+    { ...mkAssistant('reply-2', 'two', iso(4000)), turnCompleted: true },
+  ]).items, false);
+  const decorated = attachCompletedWorkDetails(grouped, new Map([
+    ['thought-1', first], ['reply-1', first], ['reply-2', second],
+  ]));
+  expect(decorated.filter(item => item.type === 'work_group')).toMatchObject([
+    { detailsRunId: 'r1' },
+    { detailsRunId: 'r2', children: [] },
+  ]);
+});
+
+it('reuses each native activity group nested inside a mixed queued turn', () => {
+  const first = { runId: 'r1', finalClientId: 'reply-1' };
+  const second = { runId: 'r2', finalClientId: 'reply-2' };
+  const grouped = groupWorkRuns(buildRenderItems([
+    mkUser('send-1', iso(0)),
+    mkUser('send-2', iso(500)),
+    mkThinking('thought-1', iso(1700), 700),
+    { ...mkAssistant('reply-1', 'one', iso(3000)), turnCompleted: true },
+    mkThinking('thought-2', iso(3700), 700),
+    { ...mkAssistant('reply-2', 'two', iso(4000)), turnCompleted: true },
+  ]).items, false);
+  const decorated = attachCompletedWorkDetails(grouped, new Map([
+    ['thought-1', first], ['reply-1', first], ['thought-2', second], ['reply-2', second],
+  ]));
+  const detailGroups = (rows: readonly RenderItem[]): [string, number][] => rows.flatMap(row =>
+    row.type !== 'work_group' ? [] : row.detailsRunId
+      ? [[row.detailsRunId, row.children.length]]
+      : detailGroups(row.children));
+  expect(detailGroups(decorated)).toEqual([['r1', 1], ['r2', 1]]);
 });
 
 /** 一次性到达的 thinking:createdAt≈结束时刻,自记时长只有到达窗口的毫秒级。 */

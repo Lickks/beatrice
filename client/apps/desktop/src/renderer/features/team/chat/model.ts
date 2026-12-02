@@ -43,6 +43,7 @@ export interface ChatDraftRestore {
 }
 
 export interface ChatMessage {
+  stopped?: boolean;
   id: string;
   chat_id: string;
   role: 'user' | 'assistant';

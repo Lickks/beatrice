@@ -63,14 +63,31 @@ describe('Team replay boundary', () => {
         { run_id: 'tctrl_command', run_seq: 1 })]),
     ]);
     vi.mocked(h.adapter.finish).mockReturnValue([]);
-    expect(snapshotOf(await h.service.replay({ chatId: 'chat' })).completedRunIds).toEqual([]);
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat' })).replyFinishedRunIds).toEqual([]);
     expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 1 }))).toMatchObject({
-      events: [], completedRunIds: ['run'], next_cursor: 2,
+      events: [], replyFinishedRunIds: ['run'], next_cursor: 2,
     });
-    expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 })).completedRunIds).toEqual(['run']);
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 })).replyFinishedRunIds).toEqual(['run']);
     expect(snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 3 }))).toMatchObject({
-      reset: true, completedRunIds: [],
+      reset: true, replyFinishedRunIds: [],
     });
+  });
+
+  it('replays a finished reply before the run ends without finishing the adapter', async () => {
+    const h = harness([
+      page([raw(1, { type: 'team_run_started' })]),
+      page([raw(2, { type: 'team_reply_finished' })]),
+      page([raw(3, { type: 'team_run_finished', status: 'failed' })]),
+    ]);
+    const input = { chatId: 'chat' };
+    await h.service.replay(input);
+    expect(snapshotOf(await h.service.replay({ ...input, afterSeq: 1 }))).toMatchObject({
+      events: [], replyFinishedRunIds: ['run'], next_cursor: 2,
+    });
+    expect(h.adapter.accept).not.toHaveBeenCalled();
+    expect(h.adapter.finish).not.toHaveBeenCalled();
+    await h.service.replay({ ...input, afterSeq: 2 });
+    expect(h.adapter.finish).toHaveBeenCalledWith({ run_id: 'run', generation: 'g1', status: 'failed' });
   });
 
   it('重新进页面不带reset时复用已有投影：只从游标往后补，返回完整快照，不重新转换旧事件', async () => {
@@ -150,12 +167,13 @@ describe('Team replay boundary', () => {
   it('显式投影存量历史，不把legacy喂进SDK adapter', async () => {
     const h = harness([page([
       raw(1, { type: 'team_history_message', message: { role: 'user', type: 'text', content: 'user' } }),
-      raw(2, { type: 'team_history_message', message: { type: 'text', content: 'answer' } }),
+      raw(2, { type: 'team_history_message', message: { id: 'legacy-message', type: 'text', content: 'answer' } }),
       raw(3, { type: 'team_history_message', message: { type: 'tool_use', call_id: 'call', tool: 'Read', input: { path: 'a' } } }),
       raw(4, { type: 'team_history_message', message: { type: 'tool_result', call_id: 'call', output: 'full historical result' } }),
     ])]);
     const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events.map(row => row.event.type)).toEqual(['text', 'tool_use', 'tool_result_full']);
+    expect(result.events[0]).toMatchObject({ legacyMessageId: 'legacy-message', persistId: expect.stringContaining(':text:2:') });
     expect(result.events[2].resolvedContent).toBe('full historical result');
     expect(h.adapter.start).not.toHaveBeenCalled();
     expect(h.adapter.accept).not.toHaveBeenCalled();

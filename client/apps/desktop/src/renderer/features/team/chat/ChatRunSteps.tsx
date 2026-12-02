@@ -71,6 +71,15 @@ function Note({ children, onMount }: { children: ReactNode; onMount?: () => void
   return <div className="flex items-center gap-1.5 px-2 py-1 text-13 text-[var(--text-tertiary)]">{children}</div>;
 }
 
+export function RunDetailsButton({ runId, onDetails }: { runId: string; onDetails: (runId: string) => void }) {
+  const { t } = useTranslation('teamChat');
+  return (
+    <button type="button" className="self-start px-2 text-13 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]" onClick={() => onDetails(runId)}>
+      {t('steps.details')}
+    </button>
+  );
+}
+
 /** 结束了的一轮：回复上方的「已工作 Ns ›」，展开时才取执行记录（回复正文、失败时的报错不再重复列出）。 */
 export function ReplySteps({
   runId,
@@ -104,11 +113,7 @@ export function ReplySteps({
     const details: WorkGroupChild = {
       kind: 'rendered',
       key: 'details',
-      renderNode: () => (
-        <button type="button" className="self-start px-2 text-13 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]" onClick={() => onDetails(runId)}>
-          {tc('steps.details')}
-        </button>
-      ),
+      renderNode: () => <RunDetailsButton runId={runId} onDetails={onDetails} />,
     };
     if (state === 'error') {
       return [

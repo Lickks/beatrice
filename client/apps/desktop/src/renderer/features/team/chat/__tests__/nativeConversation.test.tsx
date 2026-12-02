@@ -6,17 +6,40 @@ const bus = vi.hoisted(() => ({ emit: (_event: unknown) => {} }));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof bus.emit) => { bus.emit = handler; } }));
 import { createInitialState, reduceConversationEvent } from '@/lib/makerChatStore';
 import { __resetComposerTypingActivityForTest, markComposerTypingActivity } from '@/lib/composerTypingActivity';
-import { conversationMessages, conversationTurnChangeSets, useTeamConversation, useConversationRunMetadata } from '../useTeamConversation';
+import { completedNativeWorkDetails, conversationMessages, conversationTurnChangeSets, nativeWorkTranscript, useTeamConversation, useConversationRunMetadata } from '../useTeamConversation';
+import type { ChatMessage } from '../model';
 import { teamQueryClient } from '../../query/client';
 const runApi = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../../api', () => ({ teamApi: runApi }));
 
 const entry = (seq: number, event: TeamConversationEvent['event'], overrides: Partial<TeamConversationEvent> = {}): TeamConversationEvent => ({ event, persistId: `m${seq}`, createdAt: 1700000000000 + seq, runId: 'r1', seq, eventIndex: 0, generation: 'g1', engine: 'codex', ...overrides });
-const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], turnChangeSets: [], visibleRunIds: ['r1'], completedRunIds: [], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
+const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], turnChangeSets: [], visibleRunIds: ['r1'], replyFinishedRunIds: [], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
 const replay = vi.fn();
 beforeEach(() => { replay.mockReset(); window.electronAPI = { team: { replayConversation: replay } } as never; });
 
 describe('Team raw conversation projection', () => {
+  it('opens native work details only after successful completion and keeps a stopped run out of the next transcript', () => {
+    const messages = [
+      { clientId: 'other', role: 'assistant', content: 'old stopped run' },
+      { clientId: 'command', role: 'tool_use', content: '', toolUseId: 'tool', toolName: 'Bash' },
+      { clientId: 'result', role: 'tool_result', content: 'out', toolUseId: 'tool' },
+      { clientId: 'answer', role: 'assistant', content: 'acc-pong' },
+    ] as const;
+    const messageRuns = { other: 'stopped', command: 'r1', result: 'r1', answer: 'r1' };
+    const metadata = new Map([['answer', { run_id: 'r1', elapsed_ms: 750 } as ChatMessage]]);
+    const run = { id: 'r1', model: 'glm-5.3-flash', status: 'running', usage: {
+      input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0,
+    } };
+    expect(completedNativeWorkDetails(messages, messageRuns, metadata, new Map([['r1', run]])).size).toBe(0);
+    const completed = new Map([['r1', { ...run, status: 'completed' }]]);
+    expect(completedNativeWorkDetails(messages, messageRuns, metadata, completed).get('answer'))
+      .toEqual({ runId: 'r1', finalClientId: 'answer', durationMs: 750 });
+    expect(nativeWorkTranscript(messages, messageRuns, 'r1')).toMatchObject([
+      { type: 'tool_use', tool: 'Bash', call_id: 'tool' },
+      { type: 'tool_result', output: 'out', call_id: 'tool' },
+      { type: 'text', content: 'acc-pong' },
+    ]);
+  });
   it('replaces replay turn details and anchors each card to the actual CP user id for its run', async () => {
     const detail = { id: 'set-1', anchorRunId: 'r1', anchorClientId: 'native-event-id', isReversible: true, diffs: [{ id: 'diff-1' }] };
     replay.mockResolvedValueOnce(page([], { turnChangeSets: [detail as never] }));

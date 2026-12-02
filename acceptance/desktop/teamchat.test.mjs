@@ -42,7 +42,7 @@ async function login(username, password) {
 }
 
 /** 团队空间 + 一个「整个团队空间」可调用的数字员工；收尾先删空间，再删数字员工的 AI 账号。 */
-async function spaceWithEmployee() {
+async function spaceWithEmployee(engine = 'claude', { instructions } = {}) {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   let emp = null;
@@ -53,8 +53,14 @@ async function spaceWithEmployee() {
       await admin('admin_operator_delete', { name: emp.username });
     }
   });
+  let model = TEAM_MODEL;
+  if (engine === 'codex') {
+    const { models } = await api('GET', `/team/v1/spaces/${space.id}/models?engine=codex`);
+    model = (models.find(entry => entry.id === TEAM_MODEL) ?? models[0])?.id;
+    assert.ok(model, '没有可用于测试的 Codex 模型');
+  }
   emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+    body: { name: accName('emp'), engine, model, access: 'space', instructions },
   });
   return { space, emp };
 }
@@ -236,15 +242,30 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 });
 
 test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详情」）、排队消息编辑回输入框、停止、收到回复后「查看详情」看执行记录'), weekly, async () => {
-  const { space, emp } = await spaceWithEmployee();
-  await startChat(space, emp);
-  await sendText('先运行 `sleep 60` 再回复 OK');
+  const followUp = '只回复 acc-pong';
+  // Composer Markdown escapes the script's brackets. The employee fixture holds the raw script.
+  const { space, emp } = await spaceWithEmployee('claude', { instructions: fake(
+    { when: followUp, text: 'acc-pong' }, { bash: 'sleep 60' }, { text: 'OK' },
+  ) });
+  const chat = await openChat(space, emp, accName('queue-chat'));
+  await sendText('先运行 sleep 60，再回复 OK。');
 
   const status = page.getByRole('status', { name: '运行状态' });
   await status.waitFor({ timeout: 60_000 });
   assert.equal(await page.getByRole('button', { name: '查看详情', exact: true }).count(), 0, '运行中不该出现「查看详情」');
 
-  await sendText('acc 第二条');
+  // 用脚本固定首轮工具调用，再经公开入口明确排队。普通桌面发送可能插入当前轮。
+  await until(async () => {
+    const { events } = await api('GET', `/team/v1/chats/${chat.id}/events`);
+    return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
+      || event.message?.content?.some?.(block => block.type === 'tool_use'));
+  }, '首轮未调用工具，无法验证排队和停止', 120_000);
+  const active = await api('GET', `/team/v1/chats/${chat.id}/pending`);
+  assert.equal(active.status, 'running', '排队测试要求首轮仍在运行');
+  const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
+    body: { content: 'acc 第二条', locale: 'zh-CN', steer: false },
+  });
+  assert.equal(queued.queued, true, '公开入口没有把第二条消息排到首轮之后');
   const queue = page.locator('[aria-label="排队中的消息"]');
   await queue.getByText('acc 第二条').waitFor();
   await press(queue.getByRole('button', { name: '编辑（放回输入框）', exact: true }));
@@ -252,22 +273,83 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await queue.waitFor({ state: 'detached' });
 
   await input().fill('');
-  // 等 sleep 真跑起来再停：一轮还没产出就停，照 Multica 是把输入还回输入框，不写「已停止。」
-  await status.locator('[data-stage]').filter({ hasText: ' · ' }).waitFor({ timeout: 120_000 });
-  await press(page.getByRole('button', { name: '停止', exact: true }));
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await until(async () => (await api('GET', `/team/v1/runs/${active.run_id}`)).status === 'cancelled',
+    '首轮没有取消', 60_000);
   await status.waitFor({ state: 'detached', timeout: 60_000 });
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });
 
-  await sendText('只回复 acc-pong');
+  await sendText(followUp);
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-pong' });
   await reply.waitFor({ timeout: 300_000 });
   await status.waitFor({ state: 'detached', timeout: 60_000 });
-  await press(reply.getByRole('button', { name: /^已工作 / }));
-  await press(reply.getByRole('button', { name: '查看详情', exact: true }));
+  const completed = await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/messages`)).messages
+    .find((message) => message.role === 'assistant' && message.content === 'acc-pong'),
+  '续聊回复未保存');
+  assert.notEqual(completed.run_id, active.run_id);
+  const work = page.locator(`[data-work-run-id="${completed.run_id}"]`);
+  await press(work.getByRole('button', { name: /^已工作 / }));
+  await press(work.getByRole('button', { name: '查看详情', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
-  await dialog.locator('[data-seq]').first().waitFor({ timeout: 30_000 });
+  await dialog.locator('[data-seq]').getByText('acc-pong', { exact: true }).waitFor({ timeout: 30_000 });
+  assert.equal(await dialog.locator('[data-seq]').getByText('sleep 60').count(), 0);
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
+
+for (const engine of ['claude', 'codex']) {
+  test(acc.case('D-231', `最终回复后约半秒内收起运行状态且不回跳（${engine}）`), weekly, async () => {
+    const { space, emp } = await spaceWithEmployee(engine);
+    const chat = await openChat(space, emp, accName('timing-chat'));
+    const marker = `pong${randomBytes(4).toString('hex')}`;
+    await page.evaluate(marker => {
+      const timing = window.__accTeamReplyTiming = { replyAt: null, hiddenAt: null, startingAfterReply: false };
+      const observer = new MutationObserver(() => {
+        if (timing.replyAt === null && Array.from(document.querySelectorAll('[data-role="assistant"]'))
+          .some(row => row.textContent.includes(marker))) timing.replyAt = performance.now();
+        if (timing.replyAt === null) return;
+        const status = document.querySelector('[role="status"][aria-label="运行状态"]');
+        if (status?.querySelector('[data-stage="starting"]')) timing.startingAfterReply = true;
+        timing.hiddenAt = status ? null : (timing.hiddenAt ?? performance.now());
+      });
+      timing.stop = () => observer.disconnect();
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ['data-stage'] });
+    }, marker);
+    try {
+      await sendText(`只回复 ${marker}，不使用工具。`);
+      const result = await page.waitForFunction(() => {
+        const { replyAt, hiddenAt, startingAfterReply } = window.__accTeamReplyTiming;
+        if (hiddenAt === null || performance.now() - hiddenAt < 200) return null;
+        return { ms: hiddenAt - replyAt, startingAfterReply };
+      }, undefined, { timeout: 120_000 });
+      const timing = await result.jsonValue();
+      console.log(`D-231 ${engine} 状态收起时序 ${JSON.stringify(timing)}`);
+      let raw;
+      await until(async () => {
+        ({ events: raw } = await api('GET', `/team/v1/chats/${chat.id}/events`));
+        return raw.some(({ event }) => event.type === 'team_run_finished');
+      }, '没有收到本轮结束事件', 30_000);
+      const frames = raw.filter(({ direction, event }) => direction === 'inbound' && (
+        ['result', 'team_reply_finished', 'team_run_finished'].includes(event.type)
+        || event.method === 'turn/completed'
+        || (event.method === 'item/completed' && event.params?.item?.type === 'agentMessage')
+        || (event.type === 'assistant' && Array.isArray(event.message?.content)
+          && event.message.content.some(block => block.type === 'text' && block.text?.includes(marker)))));
+      console.log(`D-231 ${engine} 节点事件时序 ${JSON.stringify(frames.map(({ event, created_at, seq }) => ({
+        event: event.type ?? event.method, seq,
+        ms: Date.parse(created_at) - Date.parse(frames[0].created_at),
+      })))}`);
+      assert.equal(timing.startingAfterReply, false, '最终正文出现后状态回跳到「正在启动」');
+      // 给真机事件和渲染调度留 100 ms 余量，同时拒绝已复现的 847–960 ms 停留。
+      assert.ok(timing.ms <= 600, `正文出现后 ${timing.ms.toFixed(1)} ms 才收起运行状态`);
+    } finally {
+      await page.evaluate(() => {
+        window.__accTeamReplyTiming?.stop();
+        delete window.__accTeamReplyTiming;
+      });
+    }
+  });
+}
 
 test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip、只写员工名的员工 pill 和圆形发送钮'), async () => {
   const { space, emp } = await spaceWithEmployee();
