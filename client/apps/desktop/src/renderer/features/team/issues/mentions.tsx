@@ -119,6 +119,8 @@ function UnresolvedImage({ name }: { name: string }) {
   );
 }
 
+const renderUnavailableAttachmentImage = (alt: string) => <UnresolvedImage name={alt} />;
+
 /** 只读渲染里的附件文件链接：点开应用内预览 */
 function AttachmentFileLink({ blobId, name }: { blobId: string; name: string }) {
   const [open, setOpen] = useState(false);
@@ -181,6 +183,7 @@ export const TeamMarkdown = memo(function TeamMarkdown({ content, attachments, c
         cacheStaticComment={cacheStaticComment}
         renderLink={renderMentionLink}
         renderImage={renderImage}
+        renderUnavailableImage={renderUnavailableAttachmentImage}
         renderCodeBlock={renderTeamCodeBlock}
         extraRemarkPlugins={TEAM_REMARK_PLUGINS}
       />
