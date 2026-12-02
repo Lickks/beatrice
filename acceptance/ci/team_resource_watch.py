@@ -30,7 +30,7 @@ def candidate(row):
     return {key: row[key] for key in ("issue", "ticket", "mode", "version", "deadline")}
 
 
-def report(args, lock_free, *, now, batch_probe=None):
+def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
     scan = argparse.Namespace(action="scan", resource=args.resource, db=args.db)
     rows = execute(scan, now=now)
     renewed = set()
@@ -51,14 +51,14 @@ def report(args, lock_free, *, now, batch_probe=None):
     reservations = [candidate(row) for row in rows
                     if row["state"] == "reserved" and row["deadline"] > now
                     and (row["ticket"] in renewed or row["deadline"] <= now + RESERVATION - HANDOFF_GRACE)
-                    and lock_free(row["mode"])]
+                    and (row.get("batch") and reserve_batch is not None or lock_free(row["mode"]))]
     active = [row for row in rows if row["state"] != "waiting"]
     waiting = next((row for row in rows if row["state"] == "waiting" and row["deadline"] > now), None)
     recovery = None
     if (not reservations and len(active) == 1 and active[0]["state"] == "running"
             and active[0]["run_id"] and waiting
             and active[0]["deadline"] <= now + RUN_LIMIT - HANDOFF_GRACE
-            and lock_free("exclusive")):
+            and (waiting.get("batch") and reserve_batch is not None or lock_free("exclusive"))):
         owner = active[0]
         recovery = {"previous": {**candidate(owner), "run_id": owner["run_id"]}, "next": candidate(waiting)}
     if not reservations and recovery is None:
@@ -73,12 +73,19 @@ def report(args, lock_free, *, now, batch_probe=None):
             if key in observations and observations[key] != "ready":
                 reservations.remove(item)
                 continue
-            if key not in observations:
+            if reserve_batch:
+                observations[key] = reserve_batch(args.db, item, recovering=recovery is not None)
+            elif key not in observations:
                 observations[key] = probe(args.db, *key)
             state = observations[key]
             if state == "busy":
-                return None
-            item["batch_state"] = state
+                if recovery:
+                    return None
+                reservations.remove(item)
+            else:
+                item["batch_state"] = state
+    if not reservations and recovery is None:
+        return None
     return {"event": EVENT, "eventPayload": {"project": args.project, "resource": args.resource,
             "observed_at": now, "reserved": reservations, "recovery": recovery}}
 
@@ -189,7 +196,10 @@ def main():
         webhook = args.webhook_file.read_text(encoding="utf-8").strip()
         signing_secret = (args.signing_secret_file.read_text(encoding="utf-8").strip()
                           if args.signing_secret_file else None)
-        envelope = report(args, lock_free, now=int(time.time()))
+        reserve_batch = None
+        if args.resource == "lab" and os.name == "posix":
+            from team_resource_lease import reserve as reserve_batch
+        envelope = report(args, lock_free, now=int(time.time()), reserve_batch=reserve_batch)
         receipts = notify(args.db, webhook, envelope, signing_secret, args.retry_delivery) if envelope else []
         for receipt in receipts:
             log_message(f"资源交接投递 {receipt['delivery_id']} 状态 {receipt['status']}")

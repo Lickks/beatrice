@@ -2,7 +2,9 @@
 """Host-local admission queue. Existing dev/lab locks protect actual execution."""
 
 import argparse
+from hashlib import blake2s
 import json
+import os
 import re
 from pathlib import Path
 import sqlite3
@@ -17,13 +19,20 @@ RUN_LIMIT = 6 * 3600
 WEB_LIMIT = 6
 
 
-def batch_readiness(db_path, version, mode):
+def held_batch_socket(db_path, ticket):
+    return db_path.parent / "team-leases" / blake2s(ticket.encode(), digest_size=16).hexdigest()
+
+
+def batch_readiness(db_path, version, mode, held_fd=None):
     """The host installs a project-specific read-only probe beside its queue database."""
     path = db_path.parent / "lab-batch-probe"
     if not path.is_file():
         return "unconfigured"
     try:
-        result = subprocess.run([str(path), version, mode], stdout=subprocess.DEVNULL,
+        command = [str(path), version, mode]
+        if held_fd is not None:
+            command.append(str(held_fd))
+        result = subprocess.run(command, pass_fds=() if held_fd is None else (held_fd,), stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return "probe_error"
@@ -60,7 +69,15 @@ def transition(db, args, now):
     if row and (row["resource"], row["issue"]) != (args.resource, args.issue):
         raise ValueError("排队票据属于另一组资源或任务")
     if row and row["batch"] and args.action in ("claim", "recover-claim"):
-        state = batch_readiness(args.db, row["version"], row["mode"])
+        fds = getattr(args, "held_batch_fds", ())
+        expected = ("lab.lock",) if row["mode"] == "shared" else ("linux-desktop.lock", "lab.lock")
+        if not run_id or row["deadline"] <= now or len(fds) != len(expected) or any(
+            not os.path.samestat(os.fstat(fd), (args.db.parent / name).stat())
+            for fd, name in zip(fds, expected)
+        ):
+            raise ValueError("须通过 team_resource_lease.py 持锁领取批测票")
+        mode = "exclusive" if args.action == "recover-claim" else row["mode"]
+        state = batch_readiness(args.db, row["version"], mode, held_fd=fds[-1])
         if state != "ready":
             raise ValueError(f"共享批次未就绪（{state}），保留队首等待巡检")
     advance(db, args.resource, now)
@@ -126,6 +143,15 @@ def transition(db, args, now):
             (new, now + limit, run_id if new == "running" else None, ticket, old, run_id),
         ).rowcount != 1:
             raise ValueError("票据尚未轮到、已经使用或已过期")
+    elif args.action == "grant":
+        if not row or row["state"] != args.expected_state or row["deadline"] != args.expected_deadline:
+            return None
+        deadline = min(row["wait_deadline"], now + RESERVATION)
+        if deadline <= now:
+            return None
+        if row["state"] == "reserved":
+            db.execute("UPDATE tickets SET deadline = ? WHERE ticket = ?", (deadline, ticket))
+        return deadline
     elif args.action in ("renew", "discard"):
         # Compare with the watcher's snapshot. A different claim, reservation or
         # deadline means the employee or another checker already moved this ticket.
@@ -152,7 +178,7 @@ def transition(db, args, now):
     )
     state = row["state"] if row else "absent"
     if row and row["batch"] and state == "reserved" and args.action in ("enqueue", "status"):
-        if batch_readiness(args.db, row["version"], row["mode"]) != "ready":
+        if not held_batch_socket(args.db, ticket).is_socket():
             state = "waiting"
     return {"ticket": ticket, "state": state, "ready": [dict(item) for item in ready]}
 

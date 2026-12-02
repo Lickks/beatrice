@@ -4,8 +4,13 @@ set -eu
 sha=${1:?missing batch SHA}
 case ${2:?missing lock mode} in shared) flag=-s ;; exclusive) flag=-x ;; *) exit 2 ;; esac
 locks="$HOME/.beatrice-locks"
-exec 9>>"$locks/lab.lock"
-flock "$flag" -n 9 || exit 75
+if [ -n "${3:-}" ]; then
+  [ "/proc/self/fd/$3" -ef "$locks/lab.lock" ] || exit 2
+  flock "$flag" -n "$3" || exit 75
+else
+  exec 9>>"$locks/lab.lock"
+  flock "$flag" -n 9 || exit 75
+fi
 actual=$(git -C "$HOME/beatrice-lab/repo" rev-parse HEAD) || exit 2
 [ "$actual" = "$sha" ] && [ -r "$locks/lab.ready" ] || exit 1
 ids=$(docker inspect -f '{{.Id}}' beatrice-control-plane beatrice-node-a beatrice-node-b) || exit 2

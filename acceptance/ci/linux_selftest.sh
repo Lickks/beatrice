@@ -118,16 +118,30 @@ if [[ -n "$task_network" ]]; then
   trap 'exit 143' TERM
   printf 'task=%s\nsha=%s\nnetwork=%s\n' "$task_id" "$sha" "$network_id" > "$out/task-lab.txt"
 fi
-exec 8>>"$locks/linux-desktop.lock"
 start_stage desktop_lock
-wait_lock 8 linux-desktop "$locks/linux-desktop.owner"
+if [[ -n ${ACC_TEAM_LAB_FD:-} && -z ${ACC_TEAM_LINUX_DESKTOP_FD:-} ]]; then
+  echo '桌面批测需要独占工位票。' >&2
+  exit 2
+fi
+if [[ -n ${ACC_TEAM_LINUX_DESKTOP_FD:-} ]]; then
+  [[ "/proc/self/fd/$ACC_TEAM_LINUX_DESKTOP_FD" -ef "$locks/linux-desktop.lock" ]]
+  flock -n "$ACC_TEAM_LINUX_DESKTOP_FD"
+else
+  exec 8>>"$locks/linux-desktop.lock"
+  wait_lock 8 linux-desktop "$locks/linux-desktop.owner"
+fi
 desktop_locked=1
 printf '%s\n' "$owner" > "$locks/linux-desktop.owner"
 end_stage
 if [[ -z "$task_network" ]]; then
-  exec 9>>"$locks/lab.lock"
   start_stage lab_lock
-  wait_lock 9 lab "$locks/lab.owner"
+  if [[ -n ${ACC_TEAM_LAB_FD:-} ]]; then
+    [[ "/proc/self/fd/$ACC_TEAM_LAB_FD" -ef "$locks/lab.lock" ]]
+    flock -n "$ACC_TEAM_LAB_FD"
+  else
+    exec 9>>"$locks/lab.lock"
+    wait_lock 9 lab "$locks/lab.owner"
+  fi
   lab_locked=1
   echo "$owner $sha" > "$locks/lab.owner"
   end_stage

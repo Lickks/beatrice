@@ -97,8 +97,9 @@ class ResourceRecoveryTest(unittest.TestCase):
         ready = self.poll()
         self.assertEqual([(r["issue"], r["batch_state"]) for r in ready["reserved"]], [("A", "ready")])
         self.assertNotEqual(event_key(mismatch), event_key(ready))
-        self.change("claim", "A", run_id="owner")
-        self.assertEqual(self.change("finish", "A", run_id="owner")["ready"], [])
+        with self.assertRaisesRegex(ValueError, "持锁领取批测票"):
+            self.change("claim", "A", run_id="owner")
+        self.assertEqual(self.change("finish", "A")["ready"], [])
         self.now += 61
         self.assertEqual([r["issue"] for r in self.poll()["reserved"]], ["B"])
 
