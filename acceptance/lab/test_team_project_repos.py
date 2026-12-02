@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -168,14 +169,21 @@ def test_goal_on_a_new_gitlab_project_merges_through_review_and_is_achieved(cp: 
     created: list[str] = []
     with space_with_employees(cp, me) as (sid, made), gitlab_acc.connected(team, me, sid):
         try:
-            emp = new_employee(me, sid, made, engine=engine, access="space", custom_env=gitlab_acc.employee_env())
             project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("temp")}), "建项目")
             url = new_repo(me, project["id"], created, name=project["title"])["ref"]["git_url"]
+            repo_id = gitlab_acc.project_of(url)["id"]
+            employee_credential = gitlab_acc.api("POST", f"/projects/{repo_id}/access_tokens", {
+                "name": "acceptance-employee", "scopes": ["api", "write_repository"], "access_level": 30,
+                "expires_at": (date.today() + timedelta(days=1)).isoformat(),
+            })
+            emp = new_employee(me, sid, made, engine=engine, access="space", custom_env={
+                "GITLAB_URL": gitlab_acc.URL, "GITLAB_TOKEN": employee_credential["token"],
+            })
             rules = (f"Write a temperature conversion tool in project `{project['title']}`: `temp.py` in the repository "
                      "root with `c2f(c)` (Celsius to Fahrenheit) and `f2c(f)` (Fahrenheit to Celsius), standard library "
-                     "only. Create one issue in that project assigned to yourself for it; when that issue's work is done, "
-                     "call `merge_request_create` for it so it gets reviewed and merged into main; once it is merged, "
-                     "audit and submit.")
+                     "only. Create one issue in that project assigned to yourself for it. In the task run, commit "
+                     "the change and open the GitLab merge request to main from your own runtime. Call "
+                     "`merge_request_register` with its URL for review and merge. Once it is merged, audit and submit.")
             gid = new_goal(me, sid, emp, description=rules, done_when=TEMP_DONE_WHEN,
                            scope="temp.py in the repository root", constraints="Create no other files.")["id"]
             g = wait_for("目标经合并、评估达成", when(lambda: goal(me, gid), lambda x: x["status"] in ("achieved", "cancelled")
@@ -183,7 +191,10 @@ def test_goal_on_a_new_gitlab_project_merges_through_review_and_is_achieved(cp: 
             assert not g["paused"], f"目标被暂停了: {g['pause_reason']} {g['pause_detail']!r:.400}"
             assert_achieved_by_evaluation(me, sid, g)
             mrs = must(team("GET", f"/goals/{gid}", me), "读目标").get("merge_requests") or []
-            assert any(m["state"] == "merged" for m in mrs), f"没有经评估审过合并的合并请求: {mrs!r:.400}"
+            merged = next((m for m in mrs if m["state"] == "merged"), None)
+            assert merged, f"没有经评估审过合并的合并请求: {mrs!r:.400}"
+            mr = gitlab_acc.api("GET", f"/projects/{repo_id}/merge_requests/{merged['mr_iid']}")
+            assert mr["author"]["id"] == employee_credential["user_id"], "GitLab MR 作者应为员工账号"
             assert "def c2f" in (gitlab_acc.read_file(url, "main", "temp.py") or ""), "main 上没有 temp.py"
         finally:
             delete_repos(created)

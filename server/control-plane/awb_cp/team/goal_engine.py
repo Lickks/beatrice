@@ -854,8 +854,9 @@ GOAL_WORKFLOW = (
     "human said on the goal), rerun or recheck it and move it off `blocked` yourself. When a human answers on the "
     "goal, apply the answer to the issues it concerns (unblock, rerun, reassign, or block again with the new ask) so "
     "they never have to answer in each issue.\n"
-    "- Never merge into or push to a project's default branch yourself. When a branch is ready, have "
-    "`merge_request_create` called; the platform has it reviewed against the goal and merges it if it passes.\n"
+    "- Never merge into or push to a project's default branch yourself. Have the task employee open a GitLab "
+    "merge request from their runtime and submit its URL with `merge_request_register`. The platform reviews it "
+    "against the goal and merges it if the review passes.\n"
     "- **Before you submit, audit.** Treat completion as unproven. For every done condition, find the evidence that "
     "proves it on the current state — merged code, command output you saw this iteration, files that exist — not "
     "intent, memory or a plausible summary. Match the check to the condition's scope. Check that the scope and the "
@@ -930,8 +931,8 @@ def boundary_lines(session: Session, goal: tm.TeamGoal) -> str:
     from awb_cp.team.goals import goal_budget
 
     out = ["Rules the platform enforces:",
-           "- Merging into a default branch: use merge_request_create. The platform has the branch reviewed against "
-           "the goal and merges it if the review passes"]
+           "- For Git delivery, open a merge request from your runtime and pass its URL to merge_request_register. "
+           "The platform reviews it against the goal and merges it if the review passes."]
     budget = goal_budget(session, goal)
     if budget is not None:
         out.append(f"- Token budget: {budget['used']} of {budget['limit']} used (the goal pauses at the limit)")

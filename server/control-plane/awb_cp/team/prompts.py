@@ -447,8 +447,19 @@ def _project_context(f: _Facts) -> str:
     )
     from awb_cp.team.projects import primary_resource
 
-    if (primary := primary_resource(resources)) is not None and primary.kind == "svn":
+    primary = primary_resource(resources)
+    if primary is not None and primary.kind == "svn":
         out += _svn_rules(f, primary)
+    if primary is not None and (primary.ref_json or {}).get("source") == "git":
+        out += (
+            "To deliver a GitLab merge request, commit and push your task branch, then open the MR from this runtime "
+            "with your own GitLab credentials. You can create it on the first push with "
+            "`git push -o merge_request.create origin HEAD` (add `-o merge_request.target=<branch>` when targeting "
+            "a project-configured ref other than the repository default). If the branch is already pushed, use a configured `glab` "
+            "or the GitLab REST API with your own `GITLAB_TOKEN` for that GitLab instance. Include the task identifier "
+            "in the title. Share the MR URL in the task. For goal work, call `merge_request_register` with that URL "
+            "so the platform can review and merge it.\n\n"
+        )
     if f.issue is not None:
         from awb_cp.team.runs import pushed_branches
 

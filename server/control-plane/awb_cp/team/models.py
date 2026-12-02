@@ -1829,7 +1829,7 @@ class TeamGoal(ControlBase):
 
 
 class TeamMergeRequest(ControlBase):
-    """数字员工申请把任务分支合进主分支：平台在 GitLab 开 MR，目标下的先由独立评估审分支，通过了平台合并。"""
+    """数字员工登记在 GitLab 开好的 MR，目标下的先由独立评估审分支，通过了平台合并。"""
 
     __tablename__ = "team_merge_requests"
     __table_args__ = (
