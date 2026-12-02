@@ -827,7 +827,9 @@ export class TeamConversationReplayService {
       state.textBlocks.delete(prefix);
     } else if (event.type === 'text') {
       // vendor 的 delta/final 可能只有 final 才带 UUID；用块边界保持同一展示标识。
-      persistId = state.textBlocks.get(prefix) ?? `${prefix}:text:${raw.seq}:${state.events.length}`;
+      const legacyMessage = raw.event.type === 'team_history_message' ? raw.event.message : null;
+      persistId = record(legacyMessage) && typeof legacyMessage.id === 'string' ? legacyMessage.id
+        : state.textBlocks.get(prefix) ?? `${prefix}:text:${raw.seq}:${state.events.length}`;
       state.textBlocks.set(prefix, persistId);
       if (data.isFinal === true || data.delta === false) state.textBlocks.delete(prefix);
       event.data = { ...data, blockId: persistId };

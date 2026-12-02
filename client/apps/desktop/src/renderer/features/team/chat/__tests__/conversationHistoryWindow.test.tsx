@@ -43,6 +43,17 @@ describe('D-2211 Team metadata history window', () => {
     expect(conversationMessages(hook.result.current, messages, [], { hasMore: false, stoppedLabel: '已停止。' })
       .map(row => row.content)).toEqual(['user 0', 'assistant 0', '已停止。', 'user 1', 'assistant 1']);
   });
+  it('replaces the migrated copy of the same stopped message', async () => {
+    const raw = history('claude', 1);
+    raw.events[0].persistId = 'assistant-0';
+    raw.events[0].event = { type: 'text', data: { text: 'Stopped.', isFinal: true } };
+    replay.mockResolvedValue(raw);
+    const hook = renderHook(() => useTeamConversation('chat'));
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const stopped = { ...metadata(0, 'assistant'), content: 'Stopped.', stopped: true };
+    expect(conversationMessages(hook.result.current, [metadata(0, 'user'), stopped], [], { hasMore: false, stoppedLabel: '已停止。' })
+      .map(row => row.content)).toEqual(['user 0', '已停止。']);
+  });
   it.each(['claude', 'codex'] as const)('presents complete metadata-covered runs without truncating %s replay state or anchors', async (engine) => {
     const raw = history(engine);
     raw.turnChangeSets = [{ id: 'change-50', anchorRunId: 'run-50', anchorClientId: 'raw-50', diffs: [] }] as never;

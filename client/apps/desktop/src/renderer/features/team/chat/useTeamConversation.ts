@@ -185,7 +185,8 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
   const inHistoryWindow = (runId: string | null | undefined) => !history.hasMore || Boolean(runId &&
     (coveredRuns.has(runId) || pendingRuns.has(runId)));
   const failedRuns = new Set(metadata.filter((message) => message.failure_reason).map((message) => message.run_id));
-  const rows = raw.filter((message) => inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
+  const stoppedIds = new Set(metadata.filter((message) => message.stopped).map((message) => message.id));
+  const rows = raw.filter((message) => !stoppedIds.has(message.clientId) && inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
   const visible = new Set([...native.visibleRunIds, ...pendingRunIds]);
   // 已有原生回复的运行、已在列的消息 id：用 Set 查，不在 metadata 循环里反复扫原生消息（长对话是 原生数 × 元数据数）
   const repliedRuns = new Set(raw.filter(isConversationMetadataReply).map((row) => native.messageRuns[row.clientId]));

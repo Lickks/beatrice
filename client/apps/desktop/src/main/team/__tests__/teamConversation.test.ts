@@ -167,12 +167,13 @@ describe('Team replay boundary', () => {
   it('显式投影存量历史，不把legacy喂进SDK adapter', async () => {
     const h = harness([page([
       raw(1, { type: 'team_history_message', message: { role: 'user', type: 'text', content: 'user' } }),
-      raw(2, { type: 'team_history_message', message: { type: 'text', content: 'answer' } }),
+      raw(2, { type: 'team_history_message', message: { id: 'legacy-message', type: 'text', content: 'answer' } }),
       raw(3, { type: 'team_history_message', message: { type: 'tool_use', call_id: 'call', tool: 'Read', input: { path: 'a' } } }),
       raw(4, { type: 'team_history_message', message: { type: 'tool_result', call_id: 'call', output: 'full historical result' } }),
     ])]);
     const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events.map(row => row.event.type)).toEqual(['text', 'tool_use', 'tool_result_full']);
+    expect(result.events[0].persistId).toBe('legacy-message');
     expect(result.events[2].resolvedContent).toBe('full historical result');
     expect(h.adapter.start).not.toHaveBeenCalled();
     expect(h.adapter.accept).not.toHaveBeenCalled();
