@@ -244,20 +244,18 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详情」）、排队消息编辑回输入框、停止、收到回复后「查看详情」看执行记录'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('queue-chat'));
-  const started = accName('started');
-  await sendText(`先公开回复 ${started}，再运行 sleep 60，最后回复 OK。`);
+  await sendText(fake({ bash: 'sleep 60' }, { text: 'OK' }));
 
   const status = page.getByRole('status', { name: '运行状态' });
   await status.waitFor({ timeout: 60_000 });
   assert.equal(await page.getByRole('button', { name: '查看详情', exact: true }).count(), 0, '运行中不该出现「查看详情」');
 
-  // 等首轮已实际调用工具，再用公开入口明确排队。普通桌面发送可能插入当前轮。
+  // 用脚本固定首轮工具调用，再经公开入口明确排队。普通桌面发送可能插入当前轮。
   await until(async () => {
     const { events } = await api('GET', `/team/v1/chats/${chat.id}/events`);
     return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
       || event.message?.content?.some?.(block => block.type === 'tool_use'));
   }, '首轮未调用工具，无法验证排队和停止', 120_000);
-  await page.locator('[data-role="assistant"]').getByText(started).first().waitFor({ timeout: 30_000 });
   const active = await api('GET', `/team/v1/chats/${chat.id}/pending`);
   assert.equal(active.status, 'running', '排队测试要求首轮仍在运行');
   const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
@@ -277,7 +275,7 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await status.waitFor({ state: 'detached', timeout: 60_000 });
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });
 
-  await sendText('只回复 acc-pong');
+  await sendText(fake({ text: 'acc-pong' }));
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-pong' });
   await reply.waitFor({ timeout: 300_000 });
   await status.waitFor({ state: 'detached', timeout: 60_000 });
