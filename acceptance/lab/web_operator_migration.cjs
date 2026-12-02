@@ -55,6 +55,20 @@ async function waitForBatch() {
   throw new Error("batch did not finish; temporary account cleanup deferred");
 }
 
+async function assertReadableDialog(page, dialog) {
+  assert.equal(await page.locator("main > .page-body").isVisible(), false);
+  const columns = await dialog.getByRole("columnheader").evaluateAll((cells) =>
+    cells.map((cell) => {
+      const { left, width } = cell.getBoundingClientRect();
+      return { left, width };
+    }),
+  );
+  assert.equal(columns.length, 3);
+  assert.ok(columns.every(({ left, width }, i) =>
+    width >= 80 && (i === 0 || left >= columns[i - 1].left + columns[i - 1].width - 1),
+  ), "account, node and result must occupy separate readable columns");
+}
+
 async function run() {
   const nodes = (await cpRpc("admin_node_list")).nodes;
   const destination = nodes.find((node) => node.id === target);
@@ -90,6 +104,7 @@ async function run() {
     await confirm.waitFor({ timeout: 35000 });
     await dialog.getByText("跳过 · 目标节点与当前节点相同").waitFor();
     assert.equal(await confirm.isEnabled(), true);
+    await assertReadableDialog(page, dialog);
     await save("C-27-confirm");
     await confirm.click();
     await dialog.getByText("批量迁移进度", { exact: true }).waitFor();
@@ -115,6 +130,7 @@ async function run() {
       .getByRole("cell", { name: /^跳过/ });
     await skippedStatus.waitFor();
     assert.match(await skippedStatus.innerText(), /目标节点与当前节点相同/);
+    await assertReadableDialog(page, dialog);
     await save("C-27-progress");
     for (const account of [first, second]) {
       const { node, node_token: token } = await login(account);
