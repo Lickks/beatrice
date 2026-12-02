@@ -1529,6 +1529,39 @@ class TeamVcsConnection(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamGitHubInstallation(ControlBase):
+    __tablename__ = "team_github_installations"
+    __table_args__ = (
+        UniqueConstraint("space_id", "installation_id", name="uq_team_github_space_installation"),
+        Index("idx_team_github_installation", "installation_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    installation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    account_login: Mapped[str] = mapped_column(String(256), nullable=False)
+    repositories: Mapped[Any] = mapped_column(JSON, nullable=False)
+    connected_by: Mapped[str] = _id()
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamGitHubSetup(ControlBase):
+    __tablename__ = "team_github_setups"
+    __table_args__ = (
+        UniqueConstraint("state_hash", name="uq_team_github_setup_state"),
+        Index("idx_team_github_setup_space", "space_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    user_id: Mapped[str] = _id()
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    expires_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamPullRequest(ControlBase):
     __tablename__ = "team_pull_requests"
     __table_args__ = (
@@ -1539,6 +1572,11 @@ class TeamPullRequest(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     connection_id: Mapped[str] = _id()
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'gitlab'"))
+    github_repo_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    github_private: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    github_base: Mapped[str | None] = mapped_column(String(640), nullable=True)
+    github_snapshot_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     #: path_with_namespace
     repo: Mapped[str] = mapped_column(String(512), nullable=False)
     number: Mapped[int] = mapped_column(Integer, nullable=False)

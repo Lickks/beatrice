@@ -52,6 +52,7 @@ MODULES = (
     "issue_unread",
     "usage",
     "vcs",
+    "github_vcs",
     # 追加建设项 24–32（ADR-0026）
     "handoff",
     "delegation",

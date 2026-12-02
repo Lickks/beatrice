@@ -215,6 +215,39 @@ describe('CodeSettings', () => {
       Promise.resolve(path.endsWith('/vcs/connections') ? connections : STATUSES),
     );
 
+  it('opens GitHub authorization and refreshes the connections after the callback', async () => {
+    const url = 'https://github.com/apps/beatrice-test/installations/new?state=fixture';
+    let connected = false;
+    api.get.mockImplementation((path: string) => {
+      if (path.endsWith('/github/connect/setup1')) {
+        connected = true;
+        return Promise.resolve({ status: 'connected' });
+      }
+      if (path.endsWith('/github')) return Promise.resolve({
+        configured: true, paused: false,
+        connections: connected ? [{ id: 'gh1', account_login: 'acme', connected_by: 'user' }] : [],
+      });
+      return Promise.resolve(path.endsWith('/vcs/connections') ? [] : STATUSES);
+    });
+    api.post.mockResolvedValue({ id: 'setup1', url });
+    render(<CodeSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    expect(await screen.findByText('GitHub · acme')).toBeTruthy();
+    expect(window.electronAPI.openExternal).toHaveBeenCalledWith(url);
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/github/connect');
+  });
+
+  it('shows GitHub connection status but gives members no management controls', async () => {
+    space.role = 'member';
+    api.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/github')
+      ? { configured: true, paused: true, connections: [{ id: 'gh1', account_login: 'acme', connected_by: 'user' }] }
+      : path.endsWith('/vcs/connections') ? [] : STATUSES));
+    render(<CodeSettings />);
+    expect(await screen.findByText('github.paused')).toBeTruthy();
+    expect(within(screen.getByTestId('github-connection')).queryByRole('button')).toBeNull();
+    expect(within(screen.getByTestId('github-hosting')).queryByRole('button')).toBeNull();
+  });
+
   it('连接后显示一次 Webhook 地址和密钥', async () => {
     routeGet([]);
     api.post.mockResolvedValue({

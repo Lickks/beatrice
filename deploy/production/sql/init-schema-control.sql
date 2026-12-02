@@ -736,6 +736,31 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	KEY idx_team_employees_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_github_installations (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	installation_id BIGINT NOT NULL,
+	account_login VARCHAR(256) NOT NULL,
+	repositories JSON NOT NULL,
+	connected_by VARCHAR(64) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_space_installation UNIQUE (space_id, installation_id),
+	KEY idx_team_github_installation (installation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_github_setups (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	state_hash VARCHAR(64) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	expires_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_setup_state UNIQUE (state_hash),
+	KEY idx_team_github_setup_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_goal_iterations (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -1179,6 +1204,11 @@ CREATE TABLE IF NOT EXISTS team_pull_requests (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
 	connection_id VARCHAR(64) NOT NULL, 
+	provider VARCHAR(16) NOT NULL DEFAULT 'gitlab',
+	github_repo_id BIGINT,
+	github_private BOOL NOT NULL DEFAULT 0,
+	github_base VARCHAR(640),
+	github_snapshot_stale BOOL NOT NULL DEFAULT 0,
 	repo VARCHAR(512) NOT NULL, 
 	number INTEGER NOT NULL, 
 	title VARCHAR(1024) NOT NULL, 

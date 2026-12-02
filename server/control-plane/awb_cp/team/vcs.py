@@ -342,7 +342,8 @@ def connection_view(row: tm.TeamVcsConnection, base_url: str) -> dict[str, Any]:
 
 def _ci_current(pr: tm.TeamPullRequest) -> bool:
     """CI 只在属于当前 head commit 时展示；推了新 commit 还没跑流水线就不显示。"""
-    return bool(pr.ci_sha) and (not pr.head_sha or pr.ci_sha == pr.head_sha)
+    return (pr.provider != "github" or pr.state in OPEN_STATES) and bool(pr.ci_sha) and (
+        not pr.head_sha or pr.ci_sha == pr.head_sha)
 
 
 #: GitLab detailed_merge_status → 卡片上的合并状态；其余（流水线没过、讨论没解决、没审批……）都算「暂不能合并」
@@ -364,7 +365,9 @@ def pr_view(pr: tm.TeamPullRequest, link: tm.TeamIssuePullRequest | None = None,
     current = _ci_current(pr)
     view: dict[str, Any] = {
         "id": pr.id,
-        "provider": "gitlab",
+        "provider": pr.provider,
+        "snapshot_stale": pr.github_snapshot_stale,
+        "revision": pr.github_base,
         "connection_id": pr.connection_id,
         "repo": pr.repo,
         "repo_owner": owner,
@@ -405,7 +408,7 @@ def _link_source(link: tm.TeamIssuePullRequest, pr: tm.TeamPullRequest, identifi
 
 
 def _label(pr: tm.TeamPullRequest) -> str:
-    return f"!{pr.number}"
+    return f"#{pr.number}" if pr.provider == "github" else f"!{pr.number}"
 
 
 # ---------------------------------------------------------------------------
@@ -507,6 +510,11 @@ def maybe_auto_complete(session: Session, ctx: TeamContext, issue_id: str) -> bo
     d = decide(session, issue, prs)
     if d["state"] != "all_merged":
         return False
+    from awb_cp.team.github_vcs import can_refresh
+
+    if any(pr.provider == "github" and (not can_refresh(session, pr)
+            or issue.project_id not in repository_projects(session, pr)) for pr in prs):
+        return False
     prev = issue.status
     try:
         # 尽力而为（Multica pr_auto_complete 同）：改状态失败（目标状态被删、工作流拦截……）只记日志，
@@ -529,9 +537,7 @@ def issue_pull_requests(session: Session, issue: tm.TeamIssue, principals: acces
     space = session.get(tm.TeamSpace, issue.space_id)
     ident = f"{space.issue_prefix}-{issue.number}" if space else ""
     linked = _linked(session, issue.id)
-    hidden = access.hidden_projects(session, issue.space_id, principals) if linked else set()
-    if hidden:
-        linked = [(link, pr) for link, pr in linked if hidden.isdisjoint(pull_request_projects(session, pr))]
+    linked = [(link, pr) for link, pr in linked if pull_request_visible(session, pr, principals)]
     return {
         "pull_requests": [pr_view(pr, link, ident) for link, pr in linked],
         "auto_complete": decide(session, issue, [pr for _, pr in linked]),
@@ -562,8 +568,8 @@ def _issue_by_identifier(session: Session, space: tm.TeamSpace, ident: str) -> t
                                                      tm.TeamIssue.number == int(number)))
 
 
-def reconcile_auto_links(session: Session, space: tm.TeamSpace, pr: tm.TeamPullRequest, body: str
-                         ) -> tuple[list[str], set[str]]:
+def reconcile_auto_links(session: Session, space: tm.TeamSpace, pr: tm.TeamPullRequest, body: str,
+                         *, allowed_issue_ids: set[str] | None = None) -> tuple[list[str], set[str]]:
     """让自动关联与 PR 的认领一致。返回（关联后的任务 id，关联集合变了的任务 id）。手动关联不动。"""
     idents, closing = claimed_identifiers(pr.title, body, pr.branch)
     linked: list[str] = []
@@ -572,7 +578,7 @@ def reconcile_auto_links(session: Session, space: tm.TeamSpace, pr: tm.TeamPullR
     now = iso()
     for ident in idents:
         issue = _issue_by_identifier(session, space, ident)
-        if issue is None:
+        if issue is None or allowed_issue_ids is not None and issue.id not in allowed_issue_ids:
             continue
         link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
         if link is not None and link.excluded:
@@ -785,16 +791,24 @@ def diff_status(item: dict[str, Any]) -> str:
     return "modified"
 
 
-def pull_request_diff(ctx: TeamContext, pr_id: str) -> dict[str, Any]:
+def pull_request_diff(ctx: TeamContext, pr_id: str, principals: access.Principals = None) -> dict[str, Any]:
     """MR 的逐文件改动（GitLab ``merge_requests/:iid/diffs``，用团队空间的连接令牌）。文件超过
     DIFF_PER_PAGE × DIFF_MAX_PAGES 个或 diff 文本超过 DIFF_MAX_BYTES 时截断，``truncated`` 为真，界面引导去 GitLab 看全的。
     GitLab 自己判为太大 / 二进制没有 diff 文本的文件带 ``too_large``。"""
     with ctx.session() as session:
         pr = session.get(tm.TeamPullRequest, pr_id)
-        conn = session.get(tm.TeamVcsConnection, pr.connection_id) if pr is not None else None
-        if pr is None or conn is None:
+        if pr is None:
             raise TeamNotFound("pull request not found", "team_vcs_pr_not_found")
-        instance, token, repo, number, url = conn.instance_url, conn.access_token, pr.repo, pr.number, pr.html_url
+        github = pr.provider == "github"
+        if not github:
+            conn = session.get(tm.TeamVcsConnection, pr.connection_id)
+            if conn is None:
+                raise TeamNotFound("pull request not found", "team_vcs_pr_not_found")
+            instance, token, repo, number, url = conn.instance_url, conn.access_token, pr.repo, pr.number, pr.html_url
+    if github:
+        from awb_cp.team.github_vcs import diff
+
+        return diff(ctx, pr_id, principals)
     base = f"/projects/{quote(repo, safe='')}/merge_requests/{number}/diffs"
     files: list[dict[str, Any]] = []
     size = 0
@@ -829,7 +843,7 @@ def watched_pull_requests(session: Session, pull_request_id: str | None = None) 
     linked = select(link.pull_request_id).join(w, w.issue_id == link.issue_id).where(
         w.enabled.is_(True), link.excluded.is_(False), w.condition_json["type"].as_string() == "pull_request",
         w.condition_json["event"].as_string() == "conflicts", or_(target.is_(None), target == link.pull_request_id))
-    query = select(pr).where(pr.id.in_(linked), pr.state.in_(OPEN_STATES))
+    query = select(pr).where(pr.id.in_(linked), pr.provider == "gitlab", pr.state.in_(OPEN_STATES))
     if pull_request_id is not None:
         query = query.where(tm.TeamPullRequest.id == pull_request_id)
     return list(session.scalars(query))
@@ -1016,30 +1030,72 @@ def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> 
                        "merge request has been synced", "team_vcs_pr_not_found")
 
 
+def resolve_link_target(session: Session, space_id: str, body: dict[str, Any],
+                        principals: access.Principals) -> tm.TeamPullRequest:
+    try:
+        pr = find_pull_request(session, space_id, body)
+    except TeamNotFound:
+        url = str(body.get("url") or "").strip()
+        if not url.lower().startswith("https://github.com/"):
+            raise
+        from awb_cp.team.github_vcs import resolve_url
+
+        return resolve_url(session, space_id, url, principals)
+    require_pull_request(session, pr, space_id, principals)
+    return pr
+
+
+def repository_projects(session: Session, pr: tm.TeamPullRequest) -> set[str]:
+    resource = tm.TeamProjectResource
+    connection = session.get(tm.TeamVcsConnection, pr.connection_id) if pr.provider == "gitlab" else None
+    if connection:
+        instance = urlparse(connection.instance_url)
+        repo = (instance.hostname, "/".join(p for p in (instance.path.strip("/"), pr.repo) if p))
+    elif pr.provider == "github":
+        repo = ("github.com", pr.repo.lower())
+    elif normalized := normalize_pr_url(pr.html_url):
+        parsed = urlparse(normalized[0])
+        repo = (parsed.hostname, parsed.path.rsplit("/", 2)[0].removesuffix("/-").strip("/"))
+    else:
+        return set()
+    projects = set()
+    for row in session.scalars(select(resource).where(resource.space_id == pr.space_id, resource.kind == "awb")):
+        ref = row.ref_json or {}
+        if ref.get("source") != "git":
+            continue
+        registered = git_url_project(ref.get("git_url") or "")
+        if registered and pr.provider == "github":
+            registered = (registered[0], registered[1].lower())
+        if registered == repo:
+            projects.add(row.project_id)
+    return projects
+
+
 def pull_request_projects(session: Session, pr: tm.TeamPullRequest) -> set[str]:
-    I, L, R = tm.TeamIssue, tm.TeamIssuePullRequest, tm.TeamProjectResource
+    I, L = tm.TeamIssue, tm.TeamIssuePullRequest
     projects = set(session.scalars(select(I.project_id).join(L, L.issue_id == I.id).where(
         I.space_id == pr.space_id, I.project_id.is_not(None), L.pull_request_id == pr.id, L.excluded.is_(False),
     )))
-    connection = session.get(tm.TeamVcsConnection, pr.connection_id)
-    if connection is not None:
-        instance = urlparse(connection.instance_url)
-        repo = (instance.hostname, "/".join(p for p in (instance.path.strip("/"), pr.repo) if p))
-        for resource in session.scalars(select(R).where(R.space_id == pr.space_id, R.kind == "awb")):
-            ref = resource.ref_json or {}
-            if ref.get("source") == "git" and git_url_project(ref.get("git_url") or "") == repo:
-                projects.add(resource.project_id)
-    return projects
+    return projects | repository_projects(session, pr)
+
+
+def pull_request_visible(session: Session, pr: tm.TeamPullRequest, principals: access.Principals,
+                         hidden: set[str] | None = None) -> bool:
+    if pr.provider == "github" and pr.github_private:
+        from awb_cp.team.github_vcs import active_grants
+
+        if not principals or not repository_projects(session, pr) or not active_grants(
+                session, pr.space_id, pr.github_repo_id):
+            return False
+    hidden = access.hidden_projects(session, pr.space_id, principals) if hidden is None else hidden
+    return not hidden or hidden.isdisjoint(pull_request_projects(session, pr))
 
 
 def require_pull_request(session: Session, pr: tm.TeamPullRequest | None, space_id: str,
                          principals: access.Principals) -> set[str]:
-    if pr is None or pr.space_id != space_id:
-        raise TeamNotFound("merge request not found", "team_vcs_pr_not_found")
-    projects = pull_request_projects(session, pr)
-    if any(not access.allows(session, space_id, pid, principals) for pid in projects):
-        raise TeamNotFound("merge request not found", "team_vcs_pr_not_found")
-    return projects
+    if pr is None or pr.space_id != space_id or not pull_request_visible(session, pr, principals):
+        raise TeamNotFound("pull request not found", "team_vcs_pr_not_found")
+    return pull_request_projects(session, pr)
 
 
 def resolve_synced_pull_request(session: Session, issue: tm.TeamIssue, ref: str, *,
@@ -1059,8 +1115,11 @@ def resolve_synced_pull_request(session: Session, issue: tm.TeamIssue, ref: str,
     if re.fullmatch(r"[!#]?[0-9]{1,10}", ref):
         number = int(ref.lstrip("!#"))
         hidden = access.hidden_projects(session, issue.space_id, principals)
-        matches = [row for row in session.scalars(query.where(pr.number == number).order_by(pr.repo, pr.id))
-                   if not hidden or hidden.isdisjoint(pull_request_projects(session, row))]
+        query = query.where(pr.number == number)
+        if ref.startswith(("#", "!")):
+            query = query.where(pr.provider == ("github" if ref.startswith("#") else "gitlab"))
+        matches = [row for row in session.scalars(query.order_by(pr.repo, pr.id))
+                   if pull_request_visible(session, row, principals, hidden)]
         if len(matches) > 1:
             raise TeamError(f"number {number} matches several linked merge requests; use the full URL or ID",
                             "team_vcs_pr_ambiguous", data={"candidates": [
@@ -1123,7 +1182,7 @@ def _adopt_orphan_prs(session: Session, conn: tm.TeamVcsConnection) -> None:
     # ponytail: 一个空间同时连多个 GitLab 实例、断开一个再连另一个时会接错；真有多实例再按 html_url 的主机匹配
     live = select(tm.TeamVcsConnection.id).where(tm.TeamVcsConnection.space_id == conn.space_id)
     session.execute(update(tm.TeamPullRequest)
-                    .where(tm.TeamPullRequest.space_id == conn.space_id,
+                    .where(tm.TeamPullRequest.space_id == conn.space_id, tm.TeamPullRequest.provider == "gitlab",
                            tm.TeamPullRequest.connection_id.not_in(live))
                     .values(connection_id=conn.id))
 
@@ -1258,9 +1317,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                       user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue = load_issue(session, issue_id, user["id"])
-            pr = find_pull_request(session, issue.space_id, body)
             principals = access.member(user["id"])
-            require_pull_request(session, pr, issue.space_id, principals)
+            pr = resolve_link_target(session, issue.space_id, body, principals)
             link_pull_request(session, ctx, issue, pr, user["id"])
             return ok(issue_pull_requests(session, issue, principals))
 
@@ -1283,7 +1341,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if linked is None or linked.excluded:
                 raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
             require_pull_request(session, session.get(tm.TeamPullRequest, pr_id), issue.space_id, access.member(user["id"]))
-        return ok(pull_request_diff(ctx, pr_id))
+        return ok(pull_request_diff(ctx, pr_id, access.member(user["id"])))
 
     @router.put("/v1/issues/{issue_id}/pr-auto-complete")
     def set_auto_complete(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1317,32 +1375,33 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     ctx.tools.register(
         "issue_pull_requests", category="issue", input_schema=schema,
-        description="GitLab merge requests linked to an issue, with state (open/draft/merged/closed), CI "
+        description="GitHub pull requests and GitLab merge requests linked to an issue, with provider and state (open/draft/merged/closed), CI "
                     "(passed/failed/pending), changed_files (file count, may be '1000+'), line_stats (verified additions and deletions or null), merge_status on the current "
                     "commit of an open one (mergeable / conflict / behind = needs a rebase onto the target branch / "
                     "blocked = something else such as CI or approvals; empty = not checked yet) "
                     "and what merging them will do to the issue status (auto_complete). "
                     "A merge request links itself when its title or source branch contains the issue identifier, "
-                    "or its description says 'Closes S-12'.",
+                    "or its description says 'Closes S-12'. GitHub auto-linking requires a repository registered in the issue project.",
     )(_checked(schema, tool_issue_prs))
 
     diff_schema = {"type": "object", "additionalProperties": False, "required": ["issue_id", "pull_request_id"],
                    "properties": {"issue_id": _p("string", "Issue identifier like S-12 (or the internal issue id)"),
-                                  "pull_request_id": _p("string", "id of a merge request from issue_pull_requests")}}
+                                  "pull_request_id": _p("string", "id of a pull request from issue_pull_requests")}}
 
     def tool_issue_pr_diff(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
         linked = session.get(tm.TeamIssuePullRequest, (issue.id, str(args["pull_request_id"])))
         if linked is None or linked.excluded:
             raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+        principals = access.for_identity(session, ident)
         require_pull_request(session, session.get(tm.TeamPullRequest, linked.pull_request_id),
-                             issue.space_id, access.for_identity(session, ident))
-        return pull_request_diff(tctx, linked.pull_request_id)
+                             issue.space_id, principals)
+        return pull_request_diff(tctx, linked.pull_request_id, principals)
 
     ctx.tools.register(
         "issue_pull_request_diff", category="issue", input_schema=diff_schema,
-        description="File-by-file changes (unified diff) of a merge request linked to an issue, fetched from GitLab "
-                    "with the team space's connection. Large merge requests are cut off (truncated=true); open "
+        description="File-by-file changes (unified diff) of a GitHub PR or GitLab MR linked to an issue. "
+                    "Large requests are cut off (truncated=true); open "
                     "web_url for the full diff.",
     )(_checked(diff_schema, tool_issue_pr_diff))
 
@@ -1356,7 +1415,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def tool_link(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = _issue(session, tctx, ident, args["issue_id"])
         principals = access.for_identity(session, ident)
-        pr = resolve_synced_pull_request(session, issue, args["pull_request"], principals=principals)
+        ref = args["pull_request"].strip()
+        pr = resolve_link_target(session, issue.space_id, {"url": ref} if normalize_pr_url(ref) else {"pull_request_id": ref}, principals)
         link_pull_request(session, tctx, issue, pr, ident.employee_id, actor_type=ident.actor_type)
         return issue_pull_requests(session, issue, principals)
 
@@ -1372,9 +1432,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return set_issue_pr_auto_complete(session, issue, args["disabled"],
                                           principals=access.for_identity(session, ident), **_actor(ident))
 
-    register_pr_write("issue_pull_request_link", "Link a GitLab merge request already synced to this team space.",
-                      {"pull_request": _p("string", "GitLab merge request URL or synced ID")}, tool_link)
+    register_pr_write("issue_pull_request_link", "Link a GitHub pull request from a connected repository or a synced GitLab merge request.",
+                      {"pull_request": _p("string", "GitHub PR URL, GitLab MR URL, or existing record ID")}, tool_link)
     register_pr_write("issue_pull_request_unlink", "Unlink a merge request from an issue and prevent automatic relinking.",
-                      {"pull_request": _p("string", "Linked merge request URL, ID, or unambiguous number like !42")}, tool_unlink)
+                      {"pull_request": _p("string", "Linked PR or MR URL, ID, or unambiguous number such as #42 or !42")}, tool_unlink)
     register_pr_write("issue_set_pr_auto_complete", "Enable or disable automatic issue completion after merge.",
                       {"disabled": _p("boolean", "True disables auto-completion for this issue")}, tool_set_auto_complete)

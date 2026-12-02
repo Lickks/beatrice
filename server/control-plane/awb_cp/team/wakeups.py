@@ -1152,7 +1152,13 @@ class WakeupService:
             )
             if c.get("pull_request_id"):
                 query = query.where(tm.TeamPullRequest.id == c["pull_request_id"])
-            prs = session.scalars(query).all()
+            from awb_cp.team.github_vcs import can_refresh
+            from awb_cp.team.vcs import pull_request_visible
+
+            employee = session.get(tm.TeamEmployee, w.employee_id)
+            principals = access.employee_principals(employee, w.created_by) if employee else access.member(w.created_by)
+            prs = [pr for pr in session.scalars(query) if pull_request_visible(session, pr, principals)
+                   and (pr.provider != "github" or can_refresh(session, pr))]
             if not prs:
                 return False, "", {}, PR_NOT_LINKED
             event = c.get("event")
@@ -1160,10 +1166,11 @@ class WakeupService:
             for pr in prs:
                 missing = missing or not pr.head_sha
                 if event == "merged" and pr.state == "merged":
-                    keys.append(str(pr.number))
+                    keys.append(pr.id)
                     seen.append({"number": pr.number, "state": pr.state})
-                elif event == "checks_finished" and pr.head_sha and pr.ci_state in ("passed", "failed"):
-                    keys.append(f"{pr.number}@{pr.head_sha}:{pr.ci_state}")
+                elif (event == "checks_finished" and pr.head_sha and pr.ci_sha == pr.head_sha
+                      and not pr.github_snapshot_stale and pr.ci_state in ("passed", "failed")):
+                    keys.append(f"{pr.id}@{pr.head_sha}:{pr.ci_state}")
                     seen.append({"number": pr.number, "head_sha": pr.head_sha, "checks": pr.ci_state})
                 elif event == "conflicts" and pr.state in OPEN_STATES:
                     # 结论必须查在当前提交上：推了新提交前的结论不算，查还没到当前提交的算「还在等快照」

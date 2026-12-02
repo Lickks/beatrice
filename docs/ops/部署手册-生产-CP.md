@@ -55,7 +55,27 @@ openssl rand -hex 32
 
 CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对、桶不存在又建不了、账号缺读写删权限，任何一项不满足 CP 都会直接退出，容器日志第一行写明是哪一项。看到容器起来就退出时，先 `docker logs` 看这一行。
 
-### 1.3 容器要求
+### GitHub 代码托管
+
+部署 GitHub.com 集成时，创建自己的 GitHub App。启用安装时请求用户授权，Callback URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Webhook URL 填为同一基址加 `/team/hooks/github`。
+
+为 App 授予 Metadata、Pull requests、Checks 和 Commit statuses 的读取权限。订阅 Pull request、Check suite、Check run、Status 和 Repository 事件。Repository 事件用于同步仓库可见性变化。首次联调使用独立测试 App 和测试仓库。
+
+只向控制面注入以下环境变量。私钥可以用原始 PEM 或带字面 `\n` 的单行 PEM。反向代理应将回调请求保留完整参数转给控制面，并在访问日志中省略该路由的 query string。
+
+| 配置 | 来源 |
+|---|---|
+| `AWB_TEAM_GITHUB_APP_SLUG` | App 的公开名称路径 |
+| `AWB_TEAM_GITHUB_APP_ID` | App 数字 ID |
+| `AWB_TEAM_GITHUB_PRIVATE_KEY` | App RSA 私钥 |
+| `AWB_TEAM_GITHUB_CLIENT_ID` | 安装时 OAuth 配置的 Client ID |
+| `AWB_TEAM_GITHUB_CLIENT_SECRET` | 同一 OAuth 配置的 Client secret |
+| `AWB_TEAM_GITHUB_WEBHOOK_SECRET` | App Webhook 设置中的签名密钥 |
+| `AWB_TEAM_GITHUB_PUBLIC_URL` | 控制面的公开 HTTPS 基址 |
+
+配置后重启控制面。在桌面「代码托管」连接测试安装，并用 GitHub 的 Recent Deliveries 核对 Webhook。停用功能时可撤去 GitHub App 配置，已有数据保留。
+
+## 1.3 容器要求
 
 - 镜像 `beatrice-control-plane:<版本>`。
 - 数据目录挂到容器 `/data`（持久化，含签名密钥）。

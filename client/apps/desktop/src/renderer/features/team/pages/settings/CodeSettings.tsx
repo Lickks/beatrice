@@ -12,7 +12,7 @@
  */
 import type { TFunction } from 'i18next';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Copy, FolderGit2, FolderPlus, GitBranch, MoreHorizontal, RefreshCw, Unplug } from 'lucide-react';
+import { Copy, FolderGit2, FolderPlus, GitBranch, Github, MoreHorizontal, RefreshCw, Unplug } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -39,11 +39,11 @@ import { DialogHeader } from '../../issues/DialogHeader';
 import { useStatusLabel } from '../../issues/pickers';
 import { useTeamSpaceId } from '../../nav';
 import { teamQueryClient } from '../../query/client';
-import { vcsConnectionsOptions, vcsKeys } from '../../query/pageQueries';
+import { githubHostingOptions, vcsConnectionsOptions, vcsKeys } from '../../query/pageQueries';
 import { statusListOptions } from '../../query/queries';
 import { useSpace } from '../../spaces/useSpace';
 import { STATE } from '../../stateColors';
-import type { VcsConnection } from '../../vcs/types';
+import type { GitHubHosting, VcsConnection } from '../../vcs/types';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
 import { SelectField } from '@/components/ui/select';
 import { Collapse } from '@/components/ui/collapse';
@@ -116,6 +116,7 @@ export function CodeSettings() {
   const { space, refresh } = useSpace(spaceId);
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
   const connections = useQuery(vcsConnectionsOptions(spaceId), teamQueryClient).data ?? NO_CONNECTIONS;
+  const github = useQuery(githubHostingOptions(spaceId), teamQueryClient).data;
   const statuses = useQuery(statusListOptions(spaceId), teamQueryClient).data ?? NO_STATUSES;
   const [revealed, setRevealed] = useState<VcsConnection | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -188,6 +189,7 @@ export function CodeSettings() {
     <SettingsTab>
       <SettingsSection title={t('code.hostingTitle')}>
         <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+          <GitHubRows key={spaceId} spaceId={spaceId} canManage={canManage} data={github} />
           {connections.map((conn) => (
             <li key={conn.id} className={ROW_CLASS} data-testid="vcs-connection">
               <HostMark><GitBranch size={16} /></HostMark>
@@ -260,25 +262,25 @@ export function CodeSettings() {
         </ul>
       </SettingsSection>
 
-      <SettingsSection title={t('code.linkingTitle')}>
+      <SettingsSection title={t(github?.connections?.length ? 'github.linkingTitle' : 'code.linkingTitle')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
-          <SettingRow label={t('code.prSidebar')}>
+          <SettingRow label={t(github?.connections?.length ? 'github.prSidebar' : 'code.prSidebar')}>
             <Switch
               checked={settings.vcs_pr_sidebar !== false}
               disabled={!canManage || saving}
-              aria-label={t('code.prSidebar')}
+              aria-label={t(github?.connections?.length ? 'github.prSidebar' : 'code.prSidebar')}
               onCheckedChange={(checked) => void saveSettings({ vcs_pr_sidebar: checked })}
             />
           </SettingRow>
           <SettingRow
-            label={t('code.autoLink')}
-            badge={connections.length === 0 ? <Chip className={STATE.gray.tint}>{t('code.notConnected')}</Chip> : null}
-            desc={t('code.autoLinkDesc', { example })}
+            label={t(github?.connections?.length ? 'github.autoLink' : 'code.autoLink')}
+            badge={connections.length === 0 && !github?.connections?.length ? <Chip className={STATE.gray.tint}>{t('code.notConnected')}</Chip> : null}
+            desc={t(github?.connections?.length ? 'github.autoLinkDesc' : 'code.autoLinkDesc', { example })}
           >
             <Switch
               checked={settings.vcs_auto_link !== false}
               disabled={!canManage || saving}
-              aria-label={t('code.autoLink')}
+              aria-label={t(github?.connections?.length ? 'github.autoLink' : 'code.autoLink')}
               onCheckedChange={(checked) => void saveSettings({ vcs_auto_link: checked })}
             />
           </SettingRow>
@@ -293,10 +295,10 @@ export function CodeSettings() {
               onCheckedChange={(checked) => void saveSettings({ vcs_co_author: checked })}
             />
           </SettingRow>
-          <SettingRow label={t('code.mergeStatus')} desc={t('code.mergeStatusDesc')}>
+          <SettingRow label={t(github?.connections?.length ? 'github.mergeStatus' : 'code.mergeStatus')} desc={t(github?.connections?.length ? 'github.mergeStatusDesc' : 'code.mergeStatusDesc')}>
             <SelectField
               className="w-44"
-              ariaLabel={t('code.mergeStatus')}
+              ariaLabel={t(github?.connections?.length ? 'github.mergeStatus' : 'code.mergeStatus')}
               value={mergeValue}
               disabled={!canManage || saving}
               onValueChange={(v) => v !== mergeValue && void saveSettings({ pr_merge_status: v })}
@@ -323,6 +325,107 @@ export function CodeSettings() {
       <RepoGroupDialog conn={groupOf} onClose={() => setGroupOf(null)} onSaved={load} />
     </SettingsTab>
   );
+}
+
+function GitHubRows({ spaceId, canManage, data }: { spaceId: string; canManage: boolean; data?: GitHubHosting }) {
+  const { t } = useTranslation('teamVcs');
+  const { confirm } = useConfirmDialog();
+  const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/github`;
+  const [setupId, setSetupId] = useState<string>();
+  const [working, setWorking] = useState(false);
+  const { data: setup, isError: setupError } = useQuery({
+    queryKey: [...vcsKeys.github(spaceId), 'setup', setupId],
+    queryFn: () => teamApi.get<{ status: 'pending' | 'processing' | 'connected' | 'failed' }>(
+      `${path}/connect/${encodeURIComponent(setupId!)}`),
+    enabled: canManage && !!setupId,
+    refetchInterval: 2500,
+    refetchIntervalInBackground: false,
+    retry: false,
+  }, teamQueryClient);
+  const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: vcsKeys.github(spaceId) });
+  useEffect(() => {
+    if (!setupId || (!setupError && setup?.status !== 'connected' && setup?.status !== 'failed')) return;
+    setSetupId(undefined);
+    if (setup?.status === 'connected') {
+      void teamQueryClient.invalidateQueries({ queryKey: vcsKeys.github(spaceId) });
+    } else {
+      toast.error(t('github.failed'));
+    }
+  }, [setupId, setup?.status, setupError, spaceId, t]);
+
+  if (!data || !Array.isArray(data.connections)) return null;
+  const connect = async () => {
+    setWorking(true);
+    try {
+      const next = await teamApi.post<{ id: string; url: string }>(`${path}/connect`);
+      const url = new URL(next.url);
+      if (url.origin !== 'https://github.com' || !url.pathname.startsWith('/apps/')) throw new Error('Invalid GitHub URL');
+      await window.electronAPI.openExternal(url.href);
+      setSetupId(next.id);
+    } catch {
+      toast.error(t('github.failed'));
+    } finally {
+      setWorking(false);
+    }
+  };
+  const pause = async () => {
+    try {
+      await teamApi.put(`${path}/pause`, { paused: !data.paused });
+      refresh();
+    } catch {
+      toast.error(t('code.saveFailed'));
+    }
+  };
+  const disconnect = async (id: string) => {
+    if (!await confirm({
+      title: t('github.disconnectTitle'), description: t('github.disconnectDesc'),
+      confirmText: t('code.disconnect'), confirmVariant: 'destructive',
+    })) return;
+    try {
+      await teamApi.del(`${path}/connections/${encodeURIComponent(id)}`);
+      refresh();
+    } catch {
+      toast.error(t('code.disconnectFailed'));
+    }
+  };
+  return <>
+    {data.connections.map((row) => (
+      <li key={row.id} className={ROW_CLASS} data-testid="github-connection">
+        <HostMark><Github size={16} /></HostMark>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-13 font-medium">GitHub · {row.account_login}</span>
+            <Chip className={data.paused ? STATE.gray.tint : STATE.green.tint}>
+              {t(data.paused ? 'github.paused' : 'code.connected')}
+            </Chip>
+          </div>
+        </div>
+        {canManage && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="xs" variant="secondary" compact aria-label={t('code.actions', { url: row.account_login })}>
+                <MoreHorizontal size={14} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void pause()}>{t(data.paused ? 'github.resume' : 'github.pause')}</DropdownMenuItem>
+              <DropdownMenuItem variant="danger" onSelect={() => void disconnect(row.id)}>{t('code.disconnect')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </li>
+    ))}
+    <li className={ROW_CLASS} data-testid="github-hosting">
+      <HostMark><Github size={16} /></HostMark>
+      <div className="min-w-0 flex-1">
+        <span className="text-13 font-medium">GitHub</span>
+        {!data.configured && <div className={DESC_CLASS}>{t('github.unconfigured')}</div>}
+        {setupId && <div className={DESC_CLASS} role="status">{t('github.pending')}</div>}
+      </div>
+      {canManage && <Button size="sm" variant="secondary" compact disabled={!data.configured || working || !!setupId}
+        onClick={() => void connect()}>{t(data.connections.length ? 'github.connectAnother' : 'github.connect')}</Button>}
+    </li>
+  </>;
 }
 
 const ROW_CLASS = 'flex items-center gap-3 px-4 py-3';

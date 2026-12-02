@@ -721,3 +721,49 @@ SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS
                 'DO 0', 'ALTER TABLE team_issue_unread ADD COLUMN run_id VARCHAR(64) NULL');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 -- END TEAM ISSUE UNREAD RUN
+
+-- BEGIN TEAM GITHUB VCS
+
+SET @db := DATABASE();
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'provider'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN provider VARCHAR(16) NOT NULL DEFAULT ''gitlab''');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_repo_id'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_repo_id BIGINT');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_private'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_private BOOL NOT NULL DEFAULT 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_base'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_base VARCHAR(640)');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_snapshot_stale'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_snapshot_stale BOOL NOT NULL DEFAULT 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_github_installations (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	installation_id BIGINT NOT NULL,
+	account_login VARCHAR(256) NOT NULL,
+	repositories JSON NOT NULL,
+	connected_by VARCHAR(64) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_space_installation UNIQUE (space_id, installation_id),
+	KEY idx_team_github_installation (installation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_github_setups (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	state_hash VARCHAR(64) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	expires_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_setup_state UNIQUE (state_hash),
+	KEY idx_team_github_setup_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- END TEAM GITHUB VCS
