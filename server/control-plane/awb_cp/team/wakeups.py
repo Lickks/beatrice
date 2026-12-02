@@ -2161,7 +2161,9 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
           "wakeup on it. Events default to once; every/cron use continuous. Use one until_* argument instead of "
           "event for a platform-checked condition. To wait for a person to comment: event comment.created, "
           "filter_actor_type member, filter_actor_id USER_ID. A same-issue one-time wakeup you set for yourself "
-          "can resume the originating authorized desktop and keeps the source workflow step." + reply_rule,
+          "can resume the originating authorized desktop and keeps the source workflow step. In a direct-handoff "
+          "squad, a bounded until_property rule registered by the current execution for itself keeps responsibility "
+          "with that employee while it waits." + reply_rule,
           config, ("issue_id", "instruction"))
     def create_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
