@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 NAME = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
 SHA = re.compile(r"[a-f0-9]{40,64}")
 SETUP_LIFETIME = timedelta(minutes=15)
+SETUP_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 _DELIVERY_JOB = "team-github-deliveries"
 
 
@@ -203,7 +204,7 @@ def _apply_snapshot(pr: tm.TeamPullRequest, data: dict, ci: str | None, stamp: s
         pr.ci_url = pr.html_url + "/checks" if ci else ""
     elif not same_revision:
         pr.ci_state, pr.ci_sha, pr.ci_url, pr.ci_updated_at = "", "", "", None
-    pr.github_snapshot_stale = ci is None and bool(pr.ci_state)
+    pr.github_snapshot_stale = ci is None
     pr.changes_count = str(data["changed_files"])[:16] if isinstance(data.get("changed_files"), int) else ""
     pr.diff_line_stats = ({"head_sha": sha, "additions": data["additions"], "deletions": data["deletions"]}
                           if all(isinstance(data.get(k), int) and data[k] >= 0 for k in ("additions", "deletions")) else None)
@@ -264,7 +265,7 @@ def refresh_pull(ctx: TeamContext, app: gh.GitHubApp, installation: int, repo_id
 
 def install_event(ctx: TeamContext, app: gh.GitHubApp, installation: int, action: str,
                   *, removed: set[str] | None = None, restricted: int | None = None) -> None:
-    if action not in ("deleted", "suspend", "added", "removed"):
+    if action not in ("deleted", "suspend", "unsuspend", "added", "removed"):
         return
     with ctx.session() as session:
         bindings = [(row.space_id, row.id, row.updated_at) for row in session.scalars(
@@ -272,42 +273,46 @@ def install_event(ctx: TeamContext, app: gh.GitHubApp, installation: int, action
     if not bindings:
         return
     # Apply authenticated revocation and visibility restrictions before GitHub is queried.
-    if removed or restricted is not None:
+    if removed or restricted is not None or action == "suspend":
+        pending_bindings = []
         with ctx.session() as session:
             for space_id, binding_id, _ in sorted(bindings):
                 session.get(tm.TeamSpace, space_id, with_for_update=True)
                 binding = session.get(tm.TeamGitHubInstallation, binding_id, with_for_update=True)
                 if binding is None:
                     continue
-                binding.repositories = {key: {**grant, "private": True} if key == str(restricted) else grant
-                                        for key, grant in binding.repositories.items() if key not in (removed or ())}
+                binding.repositories = {} if action == "suspend" else {
+                    key: {**grant, "private": True} if key == str(restricted) else grant
+                    for key, grant in binding.repositories.items() if key not in (removed or ())}
                 binding.updated_at = iso()
+                pending_bindings.append((space_id, binding_id, binding.updated_at))
                 if restricted is not None:
                     session.execute(update(tm.TeamPullRequest).where(
                         tm.TeamPullRequest.space_id == space_id, tm.TeamPullRequest.github_repo_id == restricted,
                     ).values(github_private=True))
                 _refresh_event(session, space_id)
-        # The signed delivery remains actionable even when an API refresh is unavailable.
-        return
+        bindings = pending_bindings
+        if not bindings:
+            return
 
-    repos = {} if action in ("deleted", "suspend") else app.repositories(installation)
+    repos = {} if action == "deleted" else app.current_repositories(installation)
     with ctx.session() as session:
         for space_id, binding_id, stamp in sorted(bindings):
             session.get(tm.TeamSpace, space_id, with_for_update=True)
             binding = session.get(tm.TeamGitHubInstallation, binding_id, with_for_update=True)
             if binding is None or binding.updated_at != stamp:
                 continue
-            if action in ("deleted", "suspend"):
+            if action == "deleted":
                 session.delete(binding)
             else:
                 binding.repositories = repos
                 binding.updated_at = iso()
-                # Tighten stored visibility when an existing GitHub repository becomes private.
-                private_ids = [int(repo_id) for repo_id, repo in repos.items() if repo["private"]]
-                if private_ids:
-                    session.execute(update(tm.TeamPullRequest).where(
-                        tm.TeamPullRequest.space_id == space_id, tm.TeamPullRequest.github_repo_id.in_(private_ids)
-                    ).values(github_private=True))
+                for private in (True, False):
+                    matching = [int(repo_id) for repo_id, repo in repos.items() if repo["private"] == private]
+                    if matching:
+                        session.execute(update(tm.TeamPullRequest).where(
+                            tm.TeamPullRequest.space_id == space_id, tm.TeamPullRequest.github_repo_id.in_(matching)
+                        ).values(github_private=private))
             _refresh_event(session, space_id)
 
 
@@ -555,7 +560,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = session.get(tm.TeamGitHubSetup, setup_id)
             if row is None or row.space_id != space_id or row.user_id != user["id"]:
                 raise not_found()
-            return ok({"status": "failed" if row.expires_at < iso() and row.status in ("pending", "processing") else row.status})
+            if row.status in ("pending", "authorizing", "processing"):
+                return ok({"status": "failed" if row.expires_at < iso() else "pending"})
+            return ok({"status": row.status})
 
     @router.put(root + "/pause")
     def pause(space_id: str, body: dict = Body(...), user: dict = Depends(current_user)):
@@ -571,7 +578,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 require_admin(session, space_id, user["id"])
                 current = [(row.id, row.installation_id, row.updated_at) for row in session.scalars(
                     select(tm.TeamGitHubInstallation).where(tm.TeamGitHubInstallation.space_id == space_id))]
-            refreshed = {row_id: (stamp, app.repositories(installation)) for row_id, installation, stamp in current}
+            refreshed = {row_id: (stamp, app.current_repositories(installation)) for row_id, installation, stamp in current}
         with ctx.session() as session:
             require_admin(session, space_id, user["id"])
             space = session.get(tm.TeamSpace, space_id, with_for_update=True)
@@ -602,11 +609,31 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/hooks/github/setup")
     def setup(request: Request):
         query = request.query_params
-        state, code = query.get("state", ""), query.get("code", "")
-        installation = query.get("installation_id", "")
+        state, installation = query.get("state", ""), query.get("installation_id", "")
         # Uvicorn builds its access-log target from the ASGI scope after dispatch.
         request.scope["query_string"] = b""
-        installation_id = int(installation) if re.fullmatch(r"[1-9][0-9]{0,17}", installation) else None
+        app = gh.GitHubApp.configured()
+        if app is None:
+            raise unavailable()
+        if not state or len(state) > 256 or not re.fullmatch(r"[1-9][0-9]{0,17}", installation):
+            raise not_found()
+        with ctx.session() as session:
+            row = session.scalar(select(tm.TeamGitHubSetup).where(
+                tm.TeamGitHubSetup.state_hash == sha256_hex(state)).with_for_update())
+            if row is None or row.status != "pending" or row.expires_at < iso():
+                raise not_found()
+            require_admin(session, row.space_id, row.user_id)
+            oauth_state = new_token("ghst")
+            row.state_hash = sha256_hex(oauth_state)
+            row.installation_id = int(installation)
+            row.status = "authorizing"
+        return RedirectResponse(app.authorize_url(oauth_state), status_code=303, headers=SETUP_HEADERS)
+
+    @router.get("/hooks/github/authorize")
+    def authorize(request: Request):
+        query = request.query_params
+        state, code = query.get("state", ""), query.get("code", "")
+        request.scope["query_string"] = b""
         app = gh.GitHubApp.configured()
         if app is None:
             raise unavailable()
@@ -615,9 +642,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = session.scalar(select(tm.TeamGitHubSetup).where(
                 tm.TeamGitHubSetup.state_hash == sha256_hex(state)).with_for_update())
-            if row is None or row.status != "pending" or row.expires_at < iso():
+            if row is None or row.status != "authorizing" or row.expires_at < iso():
                 raise not_found()
             setup_id, space_id, user_id = row.id, row.space_id, row.user_id
+            installation_id = row.installation_id
             row.status = "processing"
 
         try:
@@ -648,9 +676,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     setup_row.status = "failed"
             log.info("GitHub App setup failed: %s", error.code)
             return HTMLResponse("GitHub authorization failed. Return to Beatrice and try again.",
-                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+                                headers=SETUP_HEADERS)
         return HTMLResponse("GitHub connected. Return to Beatrice.",
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+                            headers=SETUP_HEADERS)
 
     @router.post("/hooks/github", status_code=202)
     async def receive(request: Request):

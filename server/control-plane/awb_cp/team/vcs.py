@@ -578,12 +578,14 @@ def reconcile_auto_links(session: Session, space: tm.TeamSpace, pr: tm.TeamPullR
     now = iso()
     for ident in idents:
         issue = _issue_by_identifier(session, space, ident)
-        if issue is None or allowed_issue_ids is not None and issue.id not in allowed_issue_ids:
+        if issue is None:
+            continue
+        claimed.add(issue.id)
+        if allowed_issue_ids is not None and issue.id not in allowed_issue_ids:
             continue
         link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
         if link is not None and link.excluded:
             continue
-        claimed.add(issue.id)
         linked.append(issue.id)
         if link is None and insert_if_absent(session, tm.TeamIssuePullRequest(
                 issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_SYSTEM, linked_by_id="",

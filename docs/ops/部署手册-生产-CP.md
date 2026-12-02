@@ -57,11 +57,11 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 
 ### GitHub 代码托管
 
-部署 GitHub.com 集成时，创建自己的 GitHub App。启用安装时请求用户授权，Callback URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Webhook URL 填为同一基址加 `/team/hooks/github`。
+部署 GitHub.com 集成时，创建自己的 GitHub App。关闭安装时请求用户授权的选项。Setup URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Callback URL 填为同一基址加 `/team/hooks/github/authorize`，Webhook URL 填为同一基址加 `/team/hooks/github`。启用 Redirect on update，支持用已有安装重新连接。安装完成后，Beatrice 从 Setup URL 发起 GitHub 用户授权。
 
 为 App 授予 Metadata、Pull requests、Checks 和 Commit statuses 的读取权限。订阅 Pull request、Check suite、Check run、Status 和 Repository 事件。Repository 事件用于同步仓库可见性变化。首次联调使用独立测试 App 和测试仓库。
 
-只向控制面注入以下环境变量。私钥可以用原始 PEM 或带字面 `\n` 的单行 PEM。反向代理应将回调请求保留完整参数转给控制面，并在访问日志中省略该路由的 query string。
+只向控制面注入以下环境变量。私钥可以用原始 PEM 或带字面 `\n` 的单行 PEM。反向代理应将两个回调请求的完整参数转给控制面，并在访问日志中省略这两条路由的查询参数。
 
 | 配置 | 来源 |
 |---|---|

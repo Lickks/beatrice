@@ -54,6 +54,15 @@ class GitHubApp:
     def install_url(self, state: str) -> str:
         return GITHUB + f"/apps/{self.slug}/installations/new?" + urlencode({"state": state})
 
+    @property
+    def callback_url(self) -> str:
+        return self.public_url.rstrip("/") + "/team/hooks/github/authorize"
+
+    def authorize_url(self, state: str) -> str:
+        return GITHUB + "/login/oauth/authorize?" + urlencode({
+            "client_id": self.client_id, "redirect_uri": self.callback_url, "state": state,
+        })
+
     def jwt(self) -> str:
         def encode(raw: bytes) -> str:
             return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
@@ -79,7 +88,7 @@ class GitHubApp:
     def approve_installation(self, installation: int, code: str) -> tuple[str, dict[str, RepositoryGrant]]:
         oauth = access_token(request(GITHUB, "/login/oauth/access_token", body={
             "client_id": self.client_id, "client_secret": self.client_secret, "code": code,
-            "redirect_uri": self.public_url.rstrip("/") + "/team/hooks/github/setup",
+            "redirect_uri": self.callback_url,
         }), "access_token")
         details = request(API, f"/app/installations/{installation}", self.jwt())
         if not isinstance(details, dict) or details.get("suspended_at") or details.get("id") != installation:
@@ -111,6 +120,12 @@ class GitHubApp:
                 raise forbidden()
             result[str(repo_id)] = {"name": name, "private": row.get("private") is not False}
         return result
+
+    def current_repositories(self, installation: int) -> dict[str, RepositoryGrant]:
+        details = request(API, f"/app/installations/{installation}", self.jwt())
+        if not isinstance(details, dict) or details.get("id") != installation:
+            raise forbidden()
+        return {} if details.get("suspended_at") else self.repositories(installation)
 
 
 def forbidden() -> TeamError:

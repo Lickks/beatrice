@@ -29,9 +29,18 @@ def env(monkeypatch: pytest.MonkeyPatch):
 def callback(env: Env, *, code: str = "good"):
     setup = env.call("POST", f"/spaces/{env.space}/github/connect")
     state = parse_qs(urlsplit(setup["url"]).query)["state"][0]
-    callback_url = "/team/hooks/github/setup"
-    params = {"installation_id": 99, "code": code, "state": state}
-    response = env.h.client.get(callback_url, params=params)
+    install_params = {"installation_id": 99, "state": state}
+    install = env.h.client.get("/team/hooks/github/setup", params=install_params, follow_redirects=False)
+    assert install.status_code == 303
+    assert env.h.client.get("/team/hooks/github/setup", params=install_params, follow_redirects=False).status_code == 404
+    oauth = urlsplit(install.headers["location"])
+    assert (oauth.netloc, oauth.path) == ("github.com", "/login/oauth/authorize")
+    args = parse_qs(oauth.query)
+    assert args["redirect_uri"] == ["https://cp.example/team/hooks/github/authorize"]
+    assert args["state"] != [state]
+    assert env.call("GET", f"/spaces/{env.space}/github/connect/{setup['id']}")["status"] == "pending"
+    params = {"code": code, "state": args["state"][0], "installation_id": 100}
+    response = env.h.client.get("/team/hooks/github/authorize", params=params)
     return setup, response, params
 
 
@@ -67,7 +76,7 @@ def test_authorization_one_use_and_role(env: Env):
     assert env.call("GET", root + "/connect/" + denied["id"])["status"] == "failed"
     setup, response, params = callback(env)
     assert response.status_code == 200
-    assert env.h.client.get("/team/hooks/github/setup", params=params).status_code == 404
+    assert env.h.client.get("/team/hooks/github/authorize", params=params).status_code == 404
     assert env.call("GET", root + "/connect/" + setup["id"])["status"] == "connected"
     [connection] = env.call("GET", root, env.bob)["connections"]
     assert set(connection) == {"id", "account_login", "connected_by"}
@@ -199,6 +208,55 @@ def test_reconcile_does_not_complete_after_repository_binding_removed(env: Env, 
     env.call("DELETE", f"/project-resources/{resource['id']}")
     assert hook(env, "pull_request", {"repository": REPO, "number": 42}).status_code == 202
     assert env.status(issue["id"]) != "done"
+    with env.h.ctx.session() as session:
+        github = session.query(tm.TeamPullRequest).filter_by(provider="github", number=42).one()
+        assert session.get(tm.TeamIssuePullRequest, (issue["id"], github.id)) is not None
+    env.mr(iid=43, title=issue["identifier"], state="opened")
+    env.mr(iid=43, title=issue["identifier"], state="merged")
+    assert env.status(issue["id"]) != "done"
+
+
+def test_missing_first_ci_snapshot_is_retried(env: Env, monkeypatch: pytest.MonkeyPatch):
+    from datetime import timedelta
+
+    from awb_cp.team.core import iso, now_dt
+
+    callback(env)
+    data = sample_pr("XX-1")
+    monkeypatch.setattr(github_vcs, "read_pr", lambda *_args: ("token", "/pr", data))
+    monkeypatch.setattr(gh, "request", lambda *_args, **_kw: data)
+    monkeypatch.setattr(github_vcs, "snapshot", lambda *_args: None)
+    assert hook(env, "pull_request", {"repository": REPO, "number": 42}).status_code == 202
+    with env.h.ctx.session() as session:
+        pr = session.query(tm.TeamPullRequest).filter_by(provider="github", number=42).one()
+        assert not pr.ci_state and pr.github_snapshot_stale
+        pr.conflict_checked_at = iso(now_dt() - timedelta(minutes=3))
+    monkeypatch.setattr(github_vcs, "snapshot", lambda *_args: "passed")
+    github_vcs.sweep_uncertain_snapshots(env.h.ctx)
+    with env.h.ctx.session() as session:
+        pr = session.query(tm.TeamPullRequest).filter_by(provider="github", number=42).one()
+        assert pr.ci_state == "passed" and not pr.github_snapshot_stale
+
+
+def test_installation_grants_reconcile_out_of_order_and_after_resume(env: Env, monkeypatch: pytest.MonkeyPatch):
+    callback(env)
+    ctx = env.h.ctx
+    current = GRANT
+    monkeypatch.setattr(gh.GitHubApp, "current_repositories", lambda *_args: current)
+    github_vcs.install_event(ctx, APP, 99, "removed", removed={"812"})
+    with ctx.session() as session:
+        assert github_vcs.active_grants(session, env.space, 812)
+    current = {}
+    github_vcs.install_event(ctx, APP, 99, "suspend")
+    with ctx.session() as session:
+        assert not github_vcs.active_grants(session, env.space, 812)
+        assert session.query(tm.TeamGitHubInstallation).count() == 1
+    current = GRANT
+    github_vcs.install_event(ctx, APP, 99, "unsuspend")
+    # A retransmitted suspend must use GitHub's current installation state.
+    github_vcs.install_event(ctx, APP, 99, "suspend")
+    with ctx.session() as session:
+        assert github_vcs.active_grants(session, env.space, 812)
 
 
 def test_delivery_ack_after_durable_write_and_retry(env: Env, monkeypatch: pytest.MonkeyPatch):
