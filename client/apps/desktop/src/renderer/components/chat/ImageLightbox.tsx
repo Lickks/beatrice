@@ -484,9 +484,12 @@ export function ImageLightbox({
   isAnnotatingRef.current = isAnnotating;
   strokesRef.current = strokes;
 
+  const previousAnnotationMode = useRef(isAnnotating);
   useEffect(() => {
-    // Changing toolbars removes the focused button. Keep keyboard input in the preview.
-    if (portalContainer || sequenceRef.current) overlayRef.current?.focus();
+    const toolbarChanged = previousAnnotationMode.current !== isAnnotating;
+    previousAnnotationMode.current = isAnnotating;
+    // FocusScope captures the opener on mount. Only refocus after replacing a toolbar.
+    if (toolbarChanged && (portalContainer || sequenceRef.current)) overlayRef.current?.focus();
   }, [isAnnotating, portalContainer]);
 
   useEffect(() => {
