@@ -18,6 +18,7 @@ jobs:
       BEATRICE_PUBLIC_BUILD: "1"
       CINDY_AUTH_REGION: cn
       XDT_MIGRATION_BASE_REF: HEAD
+      XDT_DESKTOP_LOW_MEMORY_BUILD: "1"
       npm_config_registry: https://registry.npmjs.org
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
