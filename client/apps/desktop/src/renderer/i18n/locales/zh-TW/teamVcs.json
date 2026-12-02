@@ -139,5 +139,25 @@
     "title": "SVN 提交",
     "uncommitted": "{{name}} 的工作副本裡還有 {{count}} 個檔案沒提交",
     "empty": "還沒有提交到 SVN"
+  },
+  "github": {
+    "connect": "連線 GitHub",
+    "connectAnother": "新增帳號或組織",
+    "unconfigured": "伺服器尚未設定 GitHub App",
+    "pending": "請在瀏覽器中完成 GitHub 授權",
+    "failed": "GitHub 授權失敗，請再試一次",
+    "pause": "暫停 GitHub 整合",
+    "resume": "恢復 GitHub 整合",
+    "paused": "已暫停",
+    "disconnectTitle": "中斷這個 GitHub 連線？",
+    "disconnectDesc": "中斷後停止同步只由此連線授權的儲存庫，依權限保留任務關聯。",
+    "stale": "結果已過期",
+    "openDiff": "在 GitHub 中查看",
+    "linkingTitle": "PR / MR 與任務連動",
+    "prSidebar": "在任務側欄顯示 PR / MR",
+    "autoLink": "自動關聯 PR / MR",
+    "mergeStatus": "PR / MR 合併後變更任務狀態",
+    "autoLinkDesc": "標題、分支名稱或關閉語句中的任務編號（如 {{example}}）可觸發關聯。GitHub 僅自動關聯已登記目標儲存庫的專案任務。",
+    "mergeStatusDesc": "所有關聯的 PR / MR 都合併後生效。"
   }
 }

@@ -139,5 +139,25 @@
     "title": "SVN commits",
     "uncommitted": "{{count}} files still uncommitted in {{name}}'s working copy",
     "empty": "Nothing committed to SVN yet."
+  },
+  "github": {
+    "connect": "Connect GitHub",
+    "connectAnother": "Add account or organization",
+    "unconfigured": "GitHub App is not configured on the server",
+    "pending": "Complete GitHub authorization in your browser",
+    "failed": "GitHub authorization failed. Try again.",
+    "pause": "Pause GitHub integration",
+    "resume": "Resume GitHub integration",
+    "paused": "Paused",
+    "disconnectTitle": "Disconnect this GitHub connection?",
+    "disconnectDesc": "Sync stops for repositories authorized only by this connection. Existing issue links are retained according to access rights.",
+    "stale": "Out of date",
+    "openDiff": "View on GitHub",
+    "linkingTitle": "PR / MR issue automation",
+    "prSidebar": "Show PRs / MRs in the issue sidebar",
+    "autoLink": "Auto-link PRs / MRs",
+    "mergeStatus": "Move the issue after PRs / MRs merge",
+    "autoLinkDesc": "An issue ID such as {{example}} in the title, branch, or closing phrase can link a request. GitHub auto-links only to project issues with the target repository registered.",
+    "mergeStatusDesc": "Applies after all linked PRs and MRs are merged."
   }
 }

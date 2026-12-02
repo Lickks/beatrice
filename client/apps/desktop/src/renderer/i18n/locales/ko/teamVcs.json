@@ -139,5 +139,25 @@
     "title": "SVN 커밋",
     "uncommitted": "{{name}}의 작업 사본에 커밋하지 않은 파일이 {{count}}개 있습니다",
     "empty": "아직 SVN에 커밋한 내용이 없습니다."
+  },
+  "github": {
+    "connect": "GitHub 연결",
+    "connectAnother": "계정 또는 조직 추가",
+    "unconfigured": "서버에 GitHub App이 설정되지 않았습니다",
+    "pending": "브라우저에서 GitHub 인증을 완료하세요",
+    "failed": "GitHub 인증에 실패했습니다. 다시 시도하세요.",
+    "pause": "GitHub 연동 일시 중지",
+    "resume": "GitHub 연동 재개",
+    "paused": "일시 중지됨",
+    "disconnectTitle": "이 GitHub 연결을 해제할까요?",
+    "disconnectDesc": "이 연결로만 승인된 저장소의 동기화가 중지됩니다. 작업 링크는 권한에 따라 유지됩니다.",
+    "stale": "오래된 결과",
+    "openDiff": "GitHub에서 보기",
+    "linkingTitle": "PR / MR과 작업 연동",
+    "prSidebar": "작업 사이드바에 PR / MR 표시",
+    "autoLink": "PR / MR 자동 연결",
+    "mergeStatus": "PR / MR 병합 후 작업 상태 변경",
+    "autoLinkDesc": "제목, 브랜치 이름 또는 닫기 문구의 작업 번호(예: {{example}})로 연결할 수 있습니다. GitHub는 대상 저장소가 등록된 프로젝트 작업만 자동 연결합니다.",
+    "mergeStatusDesc": "연결된 모든 PR / MR이 병합된 후 적용됩니다."
   }
 }

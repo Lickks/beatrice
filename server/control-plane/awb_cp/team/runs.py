@@ -2083,6 +2083,26 @@ class RunService:
             if rule is None or record.project_scope_json != ([rule.project_id] if rule.project_id else []):
                 return "project_access_blocked", "the project for this automation run changed or is unknown"
         context = run.context_json or {}
+        facts = (context.get("wakeup_evidence") or {}).get("facts") or []
+        github_prs = {item["pull_request_id"] for fact in facts
+                      for item in ((fact.get("payload") or {}).get("observed") or {}).get("pull_requests", [])
+                      if item.get("pull_request_id")}
+        if wakeup_id := context.get("chat_wakeup_id"):
+            wakeup = session.get(tm.TeamChatWakeup, wakeup_id)
+            condition = (wakeup.condition_json or {}) if wakeup else {}
+            if condition.get("type") == "pull_request" and condition.get("pull_request_id"):
+                pr = session.get(tm.TeamPullRequest, condition["pull_request_id"])
+                if pr and pr.provider == "github":
+                    github_prs.add(pr.id)
+        if github_prs:
+            from awb_cp.team.github_vcs import can_refresh
+            from awb_cp.team.vcs import pull_request_visible
+
+            for pr_id in github_prs:
+                pr = session.get(tm.TeamPullRequest, pr_id)
+                if (pr is None or pr.space_id != run.space_id or not can_refresh(session, pr)
+                        or not pull_request_visible(session, pr, principals)):
+                    return "project_access_blocked", "GitHub pull request access was withdrawn"
         if (run.status in ACTIVE or run.status == "cancelled") and "runtime_project_id" in context and (run.chat_id or run.issue_id):
             if run.issue_id:
                 issue = session.get(tm.TeamIssue, run.issue_id)

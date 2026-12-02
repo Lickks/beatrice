@@ -91,7 +91,7 @@ export function PullRequestDiffDialog({
   const { t } = useTranslation('teamVcs');
   const query = useQuery(
     {
-      queryKey: ['team', 'pull-request-diff', issueId, pr.id, pr.head_sha],
+      queryKey: ['team', 'pull-request-diff', issueId, pr.id, pr.head_sha, pr.revision],
       queryFn: () => teamApi.get<PullRequestDiff>(`/team/v1/issues/${issueId}/pull-requests/${pr.id}/diff`),
       enabled: open,
       staleTime: 60_000,
@@ -129,7 +129,7 @@ export function PullRequestDiffDialog({
                 {data.truncated && <span>{t('diff.truncated')}</span>}
                 <Button size="sm" variant="secondary" onClick={() => void window.electronAPI.openExternal(data.web_url)}>
                   <ExternalLink size={14} />
-                  {t('diff.openInGitlab')}
+                  {t(pr.provider === 'github' ? 'github.openDiff' : 'diff.openInGitlab')}
                 </Button>
               </div>
             )}

@@ -27,7 +27,7 @@ import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
 import type { QuickAction } from '../quick-actions/model';
 import type { InstallRecord, TeamTemplate } from '../templates/model';
-import type { VcsConnection } from '../vcs/types';
+import type { GitHubHosting, VcsConnection } from '../vcs/types';
 import type { ChannelGroupsPage, ChannelInstallation, ChannelsConfig } from '../channels/model';
 import type { TeamProperty } from '../issues/types';
 
@@ -243,11 +243,18 @@ export const shareLinkListOptions = (spaceId: string) =>
 export const vcsKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'vcs'] as const,
   connections: (spaceId: string) => ['workspaces', spaceId, 'vcs', 'connections'] as const,
+  github: (spaceId: string) => ['workspaces', spaceId, 'vcs', 'github'] as const,
 };
 export const vcsConnectionsOptions = (spaceId: string) =>
   queryOptions({
     queryKey: vcsKeys.connections(spaceId),
     queryFn: async () => array(await teamApi.get<VcsConnection[]>(`${base(spaceId)}/vcs/connections`)),
+    enabled: !!spaceId,
+  });
+export const githubHostingOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: vcsKeys.github(spaceId),
+    queryFn: () => teamApi.get<GitHubHosting>(`${base(spaceId)}/github`),
     enabled: !!spaceId,
   });
 export const channelKeys = {

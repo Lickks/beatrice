@@ -49,6 +49,10 @@ def render() -> str:
                           "team_project_members", "team_project_preferences",
                           "team_chat_guidance", "team_chat_wakeups", "team_issue_unread", "team_members"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
+        if table.name in {"team_github_installations", "team_github_setups", "team_github_deliveries", "team_pull_requests"}:
+            rendered = "\n".join(line.rstrip() if table.name != "team_pull_requests"
+                                 or line.lstrip().startswith(("provider ", "github_")) else line
+                                 for line in rendered.splitlines())
         parts.append(rendered)
     parts.append(END)
     return "\n\n".join(parts) + "\n"
@@ -176,6 +180,30 @@ PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 """
 
 
+def github_vcs_upgrade() -> str:
+    from sqlalchemy.schema import CreateColumn
+    from awb_cp.team.models import TeamPullRequest
+
+    parts = ["-- BEGIN TEAM GITHUB VCS", "SET @db := DATABASE();"]
+    for column in TeamPullRequest.__table__.columns:
+        if column.name != "provider" and not column.name.startswith("github_"):
+            continue
+        ddl = str(CreateColumn(column).compile(dialect=mysql.dialect())).replace("'", "''")
+        parts.append(
+            "SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db "
+            f"AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = '{column.name}'), "
+            f"'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN {ddl}');\n"
+            "PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;"
+        )
+    schema = render()
+    for name in ("team_github_installations", "team_github_setups", "team_github_deliveries"):
+        match = re.search(rf"CREATE TABLE IF NOT EXISTS {name} \(.*?DEFAULT CHARSET=utf8mb4;", schema, re.S)
+        assert match is not None
+        parts.append(match.group())
+    parts.append("-- END TEAM GITHUB VCS")
+    return "\n\n".join(parts) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
@@ -195,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         (TEAM_UPGRADE_TARGET, "TEAM PROJECT ACCESS", project_access_upgrade()),
         (TEAM_UPGRADE_TARGET, "TEAM IMAGE SIZES", image_sizes_upgrade()),
         (TEAM_UPGRADE_TARGET, "TEAM ISSUE UNREAD RUN", issue_unread_upgrade()),
+        (TEAM_UPGRADE_TARGET, "TEAM GITHUB VCS", github_vcs_upgrade()),
     ):
         upgrade = SQL_DIR / name
         contents = upgrade.read_text(encoding="utf-8")
