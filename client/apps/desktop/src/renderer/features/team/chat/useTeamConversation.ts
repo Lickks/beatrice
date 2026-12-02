@@ -186,7 +186,10 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
     (coveredRuns.has(runId) || pendingRuns.has(runId)));
   const failedRuns = new Set(metadata.filter((message) => message.failure_reason).map((message) => message.run_id));
   const stoppedIds = new Set(metadata.filter((message) => message.stopped).map((message) => message.id));
-  const rows = raw.filter((message) => !stoppedIds.has(message.clientId) && inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
+  const migratedStops = new Map(native.events.flatMap(({ persistId, legacyMessageId }) =>
+    persistId && legacyMessageId && stoppedIds.has(legacyMessageId) ? [[legacyMessageId, persistId] as const] : []));
+  const replacedIds = new Set(migratedStops.values());
+  const rows = raw.filter((message) => !replacedIds.has(message.clientId) && inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
   const visible = new Set([...native.visibleRunIds, ...pendingRunIds]);
   // 已有原生回复的运行、已在列的消息 id：用 Set 查，不在 metadata 循环里反复扫原生消息（长对话是 原生数 × 元数据数）
   const repliedRuns = new Set(raw.filter(isConversationMetadataReply).map((row) => native.messageRuns[row.clientId]));
@@ -203,9 +206,10 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
       }
       continue;
     }
-    if (rowIds.has(message.id)) continue;
-    rowIds.add(message.id);
-    rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.stopped ? (history.stoppedLabel ?? message.content) : message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
+    const clientId = migratedStops.get(message.id) ?? message.id;
+    if (rowIds.has(clientId)) continue;
+    rowIds.add(clientId);
+    rows.push({ clientId, role: message.failure_reason ? 'error' : message.role, content: message.stopped ? (history.stoppedLabel ?? message.content) : message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
   return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
 }

@@ -173,7 +173,7 @@ describe('Team replay boundary', () => {
     ])]);
     const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events.map(row => row.event.type)).toEqual(['text', 'tool_use', 'tool_result_full']);
-    expect(result.events[0].persistId).toBe('legacy-message');
+    expect(result.events[0]).toMatchObject({ legacyMessageId: 'legacy-message', persistId: expect.stringContaining(':text:2:') });
     expect(result.events[2].resolvedContent).toBe('full historical result');
     expect(h.adapter.start).not.toHaveBeenCalled();
     expect(h.adapter.accept).not.toHaveBeenCalled();

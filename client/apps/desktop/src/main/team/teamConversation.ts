@@ -803,6 +803,8 @@ export class TeamConversationReplayService {
       ...(incoming.source ? { source: incoming.source } : {}), ...(incoming.agentMeta ? { agentMeta: incoming.agentMeta } : {}) };
     const data = record(event.data) ? event.data : {};
     const prefix = `team:${raw.chat_id}:${raw.generation}:${raw.run_id}`;
+    const legacyMessage = raw.event.type === 'team_history_message' ? raw.event.message : null;
+    const legacyMessageId = record(legacyMessage) && typeof legacyMessage.id === 'string' ? legacyMessage.id : undefined;
     let persistId: string | undefined;
     let resolvedContent: string | undefined;
     let resultState = state.results.get(prefix);
@@ -827,9 +829,7 @@ export class TeamConversationReplayService {
       state.textBlocks.delete(prefix);
     } else if (event.type === 'text') {
       // vendor 的 delta/final 可能只有 final 才带 UUID；用块边界保持同一展示标识。
-      const legacyMessage = raw.event.type === 'team_history_message' ? raw.event.message : null;
-      persistId = record(legacyMessage) && typeof legacyMessage.id === 'string' ? legacyMessage.id
-        : state.textBlocks.get(prefix) ?? `${prefix}:text:${raw.seq}:${state.events.length}`;
+      persistId = state.textBlocks.get(prefix) ?? `${prefix}:text:${raw.seq}:${state.events.length}`;
       state.textBlocks.set(prefix, persistId);
       if (data.isFinal === true || data.delta === false) state.textBlocks.delete(prefix);
       event.data = { ...data, blockId: persistId };
@@ -848,6 +848,7 @@ export class TeamConversationReplayService {
     }
     this.attachAnchor(state, raw, persistId);
     state.events.push({ event, ...(persistId ? { persistId } : {}), ...(resolvedContent !== undefined ? { resolvedContent } : {}),
+      ...(legacyMessageId ? { legacyMessageId } : {}),
       createdAt: Date.parse(raw.created_at), runId: raw.run_id, seq: raw.seq, eventIndex: 0, generation: raw.generation, engine: raw.engine });
   }
 }

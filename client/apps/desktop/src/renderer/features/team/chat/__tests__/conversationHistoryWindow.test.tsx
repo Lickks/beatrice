@@ -31,7 +31,9 @@ beforeEach(() => { replay.mockReset(); window.electronAPI = { team: { replayConv
 
 describe('D-2211 Team metadata history window', () => {
   it('retains a stopped notice after a partial native reply without duplicating a completed reply', async () => {
-    replay.mockResolvedValue(history('claude', 2));
+    const raw = history('claude', 2);
+    raw.events[1].event = { type: 'text', data: { text: 'Stopped.', isFinal: true } };
+    replay.mockResolvedValue(raw);
     const hook = renderHook(() => useTeamConversation('chat'));
     await waitFor(() => expect(hook.result.current.loaded).toBe(true));
     const messages = [
@@ -41,18 +43,19 @@ describe('D-2211 Team metadata history window', () => {
       { ...metadata(1, 'assistant'), content: 'Stopped.' },
     ];
     expect(conversationMessages(hook.result.current, messages, [], { hasMore: false, stoppedLabel: '已停止。' })
-      .map(row => row.content)).toEqual(['user 0', 'assistant 0', '已停止。', 'user 1', 'assistant 1']);
+      .map(row => row.content)).toEqual(['user 0', 'assistant 0', '已停止。', 'user 1', 'Stopped.']);
   });
   it('replaces the migrated copy of the same stopped message', async () => {
     const raw = history('claude', 1);
-    raw.events[0].persistId = 'assistant-0';
+    raw.events[0].legacyMessageId = 'assistant-0';
     raw.events[0].event = { type: 'text', data: { text: 'Stopped.', isFinal: true } };
     replay.mockResolvedValue(raw);
     const hook = renderHook(() => useTeamConversation('chat'));
     await waitFor(() => expect(hook.result.current.loaded).toBe(true));
     const stopped = { ...metadata(0, 'assistant'), content: 'Stopped.', stopped: true };
-    expect(conversationMessages(hook.result.current, [metadata(0, 'user'), stopped], [], { hasMore: false, stoppedLabel: '已停止。' })
-      .map(row => row.content)).toEqual(['user 0', '已停止。']);
+    const rows = conversationMessages(hook.result.current, [metadata(0, 'user'), stopped], [], { hasMore: false, stoppedLabel: '已停止。' });
+    expect(rows.map(row => row.content)).toEqual(['user 0', '已停止。']);
+    expect(rows[1].clientId).toBe('raw-0');
   });
   it.each(['claude', 'codex'] as const)('presents complete metadata-covered runs without truncating %s replay state or anchors', async (engine) => {
     const raw = history(engine);

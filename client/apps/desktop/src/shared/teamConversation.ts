@@ -5,6 +5,8 @@ import type { TurnChangeSetDetail } from './turnChangeSet.js';
 export interface TeamConversationEvent {
   event: AgentEvent;
   persistId?: string;
+  /** Original CP message represented by a migrated history event. */
+  legacyMessageId?: string;
   resolvedContent?: string;
   createdAt: number;
   runId: string;
