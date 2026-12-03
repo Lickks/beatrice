@@ -68,8 +68,9 @@ def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
     batch_tickets = {row["ticket"] for row in rows if row.get("batch")}
     observations = {}
     for item in candidates.copy():
+        lease_request = {**item, "task_desktop": item["ticket"] in independent}
         if item["ticket"] in independent:
-            if not reserve_batch or reserve_batch(args.db, {**item, "task_desktop": True},
+            if not reserve_batch or reserve_batch(args.db, lease_request,
                                                  recovering=recovery is not None) != "ready":
                 if recovery:
                     return None
@@ -81,7 +82,7 @@ def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
                 reservations.remove(item)
                 continue
             if reserve_batch:
-                observations[key] = reserve_batch(args.db, {**item, "task_desktop": False},
+                observations[key] = reserve_batch(args.db, lease_request,
                                                   recovering=recovery is not None)
             elif key not in observations:
                 observations[key] = probe(args.db, *key)
@@ -92,6 +93,10 @@ def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
                 reservations.remove(item)
             else:
                 item["batch_state"] = state
+        if recovery and "lease_generation" in lease_request:
+            # Delivery may succeed while Team defers because the previous run is still closing.
+            # Allow a new recovery notification only when the host grants a new physical lease.
+            item["lease_generation"] = str(lease_request["lease_generation"])
     if not reservations and recovery is None:
         return None
     return {"event": EVENT, "eventPayload": {"project": args.project, "resource": args.resource,
@@ -106,6 +111,8 @@ def event_key(payload):
     identity = [payload["project"], payload["resource"], *handoff]
     items = [recovery["next"]] if recovery else payload["reserved"]
     for item in items:
+        if recovery and item.get("lease_generation"):
+            identity.append(item["lease_generation"])
         if item.get("batch_state"):
             identity.extend([item["version"], item["batch_state"]])
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()

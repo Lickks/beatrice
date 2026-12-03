@@ -31,6 +31,7 @@ def _reserve(db, item, recovering):
                 client.connect(str(path))
                 client.sendall(b"P")
                 if client.recv(1) == b"L":
+                    item["lease_generation"] = path.stat().st_mtime_ns
                     return "ready"
                 return "busy"
             except (ConnectionRefusedError, FileNotFoundError):
@@ -61,7 +62,9 @@ def _reserve(db, item, recovering):
         queue_deadline = item["deadline"] if recovering else deadline
         listener = stack.enter_context(socket.socket(socket.AF_UNIX))
         listener.bind(str(path))
-        inode = path.stat().st_ino
+        binding = path.stat()
+        inode = binding.st_ino
+        item["lease_generation"] = binding.st_mtime_ns
         try:
             listener.listen()
             subprocess.Popen(
@@ -101,7 +104,7 @@ def hold(db, issue, ticket, state, queue_deadline, deadline, inode, listener_fd,
     finally:
         try:
             if not taken:
-                args = argparse.Namespace(action="discard", db=db, resource="lab", issue=issue, ticket=ticket,
+                args = argparse.Namespace(action="expire-lease", db=db, resource="lab", issue=issue, ticket=ticket,
                                           expected_state=state, expected_deadline=queue_deadline, run_id=None)
                 execute(args)
         finally:

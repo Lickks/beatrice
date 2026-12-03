@@ -10,11 +10,12 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from team_resource_lease import reserve, run
 from team_resource_queue import execute
-from team_resource_watch import report
+from team_resource_watch import event_key, report
 
 
 @unittest.skipUnless(shutil.which("flock"), "requires Linux flock")
@@ -125,6 +126,27 @@ class ResourceLeaseTest(unittest.TestCase):
         item = self.watch()["eventPayload"]["reserved"][0]
         self.assertEqual(item["issue"], waiting[1]["issue"])
         self.run_item(waiting[1], ["true"])
+
+    def test_skipped_recovery_retains_queue_head_after_the_physical_lease_expires(self):
+        old = dict(issue="OLD", ticket=uuid4().hex, mode="exclusive", version="ready")
+        execute(Namespace(action="enqueue", resource="lab", db=self.args.db, **old), now=self.now)
+        self.change("claim", old, run_id="old-run")
+        first, second, *_ = self.enroll("exclusive")
+        with patch("team_resource_queue.RESERVATION", 2):
+            envelope = self.watch()["eventPayload"]
+            self.assertEqual(envelope["recovery"]["next"]["ticket"], first["ticket"])
+            self.assertEqual(event_key(envelope), event_key(self.watch()["eventPayload"]))
+        until = time.monotonic() + 6
+        while self.entry_result("lab.lock") and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual(self.entry_result("lab.lock"), 0)
+        renewed = self.watch()["eventPayload"]
+        self.assertEqual(renewed["recovery"]["next"]["ticket"], first["ticket"])
+        self.assertNotEqual(event_key(envelope), event_key(renewed))
+        self.run_item(first, ["true"], previous_ticket=old["ticket"], previous_run="old-run")
+        self.now += 61
+        self.assertEqual(self.watch()["eventPayload"]["reserved"][0]["ticket"], second["ticket"])
+        self.run_item(second, ["true"])
 
     def test_unmatched_batch_releases_both_locks_for_maintenance(self):
         self.enroll("exclusive", "different")

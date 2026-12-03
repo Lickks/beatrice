@@ -170,15 +170,17 @@ def transition(db, args, now):
         if row["state"] == "reserved":
             db.execute("UPDATE tickets SET deadline = ? WHERE ticket = ?", (deadline, ticket))
         return deadline
-    elif args.action in ("renew", "discard"):
+    elif args.action in ("renew", "discard", "expire-lease"):
         # Compare with the watcher's snapshot. A different claim, reservation or
         # deadline means the employee or another checker already moved this ticket.
         query, values = ("UPDATE tickets SET deadline = MAX(deadline, MIN(wait_deadline, ?))", (now + RESERVATION,)) if (
             args.action == "renew"
         ) else ("DELETE FROM tickets", ())
+        expired = " AND wait_deadline <= ?" if args.action == "expire-lease" else ""
         changed = db.execute(
-            query + " WHERE ticket = ? AND state = ? AND deadline = ? AND run_id IS ?",
-            (*values, ticket, args.expected_state, args.expected_deadline, run_id),
+            query + " WHERE ticket = ? AND state = ? AND deadline = ? AND run_id IS ?" + expired,
+            (*values, ticket, args.expected_state, args.expected_deadline, run_id,
+             *((now,) if expired else ())),
         ).rowcount
         if changed:
             advance(db, args.resource, now)
