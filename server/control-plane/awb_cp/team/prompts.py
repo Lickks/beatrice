@@ -715,7 +715,7 @@ def _output(f: _Facts) -> str:
             )
         else:
             out += (
-                "**Delivering files here:** call `attachment_upload {path}` — it binds the file to your reply and it "
+                "**Delivering files here:** call `attachment_upload {path}` (up to 100 MiB per file) — it binds the file to your reply and it "
                 "renders as an attachment card. That call is the ONLY way a file reaches the user; a path written into "
                 "your reply text is not.\n" + _INLINE_BLOCKS
             )

@@ -31,7 +31,7 @@ from awb_node.team import gc, reaper
 from awb_node.team.engines import (
     QUOTA_WINDOW_EXHAUSTED, EngineError, SelectedSkill, SkillContextPackage, TurnRequest, TurnResult, make_turn, window_exhausted_error,
 )
-from awb_node.team.reply_images import encode_upload, inline_local_images
+from awb_node.team.reply_images import inline_local_images
 
 log = logging.getLogger("awb.team.runner")
 
@@ -120,6 +120,11 @@ class CPClient:
         )
         with self._map_errors():
             return urllib.request.urlopen(request, timeout=300)
+
+    def upload_attachment(self, body: Any, size: int, content_type: str, token: str, metadata: str) -> Any:
+        headers = {**self._headers(), "Content-Length": str(size), "Content-Type": content_type,
+                   "X-Team-Token": token, "X-Team-Attachment": metadata}
+        return self._json(self._call("POST", "/node/v1/attachments", body, headers, 300))
 
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
         return self._json(self._call("GET", path, None, self._headers(), timeout))
@@ -1316,9 +1321,8 @@ class RunExecution(threading.Thread):
     def _upload_reply_image(self, name: str, data: bytes, ctype: str) -> str | None:
         """经控制面团队工具传一张图，身份认这一轮的运行令牌；传不上去返回 None，正文里的路径原样保留。"""
         try:
-            result = self.runner.cp.post("/node/v1/tool", {
-                "token": str(self.payload.get("run_token") or ""), "name": "attachment_upload",
-                "args": encode_upload(name, data, ctype)}, timeout=120)
+            result = self.runner.cp.upload_attachment(data, len(data), ctype, str(self.payload.get("run_token") or ""),
+                                                      json.dumps({"filename": name}, ensure_ascii=True))
         except CPError:
             log.exception("team run %s: upload reply image %s failed", self.run_id, name)
             return None

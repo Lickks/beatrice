@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -27,7 +28,22 @@ class FakeNode:
 
         class H(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                size = int(self.headers["Content-Length"])
+                if self.path.endswith("/attachments"):
+                    digest = hashlib.sha256()
+                    remaining = size
+                    while remaining:
+                        chunk = self.rfile.read(min(remaining, 64 * 1024))
+                        if not chunk:
+                            return
+                        digest.update(chunk)
+                        remaining -= len(chunk)
+                    args = json.loads(self.headers["X-Team-Attachment"])
+                    args["content_type"] = self.headers["Content-Type"]
+                    body = {"token": self.headers["X-Team-Token"], "name": "attachment_upload", "args": args,
+                            "size_bytes": size, "sha256": digest.hexdigest()}
+                else:
+                    body = json.loads(self.rfile.read(size))
                 node.requests.append((self.path, body))
                 args = body.get("args") or {}
                 if body.get("token") == TOKEN and body.get("name") == "attachment_download":
@@ -163,7 +179,10 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
     assert payload(out[8])["code"] == "UNKNOWN_TOOL" and payload(out[8])["data"]["available"] == ["issue_get"]
     upload_args = payload(out[9])["args"]
     assert "path" not in upload_args and upload_args["filename"] == "shot.png"
-    assert base64.b64decode(upload_args["content_base64"]) == b"\x89PNG"
+    assert "content_base64" not in upload_args
+    path, streamed = next(entry for entry in node.requests if entry[1].get("name") == "attachment_upload")
+    assert path.endswith("/attachments")
+    assert streamed["sha256"] == hashlib.sha256(b"\x89PNG").hexdigest()
     saved = payload(out[10])
     assert "content_base64" not in saved and saved["path"] == str(tmp_path / "dl" / "report.txt")
     assert (tmp_path / "dl" / "report.txt").read_bytes() == b"file body"
@@ -177,6 +196,30 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
     assert TOKEN not in stdout and TOKEN not in stderr
     sent = [b for _, b in node.requests]
     assert all(b["token"] == TOKEN for b in sent)
+
+
+
+def test_attachment_mcp_streams_a_report_above_the_json_cap(tmp_path: Path) -> None:
+    node = FakeNode()
+    try:
+        report = tmp_path / "完整报告.html"
+        data = b"<html>" + b" " * (31 * 1024 * 1024) + b"</html>"
+        report.write_bytes(data)
+        large = tmp_path / "oversize.bin"
+        with large.open("wb") as file:
+            file.truncate(100 * 1024 * 1024 + 1)
+        out, _, _ = run_session([
+            call(1, "attachment_upload", {"path": report.name, "issue_id": "S-12"}),
+            call(2, "attachment_upload", {"path": large.name}),
+        ], {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+        assert payload(out[2])["code"] == "TOO_LARGE"
+        assert payload(out[1])["args"] == {"filename": report.name, "issue_id": "S-12", "content_type": "text/html"}
+        path, uploaded = node.requests[0]
+        assert path.endswith("/attachments") and len(node.requests) == 1
+        assert uploaded["size_bytes"] == len(data)
+        assert uploaded["sha256"] == hashlib.sha256(data).hexdigest()
+    finally:
+        node.server.shutdown()
 
 
 def test_truncated_attachment_keeps_previous_download(tmp_path: Path) -> None:
@@ -328,7 +371,7 @@ class MultiSpaceNode(FakeNode):
     """Solo 用户在多个空间：附件上传不带 space 就不知道放哪个空间（SPACE_REQUIRED）。"""
 
     def answer(self, path: str, body: dict) -> tuple[int, dict]:
-        if path.endswith("/tool") and body.get("name") == "attachment_upload":
+        if path.endswith("/attachments") and body.get("name") == "attachment_upload":
             if not body["args"].get("space"):
                 return 400, {"error": "space is required", "code": "SPACE_REQUIRED"}
             return 200, {"result": {"blob_id": "blob-1"}}

@@ -27,9 +27,11 @@ import base64
 import hashlib
 import http.client
 import json
+import mimetypes
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,6 +47,7 @@ DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT_SEC = 590 if DESKTOP_TOOL else 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024
 CATEGORIES = ["issue", "view", "comment", "project", "workflow", "label", "property", "space", "employee", "skill",
               "squad", "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
 
@@ -148,8 +151,12 @@ def post(path: str, body: dict, *, receive=None):
         f"{base}/{path}", data=json.dumps({**body, "token": token}).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST",
     )
+    return request_result(request, receive=receive)
+
+
+def request_result(request, *, receive=None, timeout=TIMEOUT_SEC):
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             if receive is not None:
                 return receive(response)
             try:
@@ -165,17 +172,62 @@ def post(path: str, body: dict, *, receive=None):
         raise ToolError(str(detail.get("error") or f"HTTP {error.code}"), str(detail.get("code") or "ERROR"),
                         detail.get("data"), retryable=error.code in (408, 500, 502, 503, 504)) from None
     except (TimeoutError, http.client.IncompleteRead):
-        raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT", retryable=True) from None
+        raise ToolError(f"no answer from Beatrice within {timeout}s", "TIMEOUT", retryable=True) from None
     except (urllib.error.URLError, OSError) as error:
         reason = getattr(error, "reason", error)
         if "timed out" in str(reason):
-            raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT", retryable=True) from None
+            raise ToolError(f"no answer from Beatrice within {timeout}s", "TIMEOUT", retryable=True) from None
         raise ToolError(f"cannot reach Beatrice: {reason}", "UNAVAILABLE", retryable=True) from None
     if not isinstance(payload, dict) or "result" not in payload:
         raise ToolError(str(payload.get("error") if isinstance(payload, dict) else "bad response"),
                         str(payload.get("code") if isinstance(payload, dict) else "ERROR"),
                         payload.get("data") if isinstance(payload, dict) else None)
     return payload["result"]
+
+
+
+def upload_attachment(args: dict, *, ignore_missing: bool = False):
+    if any(k not in {"path", "filename", "content_type", "issue_id", "space"} or not isinstance(v, str)
+           for k, v in args.items()):
+        raise ToolError("use path with optional filename, content_type, issue_id or space", "INVALID_ARGS")
+    base, token = session_credentials()
+    if not base or not token:
+        raise ToolError("team tools are not configured for this session", "UNAVAILABLE")
+    path = args["path"]
+    try:
+        stream = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb")
+    except OSError as error:
+        if ignore_missing:
+            return None
+        raise ToolError(f"cannot read {path}: {error.strerror or error}", "INVALID_ARGS") from None
+    with stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ToolError(f"not a regular file: {path}", "INVALID_ARGS")
+        if info.st_size > MAX_ATTACHMENT_BYTES:
+            raise ToolError("file exceeds 100 MiB", "TOO_LARGE")
+        filename = args.get("filename") or os.path.basename(path)
+        metadata = {k: args[k] for k in ("issue_id", "space") if k in args}
+        metadata["filename"] = filename
+        content_type = args.get("content_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        if not content_type.isascii() or not content_type.isprintable() or len(content_type) > 256:
+            raise ToolError("invalid content_type", "INVALID_ARGS")
+
+        def chunks():
+            remaining = info.st_size
+            while remaining:
+                data = stream.read(min(remaining, 64 * 1024))
+                if not data:
+                    raise ToolError(f"file was truncated during upload: {path}", "INVALID_ARGS")
+                remaining -= len(data)
+                yield data
+
+        request = urllib.request.Request(
+            f"{base.rstrip('/')}/attachments", data=chunks(), method="POST",
+            headers={"Content-Length": str(info.st_size), "Content-Type": content_type, "X-Team-Token": token,
+                     "X-Team-Attachment": json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))},
+        )
+        return request_result(request, timeout=300)
 
 
 def prepare_upload(args: dict) -> dict:
@@ -213,21 +265,15 @@ def inline_local_images(text: str, space: str | None = None) -> str:
         ctype = IMAGE_TYPES.get(os.path.splitext(src)[1].lower())
         if SCHEME.match(src) or ctype is None:
             return match.group(0)
-        try:
-            with open(os.path.abspath(src), "rb") as fh:
-                data = fh.read(MAX_FILE_BYTES + 1)
-        except OSError:
-            return match.group(0)
-        if len(data) > MAX_FILE_BYTES:
-            return match.group(0)
-        name = os.path.basename(src)
-        upload = {"filename": name, "content_base64": base64.b64encode(data).decode("ascii"), "content_type": ctype}
+        upload = {"path": src, "content_type": ctype}
         if space:
             upload["space"] = space
         try:
-            blob = post("tool", {"name": "attachment_upload", "args": upload})
+            blob = upload_attachment(upload, ignore_missing=True)
         except ToolError as error:
-            raise ToolError(f"uploading local image {src} failed: {error}", getattr(error, "code", "UPLOAD_FAILED")) from error
+            raise ToolError(f"uploading local image {src} failed: {error}", error.code) from error
+        if blob is None:
+            return match.group(0)
         if not blob.get("blob_id"):
             raise ToolError(f"uploading local image {src} returned no attachment id", "UPLOAD_FAILED")
         return f"![{alt}](attachment://{blob['blob_id']})"
@@ -429,7 +475,9 @@ def call_tool(arguments: dict):
     if name == "project_file_upload" and args.get("local_path"):
         local = prepare_upload({"path": args["local_path"]})
         args = {**{k: v for k, v in args.items() if k != "local_path"}, "content_base64": local["content_base64"]}
-    if name in ("attachment_upload", "employee_avatar", "skill_import"):
+    if name == "attachment_upload" and args.get("path"):
+        return upload_attachment(args)
+    if name in ("employee_avatar", "skill_import"):
         args = prepare_upload(args)
         if name == "employee_avatar":
             args.pop("filename", None)  # 头像不收文件名

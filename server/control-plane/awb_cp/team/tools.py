@@ -2390,7 +2390,7 @@ def employee_avatar(session: Session, ctx: TeamContext, ident: RunIdentity, args
     from awb_cp.team.employees import employee_view
 
     if args.get("path"):
-        raise _bad("path is read by the MCP bridge; send content_base64 instead")
+        raise _bad("path must be uploaded by the MCP bridge")
     if not args.get("content_base64"):
         raise _bad("give path or content_base64")
     target, owner = _manageable(session, ctx, ident, args["employee_id"])
@@ -2744,7 +2744,7 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
 
 
 @_tool("attachment_upload", "attachment", "Upload a file (multica attachment upload). Give path (a file in your "
-       "working directory, read by the tool bridge) or content_base64 / content. Paste the returned markdown into "
+       "working directory, streamed up to 100 MiB) or small inline content_base64 / content. Paste the returned markdown into "
        "a task description to embed the image or link the file. Pass blob_id in attachment_ids of "
        "issue_create / issue_update / issue_comment_add, or give issue_id here to attach the file directly to the task.", {
            "path": _p("string", "Local file path, relative to your working directory"),
@@ -2756,7 +2756,7 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
        })
 def attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     if args.get("path"):
-        raise _bad("path is read by the MCP bridge; send content_base64 instead")
+        raise _bad("path must be uploaded by the MCP bridge")
     if ("content_base64" in args) == ("content" in args):
         raise _bad("give exactly one of path, content_base64, content")
     if not args.get("filename"):
@@ -2776,6 +2776,11 @@ def attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, ar
                      content_type=args.get("content_type") or ("text/plain" if "content" in args else ""),
                      data=data, created_by_type=ident.actor_type, created_by_id=ident.employee_id,
                      run_id=blob_run_id)
+    return finish_attachment_upload(session, ctx, ident, blob, issue)
+
+
+def finish_attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, blob: tm.TeamBlob,
+                             issue: tm.TeamIssue | None) -> dict[str, Any]:
     session.flush()
     if issue is not None:
         _update(session, ctx, ident, issue, {"attachment_ids": [blob.id]})

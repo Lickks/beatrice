@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import base64
 import os
 import re
 import stat
@@ -17,7 +16,7 @@ from typing import Callable
 from awb_common.ownership import open_operator_dir
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
-# 与控制面 MAX_TOOL_BYTES 同一个上限
+# 自动识别正文图片时，节点会先读入内存。
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 LOCAL_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)\)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -75,8 +74,3 @@ def inline_local_images(text: str, *, root: Path, trusted_root: Path,
         return f"![{alt}](attachment://{blob_id})" if blob_id else match.group(0)
 
     return LOCAL_IMAGE.sub(swap, text)
-
-
-def encode_upload(name: str, data: bytes, ctype: str) -> dict[str, str]:
-    """``attachment_upload`` 的参数。"""
-    return {"filename": name, "content_base64": base64.b64encode(data).decode("ascii"), "content_type": ctype}

@@ -14,6 +14,7 @@ deferred → queued → dispatched → (waiting_local_directory) → running →
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import timedelta
@@ -2544,6 +2545,56 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/supplements/{supplement_id}/ack")
     def node_ack(supplement_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.ack_supplement(_node(request, authorization), supplement_id, body or {}))
+
+    @router.post("/node/v1/attachments")
+    async def node_upload_attachment(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_team_token: str = Header(default="", max_length=512),
+        x_team_attachment: str = Header(default="", max_length=4096),
+        content_type: str = Header(default="application/octet-stream", max_length=256),
+    ) -> Any:
+        from awb_common.team_attachments import MAX_ATTACHMENT_BYTES
+        from awb_cp.team.blobs import store_blob_stream
+        from awb_cp.team.tools import _issue, finish_attachment_upload
+
+        node_id = _node(request, authorization)
+        try:
+            metadata = json.loads(x_team_attachment)
+        except (ValueError, RecursionError):
+            raise TeamError("invalid attachment metadata", "INVALID_ARGS") from None
+        if (not isinstance(metadata, dict) or not metadata.get("filename") or
+                any(k not in {"filename", "issue_id", "space"} or not isinstance(v, str)
+                    for k, v in metadata.items())):
+            raise TeamError("invalid attachment metadata", "INVALID_ARGS")
+
+        def target(session: Session) -> tuple[RunIdentity, tm.TeamIssue | None]:
+            if x_team_token.startswith(SOLO_TOKEN_PREFIX):
+                ident = solo_tokens.identity(session, solo_tokens.resolve(session, x_team_token), metadata)
+            else:
+                if "space" in metadata:
+                    raise TeamError("space is determined by the run", "INVALID_ARGS")
+                ident = service.resolve_token(session, x_team_token, node_id=node_id)
+            issue = _issue(session, ctx, ident, metadata["issue_id"]) if metadata.get("issue_id") else None
+            return ident, issue
+
+        def authorize() -> str:
+            with ctx.session() as session:
+                return target(session)[0].space_id
+
+        def persist(session: Session, blob: tm.TeamBlob) -> Any:
+            ident, issue = target(session)
+            if ident.space_id != blob.space_id:
+                raise TeamForbidden("attachment space changed", "team_project_access_blocked")
+            blob.created_by_type = ident.actor_type
+            blob.created_by_id = ident.employee_id
+            blob.run_id = None if issue is not None and ident.chat_id else ident.run_id
+            session.add(blob)
+            return finish_attachment_upload(session, ctx, ident, blob, issue)
+
+        space_id = await asyncio.to_thread(authorize)
+        return ok(await store_blob_stream(ctx, request, space_id=space_id, filename=metadata["filename"][:512],
+                                          content_type=content_type, limit=MAX_ATTACHMENT_BYTES, persist=persist))
 
     @router.post("/node/v1/tool")
     def node_tool(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

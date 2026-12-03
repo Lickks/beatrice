@@ -4,8 +4,8 @@
   文件名放 ``X-Filename``（URL 编码），类型放 ``Content-Type``；返回 blob 视图
 - 桌面下载：``GET /team/v1/blobs/{blob_id}``（团队空间成员）
 - 产物小图：``GET /team/v1/blobs/{blob_id}/thumbnail``（同源附件权限）
-- 节点下载：``GET /team/node/v1/blobs/{blob_id}``（只验节点凭证，不看这个节点有没有运行要用它）
-- 数字员工上传 / 下载附件走 MCP 工具（第 7 项），内部调 :func:`save_blob` / :func:`blob_file_response`
+- 节点下载：``GET /team/node/v1/blobs/{blob_id}``（节点验证，通过 run_id 可限定到一次运行）
+- 数字员工本地上传：MCP 将文件流经节点转发至 ``POST /team/node/v1/attachments``（运行令牌验证）
 """
 
 from __future__ import annotations
@@ -234,6 +234,49 @@ def save_blob(
     return row
 
 
+async def store_blob_stream(ctx: TeamContext, request: Request, *, space_id: str, filename: str,
+                            content_type: str, limit: int, persist: Callable[[Session, tm.TeamBlob], Any]) -> Any:
+    """Stream a verified upload to object storage and publish its metadata only after a complete write."""
+    declared = request.headers.get("content-length", "")
+    if declared and (len(declared) > 20 or not declared.isascii() or not declared.isdecimal()):
+        raise TeamError("invalid Content-Length", "team_blob_invalid", status=400)
+    size = int(declared) if declared else None
+    if size is not None and size > limit:
+        raise TeamError("file too large", "team_blob_too_large", status=413)
+    blob_id = new_id("tblob")
+    key = blob_key(blob_id)
+    reader = _BlobUploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(), limit,
+                               capture_image=may_have_image_header(filename, content_type))
+
+    def store() -> Any:
+        try:
+            ctx.objects.put_stream(key, reader, content_type=content_type)
+            if size is not None and size != reader.size:
+                raise TeamError("incomplete upload", "team_blob_invalid", status=400)
+            width, height = image_size(bytes(reader.header))
+            with ctx.session() as session:
+                row = tm.TeamBlob(
+                    id=blob_id, space_id=space_id, filename=filename, content_type=content_type,
+                    size_bytes=reader.size, image_width=width, image_height=height,
+                    sha256=reader.digest.hexdigest(), created_at=iso(),
+                )
+                return persist(session, row)
+        except Exception as error:
+            try:
+                ctx.objects.delete(key)
+            except Exception:
+                log.exception("failed to clean up team blob %s", blob_id)
+            if isinstance(error, ClientReleaseError):
+                if error.code == "file_too_large":
+                    raise TeamError("file too large", "team_blob_too_large", status=413) from error
+                raise TeamError("invalid upload", "team_blob_invalid", status=400) from error
+            if isinstance(error, ClientDisconnect):
+                raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
+            raise
+
+    return await asyncio.to_thread(store)
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
@@ -264,79 +307,34 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         limit = MAX_BLOB_BYTES
         if x_team_chat_attachment and not x_guest_comment:
             limit = await run_in_threadpool(platform_settings.upload_max_bytes)
-        declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > limit:
-            raise TeamError("file too large", "team_blob_too_large", status=413)
-        blob_id = new_id("tblob")
-        key = blob_key(blob_id)
+        filename = unquote(x_filename or "file")[:512]
         content = (content_type or "application/octet-stream")[:256]
-        filename = (unquote(x_filename or "file"))[:512]
-        reader = _BlobUploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(), limit,
-                                   capture_image=may_have_image_header(filename, content))
 
-        def store() -> dict[str, Any]:
-            # 对象存储写、sha256 都是阻塞活，放线程里跑；每读一块回事件循环 await，保持背压。
-            try:
-                ctx.objects.put_stream(key, reader, content_type=content)
-            except ClientReleaseError as error:
-                try:
-                    ctx.objects.delete(key)
-                except Exception:  # noqa: BLE001 - 失败路径不再叠错
-                    pass
-                if error.code == "file_too_large":
-                    raise TeamError("file too large", "team_blob_too_large", status=413) from error
-                raise TeamError("invalid upload", "team_blob_invalid", status=400) from error
-            except Exception as error:
-                try:
-                    ctx.objects.delete(key)
-                except Exception:  # noqa: BLE001
-                    pass
-                if isinstance(error, ClientDisconnect):
-                    raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
-                raise
-            width, height = image_size(bytes(reader.header))
-            try:
-                with ctx.session() as session:
-                    row = tm.TeamBlob(
-                        id=blob_id,
-                        space_id=space_id,
-                        filename=filename,
-                        content_type=content,
-                        size_bytes=reader.size,
-                        image_width=width,
-                        image_height=height,
-                        sha256=reader.digest.hexdigest(),
-                        created_by_type=ACTOR_MEMBER,
-                        created_by_id=user["id"],
-                        created_at=iso(),
-                    )
-                    session.add(row)
-                    if x_guest_comment:
-                        from awb_cp.team import comments
-                        from awb_cp.team.core import publish
+        def persist(session: Session, row: tm.TeamBlob) -> Any:
+            row.created_by_type = ACTOR_MEMBER
+            row.created_by_id = user["id"]
+            session.add(row)
+            if x_guest_comment:
+                from awb_cp.team import comments
+                from awb_cp.team.core import publish
 
-                        issue, comment = attachment_target(session, space_id, user["id"], x_guest_comment, lock=True)
-                        row.project_id = issue.project_id
-                        session.add(tm.TeamAttachment(
-                            id=new_id("tatt"), space_id=space_id, blob_id=row.id, issue_id=issue.id, comment_id=comment.id,
-                            uploader_type=ACTOR_MEMBER, uploader_id=user["id"], filename=filename, content_type=content,
-                            size_bytes=reader.size, image_width=width, image_height=height, created_at=iso(),
-                        ))
-                        comment.revision += 1
-                        comment.updated_at = iso()
-                        comments._touch_issue(issue)
-                        session.flush()
-                        publish(session, "comment:updated", comments._payload(session, comment, issue),
-                                space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-                    return blob_view(row)
-            except Exception:
-                try:
-                    ctx.objects.delete(key)
-                except Exception:
-                    log.exception("failed to clean up team blob %s", blob_id)
-                raise
+                issue, comment = attachment_target(session, space_id, user["id"], x_guest_comment, lock=True)
+                row.project_id = issue.project_id
+                session.add(tm.TeamAttachment(
+                    id=new_id("tatt"), space_id=space_id, blob_id=row.id, issue_id=issue.id, comment_id=comment.id,
+                    uploader_type=ACTOR_MEMBER, uploader_id=user["id"], filename=filename, content_type=content,
+                    size_bytes=row.size_bytes, image_width=row.image_width, image_height=row.image_height, created_at=iso(),
+                ))
+                comment.revision += 1
+                comment.updated_at = iso()
+                comments._touch_issue(issue)
+                session.flush()
+                publish(session, "comment:updated", comments._payload(session, comment, issue),
+                        space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return blob_view(row)
 
-        return ok(await asyncio.to_thread(store))
+        return ok(await store_blob_stream(ctx, request, space_id=space_id, filename=filename, content_type=content,
+                                          limit=limit, persist=persist))
 
     @router.get("/v1/blobs/{blob_id}")
     def download_blob(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:

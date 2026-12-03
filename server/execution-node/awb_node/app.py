@@ -19,6 +19,7 @@ from awb_common import fs_identity
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, Field
 
 from awb_node.workspace import fs as fsmod
@@ -133,6 +134,7 @@ _STREAMING_UPLOAD_PATHS = frozenset(
     {
         "/fs/upload",
         "/fs/operator/put",
+        "/internal/team/attachments",
         "/internal/admin/transfer/plan",
         "/internal/admin/transfer/export",
         "/internal/admin/transfer/stage",
@@ -989,6 +991,41 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     def _loopback_client(request: Request) -> bool:
         host = request.client.host if request.client else ""
         return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+    @app.post("/internal/team/attachments")
+    async def team_attachment_upload(
+        request: Request,
+        content_length: str = Header(default="", max_length=20),
+        content_type: str = Header(default="application/octet-stream", max_length=256),
+        x_team_token: str = Header(default="", max_length=512),
+        x_team_attachment: str = Header(default="", max_length=4096),
+    ) -> Any:
+        from awb_common.team_attachments import MAX_ATTACHMENT_BYTES
+        from awb_node.team.runner import CPError
+
+        if not _loopback_client(request):
+            raise HTTPException(status_code=403, detail={"error": "loopback only", "code": "team_proxy_forbidden"})
+        runner = getattr(app.state, "team_runner", None)
+        if runner is None:
+            return JSONResponse(status_code=503, content={"error": "team runner not started", "code": "team_unavailable"})
+        if not content_length.isascii() or not content_length.isdecimal():
+            raise HTTPException(status_code=411, detail={"error": "Content-Length required", "code": "INVALID_ARGS"})
+        size = int(content_length)
+        if size > MAX_ATTACHMENT_BYTES:
+            return JSONResponse(status_code=413, content={"error": "file exceeds 100 MiB", "code": "TOO_LARGE"})
+
+        def upload() -> Any:
+            with _request_reader(request, loop) as source:
+                return runner.cp.upload_attachment(source, size, content_type, x_team_token, x_team_attachment)
+
+        loop = asyncio.get_running_loop()
+        try:
+            return {"result": await asyncio.to_thread(upload)}
+        except ClientDisconnect:
+            return JSONResponse(status_code=499, content={"error": "upload cancelled", "code": "team_upload_cancelled"})
+        except CPError as error:
+            return JSONResponse(status_code=error.status or 502,
+                                content={"error": str(error), "code": error.code, "data": error.data})
 
     @app.post("/internal/team/{action:path}")
     async def team_tool_proxy(action: str, request: Request, payload: dict = Body(default_factory=dict)) -> Any:

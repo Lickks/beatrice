@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import base64
+import hashlib
 from pathlib import Path
 
 from test_team_mcp_script import TOKEN, FakeNode, call, payload, run_session
@@ -40,7 +40,7 @@ def test_comment_local_image_becomes_attachment_reference(tmp_path: Path) -> Non
     assert len(uploads) == 1
     assert uploads[0]["args"]["filename"] == "cat.png"
     assert uploads[0]["args"]["content_type"] == "image/png"
-    assert base64.b64decode(uploads[0]["args"]["content_base64"]) == b"\x89PNG-cat"
+    assert uploads[0]["sha256"] == hashlib.sha256(b"\x89PNG-cat").hexdigest()
 
 
 def test_task_description_local_image_becomes_attachment_reference(tmp_path: Path) -> None:

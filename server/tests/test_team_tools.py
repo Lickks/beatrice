@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -309,6 +310,47 @@ def test_attachment_upload_and_download() -> None:
     other = e.new_space("Other", "other", "OTH")
     token2, _ = e.token(employee=e.employee(other, "Mallory"), space=other)
     assert e.call(token2, "attachment_download", {"attachment_id": att["id"]}).status_code == 404
+
+
+
+def test_streamed_attachment_uses_run_authority_and_accepts_100_mib() -> None:
+    from fastapi.testclient import TestClient
+
+    from awb_cp.app import _BodySizeLimit
+    from awb_common.team_attachments import MAX_ATTACHMENT_BYTES
+
+    e = Env()
+    issue = e.issue()
+    token, run_id = e.token(issue_id=issue["id"])
+    url = "/team/node/v1/attachments"
+    e.h.client = TestClient(_BodySizeLimit(e.h.app))
+    headers = {**e.h.default_node["headers"], "X-Team-Token": token, "Content-Type": "text/html",
+               "X-Team-Attachment": json.dumps({"filename": "测试报告.html", "issue_id": issue["id"]})}
+    foreign_issue = e.issue(space=e.new_space("Other", "other", "OTH"))
+    wrong_target = {**headers, "X-Team-Attachment": json.dumps({"filename": "report.html", "issue_id": foreign_issue["id"]})}
+    assert e.h.client.post(url, headers=wrong_target, content=b"x").status_code == 404
+    assert e.h.client.post(url, headers={**headers, "X-Team-Token": "bad-token"}, content=b"x").status_code == 403
+    assert e.h.client.post(url, headers={**headers, "Content-Length": str(MAX_ATTACHMENT_BYTES + 1)},
+                           content=b"x").status_code == 413
+    block = b"x" * (1024 * 1024)
+    chunks = MAX_ATTACHMENT_BYTES // len(block)
+    assert e.h.client.post(url, headers=headers,
+                           content=(part for part in [block] * chunks + [b"x"])).status_code == 413
+    valid = e.h.client.post(url, headers=headers, content=(block for _ in range(chunks)))
+    assert valid.status_code == 200, valid.text
+    result = valid.json()["result"]
+    digest = hashlib.sha256()
+    for _ in range(chunks):
+        digest.update(block)
+    assert result["size_bytes"] == MAX_ATTACHMENT_BYTES and result["sha256"] == digest.hexdigest()
+    assert result["attached_to_issue"] == issue["id"]
+    assert result["filename"] == "测试报告.html"
+    with e.h.ctx.session() as s:
+        blob = s.get(tm.TeamBlob, result["blob_id"])
+        assert blob.run_id == run_id and blob.created_by_id == e.emp
+        run = s.get(tm.TeamRun, run_id)
+        run.status = "cancelled"
+    assert e.h.client.post(url, headers=headers, content=b"x").status_code == 403
 
 
 def test_chat_attachment_above_json_limit_roundtrips_with_configured_upload_limit(monkeypatch) -> None:
