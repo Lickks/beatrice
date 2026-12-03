@@ -274,6 +274,55 @@ test(acc.case('D-2817', '长讨论快速换词后定位到新的命中文字'), 
   await capture('ITKA-39_D-2817_02_退出恢复');
 });
 
+test(acc.case('D-2818', '长讨论退出查找后恢复目标回复的折叠预览'), async () => {
+  const space = await createSpace();
+  const { issue, replies } = await longDiscussion(space);
+  const id = replies[25].id;
+  const anchor = page.locator(`[data-reply-anchor="${id}"]`);
+  const preview = anchor.locator(`[data-comment-preview="${id}"]`);
+  const content = anchor.locator(`[data-comment-content="${id}"]`);
+  await openIssue(space, issue);
+  await anchor.waitFor({ state: 'attached' });
+  await anchor.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await preview.waitFor();
+  await capture('ITKA-39_D-2818_00_查找前的折叠预览');
+
+  await page.keyboard.press('Control+F');
+  const bar = page.locator('[data-issue-find]');
+  const input = bar.getByPlaceholder('查找…');
+  await input.fill('accitka39second');
+  await until(async () => {
+    const [hit] = await findHighlights('team-issue-find-active');
+    return hit?.comment === id && hit.text === 'accitka39second' && hit.visible;
+  }, '按 Esc 前未看到目标回复自动展开');
+  assert.equal(await content.count(), 1);
+  assert.equal(await preview.count(), 0);
+  console.log('[D-2818] 按 Esc 前：目标回复正文已展开，命中文字可见');
+  await capture('ITKA-39_D-2818_01_Esc前展开');
+
+  const started = Date.now();
+  await input.press('Escape');
+  let stable = 0;
+  let previous;
+  try {
+    await until(async () => {
+      const [barCount, expanded, folded, highlights, active] = await Promise.all([
+        bar.count(), content.count(), preview.count(),
+        findHighlights('team-issue-find'), findHighlights('team-issue-find-active'),
+      ]);
+      const state = JSON.stringify({ barCount, expanded, folded, highlights: highlights.length, active: active.length });
+      if (state !== previous) console.log('[D-2818] Esc 后', Date.now() - started, 'ms', state);
+      previous = state;
+      const restored = barCount === 0 && expanded === 0 && folded === 1 && !highlights.length && !active.length;
+      stable = restored ? stable + 1 : 0;
+      return stable >= 5;
+    }, 'Esc 后未观察到目标回复稳定恢复折叠预览', 8_000);
+    console.log('[D-2818] Esc 后连续五次检查均为折叠预览', Date.now() - started, 'ms');
+  } finally {
+    await capture('ITKA-39_D-2818_02_Esc后最终状态');
+  }
+});
+
 test(acc.case('D-2814', '小地图提纲跳到长讨论里的嵌套回复'), async () => {
   const space = await createSpace();
   const { issue, replies } = await longDiscussion(space);

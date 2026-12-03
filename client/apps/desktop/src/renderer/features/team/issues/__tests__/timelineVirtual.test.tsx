@@ -267,6 +267,50 @@ describe('Timeline render modes', () => {
 });
 
 describe('timeline find', () => {
+  it('restores a long reply after find and keeps manual and deep-link expansion', () => {
+    const root = comment('root');
+    const reply = {
+      ...comment('reply'), parent_id: 'root', thread_root_id: 'root', content: 'Long reply\n'.repeat(30),
+    } as TimelineEntry;
+    const timeline = [root, reply];
+    const view = (target: string | null, searchTarget: string | null = null) => (
+      <CommentFocusContext.Provider value={{ target, searchTarget, highlighted: null }}>
+        <Timeline {...props} entries={timeline} />
+      </CommentFocusContext.Provider>
+    );
+    const preview = () => document.querySelector('[data-comment-preview="reply"]');
+    const content = () => document.querySelector('[data-comment-content="reply"]');
+
+    const result = render(view(null));
+    expect(preview()).not.toBeNull();
+    result.rerender(view(null, 'reply'));
+    expect(content()).not.toBeNull();
+    result.rerender(view(null));
+    expect(preview()).not.toBeNull();
+    expect(content()).toBeNull();
+
+    fireEvent.click(preview()!);
+    result.rerender(view(null, 'reply'));
+    result.rerender(view(null));
+    expect(content()).not.toBeNull();
+
+    fireEvent.click(screen.getByText('comment.collapseComment'));
+    expect(preview()).not.toBeNull();
+    result.rerender(view('reply'));
+    expect(content()).not.toBeNull();
+    fireEvent.click(screen.getByText('comment.collapseComment'));
+    result.rerender(view('reply', 'reply'));
+    expect(content()).not.toBeNull();
+    result.rerender(view('reply'));
+    expect(preview()).not.toBeNull();
+    expect(content()).toBeNull();
+
+    result.rerender(view(null));
+    result.rerender(view('reply'));
+    result.rerender(view(null));
+    expect(content()).not.toBeNull();
+  });
+
   const match = (id: string): TimelineCommentMatch => ({
     id, content: 'found', thread_root_id: 'root', thread_created_at: '2026-10-24T10:00:00Z',
     thread_resolved: true, conclusion_comment_id: 'conclusion', thread_is_quick_action: false,
