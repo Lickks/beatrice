@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import task_desktop_job as jobs
 from team_resource_queue import execute
+from team_resource_watch import event_key
 
 
 class DesktopWorkflowTest(unittest.TestCase):
@@ -51,6 +52,13 @@ class DesktopWorkflowTest(unittest.TestCase):
         view = jobs.read_status(self.job, False)
         self.assertEqual(view["passed"], ["D-1"])
         self.assertEqual(view["remaining"], ["D-2", "D-3"])
+        [receipt] = list(jobs.completed_jobs(self.root))
+        self.assertEqual(receipt["remaining"], ["D-2", "D-3"])
+        self.assertEqual(receipt["run_id"], "run-1")
+        self.assertNotIn("log", receipt)
+        envelope = {"project": "project", "resource": "lab", "job_result": receipt, "observed_at": 1}
+        self.assertEqual(event_key(envelope), event_key({**envelope, "observed_at": 2}))
+        self.assertNotEqual(event_key(envelope), event_key({**envelope, "job_result": {**receipt, "id": "a" * 32}}))
 
     def test_reconcile_releases_only_a_dead_managed_owner(self):
         item = argparse.Namespace(action="enqueue", resource="lab", db=self.db,

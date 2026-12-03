@@ -179,6 +179,27 @@ def dispatch_reserved(envelope, root=ROOT):
     return bool(entries or envelope["eventPayload"]["recovery"])
 
 
+def completed_jobs(root=ROOT):
+    for result in sorted(root.glob("*/result.json")):
+        job = result.parent
+        if not re.fullmatch(r"[0-9a-f]{32}", job.name):
+            continue
+        request = saved_request(job)
+        if not request.get("managed"):
+            continue
+        view = read_status(job, False)
+        yield {
+            "id": job.name,
+            "issue": request["task"],
+            "version": request["sha"],
+            "run_id": request["run_id"],
+            "status": view["status"],
+            "exit_code": view.get("exit_code"),
+            "passed": view["passed"],
+            "remaining": view["remaining"],
+        }
+
+
 def reconcile_jobs(db, root=ROOT):
     from team_resource_queue import execute, lease_locks
 

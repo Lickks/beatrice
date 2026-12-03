@@ -104,6 +104,9 @@ def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
 
 
 def event_key(payload):
+    if payload.get("job_result"):
+        identity = [payload["project"], payload["resource"], "job_result", payload["job_result"]["id"]]
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     recovery = payload["recovery"]
     handoff = (["recovery", recovery["previous"]["ticket"], recovery["previous"]["run_id"],
                 recovery["next"]["ticket"]] if recovery else
@@ -214,13 +217,19 @@ def main():
         reserve_batch = None
         if args.resource == "lab" and os.name == "posix":
             from team_resource_lease import reserve as reserve_batch
-            from task_desktop_job import dispatch_reserved, reconcile_jobs
+            from task_desktop_job import completed_jobs, dispatch_reserved, reconcile_jobs
             reconcile_jobs(args.db)
         envelope = report(args, lock_free, now=int(time.time()), reserve_batch=reserve_batch)
         if envelope and args.resource == "lab" and os.name == "posix":
             if not dispatch_reserved(envelope):
                 envelope = None
         receipts = notify(args.db, webhook, envelope, signing_secret, args.retry_delivery) if envelope else []
+        if args.resource == "lab" and os.name == "posix":
+            for result in completed_jobs():
+                completion = {"event": EVENT, "eventPayload": {"project": args.project, "resource": "lab",
+                              "observed_at": int(time.time()), "reserved": [], "recovery": None,
+                              "job_result": result}}
+                receipts.extend(notify(args.db, webhook, completion, signing_secret, args.retry_delivery))
         for receipt in receipts:
             log_message(f"资源交接投递 {receipt['delivery_id']} 状态 {receipt['status']}")
         if args.retry_delivery and not receipts:
