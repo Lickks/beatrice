@@ -71,7 +71,8 @@ beforeEach(() => {
     }
     if (path.endsWith('/members'))
       return [{ user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' }];
-    if (path === '/team/v1/spaces/s1/employees?include_archived=true')
+    if (path === '/team/v1/spaces/s1/employees?include_archived=true'
+      || path === '/team/v1/spaces/s1/employees?include_archived=true&include_deleted=true')
       return [{ id: 'e1', name: 'Zed', avatar: '', owner_id: 'u1', archived_at: null }];
     return [];
   });

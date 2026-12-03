@@ -185,7 +185,7 @@ test(acc.case('D-2351', '项目活动与概览的数字员工头像悬停可打�
     };
     await openProject(project);
     await page.getByRole('button', { name: '概览', exact: true }).click();
-    const assignee = page.getByRole('button', { name: new RegExp(`^${employee.name} 0/1$`) }).filter({ visible: true });
+    const assignee = page.getByRole('button').filter({ visible: true, has: page.getByText(employee.name, { exact: true }) }).filter({ hasText: '0/1' });
     await assignee.getByText(employee.name, { exact: true }).hover();
     await seen(card.getByText(employee.name, { exact: true }), '任务分布的员工名字没有打开资料卡');
     await assignee.click();
