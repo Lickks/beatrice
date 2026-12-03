@@ -135,6 +135,7 @@ _STREAMING_UPLOAD_PATHS = frozenset(
         "/fs/upload",
         "/fs/operator/put",
         "/internal/team/attachments",
+        "/internal/team/skill-archives",
         "/internal/team/project-files",
         "/internal/admin/transfer/plan",
         "/internal/admin/transfer/export",
@@ -994,6 +995,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         return host in {"127.0.0.1", "::1", "localhost", "testclient"}
 
     @app.post("/internal/team/attachments")
+    @app.post("/internal/team/skill-archives")
     @app.put("/internal/team/project-files")
     async def team_file_upload(
         request: Request,
@@ -1002,8 +1004,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         x_team_token: str = Header(default="", max_length=512),
         x_team_attachment: str = Header(default="", max_length=4096),
         x_team_project_file: str = Header(default="", max_length=8192),
+        x_team_skill_archive: str = Header(default="", max_length=4096),
     ) -> Any:
-        from awb_common.team_attachments import MAX_ATTACHMENT_BYTES, MAX_BLOB_BYTES
+        from awb_common.team_attachments import MAX_ATTACHMENT_BYTES, MAX_BLOB_BYTES, MAX_SKILL_ARCHIVE_BYTES
         from awb_node.team.runner import CPError
 
         if not _loopback_client(request):
@@ -1015,13 +1018,16 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=411, detail={"error": "Content-Length required", "code": "INVALID_ARGS"})
         size = int(content_length)
         project_file = request.method == "PUT"
-        limit = MAX_BLOB_BYTES if project_file else MAX_ATTACHMENT_BYTES
+        skill_archive = request.url.path == "/internal/team/skill-archives"
+        limit = MAX_SKILL_ARCHIVE_BYTES if skill_archive else (MAX_BLOB_BYTES if project_file else MAX_ATTACHMENT_BYTES)
         if size > limit:
             return JSONResponse(status_code=413,
                                 content={"error": f"file exceeds {limit // (1024 ** 2)} MiB", "code": "TOO_LARGE"})
 
         def upload() -> Any:
             with _request_reader(request, loop) as source:
+                if skill_archive:
+                    return runner.cp.upload_skill_archive(source, size, x_team_token, x_team_skill_archive)
                 if project_file:
                     return runner.cp.upload_project_file(source, size, x_team_token, x_team_project_file)
                 return runner.cp.upload_attachment(source, size, content_type, x_team_token, x_team_attachment)

@@ -49,6 +49,7 @@ GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024
 MAX_PROJECT_FILE_BYTES = 512 * 1024 * 1024
+MAX_SKILL_ARCHIVE_BYTES = 16 * 1024 * 1024
 CATEGORIES = ["issue", "view", "comment", "project", "workflow", "label", "property", "space", "employee", "skill",
               "squad", "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
 
@@ -210,6 +211,17 @@ def upload_project_file(args: dict):
     metadata = {k: v for k, v in args.items() if k != "local_path"}
     return upload_file(args["local_path"], "project-files", "PUT", MAX_PROJECT_FILE_BYTES,
                        "application/octet-stream", "X-Team-Project-File", metadata)
+
+
+def upload_skill_archive(args: dict):
+    if any(k not in {"path", "filename", "on_conflict", "space"} or not isinstance(v, str)
+           for k, v in args.items()):
+        raise ToolError("use path with optional filename, on_conflict or space", "INVALID_ARGS")
+    path = args["path"]
+    metadata = {k: v for k, v in args.items() if k != "path"}
+    metadata.setdefault("filename", os.path.basename(path))
+    return upload_file(path, "skill-archives", "POST", MAX_SKILL_ARCHIVE_BYTES,
+                       "application/octet-stream", "X-Team-Skill-Archive", metadata)
 
 
 def upload_file(path: str, endpoint: str, method: str, limit: int, content_type: str,
@@ -484,10 +496,11 @@ def call_tool(arguments: dict):
         return upload_project_file(args)
     if name == "attachment_upload" and args.get("path"):
         return upload_attachment(args)
-    if name in ("employee_avatar", "skill_import"):
+    if name == "skill_import" and args.get("path"):
+        return upload_skill_archive(args)
+    if name == "employee_avatar":
         args = prepare_upload(args)
-        if name == "employee_avatar":
-            args.pop("filename", None)  # 头像不收文件名
+        args.pop("filename", None)  # 头像不收文件名
     body_field = BODY_FIELDS.get(name)
     if body_field and isinstance(args.get(body_field), str):
         args = {**args, body_field: inline_local_images(args[body_field], args.get("space"))}

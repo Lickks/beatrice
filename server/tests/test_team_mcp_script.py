@@ -29,7 +29,13 @@ class FakeNode:
         class H(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 size = int(self.headers["Content-Length"])
-                if self.path.endswith(("/attachments", "/project-files")):
+                streamed_tools = {
+                    "/attachments": ("attachment_upload", "X-Team-Attachment"),
+                    "/project-files": ("project_file_upload", "X-Team-Project-File"),
+                    "/skill-archives": ("skill_import", "X-Team-Skill-Archive"),
+                }
+                route = self.path.rsplit("/", 1)[-1]
+                if f"/{route}" in streamed_tools:
                     digest = hashlib.sha256()
                     remaining = size
                     while remaining:
@@ -38,12 +44,11 @@ class FakeNode:
                             return
                         digest.update(chunk)
                         remaining -= len(chunk)
-                    project_file = self.path.endswith("/project-files")
-                    args = json.loads(self.headers["X-Team-Project-File" if project_file else "X-Team-Attachment"])
-                    if not project_file:
+                    name, header = streamed_tools[f"/{route}"]
+                    args = json.loads(self.headers[header])
+                    if name == "attachment_upload":
                         args["content_type"] = self.headers["Content-Type"]
-                    body = {"token": self.headers["X-Team-Token"],
-                            "name": "project_file_upload" if project_file else "attachment_upload", "args": args,
+                    body = {"token": self.headers["X-Team-Token"], "name": name, "args": args,
                             "size_bytes": size, "sha256": digest.hexdigest()}
                 else:
                     body = json.loads(self.rfile.read(size))
@@ -204,9 +209,9 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
     assert out[11]["result"] == {} and out[12]["error"]["code"] == -32601
     avatar_args = payload(out[13])["args"]  # 头像也由桥读文件，且不带文件名
     assert avatar_args == {"employee_id": "e1", "content_base64": base64.b64encode(b"\x89PNG").decode()}
-    skill_args = payload(out[14])["args"]  # 本地 Skill 包同样由桥读成 content_base64
-    assert skill_args == {"on_conflict": "rename", "filename": "shot.png",
-                          "content_base64": base64.b64encode(b"\x89PNG").decode()}
+    assert payload(out[14])["args"] == {"on_conflict": "rename", "filename": "shot.png"}
+    path, skill = next(entry for entry in node.requests if entry[1].get("name") == "skill_import")
+    assert path.endswith("/skill-archives") and skill["sha256"] == hashlib.sha256(b"\x89PNG").hexdigest()
     assert None not in out  # 通知不回
     assert TOKEN not in stdout and TOKEN not in stderr
     sent = [b for _, b in node.requests]

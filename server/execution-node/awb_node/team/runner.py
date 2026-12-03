@@ -131,6 +131,11 @@ class CPClient:
                    "X-Team-Token": token, "X-Team-Project-File": metadata}
         return self._json(self._call("PUT", "/node/v1/project-files", body, headers, 300))
 
+    def upload_skill_archive(self, body: Any, size: int, token: str, metadata: str) -> Any:
+        headers = {**self._headers(), "Content-Length": str(size), "Content-Type": "application/octet-stream",
+                   "X-Team-Token": token, "X-Team-Skill-Archive": metadata}
+        return self._json(self._call("POST", "/node/v1/skill-archives", body, headers, 300))
+
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
         return self._json(self._call("GET", path, None, self._headers(), timeout))
 

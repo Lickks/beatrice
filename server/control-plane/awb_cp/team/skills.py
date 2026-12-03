@@ -6,6 +6,7 @@
 - ``GET    /team/v1/spaces/{id}/skills``                     列表（不带正文）
 - ``POST   /team/v1/spaces/{id}/skills``                     手动新建 ``{name, description?, content?, files?}``
 - ``POST   /team/v1/spaces/{id}/skills/import``              导入 ``{blob_id | url, on_conflict?}``（zip/.skill 包、GitHub / Skills.sh / ClawHub）
+- ``POST   /team/node/v1/skill-archives``                    员工工具流式导入工位的 zip/.skill 包
 - ``POST   /team/v1/skills/fetch-url``                       ``{url, kind: skill|plugin, agent?}`` 只下载打包成 zip 交回，不落库；
   给 Solo「从 URL 导入」装进个人 HOME 用（插件只认 GitHub 上带 ``.claude-plugin`` / ``.codex-plugin`` 清单的目录）
 - ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位或自己的 Solo 复制
@@ -33,26 +34,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import io
 import os
 import posixpath
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Header, Request
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
+from starlette.requests import ClientDisconnect
 
 from awb_common import json_codec
 from awb_common.skill_md import ensure_frontmatter, parse_frontmatter
+from awb_common.team_attachments import MAX_SKILL_ARCHIVE_BYTES as MAX_ARCHIVE_BYTES
 from awb_cp.team import project_access
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
@@ -70,6 +75,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    authenticate_node,
     can_manage_employee,
     can_view_employee,
     display_name,
@@ -89,7 +95,6 @@ MAX_PATH = 512
 MAX_FILE_BYTES = 1 << 20
 MAX_TOTAL_BYTES = 8 << 20
 MAX_FILES = 512
-MAX_ARCHIVE_BYTES = 16 << 20
 ON_CONFLICT = ("fail", "overwrite", "rename", "skip")
 MAX_RENAME = 50
 #: 能「从来源更新」的来源（手动、压缩包、工位复制的没有托管来源）
@@ -184,10 +189,18 @@ def parse_archive(data: bytes, filename: str) -> Bundle:
     """``.skill`` / ``.zip``：以最浅的 SKILL.md 所在目录为根（照 Multica parseSkillArchive）。"""
     if len(data) > MAX_ARCHIVE_BYTES:
         raise TeamError(f"skill archive exceeds {MAX_ARCHIVE_BYTES} bytes", "team_skill_too_large", status=413)
+    return _parse_archive_file(io.BytesIO(data), filename)
+
+
+def _parse_archive_file(source: BinaryIO, filename: str) -> Bundle:
     try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
+        with zipfile.ZipFile(source) as archive:
+            return _read_archive(archive, filename)
     except zipfile.BadZipFile as error:
         raise TeamError("uploaded file is not a valid .skill/.zip archive", "team_skill_archive_invalid") from error
+
+
+def _read_archive(zf: zipfile.ZipFile, filename: str) -> Bundle:
     entries: list[tuple[str, zipfile.ZipInfo]] = []
     for info in zf.infolist():
         if info.is_dir() or info.filename.endswith("\\"):
@@ -1146,6 +1159,78 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
                                     on_conflict=on_conflict))
 
+    @router.post("/node/v1/skill-archives")
+    async def upload_skill_archive(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_team_token: str = Header(default="", max_length=512),
+        x_team_skill_archive: str = Header(default="", max_length=4096),
+    ) -> Any:
+        from awb_cp.team import solo_tokens
+
+        node_id = authenticate_node(ctx, request, authorization)
+        try:
+            options = json_codec.loads(x_team_skill_archive)
+        except (ValueError, RecursionError):
+            raise TeamError("invalid skill archive metadata", "INVALID_ARGS") from None
+        if (not isinstance(options, dict)
+                or any(key not in {"filename", "space", "on_conflict"} or not isinstance(value, str)
+                       for key, value in options.items())):
+            raise TeamError("invalid skill archive metadata", "INVALID_ARGS")
+        filename = options.get("filename") or "skill.zip"
+        on_conflict = _on_conflict(options.get("on_conflict"))
+
+        def target(session: Session) -> tuple[str, str]:
+            if x_team_token.startswith(solo_tokens.SOLO_TOKEN_PREFIX):
+                ident = solo_tokens.identity(session, solo_tokens.resolve(session, x_team_token), options)
+            else:
+                if "space" in options:
+                    raise TeamError("space is determined by the run", "INVALID_ARGS")
+                ident = ctx.services["runs"].resolve_token(session, x_team_token, node_id=node_id)
+            spec = ctx.tools.get("skill_import")
+            if spec is None or not ctx.tools.is_visible(spec, session, ident):
+                raise TeamNotFound("unknown tool: skill_import", "UNKNOWN_TOOL")
+            return ident.space_id, _tool_owner(session, ident)
+
+        def authorize() -> tuple[str, str]:
+            with ctx.session() as session:
+                return target(session)
+
+        space_id, user_id = await asyncio.to_thread(authorize)
+        declared = request.headers.get("content-length")
+        if declared is not None and (len(declared) > 20 or not declared.isascii() or not declared.isdecimal()):
+            raise TeamError("invalid Content-Length", "INVALID_ARGS")
+        expected = int(declared) if declared is not None else None
+
+        def too_large() -> TeamError:
+            return TeamError("skill archive exceeds 16 MiB", "team_skill_too_large", status=413)
+
+        if expected is not None and expected > MAX_ARCHIVE_BYTES:
+            raise too_large()
+        with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as spool:
+            size = 0
+            try:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_ARCHIVE_BYTES:
+                        raise too_large()
+                    if chunk:
+                        await asyncio.to_thread(spool.write, chunk)
+            except ClientDisconnect:
+                raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
+            if expected is not None and expected != size:
+                raise TeamError("incomplete skill archive upload", "team_skill_archive_invalid")
+            spool.seek(0)
+            bundle = await asyncio.to_thread(_parse_archive_file, spool, filename)
+
+        def commit() -> dict[str, Any]:
+            with ctx.session() as session:
+                if target(session) != (space_id, user_id):
+                    raise TeamForbidden("skill import authority changed", "team_skill_manage_forbidden")
+                return import_bundle(session, space_id=space_id, user_id=user_id, bundle=bundle, on_conflict=on_conflict)
+
+        return ok(await asyncio.to_thread(commit))
+
     @router.post("/v1/skills/fetch-url")
     def fetch_package(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
         """Solo 个人 HOME 的「从 URL 导入」：控制面下载、打成 zip 交回桌面，桌面再交给节点安装。不落库。"""
@@ -1403,8 +1488,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _tool_owner(session: Session, ident: RunIdentity) -> str:
+    from awb_cp.team.tools import _owner_role
+
+    user_id, role = _owner_role(session, ident)
+    if not user_id or role is None:
+        raise TeamForbidden("the acting person (or this employee's owner) is not a member of the team space",
+                            "team_skill_manage_forbidden")
+    return user_id
+
+
 def _register_tools(ctx: TeamContext) -> None:
-    from awb_cp.team.tools import _EMPLOYEE_REF, _actor, _by_id_or_name, _checked, _employee, _owner_role, _p
+    from awb_cp.team.tools import _EMPLOYEE_REF, _actor, _by_id_or_name, _checked, _employee, _p
 
     skill_ref = _p("string", "Skill id or name")
     files_prop = _p("array", "Supporting files [{path, content}] (SKILL.md is reserved: use content)",
@@ -1428,16 +1523,9 @@ def _register_tools(ctx: TeamContext) -> None:
     def skill_of(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamSkill:
         return _by_id_or_name(session, tm.TeamSkill, ident, ref, "skill", tm.TeamSkill.name)
 
-    def owner(session: Session, ident: RunIdentity) -> str:
-        user_id, role = _owner_role(session, ident)
-        if not user_id or role is None:
-            raise TeamForbidden("the acting person (or this employee's owner) is not a member of the team space",
-                                "team_skill_manage_forbidden")
-        return user_id
-
     def manageable(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamSkill:
         row = skill_of(session, ident, ref)
-        if not can_manage_skill(session, row, owner(session, ident)):
+        if not can_manage_skill(session, row, _tool_owner(session, ident)):
             raise TeamForbidden("only the skill creator or a team space owner/admin can change this skill",
                                 "team_skill_manage_forbidden")
         return row
@@ -1467,7 +1555,7 @@ def _register_tools(ctx: TeamContext) -> None:
                                       "description": _p("string", "What the skill is for"),
                                       "content": _p("string", "SKILL.md body"), "files": files_prop}, ("name",))
     def skill_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        row = create_skill(session, space_id=ident.space_id, creator_id=owner(session, ident), name=args["name"],
+        row = create_skill(session, space_id=ident.space_id, creator_id=_tool_owner(session, ident), name=args["name"],
                            description=args.get("description"), content=args.get("content"),
                            files=_file_list(args.get("files")), **_actor(ident),
                            run_id=ident.run_id)
@@ -1522,7 +1610,7 @@ def _register_tools(ctx: TeamContext) -> None:
 
     @tool("skill_import", "skill", "Import a skill (multica skill import): from a URL — github.com (a repo or a "
           "folder with SKILL.md), skills.sh or clawhub.ai — or from a local .skill / .zip archive: give path (a file "
-          "in your working directory, read by the tool bridge) or content_base64. The employee's owner becomes its "
+          "in your working directory, streamed up to 16 MiB) or small inline content_base64. The employee's owner becomes its "
           "creator. on_conflict decides what happens when a skill with that name exists: fail (default), overwrite "
           "(only if your owner created it), rename, skip.",
           {"url": _p("string", "Skill URL"),
@@ -1532,10 +1620,10 @@ def _register_tools(ctx: TeamContext) -> None:
            "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT))})
     def skill_import(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         if args.get("path"):
-            raise TeamError("path is read by the MCP bridge; send content_base64 instead", "INVALID_ARGS")
+            raise TeamError("path must be uploaded through the MCP bridge", "INVALID_ARGS")
         if ("url" in args) == ("content_base64" in args):
             raise TeamError("give exactly one of url, path, content_base64", "INVALID_ARGS")
-        user_id = owner(session, ident)
+        user_id = _tool_owner(session, ident)
         on_conflict = _on_conflict(args.get("on_conflict"))
         if "content_base64" in args:
             try:
@@ -1596,7 +1684,7 @@ def _register_tools(ctx: TeamContext) -> None:
     def mount_tool(replace: bool) -> Callable[..., Any]:
         def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
             emp = _employee(session, ident, args["employee_id"])
-            user_id = owner(session, ident)
+            user_id = _tool_owner(session, ident)
             if not can_manage_employee(session, emp, user_id):
                 raise TeamForbidden("only the employee's owner or a team-space owner / admin can change its skills",
                                     "team_employee_manage_forbidden")
@@ -1619,7 +1707,7 @@ def _register_tools(ctx: TeamContext) -> None:
 
     def managed(session: Session, ident: RunIdentity, ref: Any) -> tuple[tm.TeamEmployee, str]:
         emp = _employee(session, ident, ref)
-        user_id = owner(session, ident)
+        user_id = _tool_owner(session, ident)
         if not can_manage_employee(session, emp, user_id):
             raise TeamForbidden("only the employee's owner or a team-space owner / admin can change its skills",
                                 "team_employee_manage_forbidden")

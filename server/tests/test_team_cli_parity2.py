@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import zipfile
 from typing import Any
 
@@ -270,6 +271,45 @@ def test_skill_import_from_a_local_archive() -> None:
     for args in ({}, {"url": "https://github.com/x/y", "content_base64": _skill_zip("a")}, {"path": "a.zip"}):
         assert code(e.call(token, "skill_import", args)) == (400, "INVALID_ARGS"), args
     assert e.call(token, "skill_import", {"content_base64": base64.b64encode(b"not a zip").decode()}).status_code == 400
+
+
+
+def test_skill_stream_import_at_archive_limit_preserves_owner_and_conflict_policy() -> None:
+    from fastapi.testclient import TestClient
+
+    from awb_common.team_attachments import MAX_SKILL_ARCHIVE_BYTES
+    from awb_cp.app import _BodySizeLimit
+
+    e = Env()
+    token = e.solo_token()
+    path = "/team/node/v1/skill-archives"
+    metadata = {"filename": "large.skill", "on_conflict": "skip"}
+    headers = {**e.h.default_node["headers"], "X-Team-Token": token, "X-Team-Skill-Archive": json.dumps(metadata)}
+    archive = io.BytesIO(base64.b64decode(_skill_zip("large-archive")))
+    # A hidden file may make the archive larger than the total budget of imported text files.
+    with zipfile.ZipFile(archive, "a") as zf:
+        zf.writestr("large-archive/.padding", b"")
+    padding = MAX_SKILL_ARCHIVE_BYTES - len(archive.getbuffer())
+    archive = io.BytesIO(base64.b64decode(_skill_zip("large-archive")))
+    with zipfile.ZipFile(archive, "a") as zf:
+        zf.writestr("large-archive/.padding", b"0" * padding)
+    data = archive.getvalue()
+    assert len(data) == MAX_SKILL_ARCHIVE_BYTES
+    with TestClient(_BodySizeLimit(e.h.app)) as client:
+        bad_token = client.post(path, headers={**headers, "X-Team-Token": "bad"}, content=b"invalid")
+        assert code(bad_token) == (403, "team_run_token_invalid")
+        oversize = client.post(path, headers=headers, content=(item for item in (data, b"x")))
+        assert code(oversize) == (413, "team_skill_too_large")
+        imported = client.post(path, headers=headers, content=data)
+        assert imported.status_code == 200, imported.text
+        skipped = client.post(path, headers=headers, content=data)
+        assert skipped.status_code == 200 and skipped.json()["result"]["status"] == "skipped"
+        skill_id = imported.json()["result"]["skill"]["id"]
+        with e.h.ctx.session() as session:
+            skill = session.get(tm.TeamSkill, skill_id)
+            assert skill.created_by == e.alice["id"]
+    skill = e.ok(token, "skill_get", {"skill_id": "large-archive"})
+    assert [file["path"] for file in skill["files"]] == ["scripts/run.sh"]
 
 
 def test_solo_manages_goals_and_employees_cannot() -> None:
