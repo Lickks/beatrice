@@ -1000,12 +1000,16 @@ function RunContextReceipt({ receipt }: { receipt: TeamRunContextReceipt }) {
   );
 }
 
+const EMPTY_NATIVE_TRANSCRIPT: TeamRunMessage[] = [];
+
 export function RunTranscriptDialog({
   run,
+  nativeMessages,
   onClose,
   onChanged,
 }: {
   run: TeamRun | null;
+  nativeMessages?: TeamRunMessage[];
   onClose: () => void;
   /** 在弹窗里点「重试」后通知调用方重取运行 */
   onChanged?: () => void;
@@ -1023,10 +1027,21 @@ export function RunTranscriptDialog({
   const blockKey = useMemo(() => `team-run:${runId}:${Date.now()}`, [runId]);
 
   // 运行详情（比列表多结果、补充说明）：run:* 事件让这份缓存过期，realtime 层负责刷新
-  const detail = useQuery({ ...runDetailOptions(runId ?? ''), enabled: Boolean(runId) }, teamQueryClient).data ?? null;
+  const runOptions = runDetailOptions(runId ?? '');
+  const native = nativeMessages !== undefined;
+  const detailQuery = useQuery({
+    ...runOptions,
+    queryKey: native ? [...runOptions.queryKey, 'native-transcript', blockKey] : runOptions.queryKey,
+    ...(native ? { gcTime: 0, retry: false } : {}),
+    enabled: Boolean(runId),
+  }, teamQueryClient);
+  const detail = native && !detailQuery.isSuccess ? null : detailQuery.data ?? null;
   const view = detail ?? run;
-  const { messages } = useRunMessages(runId, true, view ? isActiveRun(view) : false);
-  const items = useTranscriptItems(messages, view, t);
+  const { messages } = useRunMessages(runId, !native, view ? isActiveRun(view) : false);
+  const transcriptMessages = native
+    ? (detailQuery.isSuccess && detail?.id === runId && detail?.status === 'completed' ? nativeMessages : EMPTY_NATIVE_TRANSCRIPT)
+    : messages;
+  const items = useTranscriptItems(transcriptMessages, native ? null : view, t);
   /** 过滤 / 排序后要画的行，连同它在完整事件列表里的位置（编号、下一个事件的时间都按完整列表算） */
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1253,7 +1268,10 @@ export function RunTranscriptDialog({
               />
             </div>
           )}
-          {items.length === 0 && !failed && (
+          {native && detailQuery.isError && (
+            <p role="alert" className="py-4 text-xs text-[var(--text-secondary)]">{decodeTeamError(detailQuery.error).message}</p>
+          )}
+          {items.length === 0 && !failed && !(native && detailQuery.isError) && (
             <p className="py-4 text-xs text-[var(--text-secondary)]">{active ? t('waiting') : t('noMessages')}</p>
           )}
           {items.length > 0 && shown.length === 0 && <p className="py-4 text-xs text-[var(--text-secondary)]">{t('filter.empty')}</p>}

@@ -27,9 +27,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ConversationMessageBackendProvider } from '@/components/chat/ConversationMessageBackend';
-import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
+import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, selectVisibleMessages, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
-import { applyConversationRunMetadata, chatMetadataIndex, messagesByIdMap, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
+import { applyConversationRunMetadata, chatMetadataIndex, completedNativeWorkDetails, messagesByIdMap, nativeWorkTranscript, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
 import { ChatWakeupsPanel } from './ChatWakeupsPanel';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
@@ -66,7 +66,7 @@ import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage
 import { chatImagePreviewSource } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
-import type { TeamRun } from '../issues/types';
+import type { TeamRun, TeamRunMessage } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -77,7 +77,7 @@ import { appendMessage } from '../query/chatSync';
 import { ChatComposer, type ChatComposerHandle, type ComposerInsert } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { ActorFace, useActorFace } from '../avatar/ActorAvatar';
-import { LiveStatus, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
+import { LiveStatus, ReplyMarkdown, ReplySteps, RunDetailsButton } from './ChatRunSteps';
 import { StarterList, useShownStarters } from './StarterList';
 import {
   chatApi,
@@ -260,7 +260,7 @@ export function ChatWindow({
     return () => { mounted.current = false; };
   }, []);
   const [draftProject, setDraftProject] = useState<string | null>(null);
-  const [transcript, setTranscript] = useState<TeamRun | null>(null);
+  const [transcript, setTranscript] = useState<{ run: TeamRun; nativeMessages?: TeamRunMessage[] } | null>(null);
   const [renaming, setRenaming] = useState(false);
   /** 刚发出、服务端还没回的那条（乐观气泡） */
   const [optimistic, setOptimistic] = useState<string | null>(null);
@@ -271,7 +271,7 @@ export function ChatWindow({
   const historyScope = useRef(chatId);
   historyScope.current = chatId;
   const [olderError, setOlderError] = useState<string | null>(null);
-  useEffect(() => { setOlderError(null); setLoadingOlder(false); }, [chatId]);
+  useEffect(() => { setOlderError(null); setLoadingOlder(false); setTranscript(null); }, [chatId]);
 
   /** 重取最新一页消息 / 这个对话在跑的和排队的；返回的 promise 在重取完成后落地 */
   const loadMessages = useCallback(
@@ -349,6 +349,9 @@ export function ChatWindow({
   const firstRef = empty ? ref : null;
 
   const native = useTeamConversation(chatId);
+  const headAgentStatus = headRun && native.statusRunId === headRun ? native.state?.agentStatus : null;
+  // An engine turn can end while the Team run is still waiting for a plan decision or finalizing.
+  const headStatusText = headAgentStatus ? (headAgentStatus.isRunning ? headAgentStatus.status : 'Running') : null;
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = useCallback(async () => {
     if (!chatId || !cursor || olderBusy.current === chatId) return false;
@@ -570,13 +573,11 @@ export function ChatWindow({
   const name = useActorFace('employee', empId, chat?.employee_name ?? employee?.name).name;
   const { starters: shownStarters } = useShownStarters(employee?.starters);
   const openDetails = useCallback(
-    (runId: string) =>
+    (runId: string, nativeMessages?: TeamRunMessage[]) =>
       setTranscript({
-        id: runId,
-        employee_name: name,
-        status: 'running',
-        created_at: '',
-      } as unknown as TeamRun),
+        run: { id: runId, employee_name: name, status: 'running', created_at: '' } as TeamRun,
+        nativeMessages,
+      }),
     [name],
   );
   const who = useMemo(
@@ -595,7 +596,7 @@ export function ChatWindow({
   const [turnReview, setTurnReview] = useState<ReviewState | null>(null);
   const turnChangeSets = useMemo(() => conversationTurnChangeSets(native, messages), [native.turnChangeSets, messages]);
   const [filePreview, setFilePreview] = useState<string | null>(null);
-  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id)), { hasMore: !messagesQuery.data || Boolean(cursor) }), [native.state, native.events, native.anchors, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending, cursor, messagesQuery.data]);
+  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id)), { hasMore: !messagesQuery.data || Boolean(cursor), stoppedLabel: t('message.stopped') }), [t, native.state, native.events, native.anchors, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending, cursor, messagesQuery.data]);
   // A cold page can contain only metadata from a rolled-back tail. Skip those pages
   // serially until one retained user/run is covered; never drain valid history eagerly.
   const hasRetainedHistory = useMemo(() => {
@@ -638,6 +639,14 @@ export function ChatWindow({
     () => chatMetadataIndex(streamMessages, messagesById, native.messageRuns, native.state?.messages),
     [streamMessages, messagesById, native.messageRuns, native.state],
   );
+  const completedWorkDetails = useMemo(
+    () => completedNativeWorkDetails(streamMessages, native.messageRuns, metadataById, runMetadata),
+    [streamMessages, native.messageRuns, metadataById, runMetadata],
+  );
+  const openNativeDetails = useCallback((runId: string) => {
+    const messages = selectVisibleMessages(native.state?.messages ?? []);
+    openDetails(runId, nativeWorkTranscript(messages, native.messageRuns, runId));
+  }, [native.state, native.messageRuns, openDetails]);
   const annotationSourceId = useCallback((clientId: string) => {
     const message = metadataById.get(clientId);
     return message?.role === 'assistant' && !message.failure_reason ? clientId : undefined;
@@ -706,6 +715,8 @@ export function ChatWindow({
         )}
       </>;
     },
+    completedWorkDetails,
+    renderWorkDetails: (runId) => <RunDetailsButton runId={runId} onDetails={openNativeDetails} />,
     renderUserPrefix: (clientId) => {
       const metadata = metadataById.get(clientId);
       const issue = metadata ? splitIssueRef(metadata.content).ref : null;
@@ -763,7 +774,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId]);
+  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId, completedWorkDetails, openNativeDetails, openDetails, t]);
 
   const loadAroundRef = useRef(conversation.loadAround);
   loadAroundRef.current = conversation.loadAround;
@@ -1149,11 +1160,11 @@ export function ChatWindow({
                   ))}
                 </div>
               )}
-              {pending?.run_id && !native.completedRunIds.includes(pending.run_id) && (
+              {pending?.run_id && !native.replyFinishedRunIds.includes(pending.run_id) && (
                 <LiveStatus
                   key={pending.run_id}
                   pending={pending}
-                  agentStatus={native.statusRunId === pending.run_id && native.state?.agentStatus?.isRunning ? native.state.agentStatus.status : null}
+                  agentStatus={headStatusText}
                   name={name}
                   employeeId={empId}
                 />
@@ -1184,7 +1195,7 @@ export function ChatWindow({
         <ReviewTabBody state={turnReview} memoryTurnChangeSets={turnChangeSets} ctx={{ tabId: 'team-turn-review', sessionId: chatId, workdir: '', remoteHostId: null, patchState: (patch) => setTurnReview((current) => current ? { ...current, ...(patch as Partial<ReviewState>) } : null), onVisibilityChange: () => {}, setCloseInterceptor: () => () => {} }} />
       </div>}
       {filePreview && chatId && <TeamConversationMedia chatId={chatId} url={filePreview} onClose={() => setFilePreview(null)} />}
-      <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
+      <RunTranscriptDialog run={transcript?.run ?? null} nativeMessages={transcript?.nativeMessages} onClose={() => setTranscript(null)} />
     </div>
   );
 }

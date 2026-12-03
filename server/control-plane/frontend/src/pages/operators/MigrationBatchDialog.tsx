@@ -90,10 +90,10 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
   };
 
   return (
-    <Modal open wide title="批量迁移" onClose={submitting ? () => undefined : onClose} footer={
+    <Modal open wide className="acc-batch-dialog" title="批量迁移" onClose={submitting ? () => undefined : onClose} footer={
       <>
         <button type="button" className="secondary" disabled={submitting} onClick={onClose}>取消</button>
-        <button type="button" disabled={!allowed} onClick={() => void start()}>
+        <button type="button" className="acc-batch-action-wide" disabled={!allowed} onClick={() => void start()}>
           {submitting ? "处理中…" : `开始迁移 ${ready} 个账号`}
         </button>
       </>
@@ -107,18 +107,18 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
       }} />
       <p className="resource-warning">{MIGRATE_NOTICE}</p>
       <p className="muted">账号会依次迁移，关闭页面后仍会继续。磁盘估算按账号显示，开始每项迁移时会重新检查。</p>
-      <div className="ltable acc-batch-table">
-        <table>
-          <thead><tr><th>账号</th><th>归属节点</th><th>预检结果</th></tr></thead>
-          <tbody>{accounts.map((account) => {
+      <div className="ltable acc-batch-table" tabIndex={0}>
+        <table role="table">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader">账号</th><th role="columnheader">归属节点</th><th role="columnheader">预检结果</th></tr></thead>
+          <tbody role="rowgroup">{accounts.map((account) => {
             const result = results[account.id];
             const plan = result && "plan" in result ? result.plan : undefined;
             const source = plan ? plan.source_node_id : account.home_node_id;
             return (
-              <tr key={account.id}>
-                <td>{accountName(account)}</td>
-                <td>{source ? nodeLabelOf(nodes, source) : "未分配"}</td>
-                <td>{result && "error" in result ? <span className="err">{result.error}</span>
+              <tr role="row" key={account.id}>
+                <td role="cell">{accountName(account)}</td>
+                <td role="cell">{source ? nodeLabelOf(nodes, source) : "未分配"}</td>
+                <td role="cell">{result && "error" in result ? <span className="err">{result.error}</span>
                   : !plan ? (target ? "正在预检…" : "—")
                   : plan.blockers.length ? <span className="muted">跳过 · {plan.blockers.map(reasonText).join("；")}</span>
                   : <>可迁移{plan.user_bytes != null && ` · 约 ${bytes(plan.user_bytes)}`}{plan.warnings.length > 0 && <div className="muted">{plan.warnings.map(reasonText).join("；")}</div>}</>}
@@ -184,9 +184,9 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
     return count ? `${label} ${count}` : "";
   }).filter(Boolean).join(" · ") : "";
   return (
-    <Modal open wide title="批量迁移进度" onClose={onClose} footer={
+    <Modal open wide className="acc-batch-dialog" title="批量迁移进度" onClose={onClose} footer={
       <>
-        {selected && <button type="button" className="secondary" onClick={() => { setSelected(""); setError(""); }}>返回批次列表</button>}
+        {selected && <button type="button" className="secondary acc-batch-action-wide" onClick={() => { setSelected(""); setError(""); }}>返回批次列表</button>}
         <button type="button" className="secondary" onClick={() => void load()}>刷新</button>
         <button type="button" className="secondary" onClick={onClose}>关闭</button>
       </>
@@ -196,16 +196,16 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
         current ? <>
           <p>目标节点 <b>{nodeLabelOf(nodes, current.target_node_id)}</b></p>
           <p className="muted">{counts}</p>
-          <div className="ltable acc-batch-table">
-            <table>
-              <thead><tr><th>账号</th><th>来源节点</th><th>迁移状态</th></tr></thead>
-              <tbody>{current.items.map((item) => {
+          <div className="ltable acc-batch-table" tabIndex={0}>
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th role="columnheader">账号</th><th role="columnheader">来源节点</th><th role="columnheader">迁移状态</th></tr></thead>
+              <tbody role="rowgroup">{current.items.map((item) => {
                 const job = item.migration;
                 const reason = job?.error || item.reason;
-                return <tr key={item.user_id}>
-                  <td><Link to={operatorPath(item.user_id)} onClick={onClose}>{item.username}</Link></td>
-                  <td>{item.source_node_id ? nodeLabelOf(nodes, item.source_node_id) : "未分配"}</td>
-                  <td>
+                return <tr role="row" key={item.user_id}>
+                  <td role="cell"><Link to={operatorPath(item.user_id)} onClick={onClose}>{item.username}</Link></td>
+                  <td role="cell">{item.source_node_id ? nodeLabelOf(nodes, item.source_node_id) : "未分配"}</td>
+                  <td role="cell">
                     {job?.phase === "projection_pending" ? "已完成，请确认目标节点可用" : BATCH_STATES[item.state]}
                     {job?.phase === "rollback_pending" && <div className="muted">目标节点清理待确认，请到账号详情重试清理。</div>}
                     {job && item.state === "running" && <> · {MIGRATION_PHASES[job.phase] || job.phase}<MigrationProgress migration={job} /></>}
@@ -217,13 +217,13 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
           </div>
         </> : !error && <p className="muted">读取中…</p>
       ) : batches?.length ? (
-        <div className="ltable acc-batch-table">
-          <table>
-            <thead><tr><th>提交时间</th><th>目标节点</th><th>账号</th><th>状态</th><th>操作</th></tr></thead>
-            <tbody>{batches.map((entry) => <tr key={entry.id} data-batch-id={entry.id}>
-              <td>{fmtTime(entry.created_at)}</td><td>{nodeLabelOf(nodes, entry.target_node_id)}</td><td>{entry.count}</td>
-              <td>{entry.state === "running" ? "进行中" : "已结束"}</td>
-              <td><button type="button" className="secondary sm" onClick={() => { setError(""); setSelected(entry.id); }}>查看进度</button></td>
+        <div className="ltable acc-batch-table acc-batch-table--history" tabIndex={0}>
+          <table role="table">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">提交时间</th><th role="columnheader">目标节点</th><th role="columnheader">账号</th><th role="columnheader">状态</th><th role="columnheader">操作</th></tr></thead>
+            <tbody role="rowgroup">{batches.map((entry) => <tr role="row" key={entry.id} data-batch-id={entry.id}>
+              <td role="cell">{fmtTime(entry.created_at)}</td><td role="cell">{nodeLabelOf(nodes, entry.target_node_id)}</td><td role="cell">{entry.count}</td>
+              <td role="cell">{entry.state === "running" ? "进行中" : "已结束"}</td>
+              <td role="cell"><button type="button" className="secondary sm" onClick={() => { setError(""); setSelected(entry.id); }}>查看进度</button></td>
             </tr>)}</tbody>
           </table>
         </div>

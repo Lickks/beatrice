@@ -583,7 +583,8 @@ class TriggerService:
     def on_comment_created(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str, actor_id: str,
         suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
-        run_id: str | None = None, outcomes: list[Any] | None = None, steer_allowed: bool = True, **_: Any,
+        run_id: str | None = None, outcomes: list[Any] | None = None, steer_allowed: bool = True,
+        include_run_id: bool = False, **_: Any,
     ) -> None:
         """``steer_allowed=False``（带附件）时任何人的评论都不插话，只排运行。"""
         if self.platform_comment(comment):
@@ -614,7 +615,7 @@ class TriggerService:
                                                  "reason": "human", "comment_id": comment.id, "run_id": author_run.id})
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
                    set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [],
-                   steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE)
+                   steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE, include_run_id=include_run_id)
 
     def on_comment_updated(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, prev_content: str,
@@ -675,12 +676,22 @@ class TriggerService:
         """``run_id`` 这次运行已经是数字员工之间连续第 MAX_AGENT_HOPS 次互相叫醒：人发起的运行没有
         ``delegated_from_run_id``，链从那里断开重新数。"""
         hops = 0
+        visited = set()
         run = session.get(tm.TeamRun, run_id) if run_id else None
         while run is not None and run.delegated_from_run_id:
-            hops += 1
-            if hops >= MAX_AGENT_HOPS:
+            if run.id in visited:
                 return True
-            run = session.get(tm.TeamRun, run.delegated_from_run_id)
+            visited.add(run.id)
+            parent = session.get(tm.TeamRun, run.delegated_from_run_id)
+            if parent is None:
+                break
+            # 排队后由同一员工在本卡续跑，保留委派链但没有发生员工间交接。
+            if not (run.trigger_source == "wakeup" and run.employee_id == parent.employee_id
+                    and run.issue_id and run.issue_id == parent.issue_id and run.space_id == parent.space_id):
+                hops += 1
+                if hops >= MAX_AGENT_HOPS:
+                    return True
+            run = parent
         return False
 
     def _notice_hop_limit(self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
@@ -706,6 +717,7 @@ class TriggerService:
         self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment, targets: list[Target],
         blocked: list[dict[str, str]], actor_type: str, actor_id: str, run_id: str | None,
         suppressed: set[str], steer_run_ids: list[str], outcomes: list[Any], steer_by_employee: bool = False,
+        include_run_id: bool = False,
     ) -> None:
         outcomes.extend(blocked)
         self._notice_denied(session, issue, comment, blocked)
@@ -731,12 +743,12 @@ class TriggerService:
                         and run.status == "running" \
                         and (not target.squad_id or (run.is_leader and run.squad_id == target.squad_id)) \
                         and runs.steer(session, run, comment, actor_id) is not None:
-                    result = {"status": "steered", "reason": "steered"}
+                    result = {"status": "steered", "reason": "steered", "run_id": run.id}
                     break
             if result is None and steer_by_employee:
                 run = self._steerable_run(session, issue, target, actor_id)
                 if run is not None and runs.steer(session, run, comment, actor_id) is not None:
-                    result = {"status": "steered", "reason": "steered"}
+                    result = {"status": "steered", "reason": "steered", "run_id": run.id}
             if result is None:
                 result = runs.enqueue(
                     session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,
@@ -766,7 +778,10 @@ class TriggerService:
             from awb_cp.team.inbox import archive_on_agent_trigger
             archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
             for target_type, target_id in target.names:
-                outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
+                receipt = _outcome(target_type, target_id, result["status"], result["reason"])
+                if include_run_id and result.get("run_id"):
+                    receipt["run_id"] = result["run_id"]
+                outcomes.append(receipt)
 
     # ------------------------------------------------------------------
     # 预览（与写入路径同一份判定，无副作用）

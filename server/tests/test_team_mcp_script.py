@@ -83,8 +83,8 @@ class FakeNode:
         return 200, {"result": {"echo": name, "args": args}}
 
 
-def run_session(messages: list[dict], env: dict[str, str], cwd: Path) -> tuple[dict[Any, dict], str, str]:
-    proc = subprocess.run([sys.executable, str(SCRIPT)], input="".join(json.dumps(m) + "\n" for m in messages),
+def run_session(messages: list[dict], env: dict[str, str], cwd: Path, *args: str) -> tuple[dict[Any, dict], str, str]:
+    proc = subprocess.run([sys.executable, str(SCRIPT), *args], input="".join(json.dumps(m) + "\n" for m in messages),
                           capture_output=True, text=True, env={**os.environ, **env}, cwd=cwd, timeout=60)
     by_id = {}
     for line in proc.stdout.splitlines():
@@ -100,6 +100,32 @@ def call(i: int, name: str, args: Any) -> dict:
 
 def payload(msg: dict) -> dict:
     return json.loads(msg["result"]["content"][0]["text"])
+
+
+def test_browser_relay_keeps_image_and_saves_attachable_file_outside_worktree(tmp_path: Path) -> None:
+    image = b"\x89PNG\r\n\x1a\n"
+    block = {"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/png"}
+
+    class BrowserNode(FakeNode):
+        def answer(self, path: str, body: dict) -> tuple[int, dict]:
+            assert path.endswith("/desktop-host") and body["tool"] == "browser" and body["token"] == TOKEN
+            return 200, {"result": {"content": [block]}}
+
+    node = BrowserNode()
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+    try:
+        out, _, _ = run_session([call(1, "browser", '{"action":"screenshot"}')],
+                                {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN,
+                                 "TMPDIR": str(tmp_path)}, workdir, "--desktop-browser")
+        screenshot, file = out[1]["result"]["content"]
+        assert screenshot == block
+        path = Path(file["text"].removeprefix("截图文件："))
+        assert path.parent == tmp_path and path.read_bytes() == image
+        assert not list(workdir.iterdir())
+    finally:
+        node.server.shutdown()
+        node.server.server_close()
 
 
 def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
@@ -327,3 +353,79 @@ def test_body_images_upload_into_the_outer_space_or_fail_loudly(tmp_path: Path) 
     failed = out[2]["result"]
     assert failed["isError"] and payload(out[2])["code"] == "SPACE_REQUIRED"
     assert not [b for _, b in node.requests if b.get("name") == "issue_comment_add"]
+
+
+def test_six_card_handoff_recovers_before_and_after_commit(tmp_path: Path) -> None:
+    from test_team_tools import Env
+    from awb_cp.team import models as tm
+
+    env = Env()
+    cards = [env.issue()["id"] for _ in range(6)]
+    worker = env.employee(env.space, "Tester")
+    token, _ = env.token(issue_id=cards[0])
+    other_token, _ = env.token(employee=worker)
+    attempts: dict[str, int] = {}
+
+    class Proxy(FakeNode):
+        def answer(self, path: str, body: dict) -> tuple[int, dict]:
+            args = body["args"]
+            card = args["issue_id"]
+            attempts[card] = attempts.get(card, 0) + 1
+            if card == cards[1] and attempts[card] == 1:
+                return 503, {}  # 派发前节点不可用
+            response = env.call(token, body["name"], args)
+            if card == cards[0] and attempts[card] == 1:
+                assert response.status_code == 200
+                return 502, {}  # 控制面已提交，返回途中丢失
+            return response.status_code, response.json()
+
+    node = Proxy()
+    try:
+        for card in cards[4:]:
+            env.ok(token, "issue_wakeup_create", {
+                "issue_id": card, "until_status": "in_review", "instruction": "Resume when ready",
+            })
+        for i, card in enumerate(cards[:4], 1):
+            message = call(i, "issue_comment_add", {"issue_id": card,
+                           "content": f"[@Tester](mention://employee/{worker}) execute approved checks"})
+            # TeamHarness uses a single SQLite connection for every HTTP request.
+            out, _, _ = run_session([message], {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": token}, tmp_path)
+            result = payload(out[i])
+            lookup = {"issue_id": card, "request_id": result["request_id"]}
+            receipt = env.ok(token, "issue_comment_receipt", lookup)
+            assert receipt["found"] and receipt["comment_id"] == result["id"]
+            assert receipt["trigger_outcomes"] == result["trigger_outcomes"]
+            assert env.ok(other_token, "issue_comment_receipt", lookup) == {"found": False}
+            with env.h.ctx.session() as session:
+                run, = session.query(tm.TeamRun).filter_by(issue_id=card, employee_id=worker).all()
+                assert receipt["trigger_outcomes"][0]["run_id"] == run.id
+        assert [attempts.get(card, 0) for card in cards] == [2, 2, 1, 1, 0, 0]
+        with env.h.ctx.session() as session:
+            assert session.query(tm.TeamRun).filter(tm.TeamRun.issue_id.in_(cards[4:])).count() == 0
+    finally:
+        node.server.shutdown()
+        node.server.server_close()
+        env.h.close()
+
+
+def test_comment_recovery_exposes_key_and_never_retries_permission_denial(tmp_path: Path) -> None:
+    class UnavailableNode(FakeNode):
+        def answer(self, path: str, body: dict) -> tuple[int, dict]:
+            if body["args"]["issue_id"] == "A":
+                return 500, {"error": "service error"}
+            return 403, {"code": "forbidden", "error": "access denied"}
+
+    node = UnavailableNode()
+    try:
+        args = {"issue_id": "A", "request_id": "original-id", "content": "dispatch"}
+        out, _, _ = run_session([call(1, "issue_comment_add", args),
+                                 call(2, "issue_comment_add", {**args, "issue_id": "B"})],
+                                {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+        failure = payload(out[1])
+        assert failure["data"]["retry_args"] == args
+        assert failure["data"]["receipt_tool"] == "issue_comment_receipt"
+        assert payload(out[2])["code"] == "forbidden"
+        assert sorted(b["args"]["issue_id"] for _, b in node.requests) == ["A", "A", "B"]
+    finally:
+        node.server.shutdown()
+        node.server.server_close()

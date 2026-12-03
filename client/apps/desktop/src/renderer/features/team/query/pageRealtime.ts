@@ -26,7 +26,7 @@ export const PAGE_RULES: Rule[] = [
   },
   { prefix: 'template:', keys: () => [templateKeys.all()] },
   { prefix: 'quick_action:', keys: (s) => inSpace(s, quickActionKeys.all) },
-  { prefix: 'pull_request:', keys: (s) => inSpace(s, vcsKeys.connections) },
+  { prefix: 'pull_request:', keys: (s) => inSpace(s, vcsKeys.connections, vcsKeys.github) },
   // 机器人连上 / 断开；员工归档、改名由 employee: / display:changed 覆盖
   { prefix: 'channel:', keys: (s) => inSpace(s, channelKeys.all) },
   { prefix: 'autopilot:', keys: (s) => inSpace(s, autopilotKeys.all) },

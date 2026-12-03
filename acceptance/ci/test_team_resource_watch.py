@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from team_resource_queue import RESERVATION, WAIT_LIMIT, execute
-from team_resource_watch import deliver, notify, report
+from team_resource_watch import deliver, event_key, notify, report
 
 
 class ResourceRecoveryTest(unittest.TestCase):
@@ -61,6 +61,59 @@ class ResourceRecoveryTest(unittest.TestCase):
         self.assertEqual(result["ready"], [])
         with self.assertRaises(ValueError):
             self.change("recover-claim", "B", run_id="duplicate", previous_ticket="A", previous_run="run-a")
+
+    def test_busy_holder_defers_in_place_and_only_new_ticket_is_signalled(self):
+        self.enroll()
+        self.now += 61
+        self.assertEqual([r["ticket"] for r in self.poll()["reserved"]], ["A"])
+        self.change("claim", "A", run_id="owner")
+        with self.assertRaises(ValueError):
+            self.change("defer", "A", run_id="other", next_ticket="A2")
+        for _ in range(2):
+            self.assertEqual(self.change("defer", "A", run_id="owner", next_ticket="A2")["ticket"], "A2")
+        self.now += 61
+        self.assertIsNone(self.poll(lambda mode: False))
+        self.assertEqual(self.change("status", "B")["ready"], [])
+        self.assertEqual([r["ticket"] for r in self.poll()["reserved"]], ["A2"])
+        self.assertEqual(self.change("status", "B")["state"], "waiting")
+
+    def test_batch_waits_for_lock_and_matching_deployment_before_waking_one_of_six(self):
+        self.args.resource = "lab"
+        probe = self.args.db.parent / "lab-batch-probe"
+        probe.write_text("#!/bin/sh\nexit 1\n")
+        probe.chmod(0o700)
+        for task in "ABCDEF":
+            args = Namespace(action="enqueue", issue=task, ticket=task, resource="lab", db=self.args.db,
+                             mode="exclusive", version="abc", batch=True)
+            self.assertEqual(execute(args, now=self.now)["state"], "waiting")
+        self.now += 61
+        self.assertIsNone(self.poll(lambda mode: False))
+        mismatch = self.poll()
+        self.assertEqual([(r["issue"], r["batch_state"]) for r in mismatch["reserved"]], [("A", "needs_restore")])
+        self.assertEqual(self.change("status", "B")["ready"], [])
+        with self.assertRaises(ValueError):
+            self.change("claim", "A", run_id="owner")
+        probe.write_text("#!/bin/sh\nexit 0\n")
+        ready = self.poll()
+        self.assertEqual([(r["issue"], r["batch_state"]) for r in ready["reserved"]], [("A", "ready")])
+        self.assertNotEqual(event_key(mismatch), event_key(ready))
+        with self.assertRaisesRegex(ValueError, "持锁领取批测票"):
+            self.change("claim", "A", run_id="owner")
+        self.assertEqual(self.change("finish", "A")["ready"], [])
+        self.now += 61
+        self.assertEqual([r["issue"] for r in self.poll()["reserved"]], ["B"])
+
+    def test_one_restore_request_for_six_shared_tickets(self):
+        self.args.resource = "lab"
+        self.enroll()
+        for task in "ABCDEF":
+            self.change("enqueue", task, batch=True)
+        self.now += 61
+        for state, expected in (("needs_restore", ["A"]), ("ready", list("ABCDEF"))):
+            probe = MagicMock(return_value=state)
+            data = report(self.args, lambda mode: True, now=self.now, batch_probe=probe)["eventPayload"]
+            self.assertEqual([row["issue"] for row in data["reserved"]], expected)
+            probe.assert_called_once_with(self.args.db, "same", "shared")
 
     def test_missed_finish_notification_reports_queue_head(self):
         self.enroll()

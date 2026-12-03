@@ -60,6 +60,8 @@ const iconButton =
   'flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 
 /** 合并后这个任务已经没有可改的了：移除 MR 让这两种状态出现，就说明任务被改成了目标状态 */
+import { pullRequestNumber } from './types';
+
 const SETTLED = new Set(['terminal', 'at_target']);
 
 function openExternal(url: string) {
@@ -100,7 +102,7 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
       unlinking.current.delete(pr.id);
     }
     setData(after);
-    const label = `!${pr.number}`;
+    const label = pullRequestNumber(pr);
     if (before && !SETTLED.has(before) && SETTLED.has(after.auto_complete.state)) {
       toast.info(t('pr.unlinkedMoved', { pr: label, status: after.auto_complete.target_status_name }), { duration: TOAST_READ_MS });
       return;
@@ -171,11 +173,11 @@ function PullRequestRow({
   const [diffOpen, setDiffOpen] = useState(false);
   return (
     <li className={cn('group relative -mx-2 rounded-md px-2 py-1 transition-colors', listRowState(false))} data-testid="pr-row">
-      <button type="button" className="block w-full min-w-0 pr-6 text-left" title={`${pr.repo}!${pr.number}`} onClick={() => openExternal(pr.html_url)}>
+      <button type="button" className="block w-full min-w-0 pr-6 text-left" title={`${pr.repo}${pullRequestNumber(pr)}`} onClick={() => openExternal(pr.html_url)}>
         <div className="truncate text-xs text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]">{pr.title}</div>
         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
           <span className="shrink-0 tabular-nums">
-            {showRepo ? `${pr.repo_name}!${pr.number}` : `!${pr.number}`}
+            {showRepo ? pr.repo_name : ''}{pullRequestNumber(pr)}
           </span>
             {pr.line_stats && <span className="flex shrink-0 gap-1 tabular-nums" aria-label={t('pr.lineStats', pr.line_stats)}>
               <span aria-hidden className="text-[var(--card-status-done)]">+{pr.line_stats.additions}</span>
@@ -202,7 +204,7 @@ function PullRequestRow({
           data-testid="pr-ci"
         >
           <span className={cn('h-1.5 flex-1 rounded-full', CI_CLASS[pr.ci_state])} />
-          <span className="shrink-0">{t(`pr.ci.${pr.ci_state}`)}</span>
+          <span className="shrink-0">{t(`pr.ci.${pr.ci_state}`)}{pr.snapshot_stale && ` · ${t('github.stale')}`}</span>
         </button>
       )}
       <DropdownMenu>

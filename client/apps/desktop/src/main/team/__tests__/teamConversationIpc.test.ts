@@ -28,7 +28,7 @@ describe('Team replay IPC', () => {
   it('校验真实sender后才访问聊天回放', async () => {
     const sender = { sender: {} };
     const input = { chatId: 'chat', afterSeq: 1 };
-    const result = { events: [], anchors: [], visibleRunIds: [], completedRunIds: [], next_cursor: 1, high_watermark: 1, generation: 'generation', revision: 1 };
+    const result = { events: [], anchors: [], visibleRunIds: [], replyFinishedRunIds: [], next_cursor: 1, high_watermark: 1, generation: 'generation', revision: 1 };
     replay.mockResolvedValueOnce(result);
     expect(await handle(sender, input)).toBe(result);
     expect(trusted).toHaveBeenCalledWith(sender);

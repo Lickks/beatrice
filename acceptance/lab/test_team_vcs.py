@@ -10,6 +10,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from typing import Any, Iterator
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -249,3 +250,26 @@ def test_issue_pull_request_diff(cp: Cp, me: Node) -> None:
         assert got["truncated"] is False and got["web_url"].endswith("/merge_requests/21")
         r = team("GET", f"/issues/{other['id']}/pull-requests/{pr['id']}/diff", me)
         assert r.status == 404, f"没关联的任务也取到了改动: {r.status}"
+
+
+@pytest.mark.case("W-1197")
+def test_github_connection_scope_and_webhook_boundary(cp: Cp, me: Node) -> None:
+    """对照本批 GitHub App 配置，验证公共入口拒绝未签名事件。"""
+    with space_with_employees(cp, me) as (sid, _made):
+        path = f"/spaces/{sid}/github"
+        github = must(team("GET", path, me), "读取 GitHub 代码托管")
+        assert github["connections"] == [] and github["paused"] is False
+        assert must(team("GET", f"/spaces/{sid}/vcs/connections", me), "读取 GitLab 代码托管") == []
+        bad_hook = http("POST", f"{CP_URL}/team/hooks/github", json_body={},
+                        headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": "sha256=invalid"})
+        setup = team("POST", path + "/connect", me, {})
+        if github["configured"]:
+            assert bad_hook.status == 401 and bad_hook.code == "team_github_bad_signature"
+            value = must(setup, "启动 GitHub 授权")
+            url = urlsplit(value["url"])
+            assert url.scheme == "https" and url.path.endswith("/team/hooks/github/start")
+            assert parse_qs(url.query)["state"]
+            assert must(team("GET", path + "/connect/" + value["id"], me), "查看授权状态") == {"status": "pending"}
+        else:
+            assert setup.status == 503 and setup.code == "team_github_unconfigured"
+            assert bad_hook.status == 503 and bad_hook.code == "team_github_unconfigured"

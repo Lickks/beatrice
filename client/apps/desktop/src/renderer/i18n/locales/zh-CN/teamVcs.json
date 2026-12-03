@@ -139,5 +139,25 @@
     "title": "SVN 提交",
     "uncommitted": "{{name}} 的工作副本里还有 {{count}} 个文件没提交",
     "empty": "还没有提交到 SVN"
+  },
+  "github": {
+    "connect": "连接 GitHub",
+    "connectAnother": "添加账号或组织",
+    "unconfigured": "服务器尚未配置 GitHub App",
+    "pending": "在浏览器中完成 GitHub 授权",
+    "failed": "GitHub 授权失败，请重试",
+    "pause": "暂停 GitHub 联动",
+    "resume": "恢复 GitHub 联动",
+    "paused": "已暂停",
+    "disconnectTitle": "断开这个 GitHub 连接？",
+    "disconnectDesc": "断开后停止同步此连接授权的仓库，任务关联按权限保留。",
+    "stale": "结果已过期",
+    "openDiff": "在 GitHub 中查看",
+    "linkingTitle": "PR / MR 与任务联动",
+    "prSidebar": "在任务侧栏显示 PR / MR",
+    "autoLink": "自动关联 PR / MR",
+    "mergeStatus": "PR / MR 合并后，任务状态改为",
+    "autoLinkDesc": "标题、分支名或关闭语句中的任务编号（如 {{example}}）可触发关联。GitHub 仅自动关联到已登记目标仓库的项目任务。",
+    "mergeStatusDesc": "所有关联的 PR / MR 都合并后生效。"
   }
 }

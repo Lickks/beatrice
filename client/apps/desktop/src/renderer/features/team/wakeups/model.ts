@@ -16,7 +16,7 @@ export type WakeupCondition =
   | { type: 'issue_field'; field: 'label'; label_id: string }
   | { type: 'issue_field'; field: 'property'; property_id: string; value: unknown }
   | { type: 'children_done'; stage?: number; each_stage?: boolean }
-  | { type: 'pull_request'; event: 'checks_finished' | 'merged' | 'conflicts' }
+  | { type: 'pull_request'; event: 'checks_finished' | 'merged' | 'conflicts'; pull_request_id?: string; repo?: string; number?: number }
   | { type: 'other_issue'; issue_id: string; state: 'done' | 'ended' | 'in_review' | 'blocked'; identifier?: string };
 
 export interface Wakeup {
@@ -308,7 +308,7 @@ export function describeTrigger(t: TFunction, w: Wakeup, names: ConditionNames =
       case 'children_done':
         return c.stage ? t('cond.children_stage', { stage: c.stage }) : t('cond.children_all');
       case 'pull_request':
-        return t(PR_EVENT_KEY[c.event].cond);
+        return c.number ? `${t(PR_EVENT_KEY[c.event].cond)} · ${c.repo}!${c.number}` : t(PR_EVENT_KEY[c.event].cond);
       case 'other_issue':
         return t(`cond.other_${c.state}`, { issue: c.identifier || t('cond.another_issue') });
     }
@@ -350,7 +350,7 @@ export function waitingText(t: TFunction, w: Wakeup, names: ConditionNames = {})
       case 'children_done':
         return c.stage ? t('wait.children_stage', { stage: c.stage }) : t('wait.children_all');
       case 'pull_request':
-        return t(PR_EVENT_KEY[c.event].wait);
+        return c.number ? `${t(PR_EVENT_KEY[c.event].wait)} · ${c.repo}!${c.number}` : t(PR_EVENT_KEY[c.event].wait);
       case 'other_issue':
         return t(`wait.other_${c.state}`, { issue: c.identifier || t('cond.another_issue') });
     }

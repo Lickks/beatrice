@@ -825,7 +825,8 @@ class RawEventSink(MessageSink):
             self._finish_delta_streams(event)
             if event.get("type") == "team_run_finished":
                 self._raw_finished = True
-            if event.get("type") in ("team_run_finished", "result", "control_request", "control_response", "error") or event.get("method") in ("turn/completed", "error"):
+            if event.get("type") in ("team_reply_finished", "team_run_finished", "result", "control_request",
+                                    "control_response", "error") or event.get("method") in ("turn/completed", "error"):
                 self._urgent_seq = self._seq + 1
             self._queue_raw_event(self._redact_delta(event), direction)
         self._wake.set()
@@ -2129,11 +2130,12 @@ class TeamRunner:
                         "BEATRICE_TEAM_TOKEN": str(payload.get("run_token") or "")},
             },
         }
-        if builtin.get("host"):
-            mcp["beatrice_host"] = {
-                "command": python, "args": [MCP_TEAM_SCRIPT, "--desktop-host"],
-                "env": dict(mcp["beatrice_team"]["env"]),
-            }
+        for tool in ("host", "browser"):
+            if builtin[tool]:
+                mcp[f"beatrice_{tool}"] = {
+                    "command": python, "args": [MCP_TEAM_SCRIPT, f"--desktop-{tool}"],
+                    "env": dict(mcp["beatrice_team"]["env"]),
+                }
         if builtin["ssh"]:
             mcp["beatrice_ssh"] = {
                 "command": "node", "args": [MCP_SSH_BUNDLE, "--team-proxy"],
@@ -2146,12 +2148,20 @@ class TeamRunner:
             mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
                                                                 "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
-        if builtin.get("host"):
+        if builtin["host"]:
             brief_parts.append(
                 "## Local computer tools\n"
                 "beatrice_host runs on the desktop that initiated this run. This tool has full access when enabled by the employee and the desktop. "
                 "Host paths refer to that computer. For host_upload and host_download, Server paths refer to "
                 "your current workspace and are accessed as this digital employee."
+            )
+        if builtin["browser"]:
+            brief_parts.append(
+                "## Desktop browser\n"
+                "beatrice_browser controls the external Agent browser on the desktop bound to this run. "
+                "The device must be online with Browser enabled. URLs are opened from that device's network. "
+                "Use call_tool with name browser to open pages, interact, read and take screenshots. "
+                "The screenshot result includes a temporary file path. Use attachment_upload when asked to return it."
             )
         memory = payload.get("memory") or {}
         if memory.get("enabled") and memory.get("scope_key"):

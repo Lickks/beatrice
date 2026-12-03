@@ -23,6 +23,7 @@ const IDLE_TIMEOUT_MS = 30 * 60_000;
 interface HostRequest {
   id: string;
   runId: string;
+  tool: 'host' | 'browser';
   method: 'tools/list' | 'tools/call';
   params: { name: string; arguments?: Record<string, unknown> };
 }
@@ -64,7 +65,11 @@ function errorResult(message: string) {
   return { isError: true, content: [{ type: 'text', text: message }] };
 }
 
-export function startTeamDesktopHost(enabled: () => boolean): void {
+export function startTeamDesktopHost(options: {
+  hostEnabled: () => boolean;
+  browserEnabled: () => boolean;
+  createBrowserServer: () => McpServer;
+}): void {
   try {
     setDesktopHostDeviceKey(desktopKey());
   } catch {
@@ -77,17 +82,8 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
   };
   let bridge: AbortController | undefined;
 
-  async function openSession(downloadPermission?: FilePermission): Promise<HostSession> {
-    const client = new Client({ name: 'beatrice-team-desktop-host', version: '1.0.0' });
-    const server = createHostExecMcpServer({
-      rgPath: getRipgrepBinaryPath,
-      serverFiles: createEmployeeHostFiles(() => {
-        const permission = downloadPermission ?? session.file;
-        if (!permission) throw new Error('本机文件传输尚未授权。');
-        permission.signal.throwIfAborted();
-        return permission;
-      }),
-    });
+  async function connectSession(server: McpServer): Promise<HostSession> {
+    const client = new Client({ name: 'beatrice-team-desktop', version: '1.0.0' });
     const session: HostSession = { client, server, used: Date.now() };
     const [peer, local] = InMemoryTransport.createLinkedPair();
     try {
@@ -98,6 +94,20 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
       close(session);
       throw error;
     }
+  }
+
+  async function openSession(downloadPermission?: FilePermission): Promise<HostSession> {
+    const server = createHostExecMcpServer({
+      rgPath: getRipgrepBinaryPath,
+      serverFiles: createEmployeeHostFiles(() => {
+        const permission = downloadPermission ?? session.file;
+        if (!permission) throw new Error('本机文件传输尚未授权。');
+        permission.signal.throwIfAborted();
+        return permission;
+      }),
+    });
+    const session = await connectSession(server);
+    return session;
   }
 
   async function sessionFor(runId: string): Promise<HostSession> {
@@ -118,22 +128,50 @@ export function startTeamDesktopHost(enabled: () => boolean): void {
     return session;
   }
 
+  async function handleBrowser(
+    request: HostRequest, readAccount: ReturnType<typeof captureAwbAccount>, signal: AbortSignal,
+  ): Promise<unknown> {
+    const checkBrowser = () => {
+      readAccount();
+      signal.throwIfAborted();
+      if (isAppSessionBoundaryPending()) throw new Error('Beatrice 账号正在切换，请重试。');
+      if (request.method === 'tools/call' && !options.browserEnabled()) {
+        throw new Error('发起设备关闭了「浏览器」。请在设置 → 工具中开启后重试。');
+      }
+    };
+    checkBrowser();
+    if (request.method === 'tools/call') {
+      await teamDesktopHostRequest(`${request.id}/prepare`, undefined, signal);
+    }
+    const session = await connectSession(options.createBrowserServer());
+    try {
+      checkBrowser();
+      if (request.method === 'tools/list') return await session.client.listTools(undefined, { signal });
+      return await session.client.callTool(request.params, undefined, { signal, timeout: CALL_TIMEOUT_MS });
+    } finally {
+      close(session);
+    }
+  }
+
   async function handle(request: HostRequest, signal: AbortSignal): Promise<void> {
     const readAccount = captureAwbAccount();
     let result: unknown;
     try {
       signal.throwIfAborted();
       if (isAppSessionBoundaryPending()) throw new Error('Beatrice 账号正在切换，请重试。');
-      if (!enabled()) {
+      if (request.tool === 'browser') {
+        result = await handleBrowser(request, readAccount, signal);
+      } else if (request.tool !== 'host') {
+        throw new Error('未知的桌面工具。');
+      } else if (!options.hostEnabled()) {
         throw new Error('发起设备关闭了「本机命令执行」。请在设置 → 工具中开启后重试。');
-      }
-      if (request.method === 'tools/list') {
+      } else if (request.method === 'tools/list') {
         const session = await sessionFor(request.runId);
         result = await session.client.listTools(undefined, { signal });
       } else {
         readAccount();
         signal.throwIfAborted();
-        if (!enabled()) throw new Error('发起设备已关闭「本机命令执行」。');
+        if (!options.hostEnabled()) throw new Error('发起设备已关闭「本机命令执行」。');
         const permission = await teamDesktopHostRequest<Omit<FilePermission, 'signal'> | null>(
           `${request.id}/prepare`, undefined, signal,
         );

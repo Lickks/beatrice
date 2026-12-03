@@ -591,6 +591,24 @@ const activitySentence = (text: string) =>
   screen.getByText((_, el) => el?.parentElement?.hasAttribute('data-activity') === true && el.textContent === text);
 
 describe('run transcript', () => {
+  it('shows a native transcript only after its own run detail request succeeds', async () => {
+    const done = run({ id: 'native-done', status: 'completed', result_output: 'legacy summary' });
+    get.mockResolvedValue(done);
+    render(<RunTranscriptDialog run={done} nativeMessages={[msg({ run_id: done.id, content: 'native reply' })]} onClose={() => {}} />);
+    expect(await screen.findByText('native reply')).toBeTruthy();
+    expect(screen.queryByText('legacy summary')).toBeNull();
+    expect(get).toHaveBeenCalledWith('/team/v1/runs/native-done');
+    expect(get).not.toHaveBeenCalledWith('/team/v1/runs/native-done/messages?after=0');
+  });
+
+  it('keeps native transcript rows hidden if run detail access is denied', async () => {
+    const done = run({ id: 'native-denied', status: 'completed' });
+    get.mockRejectedValue(new Error('forbidden'));
+    render(<RunTranscriptDialog run={done} nativeMessages={[msg({ run_id: done.id, content: 'private reply' })]} onClose={() => {}} />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(get).toHaveBeenCalledWith('/team/v1/runs/native-denied');
+    expect(screen.queryByText('private reply')).toBeNull();
+  });
   it('pairs tool calls with results and turns team call_tool into a readable action', () => {
     const items = buildTranscript(
       [

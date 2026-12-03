@@ -23,13 +23,40 @@ function history(engine: 'claude' | 'codex', count = 100): TeamConversationRepla
     runId: `run-${index}`, seq: index + 1, eventIndex: 0, generation: 'g1', engine,
   }));
   return { events, anchors: events.map((entry) => ({ kind: 'user', runId: entry.runId, seq: entry.seq, generation: 'g1', engine })),
-    visibleRunIds: events.map((entry) => entry.runId), completedRunIds: [], media: [], turnChangeSets: [],
+    visibleRunIds: events.map((entry) => entry.runId), replyFinishedRunIds: [], media: [], turnChangeSets: [],
     next_cursor: count, high_watermark: count, generation: 'g1', revision: 1, reset: true };
 }
 const rowsFor = (start: number, end: number) => Array.from({ length: end - start }, (_, offset) => [metadata(start + offset, 'user'), metadata(start + offset, 'assistant')]).flat();
 beforeEach(() => { replay.mockReset(); window.electronAPI = { team: { replayConversation: replay } } as never; });
 
 describe('D-2211 Team metadata history window', () => {
+  it('retains a stopped notice after a partial native reply without duplicating a completed reply', async () => {
+    const raw = history('claude', 2);
+    raw.events[1].event = { type: 'text', data: { text: 'Stopped.', isFinal: true } };
+    replay.mockResolvedValue(raw);
+    const hook = renderHook(() => useTeamConversation('chat'));
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const messages = [
+      metadata(0, 'user'),
+      { ...metadata(0, 'assistant'), content: 'Stopped.', stopped: true, created_at: date(2) },
+      metadata(1, 'user'),
+      { ...metadata(1, 'assistant'), content: 'Stopped.' },
+    ];
+    expect(conversationMessages(hook.result.current, messages, [], { hasMore: false, stoppedLabel: '已停止。' })
+      .map(row => row.content)).toEqual(['user 0', 'assistant 0', '已停止。', 'user 1', 'Stopped.']);
+  });
+  it('replaces the migrated copy of the same stopped message', async () => {
+    const raw = history('claude', 1);
+    raw.events[0].legacyMessageId = 'assistant-0';
+    raw.events[0].event = { type: 'text', data: { text: 'Stopped.', isFinal: true } };
+    replay.mockResolvedValue(raw);
+    const hook = renderHook(() => useTeamConversation('chat'));
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const stopped = { ...metadata(0, 'assistant'), content: 'Stopped.', stopped: true };
+    const rows = conversationMessages(hook.result.current, [metadata(0, 'user'), stopped], [], { hasMore: false, stoppedLabel: '已停止。' });
+    expect(rows.map(row => row.content)).toEqual(['user 0', '已停止。']);
+    expect(rows[1].clientId).toBe('raw-0');
+  });
   it.each(['claude', 'codex'] as const)('presents complete metadata-covered runs without truncating %s replay state or anchors', async (engine) => {
     const raw = history(engine);
     raw.turnChangeSets = [{ id: 'change-50', anchorRunId: 'run-50', anchorClientId: 'raw-50', diffs: [] }] as never;

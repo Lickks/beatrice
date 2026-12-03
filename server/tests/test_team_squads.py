@@ -556,6 +556,43 @@ def test_direct_handoff_routes_to_member_then_returns_to_leader() -> None:
     assert back.employee_id == lead and back.trigger_source == "squad_handoff_return"
 
 
+def test_direct_member_waiting_for_own_wakeup_keeps_the_work() -> None:
+    e = Env()
+    lead, worker = e.employee(name="Lead"), e.employee(name="Worker")
+    squad = e.squad(lead, collaboration_mode="direct")
+    e.call("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": worker})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
+    e.set_runs(issue_id, "completed")
+    member_run = e.run(worker, issue_id)
+    prop = e.call("POST", f"/spaces/{e.space}/properties", json={"name": "Ticket", "type": "text"})
+    token = e.token(member_run, worker)
+    response = e.tool(token, "issue_wakeup_create", {
+        "issue_id": issue_id, "instruction": "Resume the prepared tests",
+        "until_property": f"{prop['id']}=ticket", "expires_in": 600, "on_timeout": "wake",
+    })
+    assert response.status_code == 200, response.text
+    wakeup_id = response.json()["result"]["id"]
+
+    reminder = e.tool(token, "issue_wakeup_create", {
+        "issue_id": issue_id, "instruction": "Send a reminder", "kind": "at", "after": 60,
+    })
+    assert reminder.status_code == 200, reminder.text
+
+    _, outcomes = e.emp_comment(issue_id, worker, "The tests are queued.", run_id=member_run)
+    assert outcomes == []
+    with e.h.ctx.session() as session:
+        run = session.get(tm.TeamRun, member_run)
+        run.status = "completed"
+        e.h.ctx.bus.emit(session, "run.ended", run=run)
+    assert e.runs_of(issue_id, status="queued") == []
+
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamWakeup, wakeup_id).expires_at = iso_after(-1)
+    _, outcomes = e.emp_comment(issue_id, worker, "The wait expired.", run_id=member_run)
+    assert [row["target_id"] for row in outcomes] == [squad["id"]]
+    assert [run.employee_id for run in e.runs_of(issue_id, status="queued")] == [lead]
+
+
 def test_direct_member_failure_returns_only_to_the_leader() -> None:
     e = Env()
     lead, first, second = e.employee(name="Lead"), e.employee(name="First"), e.employee(name="Second")

@@ -5,6 +5,8 @@ import type { TurnChangeSetDetail } from './turnChangeSet.js';
 export interface TeamConversationEvent {
   event: AgentEvent;
   persistId?: string;
+  /** Original CP message represented by a migrated history event. */
+  legacyMessageId?: string;
   resolvedContent?: string;
   createdAt: number;
   runId: string;
@@ -51,7 +53,8 @@ export interface TeamConversationReplaySnapshot {
   events: TeamConversationEvent[];
   anchors: TeamConversationAnchor[];
   visibleRunIds: string[];
-  completedRunIds: string[];
+  /** The reply ended. A run in this list may still be finalizing on the server. */
+  replyFinishedRunIds: string[];
   media: TeamConversationMedia[];
   turnChangeSets: TurnChangeSetDetail[];
   next_cursor: number;

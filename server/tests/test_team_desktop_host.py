@@ -109,6 +109,52 @@ def test_solo_tool_propagates_only_the_device_signed_at_issuance():
         assert desktop_host.bound_device(run) == desktop_host.sha256_hex(DEVICE)
 
 
+def test_browser_uses_originating_device_with_host_commands_disabled():
+    h = TeamHarness()
+    try:
+        x = setup(h)
+        with h.ctx.session() as session:
+            session.get(tm.TeamEmployee, x.emp).host_enabled = False
+        origin = {**x.bob["headers"], HEADER: DEVICE}
+        other = {**x.bob["headers"], HEADER: OTHER}
+        assert h.client.post("/team/v1/issues/tis/rerun", headers=origin).status_code == 200
+        run = poll(h)[0]["run"]
+        assert run["builtin_tools"]["browser"] and not run["builtin_tools"]["host"]
+        h.start_dispatch(run, {})
+
+        async def exercise():
+            async with AsyncClient(transport=ASGITransport(app=h.app), base_url="http://test") as client:
+                endpoint = "/team/node/v1/desktop-host"
+                headers = h.default_node["headers"]
+                body = {"token": run["run_token"], "tool": "browser", "method": "tools/call", "params": {
+                    "name": "call_tool", "arguments": {"name": "browser", "args": {"action": "tabs"}},
+                }}
+                wrong_tool = await client.post(endpoint, headers=headers, json={**body, "tool": "host"})
+                assert wrong_tool.json()["code"] == "host_employee_disabled"
+                offline = await client.post(endpoint, headers=headers, json=body)
+                assert offline.json()["code"] == "host_device_offline"
+                waiting = asyncio.create_task(client.post(f"{PREFIX}/poll", headers=origin))
+                offered = asyncio.create_task(client.post(endpoint, headers=headers, json=body))
+                try:
+                    request = (await asyncio.wait_for(waiting, 5)).json()["result"]
+                    assert request["tool"] == "browser" and request["runId"] == run["run_id"]
+                    path = f'{PREFIX}/{request["id"]}'
+                    assert (await client.post(f"{path}/prepare", headers=other)).status_code == 404
+                    prepared = await client.post(f"{path}/prepare", headers=origin)
+                    assert prepared.status_code == 200 and prepared.json()["result"] is None
+                    result = {"content": [{"type": "text", "text": "tabs"}]}
+                    assert (await client.post(f"{path}/result", headers=origin, json={"result": result})).status_code == 200
+                    assert (await asyncio.wait_for(offered, 5)).json()["result"] == result
+                finally:
+                    waiting.cancel()
+                    offered.cancel()
+                    await asyncio.gather(waiting, offered, return_exceptions=True)
+
+        asyncio.run(exercise())
+    finally:
+        h.close()
+
+
 def test_same_account_cannot_prepare_on_another_device_and_file_ticket_is_scoped():
     h = TeamHarness()
     x = setup(h)
@@ -123,7 +169,7 @@ def test_same_account_cannot_prepare_on_another_device_and_file_ticket_is_scoped
 
     async def exercise():
         async with AsyncClient(transport=ASGITransport(app=h.app), base_url="http://test") as client:
-            body = {"token": run["run_token"], "method": "tools/call", "params": {
+            body = {"token": run["run_token"], "tool": "host", "method": "tools/call", "params": {
                 "name": "host_upload", "arguments": {"serverPath": "example.txt", "hostPath": "C:/tmp/example.txt"},
             }}
             offline = await client.post("/team/node/v1/desktop-host", headers=h.default_node["headers"], json=body)
@@ -190,7 +236,7 @@ def test_downloads_share_the_device_with_commands_and_wait_in_order(monkeypatch)
 
             def start(name, arguments, *, tag=None, run_token=token):
                 headers = node["headers"] if tag is None else {**node["headers"], "X-Test-Download": tag}
-                body = {"token": run_token, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+                body = {"token": run_token, "tool": "host", "method": "tools/call", "params": {"name": name, "arguments": arguments}}
                 task = asyncio.create_task(client.post("/team/node/v1/desktop-host", headers=headers, json=body))
                 offers.append(task)
                 return task

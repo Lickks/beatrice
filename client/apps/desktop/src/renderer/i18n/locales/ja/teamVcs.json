@@ -139,5 +139,25 @@
     "title": "SVN コミット",
     "uncommitted": "{{name}} の作業コピーに未コミットのファイルが {{count}} 件あります",
     "empty": "まだ SVN へのコミットはありません。"
+  },
+  "github": {
+    "connect": "GitHub に接続",
+    "connectAnother": "アカウントまたは組織を追加",
+    "unconfigured": "サーバーに GitHub App が設定されていません",
+    "pending": "ブラウザーで GitHub の認証を完了してください",
+    "failed": "GitHub の認証に失敗しました。再試行してください。",
+    "pause": "GitHub 連携を一時停止",
+    "resume": "GitHub 連携を再開",
+    "paused": "一時停止中",
+    "disconnectTitle": "この GitHub 接続を解除しますか？",
+    "disconnectDesc": "この接続だけが許可するリポジトリの同期を停止します。タスクのリンクは権限に応じて保持されます。",
+    "stale": "期限切れ",
+    "openDiff": "GitHub で表示",
+    "linkingTitle": "PR / MR とタスクの連携",
+    "prSidebar": "タスクのサイドバーに PR / MR を表示",
+    "autoLink": "PR / MR を自動リンク",
+    "mergeStatus": "PR / MR のマージ後にタスクを移動",
+    "autoLinkDesc": "タイトル、ブランチ名、またはクローズ文のタスク番号（例 {{example}}）でリンクできます。GitHub の自動リンクには対象リポジトリのプロジェクト登録が必要です。",
+    "mergeStatusDesc": "リンクされたすべての PR / MR がマージされると適用されます。"
   }
 }

@@ -276,10 +276,19 @@ class NativeConversation:
         if self.req.chat_id and start:
             start(turn_id)
 
-    def _complete_native_turn(self, turn_id: str) -> None:
+    def _complete_native_turn(self, turn_id: str) -> bool:
         complete = getattr(self.sink, "complete_native_turn", None)
         if self.req.chat_id and complete:
-            complete(turn_id)
+            try:
+                complete(turn_id)
+            except Exception:  # The reader would otherwise drop the terminal frame.
+                log.exception("cannot persist native turn completion")
+                if self._result.interrupted:
+                    self._finish()
+                else:
+                    self._fail("Could not save the completed turn", "environment_prepare_failed")
+                return False
+        return True
 
     def _hold(self, request_id: Any, kind: str, request: dict[str, Any]) -> None:
         with self._interaction_lock:
@@ -388,6 +397,7 @@ class ClaudeTurn(NativeConversation):
         self._cli_version = ""
         self._result_seen_at: float | None = None
         self._turn_active = False
+        self._stop_requested = False
         self._native_user_ids: list[str] = []
 
     # -- wire --
@@ -540,15 +550,20 @@ class ClaudeTurn(NativeConversation):
                                           output=_clip(_tool_result_text(block.get("content"))))
             return
         if mtype == "result":
-            native_id = message.get("userUuid") or message.get("user_uuid")
-            if not native_id and self._native_user_ids:
-                native_id = self._native_user_ids[0]
-            if native_id in self._native_user_ids:
-                self._complete_native_turn(str(native_id))
-                self._native_user_ids.remove(native_id)
+            subtype = str(message.get("subtype") or "")
+            if self.req.chat_id and subtype == "success" and not message.get("is_error"):
+                # Close admission to steering before publishing a settled reply. A previously
+                # accepted supplement can still start another SDK turn on the same Team run.
+                with self._steering_changed:
+                    reply_finished = (self._turn_active and not self._done.is_set() and not self._stop_requested
+                                      and self._steered_at is None and not self._waiting())
+                    if reply_finished:
+                        self._turn_active = self._steering_ready = False
+                        self._steering_changed.notify_all()
+                if reply_finished:
+                    self._raw({"type": "team_reply_finished"})
             if message.get("session_id"):
                 self._result.session_id = str(message["session_id"])
-            subtype = str(message.get("subtype") or "")
             text = message.get("result")
             if isinstance(text, str) and text.strip():
                 self._last_text = text
@@ -562,6 +577,13 @@ class ClaudeTurn(NativeConversation):
                 self._result.failure_reason = reason
                 self._result.error = str(detail)[:4000]
                 self.sink.message("error", content=str(detail)[:4000])
+            native_id = message.get("userUuid") or message.get("user_uuid")
+            if not native_id and self._native_user_ids:
+                native_id = self._native_user_ids[0]
+            if native_id in self._native_user_ids:
+                if not self._complete_native_turn(str(native_id)):
+                    return
+                self._native_user_ids.remove(native_id)
             self._result_seen_at = time.monotonic()
             if self._steered_at is None:
                 self._finish()
@@ -726,11 +748,12 @@ class ClaudeTurn(NativeConversation):
                 self._conn.close()
 
     def steer(self, text: str) -> bool:
-        if not self._turn_active or self._done.is_set():
-            return False
-        try:
+        with self._steering_changed:
+            if not self._turn_active or self._done.is_set() or self._stop_requested:
+                return False
             self._steered_at = time.monotonic()
             self._result_seen_at = None
+        try:
             self._send_user(text)
             return True
         except Exception:  # noqa: BLE001
@@ -743,6 +766,8 @@ class ClaudeTurn(NativeConversation):
             pass
 
     def interrupt(self) -> None:
+        with self._steering_changed:
+            self._stop_requested = True
         self._cancel_interactions()
         self._interrupt_query()
         self._result.interrupted = True
@@ -1106,9 +1131,11 @@ class CodexTurn(NativeConversation):
             self._set_steering_ready(False)
             with self._descendant_changed:
                 self._descendant_changed.notify_all()
-            self._complete_native_turn(completed_id)
             status = turn.get("status")
             plan, self._proposed_plan = self._proposed_plan, None
+            if status == "completed" and not plan and not self._stopping.is_set():
+                # The reply is settled before workspace snapshots and daemon cleanup finish.
+                self._raw({"type": "team_reply_finished"})
             if status == "failed":
                 err = turn.get("error") or {}
                 text = str(err.get("message") or json.dumps(err, ensure_ascii=False))
@@ -1117,7 +1144,9 @@ class CodexTurn(NativeConversation):
                 self.sink.message("error", content=text[:4000])
             elif status == "interrupted":
                 self._result.interrupted = True
-            elif status == "completed" and plan and not self._stopping.is_set():
+            if not self._complete_native_turn(completed_id):
+                return
+            if status == "completed" and plan and not self._stopping.is_set():
                 self._hold_plan(plan, completed_id)
                 return
             if not self._stopping.is_set():

@@ -2,9 +2,13 @@
 """Host-local admission queue. Existing dev/lab locks protect actual execution."""
 
 import argparse
+from hashlib import blake2s
 import json
+import os
+import re
 from pathlib import Path
 import sqlite3
+import subprocess
 import time
 from uuid import UUID
 
@@ -13,6 +17,26 @@ RESERVATION = 300
 WAIT_LIMIT = 12 * 3600
 RUN_LIMIT = 6 * 3600
 WEB_LIMIT = 6
+
+
+def held_batch_socket(db_path, ticket):
+    return db_path.parent / "team-leases" / blake2s(ticket.encode(), digest_size=16).hexdigest()
+
+
+def batch_readiness(db_path, version, mode, held_fd=None):
+    """The host installs a project-specific read-only probe beside its queue database."""
+    path = db_path.parent / "lab-batch-probe"
+    if not path.is_file():
+        return "unconfigured"
+    try:
+        command = [str(path), version, mode]
+        if held_fd is not None:
+            command.append(str(held_fd))
+        result = subprocess.run(command, pass_fds=() if held_fd is None else (held_fd,), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return "probe_error"
+    return {0: "ready", 1: "needs_restore", 75: "busy"}.get(result.returncode, "probe_error")
 
 
 def advance(db, resource, now):
@@ -44,6 +68,18 @@ def transition(db, args, now):
     row = db.execute("SELECT * FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
     if row and (row["resource"], row["issue"]) != (args.resource, args.issue):
         raise ValueError("排队票据属于另一组资源或任务")
+    if row and row["batch"] and args.action in ("claim", "recover-claim"):
+        fds = getattr(args, "held_batch_fds", ())
+        expected = ("lab.lock",) if row["mode"] == "shared" else ("linux-desktop.lock", "lab.lock")
+        if not run_id or row["deadline"] <= now or len(fds) != len(expected) or any(
+            not os.path.samestat(os.fstat(fd), (args.db.parent / name).stat())
+            for fd, name in zip(fds, expected)
+        ):
+            raise ValueError("须通过 team_resource_lease.py 持锁领取批测票")
+        mode = "exclusive" if args.action == "recover-claim" else row["mode"]
+        state = batch_readiness(args.db, row["version"], mode, held_fd=fds[-1])
+        if state != "ready":
+            raise ValueError(f"共享批次未就绪（{state}），保留队首等待巡检")
     advance(db, args.resource, now)
     if args.action == "enqueue":
         waiting = db.execute(
@@ -54,11 +90,13 @@ def transition(db, args, now):
             if waiting["version"] != args.version:
                 raise ValueError("任务已有另一版本的票据，结束原票据后再排队")
             ticket = waiting["ticket"]
+            if getattr(args, "batch", False):
+                db.execute("UPDATE tickets SET batch = 1 WHERE ticket = ?", (ticket,))
         elif row is None:
             db.execute(
-                "INSERT INTO tickets(ticket, resource, issue, mode, version, state, deadline, wait_deadline)"
-                " VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
-                (ticket, args.resource, args.issue, args.mode, args.version, now + WAIT_LIMIT, now + WAIT_LIMIT),
+                "INSERT INTO tickets(ticket, resource, issue, mode, version, state, deadline, wait_deadline, batch)"
+                " VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?)",
+                (ticket, args.resource, args.issue, args.mode, args.version, now + WAIT_LIMIT, now + WAIT_LIMIT, int(getattr(args, "batch", False))),
             )
         else:
             raise ValueError("重试排队必须沿用原模式")
@@ -79,6 +117,23 @@ def transition(db, args, now):
         db.execute("DELETE FROM tickets WHERE ticket = ?", (owner["ticket"],))
         db.execute("UPDATE tickets SET state = 'running', deadline = ?, run_id = ? WHERE ticket = ?",
                    (now + RUN_LIMIT, run_id, ticket))
+    elif args.action == "defer" and getattr(args, "next_ticket", None):
+        replacement = args.next_ticket
+        if not run_id or replacement == ticket:
+            raise ValueError("延期交接需要当前运行 ID 和新票据")
+        if row is None:
+            # 响应丢失后重复提交同一请求；只回读原任务的新票，不重复延期。
+            saved = db.execute("SELECT 1 FROM tickets WHERE ticket = ? AND issue = ? AND resource = ?",
+                               (replacement, args.issue, args.resource)).fetchone()
+            if not saved:
+                raise ValueError("延期的原票或新票不存在")
+        elif db.execute(
+            "UPDATE tickets SET ticket = ?, state = 'reserved', watch_only = 1, run_id = NULL, deadline = MIN(wait_deadline, ?) "
+            "WHERE ticket = ? AND state = 'running' AND run_id = ?",
+            (replacement, now + RESERVATION, ticket, run_id),
+        ).rowcount != 1:
+            raise ValueError("只有当前领取者可延期交接")
+        ticket = replacement
     elif args.action in ("claim", "defer"):
         old, new, limit = (("reserved", "running", RUN_LIMIT) if args.action == "claim"
                            else ("running", "reserved", RESERVATION))
@@ -88,6 +143,15 @@ def transition(db, args, now):
             (new, now + limit, run_id if new == "running" else None, ticket, old, run_id),
         ).rowcount != 1:
             raise ValueError("票据尚未轮到、已经使用或已过期")
+    elif args.action == "grant":
+        if not row or row["state"] != args.expected_state or row["deadline"] != args.expected_deadline:
+            return None
+        deadline = min(row["wait_deadline"], now + RESERVATION)
+        if deadline <= now:
+            return None
+        if row["state"] == "reserved":
+            db.execute("UPDATE tickets SET deadline = ? WHERE ticket = ?", (deadline, ticket))
+        return deadline
     elif args.action in ("renew", "discard"):
         # Compare with the watcher's snapshot. A different claim, reservation or
         # deadline means the employee or another checker already moved this ticket.
@@ -106,13 +170,17 @@ def transition(db, args, now):
             raise ValueError("当前运行未领取此票据")
         db.execute("DELETE FROM tickets WHERE ticket = ?", (ticket,))
     advance(db, args.resource, now)
-    row = db.execute("SELECT state FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
+    row = db.execute("SELECT state,batch,version,mode FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
     ready = db.execute(
         "SELECT ticket, issue, mode, version, deadline FROM tickets WHERE resource = ? AND state = 'reserved' "
-        "AND ticket != ? ORDER BY position",
+        "AND watch_only = 0 AND batch = 0 AND ticket != ? ORDER BY position",
         (args.resource, ticket),
     )
-    return {"ticket": ticket, "state": row["state"] if row else "absent", "ready": [dict(item) for item in ready]}
+    state = row["state"] if row else "absent"
+    if row and row["batch"] and state == "reserved" and args.action in ("enqueue", "status"):
+        if not held_batch_socket(args.db, ticket).is_socket():
+            state = "waiting"
+    return {"ticket": ticket, "state": state, "ready": [dict(item) for item in ready]}
 
 
 def execute(args, *, now=None):
@@ -136,10 +204,15 @@ def execute(args, *, now=None):
                     deadline INTEGER NOT NULL,
                     run_id TEXT,
                     wait_deadline INTEGER,
+                    watch_only INTEGER NOT NULL DEFAULT 0,
                     UNIQUE(resource, issue, mode)
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
+            if "batch" not in columns:
+                db.execute("ALTER TABLE tickets ADD COLUMN batch INTEGER NOT NULL DEFAULT 0")
+            if "watch_only" not in columns:
+                db.execute("ALTER TABLE tickets ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0")
             if "run_id" not in columns:
                 db.execute("ALTER TABLE tickets ADD COLUMN run_id TEXT")
             if "wait_deadline" not in columns:
@@ -170,11 +243,17 @@ def main():
     parser.add_argument("--ticket", type=lambda value: UUID(value).hex, required=True)
     parser.add_argument("--issue", required=True)
     parser.add_argument("--run-id", help="领取或释放票据的 Team 运行 ID")
+    parser.add_argument("--next-ticket", type=lambda value: UUID(value).hex, help="defer 时保留队列位置并更换通知票据")
     parser.add_argument("--previous-ticket", type=lambda value: UUID(value).hex)
     parser.add_argument("--previous-run")
     parser.add_argument("--mode", choices=("exclusive", "shared"), default="exclusive")
     parser.add_argument("--version", default="")
+    parser.add_argument("--batch", action="store_true", help="本票使用已部署的共享批次，等待宿主核验后通知")
     args = parser.parse_args()
+    if args.batch and (args.action != "enqueue" or args.resource != "lab" or not re.fullmatch("[0-9a-f]{40}", args.version)):
+        parser.error("--batch 仅用于 lab enqueue，须提供完整批次 SHA")
+    if args.next_ticket and args.action != "defer":
+        parser.error("--next-ticket 仅用于 defer")
     if args.action == "recover-claim" and not (args.previous_ticket and args.previous_run and args.run_id):
         parser.error("恢复领取必须提供当前运行、上一张票据及上一轮运行 ID")
     if args.mode == "shared" and (args.resource != "lab" or not args.version):

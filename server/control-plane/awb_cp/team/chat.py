@@ -319,7 +319,8 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
             tm.TeamChatEventBatch.run_id.in_(run_ids)).distinct()))
     out = []
     for r in rows:
-        context = (runs[r.run_id].context_json or {}) if r.run_id in runs else {}
+        run = runs.get(r.run_id)
+        context = (run.context_json or {}) if run else {}
         out.append({
             "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
             "failure_reason": r.failure_reason, "failure_dismissed": r.failure_dismissed_at is not None,
@@ -329,6 +330,7 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
             "file_snapshot": context.get("file_snapshot"),
             "file_snapshot_end": context.get("file_snapshot_end"),
             "native_output": bool(r.run_id and r.run_id in native),
+            "stopped": bool(run and run.status == "cancelled" and r.role == "assistant" and r.content == STOPPED),
         })
     return out
 

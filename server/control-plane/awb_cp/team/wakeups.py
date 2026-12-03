@@ -68,7 +68,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.statuses import BUILTIN_CATEGORY, effective_status
 from awb_cp.team.squads import leader_squad_for_issue
-from awb_cp.team.vcs import OPEN_STATES
+from awb_cp.team.vcs import OPEN_STATES, require_pull_request, resolve_synced_pull_request
 
 log = logging.getLogger("awb.cp.team.wakeups")
 
@@ -239,7 +239,15 @@ def _watched_issue(session: Session, space_id: str, condition: dict[str, Any] | 
 
 def _condition_visible(session: Session, space_id: str, condition: dict[str, Any] | None,
                        principals: access.Principals) -> bool:
-    if principals is None or not condition or condition.get("type") != "other_issue":
+    if principals is None or not condition:
+        return True
+    if condition.get("type") == "pull_request" and condition.get("pull_request_id"):
+        try:
+            require_pull_request(session, session.get(tm.TeamPullRequest, condition["pull_request_id"]), space_id, principals)
+        except TeamNotFound:
+            return False
+        return True
+    if condition.get("type") != "other_issue":
         return True
     watched = _watched_issue(session, space_id, condition)
     return watched is not None and access.allows(session, space_id, watched.project_id, principals)
@@ -329,7 +337,8 @@ def _publish(session: Session, event: str, w: tm.TeamWakeup) -> None:
     wake_job(session, "wakeups", key=f"rule:{w.id}")
     payload = {"issue_id": w.issue_id, "wakeup_id": w.id}
     watched = _watched_issue(session, w.space_id, w.condition_json)
-    if event != "wakeup:deleted" and (watched or (w.condition_json or {}).get("type") != "other_issue"):
+    condition_type = (w.condition_json or {}).get("type")
+    if event != "wakeup:deleted" and (watched or condition_type not in ("other_issue", "pull_request")):
         payload["wakeup"] = wakeup_view(session, w, instruction=False)
     publish(session, event, payload, space_id=w.space_id,
             project_ids=(watched.project_id,) if watched and watched.project_id else ())
@@ -338,6 +347,11 @@ def _publish(session: Session, event: str, w: tm.TeamWakeup) -> None:
 def _activity(session: Session, w: tm.TeamWakeup, action: str, details: dict[str, Any] | None = None, *,
               actor_type: str = ACTOR_SYSTEM, actor_id: str = "") -> None:
     facts = {**(details or {}), "wakeup": preview(session, w)}
+    if (w.condition_json or {}).get("type") == "pull_request":
+        facts.pop("observed", None)
+        snapshot = facts.get("wakeup") or {}
+        if isinstance(snapshot.get("condition"), dict):
+            snapshot["condition"] = {k: v for k, v in snapshot["condition"].items() if k != "pull_request_id"}
     if (w.condition_json or {}).get("type") == "other_issue":
         watched = _watched_issue(session, w.space_id, w.condition_json)
         if watched is None:
@@ -564,7 +578,14 @@ class WakeupService:
         if ctype == "pull_request":
             if raw.get("event") not in ("checks_finished", "merged", "conflicts"):
                 raise bad("event must be checks_finished, merged or conflicts")
-            return {"type": ctype, "event": raw["event"]}, []
+            condition = {"type": ctype, "event": raw["event"]}
+            if "pull_request_id" in raw:
+                target = raw["pull_request_id"]
+                if not isinstance(target, str) or not target.strip():
+                    raise bad("choose a linked merge request")
+                pr = resolve_synced_pull_request(session, issue, target, principals=principals, linked_only=True)
+                condition.update(pull_request_id=pr.id, repo=pr.repo, number=pr.number)
+            return condition, []
         if ctype == "other_issue":
             other = _watched_issue(session, space_id, raw)
             if other is None or not access.allows(session, space_id, other.project_id, principals):
@@ -1130,23 +1151,38 @@ class WakeupService:
             met = total > 0 and done == total and (stage is None or in_stage > 0)
             return met, f"children:{total}", {"finished": done, "total": total}, None
         if ctype == "pull_request":
-            prs = session.execute(
+            query = (
                 select(tm.TeamPullRequest).join(tm.TeamIssuePullRequest,
                                                 tm.TeamIssuePullRequest.pull_request_id == tm.TeamPullRequest.id)
                 .where(tm.TeamIssuePullRequest.issue_id == issue.id, tm.TeamIssuePullRequest.excluded.is_(False))
-            ).scalars().all()
+            )
+            if c.get("pull_request_id"):
+                query = query.where(tm.TeamPullRequest.id == c["pull_request_id"])
+            from awb_cp.team.github_vcs import can_refresh
+            from awb_cp.team.vcs import pull_request_visible
+
+            employee = session.get(tm.TeamEmployee, w.employee_id) if w.employee_id else None
+            principals = access.employee_principals(employee, w.created_by) if employee else access.member(w.created_by)
+            prs = [pr for pr in session.scalars(query) if pull_request_visible(session, pr, principals)
+                   and (pr.provider != "github" or can_refresh(session, pr))]
             if not prs:
                 return False, "", {}, PR_NOT_LINKED
             event = c.get("event")
             keys, seen, missing, unverified = [], [], False, False
             for pr in prs:
                 missing = missing or not pr.head_sha
+                pr_key = pr.id if pr.provider == "github" else str(pr.number)
+                def observation(**details: Any) -> dict[str, Any]:
+                    if pr.provider == "github":
+                        return {"pull_request_id": pr.id, **details}
+                    return {"number": pr.number, **details}
                 if event == "merged" and pr.state == "merged":
-                    keys.append(str(pr.number))
-                    seen.append({"number": pr.number, "state": pr.state})
-                elif event == "checks_finished" and pr.head_sha and pr.ci_state in ("passed", "failed"):
-                    keys.append(f"{pr.number}@{pr.head_sha}:{pr.ci_state}")
-                    seen.append({"number": pr.number, "head_sha": pr.head_sha, "checks": pr.ci_state})
+                    keys.append(pr_key)
+                    seen.append(observation(state=pr.state))
+                elif (event == "checks_finished" and pr.head_sha and pr.ci_sha == pr.head_sha
+                      and not pr.github_snapshot_stale and pr.ci_state in ("passed", "failed")):
+                    keys.append(f"{pr_key}@{pr.head_sha}:{pr.ci_state}")
+                    seen.append(observation(head_sha=pr.head_sha, checks=pr.ci_state))
                 elif event == "conflicts" and pr.state in OPEN_STATES:
                     # 结论必须查在当前提交上：推了新提交前的结论不算，查还没到当前提交的算「还在等快照」
                     if not (pr.conflict_sha and pr.conflict_sha == pr.head_sha):
@@ -1154,7 +1190,7 @@ class WakeupService:
                     elif pr.conflicted:
                         # 用 PR id：同编号的 fork PR 在同一个 head 上也要分开
                         keys.append(f"{pr.id}@{pr.head_sha}:conflicting")
-                        seen.append({"number": pr.number, "head_sha": pr.head_sha, "mergeable": "conflicting"})
+                        seen.append(observation(head_sha=pr.head_sha, mergeable="conflicting"))
             if not keys and ((event == "checks_finished" and missing) or (event == "conflicts" and unverified)):
                 return False, "", {}, PR_SNAPSHOT_PENDING
             return bool(keys), "pr:" + ",".join(sorted(keys)), {"pull_requests": seen}, None
@@ -1391,6 +1427,29 @@ class WakeupService:
         receipts = self._pending(session, w)
         if w.condition_json:
             receipts = [r for r in receipts if r.event_type in CONDITION_INPUTS]
+        source_projects: set[str] = set()
+        if (w.condition_json or {}).get("type") == "pull_request":
+            from awb_cp.team.github_vcs import can_refresh
+
+            principals = access.employee_principals(emp, w.created_by)
+            eligible = []
+            for receipt in receipts:
+                observed = (receipt.payload_json or {}).get("observed") or {}
+                ids = {item["pull_request_id"] for item in observed.get("pull_requests", [])
+                       if item.get("pull_request_id")}
+                projects: set[str] = set()
+                try:
+                    for pr_id in ids:
+                        pr = session.get(tm.TeamPullRequest, pr_id)
+                        projects.update(require_pull_request(session, pr, w.space_id, principals))
+                        if not can_refresh(session, pr):
+                            raise TeamNotFound("pull request unavailable")
+                except TeamNotFound:
+                    receipt.processed_at = stamp
+                    continue
+                eligible.append(receipt)
+                source_projects.update(projects)
+            receipts = eligible
         receipts = self._settle_taken(session, w, receipts)
         if receipts is None:  # 被并进别的运行、已经开跑：算一次触发并收尾
             if timed_out:
@@ -1440,11 +1499,13 @@ class WakeupService:
         runs = self.ctx.services.get("runs")
         watched = _watched_issue(session, w.space_id, w.condition_json)
         project_id = watched.project_id if watched else None
+        if project_id:
+            source_projects.add(project_id)
         if task is not None:
             task.handoff_note = note
             task.context_json = {**(task.context_json or {}), "wakeup_evidence": evidence}
-            if project_id:
-                scopes = set(task.context_json.get("access_project_ids") or ()) | {project_id}
+            if source_projects:
+                scopes = set(task.context_json.get("access_project_ids") or ()) | source_projects
                 task.context_json = {**task.context_json, "access_project_ids": sorted(scopes)}
             run_id = task.id
         else:
@@ -1461,7 +1522,7 @@ class WakeupService:
                 inherit_host=self._inherits_host(w, source, receipts),
                 context={"wakeup_id": w.id, "wakeup_revision": int(w.revision), "wakeup_evidence": evidence,
                          "wakeup_chain": chain, "trigger_summary": "Wakeup: " + w.instruction[:160],
-                         **({"access_project_ids": [project_id]} if project_id else {})},
+                         **({"access_project_ids": sorted(source_projects)} if source_projects else {})},
             )
             run_id = result.get("run_id")
             if not run_id:
@@ -1981,11 +2042,16 @@ def _tool_body(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm
         if args.get("stage"):
             cond["stage"] = args["stage"]
         conditions.append(cond)
+    if "pull_request" in args and not args.get("until_pr"):
+        raise TeamError("pull_request requires until_pr", "INVALID_ARGS")
     if args.get("until_pr"):
         pr = {"checks": "checks_finished", "merged": "merged", "conflicts": "conflicts"}.get(str(args["until_pr"]))
         if pr is None:
             raise TeamError("until_pr takes checks, merged or conflicts", "INVALID_ARGS")
-        conditions.append({"type": "pull_request", "event": pr})
+        condition = {"type": "pull_request", "event": pr}
+        if "pull_request" in args:
+            condition["pull_request_id"] = args["pull_request"]
+        conditions.append(condition)
     if args.get("until_issue"):
         other = tl._issue(session, ctx, ident, args["until_issue"])  # noqa: SLF001
         conditions.append({"type": "other_issue", "issue_id": other.id,
@@ -2033,6 +2099,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
         "until_property": p("string", "Condition: property PROPERTY=VALUE (VALUE may be JSON)."),
         "until_children_done": p("boolean", "Condition: every sub-issue is closed (or those up to stage)."),
         "stage": p("integer", "With until_children_done: wait for this stage and earlier ones.", minimum=1),
+        "pull_request": p("string", "With until_pr, select the specific linked MR by URL, ID or !number. "
+                                "Use this when waiting for a particular MR; omitting it watches any linked MR."),
         "until_pr": p("string", "Condition: a linked PR's checks finish (checks), it merges (merged), or its current "
                                 "commit has merge conflicts (conflicts; GitLab is checked periodically, so it can lag "
                                 "a few minutes).", enum=["checks", "merged", "conflicts"]),
@@ -2093,7 +2161,9 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
           "wakeup on it. Events default to once; every/cron use continuous. Use one until_* argument instead of "
           "event for a platform-checked condition. To wait for a person to comment: event comment.created, "
           "filter_actor_type member, filter_actor_id USER_ID. A same-issue one-time wakeup you set for yourself "
-          "can resume the originating authorized desktop and keeps the source workflow step." + reply_rule,
+          "can resume the originating authorized desktop and keeps the source workflow step. In a direct-handoff "
+          "squad, a bounded until_property rule registered by the current execution for itself keeps responsibility "
+          "with that employee while it waits." + reply_rule,
           config, ("issue_id", "instruction"))
     def create_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)

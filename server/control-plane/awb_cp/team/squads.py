@@ -690,6 +690,25 @@ def squad_for_member_run(session: Session, issue: tm.TeamIssue, run: tm.TeamRun 
     return squad
 
 
+def _has_self_continuation(session: Session, issue: tm.TeamIssue, run: tm.TeamRun) -> bool:
+    from awb_cp.team.wakeups import WakeupService
+
+    w = tm.TeamWakeup
+    rules = session.scalars(select(w).where(
+        w.source_run_id == run.id, w.issue_id == issue.id, w.space_id == issue.space_id,
+        w.employee_id == run.employee_id, w.enabled.is_(True), w.mode == "once", w.kind == "event",
+        w.fire_count == 0, w.paused_reason.is_(None), w.expires_at > iso(),
+    ))
+    employee = session.get(tm.TeamEmployee, run.employee_id)
+    for rule in rules:
+        condition = rule.condition_json or {}
+        if condition.get("type") == "issue_field" and condition.get("field") == "property" and (
+            WakeupService.authorized(session, issue.space_id, rule.created_by, employee, issue.project_id, condition)
+        ):
+            return True
+    return False
+
+
 def handoff_route(session: Session, issue: tm.TeamIssue, run: tm.TeamRun, squad: tm.TeamSquad,
                   mentions: list[Any], targets: list[Any], blocked: list[dict[str, str]],
                   originator: str | None, trigger: Any) -> tuple[list[Any], list[dict[str, str]]]:
@@ -735,7 +754,8 @@ def handoff_route(session: Session, issue: tm.TeamIssue, run: tm.TeamRun, squad:
         today += 1
 
     if not targets and not any(m.type in (ACTOR_MEMBER, "all") for m in mentions):
-        redirect = "recipient_unavailable" if blocked else "missing_recipient"
+        if blocked or not _has_self_continuation(session, issue, run):
+            redirect = "recipient_unavailable" if blocked else "missing_recipient"
     if redirect:
         existing = next((t for t in kept if t.employee.user_id == squad.leader_id), None)
         if existing:
@@ -768,7 +788,8 @@ def _ended_handoff(ctx: TeamContext, session: Session, run: tm.TeamRun) -> None:
             A.issue_id == issue.id, A.action == "squad_member_handoff",
             A.details_json["run_id"].as_string() == run.id, A.details_json["reason"].as_string() == "human"
         ).limit(1))
-        if human or (delegation and delegation.routed_anyone(session, run)):
+        if (human or (delegation and delegation.routed_anyone(session, run))
+                or _has_self_continuation(session, issue, run)):
             return
     leader = ctx.services["triggers"]._space_employee(session, issue.space_id, squad.leader_id)
     if not leader or leader.archived_at or not can_invoke_employee(
@@ -797,7 +818,8 @@ def member_brief(session: Session, squad: tm.TeamSquad, membership: tm.TeamSquad
         lines.extend((
             "If another member should continue or review the work, @ exactly that member in your result comment.",
             "If a person needs to decide, @ that person and wait for their reply. The leader is not woken.",
-            "If the whole task is done, you are blocked, or you do not know what comes next, report the result or reason without an @mention. The leader takes over.",
+            "If you are waiting on a specific task property, register a bounded one-time wakeup for yourself and report progress; you remain responsible.",
+            "Report a final result or an exception that requires the leader. Explicitly @ the leader if you still have a pending self-wakeup.",
             f"Hand back to the leader after {DIRECT_PAIR_ROUNDS} rounds between the same two members "
             f"or {DIRECT_DAILY_MAX} direct handoffs on this task within 24 hours. A failed run goes back to the leader.",
         ))

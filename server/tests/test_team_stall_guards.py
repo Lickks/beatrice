@@ -290,6 +290,24 @@ def test_agent_hop_chain_is_capped_until_a_human_steps_in() -> None:
     assert fresh and fresh[-1].delegated_from_run_id is None
 
 
+def test_same_employee_queue_wakeups_do_not_consume_handoffs() -> None:
+    e = Env()
+    with e.h.ctx.session() as session:
+        previous = session.get(tm.TeamRun, e.coord_run)
+        for n in range(MAX_AGENT_HOPS + 1):
+            run = tm.TeamRun(id=f"trn_resume{n}", space_id=e.space, employee_id=e.coord, issue_id=e.issue,
+                             kind="issue", status="completed", trigger_source="wakeup", engine="claude",
+                             delegated_from_run_id=previous.id, created_at=iso())
+            session.add(run)
+            session.flush()
+            previous = run
+        trigger = e.h.ctx.services["triggers"]
+        assert not trigger.hop_limited(session, previous.id)
+        # 续跑仍保留祖先链，损坏的循环不能放行。
+        previous.delegated_from_run_id = previous.id
+        assert trigger.hop_limited(session, previous.id)
+
+
 def test_short_chain_is_not_capped() -> None:
     e = Env()
     worker_run = e.delegate()

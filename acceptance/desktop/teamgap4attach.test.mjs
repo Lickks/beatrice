@@ -189,8 +189,11 @@ test(acc.case('D-2294', '交付物网格从桌面 IPC 读小图，点开查看�
     await image.decode();
     return [image.naturalWidth, image.naturalHeight];
   }), [2560, 1800]);
+  const sidebarLightbox = page.locator('[data-lightbox-layer]');
+  await page.waitForFunction(() => document.querySelector('[data-lightbox-layer]')?.contains(document.activeElement));
   await page.keyboard.press('Escape');
-  await viewer.waitFor({ state: 'hidden' });
+  await sidebarLightbox.waitFor({ state: 'hidden' });
+  await tile.and(page.locator(':focus')).waitFor();
   await page.getByRole('button', { name: /查看全部/ }).click();
   const overview = page.locator('[data-deliverables-overview]');
   await overview.getByRole('button', { name, exact: true }).click();

@@ -18,7 +18,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.runs import will_retry
 from awb_cp.team.statuses import effective_status, status_category
-from awb_cp.team.vcs import require_pull_request
+from awb_cp.team.vcs import pull_request_visible, require_pull_request
 
 POLL_SECONDS = 30
 MIN_CHECK_SECONDS = 600
@@ -107,17 +107,21 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
             raise _invalid("choose a known run other than the current run")
         return {"type": kind, "run_id": run_id}
     if kind == "pull_request":
-        repo = _str(value.get("repo"), "repo", 512, required=True)
-        number = _seconds(value.get("number"), "number", 1, 2**31 - 1)
         event = value.get("event")
         if event not in ("merged", "closed", "checks_finished"):
             raise _invalid("event must be merged, closed or checks_finished")
-        pr = session.scalars(select(tm.TeamPullRequest).where(
-            tm.TeamPullRequest.space_id == chat.space_id, tm.TeamPullRequest.repo == repo,
-            tm.TeamPullRequest.number == number,
-        ).order_by(tm.TeamPullRequest.updated_at.desc())).first()
-        if pr is None:
-            raise _invalid("choose a merge request already synced into this team space")
+        if pr_id := value.get("pull_request_id"):
+            pr = session.get(tm.TeamPullRequest, _str(pr_id, "pull_request_id", 64, required=True))
+        else:
+            repo = _str(value.get("repo"), "repo", 512, required=True)
+            number = _seconds(value.get("number"), "number", 1, 2**31 - 1)
+            matches = [row for row in session.scalars(select(tm.TeamPullRequest).where(
+                tm.TeamPullRequest.space_id == chat.space_id, tm.TeamPullRequest.repo == repo,
+                tm.TeamPullRequest.number == number,
+            )) if pull_request_visible(session, row, principals)]
+            if len(matches) != 1:
+                raise _invalid("choose a unique synced pull request using pull_request_id")
+            pr = matches[0]
         require_pull_request(session, pr, chat.space_id, principals)
         baseline = _pr_check(pr) if event == "checks_finished" else ""
         return {"type": kind, "pull_request_id": pr.id, "event": event, "baseline": baseline}
@@ -149,7 +153,7 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
 
 
 def _pr_check(pr: tm.TeamPullRequest) -> str:
-    if pr.head_sha and pr.head_sha == pr.ci_sha and pr.ci_state in ("passed", "failed"):
+    if pr.head_sha and pr.head_sha == pr.ci_sha and not pr.github_snapshot_stale and pr.ci_state in ("passed", "failed"):
         return f"{pr.head_sha}:{pr.ci_state}"
     return ""
 
@@ -182,6 +186,10 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
     if kind == "pull_request":
         pr = session.get(tm.TeamPullRequest, c["pull_request_id"])
         if pr is None or pr.space_id != chat.space_id:
+            return False, {}
+        from awb_cp.team.github_vcs import can_refresh
+
+        if pr.provider == "github" and not can_refresh(session, pr):
             return False, {}
         event = c["event"]
         checks = _pr_check(pr)
@@ -558,6 +566,7 @@ INPUT = {
         "issue_id": {"type": "string", "maxLength": 64}, "status": {"type": "string", "maxLength": 64},
         "state": {"enum": sorted(STATES)}, "stage": {"type": "integer", "minimum": 1, "maximum": 1000},
         "run_id": {"type": "string", "maxLength": 64}, "author_id": {"type": "string", "maxLength": 64},
+        "pull_request_id": {"type": "string", "maxLength": 64},
         "repo": {"type": "string", "maxLength": 512}, "number": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
         "event": {"enum": ["merged", "closed", "checks_finished"]},
     }},

@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { pullRequestNumber } from '../vcs/types';
+
 import type { TeamIssue } from './types';
 
 const MARKER = {
@@ -77,7 +79,7 @@ export function IssueMergeRequests({
       <>
         <Icon aria-hidden className={cn('size-3 shrink-0', tone)} />
         {showRepo && <span className="min-w-0 truncate">{pr.repo.split('/').at(-1)}</span>}
-        <span className="shrink-0">!{pr.number}</span>
+        <span className="shrink-0">{pullRequestNumber(pr)}</span>
       </>
     );
   };
@@ -85,7 +87,7 @@ export function IssueMergeRequests({
     <span className={cn('inline-grid min-w-0 max-w-full text-[var(--text-secondary)]', className)} data-testid="issue-mr-chips">
       <span ref={rowRef} className="flex min-w-0 items-center gap-1 overflow-hidden">
         {shown.map((pr) => {
-          const label = `${pr.repo ? `${pr.repo} ` : ''}!${pr.number} · ${t(`pr.state.${pr.state}`)}`;
+          const label = `${pr.repo ? `${pr.repo} ` : ''}${pullRequestNumber(pr)} · ${t(`pr.state.${pr.state}`)}`;
           const attrs = {
             'aria-label': label,
             'data-mr-state': pr.state,

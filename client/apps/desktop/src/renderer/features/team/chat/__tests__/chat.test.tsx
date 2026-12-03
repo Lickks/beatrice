@@ -778,7 +778,7 @@ describe('ChatPage', () => {
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
     const previous = window.electronAPI;
-    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event: { type: 'text', data: { text: 'Native final', isFinal: true } }, persistId: 'raw-final', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], completedRunIds: [], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event: { type: 'text', data: { text: 'Native final', isFinal: true } }, persistId: 'raw-final', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], replyFinishedRunIds: [], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
     try {
       const view = renderAt('/team/s1/chat?session=c1');
       await screen.findByText('Native final');
@@ -800,7 +800,7 @@ describe('ChatPage', () => {
       { event: { type: 'tool_result_full', data: { toolUseId: 'codex-image-native' } }, persistId: 'native-result', resolvedContent: JSON.stringify({ ok: true, xdt_image_url: 'data:image/png;base64,iVBORw0KGgo=' }) },
     ] : [{ event: { type: 'text', data: { text: 'Child detail', isFinal: true }, agentMeta: { parentUuid: 'toolu_child' } }, persistId: 'raw-only' }];
     const previous = window.electronAPI;
-    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: events.map((entry, eventIndex) => ({ ...entry, createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex, generation: 'g', engine: 'codex' })), anchors: [], visibleRunIds: ['r1'], completedRunIds: [], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: events.map((entry, eventIndex) => ({ ...entry, createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex, generation: 'g', engine: 'codex' })), anchors: [], visibleRunIds: ['r1'], replyFinishedRunIds: [], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
     try {
       const view = renderAt('/team/s1/chat?session=c1');
       await waitFor(() => expect(view.container.querySelectorAll('[data-attachment-id="pdf"]')).toHaveLength(1));
@@ -1236,7 +1236,7 @@ describe('ChatPage', () => {
     const previous = window.electronAPI;
     window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({
       events: [0, 1, 2].map((index) => ({ event: { type: 'text', data: { text: `Native reply ${index}`, isFinal: true } }, persistId: `raw-${index}`, createdAt: Date.parse(at(index * 2 + 1)), runId: `r${index}`, seq: index + 1, eventIndex: 0, generation: 'g', engine: 'codex' })),
-      anchors: [], visibleRunIds: ['r0', 'r1', 'r2'], completedRunIds: [], media: [], turnChangeSets: [], next_cursor: 3, high_watermark: 3, generation: 'g', revision: 1, reset: true,
+      anchors: [], visibleRunIds: ['r0', 'r1', 'r2'], replyFinishedRunIds: [], media: [], turnChangeSets: [], next_cursor: 3, high_watermark: 3, generation: 'g', revision: 1, reset: true,
     }) } } as never;
     try {
       const { container } = renderAt('/team/s1/chat?session=c1');
@@ -1276,7 +1276,7 @@ describe('ChatPage', () => {
       }
       return get(path);
     });
-    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [nativeEvent], anchors: [], visibleRunIds: ['retained'], completedRunIds: [], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g2', revision: 2, reset: true }) } } as never;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [nativeEvent], anchors: [], visibleRunIds: ['retained'], replyFinishedRunIds: [], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g2', revision: 2, reset: true }) } } as never;
     try {
       renderAt('/team/s1/chat?session=c1');
       if (mode !== 'success') {
@@ -1584,7 +1584,7 @@ describe('ChatPage', () => {
     expect(status.closest('[aria-label="window.messages"]')).toBeNull(); // 钉在输入框上方，不随消息流飘到顶上
   });
 
-  it('hides just the completed head before the pending request catches up', async () => {
+  it.each(['running', 'dispatched'])('hides just the completed head while pending still says %s', async pendingStatus => {
     const pendingKey = '/team/v1/chats/c1/pending';
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
@@ -1593,12 +1593,12 @@ describe('ChatPage', () => {
         has_more: false, next_cursor: null,
       },
       [pendingKey]: {
-        run_id: 'r1', status: 'running', can_supplement: true,
+        run_id: 'r1', status: pendingStatus, can_supplement: true,
         queued: [{ run_id: 'r2', status: 'queued', content: 'second' }],
       },
     });
     const previous = window.electronAPI;
-    const replayPage = { anchors: [], visibleRunIds: ['r1'], completedRunIds: [], media: [], turnChangeSets: [], generation: 'g', revision: 1 };
+    const replayPage = { anchors: [], visibleRunIds: ['r1'], replyFinishedRunIds: [], media: [], turnChangeSets: [], generation: 'g', revision: 1 };
     const replay = vi.fn().mockResolvedValue({
       ...replayPage,
       events: [{
@@ -1618,17 +1618,20 @@ describe('ChatPage', () => {
           event: { type: 'text', data: { text: 'Reply shown', isFinal: true } },
           persistId: 'reply', createdAt: 1700000000001, runId: 'r1', seq: 2, eventIndex: 0, generation: 'g', engine: 'codex',
         }, {
-          event: { type: 'done', data: {} },
+          event: { type: 'status', data: { isRunning: false, status: 'Done' } },
           createdAt: 1700000000002, runId: 'r1', seq: 3, eventIndex: 0, generation: 'g', engine: 'codex',
+        }, {
+          event: { type: 'done', data: {} },
+          createdAt: 1700000000002, runId: 'r1', seq: 3, eventIndex: 1, generation: 'g', engine: 'codex',
         }],
         next_cursor: 3, high_watermark: 3,
       });
       emit('chat:engine_event', { chat_id: 'c1' });
       await screen.findByText('Reply shown');
-      expect(status()).toBeTruthy();
+      expect(status()?.querySelector('[data-stage]')?.getAttribute('data-stage')).toBe('agent');
 
       replay.mockResolvedValue({
-        ...replayPage, completedRunIds: ['r1'], events: [],
+        ...replayPage, replyFinishedRunIds: ['r1'], events: [],
         next_cursor: 4, high_watermark: 4,
       });
       emit('chat:engine_event', { chat_id: 'c1' });

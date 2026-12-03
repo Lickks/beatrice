@@ -239,7 +239,7 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   assert.deepEqual(failures, []);
 });
 
-test(acc.case('D-2813', '长讨论快速换词后定位到新的命中文字'), async () => {
+test(acc.case('D-2817', '长讨论快速换词后定位到新的命中文字'), async () => {
   const space = await createSpace();
   const { issue, replies } = await longDiscussion(space);
   await openIssue(space, issue);
@@ -264,14 +264,14 @@ test(acc.case('D-2813', '长讨论快速换词后定位到新的命中文字'), 
       return consecutive >= 5;
     }, '旧定位结束后，新词未持续停在目标回复正文中');
   } finally {
-    await capture('ITKA-39_D-2813_01_换词落点');
+    await capture('ITKA-39_D-2817_01_换词落点');
     await input.press('Escape');
   }
   await input.waitFor({ state: 'detached' });
   assert.deepEqual(await findHighlights('team-issue-find'), []);
   assert.deepEqual(await findHighlights('team-issue-find-active'), []);
   assert.equal(await page.locator(`[data-comment-content="${replies[25].id}"]`).count(), 0);
-  await capture('ITKA-39_D-2813_02_退出恢复');
+  await capture('ITKA-39_D-2817_02_退出恢复');
 });
 
 test(acc.case('D-2814', '小地图提纲跳到长讨论里的嵌套回复'), async () => {

@@ -9,6 +9,8 @@ import type { TeamConversationEvent, TeamConversationAnchor, TeamConversationMed
 import type { TurnChangeSetDetail } from '../../../../shared/turnChangeSet';
 import { useTeamEvents } from '../events';
 import type { ChatMessage } from './model';
+import type { TeamRunMessage } from '../issues/types';
+import type { CompletedWorkDetails } from '@/components/chat/messageWorkGroups';
 
 export interface NativeConversation {
   state: SessionChatState | null;
@@ -21,12 +23,12 @@ export interface NativeConversation {
   anchors: TeamConversationAnchor[];
   messageRuns: Record<string, string>;
   visibleRunIds: string[];
-  completedRunIds: string[];
+  replyFinishedRunIds: string[];
   statusRunId: string | null;
   media: TeamConversationMedia[];
   turnChangeSets: TurnChangeSetDetail[];
 }
-const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], completedRunIds: [], statusRunId: null, media: [], turnChangeSets: [] });
+const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], replyFinishedRunIds: [], statusRunId: null, media: [], turnChangeSets: [] });
 
 /** A per-view cursor: reconnect invalidations are serialized and a missed notification is repaired by replay. */
 export function useTeamConversation(chatId: string | null) {
@@ -90,8 +92,8 @@ export function useTeamConversation(chatId: string | null) {
           let copied = restart;
           if (restart) seen.clear();
           let urgent = restart || !current.loaded ||
-            page.completedRunIds.length !== current.completedRunIds.length ||
-            page.completedRunIds.some((id, index) => id !== current.completedRunIds[index]);
+            page.replyFinishedRunIds.length !== current.replyFinishedRunIds.length ||
+            page.replyFinishedRunIds.some((id, index) => id !== current.replyFinishedRunIds[index]);
           let fresh = 0;
           for (const entry of [...page.events].sort((a, b) => a.seq - b.seq || a.eventIndex - b.eventIndex)) {
             const key = `${entry.generation}:${entry.seq}:${entry.eventIndex}`;
@@ -107,7 +109,7 @@ export function useTeamConversation(chatId: string | null) {
             events.push(entry);
           }
           cursor = page.next_cursor ?? page.high_watermark;
-          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, completedRunIds: page.completedRunIds, statusRunId, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
+          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, replyFinishedRunIds: page.replyFinishedRunIds, statusRunId, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
           // 没有新展示事件的对账页仍可能带来运行完成、锚点或媒体变化，不攒
           publish(urgent || fresh === 0);
           if (cursor < page.high_watermark) requested = true;
@@ -174,7 +176,7 @@ export function isConversationMetadataReply(message: NativeMessage): boolean {
 }
 
 /** Metadata supplies user attachments/failures; raw events alone supply agent prose. */
-export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean } = { hasMore: false }): NativeMessage[] {
+export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean; stoppedLabel?: string } = { hasMore: false }): NativeMessage[] {
   const raw = native.state?.messages ?? [];
   const rawRuns = new Set(native.events.map((entry) => entry.runId));
   const coveredRuns = new Set(metadata.flatMap((message) => (message.role === 'user' || message.wakeup_id) && message.run_id ? [message.run_id] : []));
@@ -185,7 +187,11 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
   const inHistoryWindow = (runId: string | null | undefined) => !history.hasMore || Boolean(runId &&
     (coveredRuns.has(runId) || pendingRuns.has(runId)));
   const failedRuns = new Set(metadata.filter((message) => message.failure_reason).map((message) => message.run_id));
-  const rows = raw.filter((message) => inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
+  const stoppedIds = new Set(metadata.filter((message) => message.stopped).map((message) => message.id));
+  const migratedStops = new Map(native.events.flatMap(({ persistId, legacyMessageId }) =>
+    persistId && legacyMessageId && stoppedIds.has(legacyMessageId) ? [[legacyMessageId, persistId] as const] : []));
+  const replacedIds = new Set(migratedStops.values());
+  const rows = raw.filter((message) => !replacedIds.has(message.clientId) && inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
   const visible = new Set([...native.visibleRunIds, ...pendingRunIds]);
   // 已有原生回复的运行、已在列的消息 id：用 Set 查，不在 metadata 循环里反复扫原生消息（长对话是 原生数 × 元数据数）
   const repliedRuns = new Set(raw.filter(isConversationMetadataReply).map((row) => native.messageRuns[row.clientId]));
@@ -195,16 +201,17 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
     if (message.failure_dismissed) continue;
     if (message.role !== 'user' && !inHistoryWindow(message.run_id)) continue;
     if (native.loaded && native.visibilityAuthoritative && message.run_id && !visible.has(message.run_id) && !rawRuns.has(message.run_id)) continue;
-    if (message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
+    if (!message.stopped && message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
       if (!repliedRuns.has(message.run_id)) {
         rows.push({ clientId: message.id, role: 'assistant', content: message.content === 'Stopped.' ? message.content : '', createdAt: message.created_at });
         rowIds.add(message.id);
       }
       continue;
     }
-    if (rowIds.has(message.id)) continue;
-    rowIds.add(message.id);
-    rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
+    const clientId = migratedStops.get(message.id) ?? message.id;
+    if (rowIds.has(clientId)) continue;
+    rowIds.add(clientId);
+    rows.push({ clientId, role: message.failure_reason ? 'error' : message.role, content: message.stopped ? (history.stoppedLabel ?? message.content) : message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
   return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
 }
@@ -329,6 +336,54 @@ export function chatMetadataIndex(
     const row = messagesById.get(message.clientId) ?? (lastReply === message.clientId && runId ? firstAssistantByRun.get(runId) : undefined);
     return [message.clientId, row] as const;
   }));
+}
+
+export function completedNativeWorkDetails(
+  messages: readonly NativeMessage[],
+  messageRuns: NativeConversation['messageRuns'],
+  metadataById: ReadonlyMap<string, ChatMessage | undefined>,
+  runs: ReadonlyMap<string, ConversationRunMetadata>,
+): Map<string, CompletedWorkDetails> {
+  const detailsByRun = new Map<string, CompletedWorkDetails>();
+  for (const message of messages) {
+    if (!isConversationMetadataReply(message) || message.isStreaming) continue;
+    const runId = messageRuns[message.clientId];
+    const metadata = metadataById.get(message.clientId);
+    if (!runId || metadata?.run_id !== runId || metadata.failure_reason || metadata.stopped || runs.get(runId)?.status !== 'completed') continue;
+    detailsByRun.set(runId, { runId, finalClientId: message.clientId, durationMs: metadata.elapsed_ms ?? undefined });
+  }
+  const byMessage = new Map<string, CompletedWorkDetails>();
+  for (const message of messages) {
+    const details = detailsByRun.get(messageRuns[message.clientId]);
+    if (details) byMessage.set(message.clientId, details);
+  }
+  return byMessage;
+}
+
+/** Project only already-visible messages from the selected native run. */
+export function nativeWorkTranscript(
+  messages: readonly NativeMessage[],
+  messageRuns: NativeConversation['messageRuns'],
+  runId: string,
+): TeamRunMessage[] {
+  const rows: TeamRunMessage[] = [];
+  for (const message of messages) {
+    if (messageRuns[message.clientId] !== runId || message.systemCardType || message.thinkingRedacted) continue;
+    const role = message.role;
+    if (role !== 'assistant' && role !== 'thinking' && role !== 'tool_use' && role !== 'tool_result' && role !== 'error') continue;
+    rows.push({
+      run_id: runId,
+      seq: rows.length + 1,
+      type: role === 'assistant' ? 'text' : role,
+      tool: message.toolName ?? null,
+      call_id: message.toolUseId ?? null,
+      content: role === 'tool_result' ? null : message.content,
+      input: message.toolInput ?? null,
+      output: role === 'tool_result' ? message.content : null,
+      created_at: message.createdAt,
+    });
+  }
+  return rows;
 }
 
 /** Only CP user metadata owns visible turn cards; replay row ids are not user ids. */

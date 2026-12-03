@@ -15,7 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from team_resource_queue import RESERVATION, RUN_LIMIT, execute
+from team_resource_queue import RESERVATION, RUN_LIMIT, batch_readiness, execute
 
 EVENT = "resource_queue.reconcile"
 HANDOFF_GRACE = 60
@@ -30,7 +30,7 @@ def candidate(row):
     return {key: row[key] for key in ("issue", "ticket", "mode", "version", "deadline")}
 
 
-def report(args, lock_free, *, now):
+def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
     scan = argparse.Namespace(action="scan", resource=args.resource, db=args.db)
     rows = execute(scan, now=now)
     renewed = set()
@@ -51,16 +51,39 @@ def report(args, lock_free, *, now):
     reservations = [candidate(row) for row in rows
                     if row["state"] == "reserved" and row["deadline"] > now
                     and (row["ticket"] in renewed or row["deadline"] <= now + RESERVATION - HANDOFF_GRACE)
-                    and lock_free(row["mode"])]
+                    and (row.get("batch") and reserve_batch is not None or lock_free(row["mode"]))]
     active = [row for row in rows if row["state"] != "waiting"]
     waiting = next((row for row in rows if row["state"] == "waiting" and row["deadline"] > now), None)
     recovery = None
     if (not reservations and len(active) == 1 and active[0]["state"] == "running"
             and active[0]["run_id"] and waiting
             and active[0]["deadline"] <= now + RUN_LIMIT - HANDOFF_GRACE
-            and lock_free("exclusive")):
+            and (waiting.get("batch") and reserve_batch is not None or lock_free("exclusive"))):
         owner = active[0]
         recovery = {"previous": {**candidate(owner), "run_id": owner["run_id"]}, "next": candidate(waiting)}
+    if not reservations and recovery is None:
+        return None
+    candidates = [recovery["next"]] if recovery else reservations
+    batch_tickets = {row["ticket"] for row in rows if row.get("batch")}
+    observations = {}
+    for item in candidates.copy():
+        if item["ticket"] in batch_tickets:
+            probe = batch_probe or batch_readiness
+            key = (item["version"], item["mode"])
+            if key in observations and observations[key] != "ready":
+                reservations.remove(item)
+                continue
+            if reserve_batch:
+                observations[key] = reserve_batch(args.db, item, recovering=recovery is not None)
+            elif key not in observations:
+                observations[key] = probe(args.db, *key)
+            state = observations[key]
+            if state == "busy":
+                if recovery:
+                    return None
+                reservations.remove(item)
+            else:
+                item["batch_state"] = state
     if not reservations and recovery is None:
         return None
     return {"event": EVENT, "eventPayload": {"project": args.project, "resource": args.resource,
@@ -73,6 +96,10 @@ def event_key(payload):
                 recovery["next"]["ticket"]] if recovery else
                ["reserved", *sorted(row["ticket"] for row in payload["reserved"])])
     identity = [payload["project"], payload["resource"], *handoff]
+    items = [recovery["next"]] if recovery else payload["reserved"]
+    for item in items:
+        if item.get("batch_state"):
+            identity.extend([item["version"], item["batch_state"]])
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -169,7 +196,10 @@ def main():
         webhook = args.webhook_file.read_text(encoding="utf-8").strip()
         signing_secret = (args.signing_secret_file.read_text(encoding="utf-8").strip()
                           if args.signing_secret_file else None)
-        envelope = report(args, lock_free, now=int(time.time()))
+        reserve_batch = None
+        if args.resource == "lab" and os.name == "posix":
+            from team_resource_lease import reserve as reserve_batch
+        envelope = report(args, lock_free, now=int(time.time()), reserve_batch=reserve_batch)
         receipts = notify(args.db, webhook, envelope, signing_secret, args.retry_delivery) if envelope else []
         for receipt in receipts:
             log_message(f"资源交接投递 {receipt['delivery_id']} 状态 {receipt['status']}")

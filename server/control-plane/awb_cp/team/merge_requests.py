@@ -1,6 +1,6 @@
-"""合并进主分支走平台：数字员工 ``merge_request_create`` → 平台用团队空间的 GitLab 连接开 MR →
+"""数字员工用运行时的 GitLab 凭据开 MR，再用 ``merge_request_register`` 把现有 MR 交给平台。
 在目标下的，平台开一次独立评估运行（``goal_role=review_merge``）对照目标五段审这个分支：通过就合并，不通过就不合
-（rejected）、把理由记进时间线、叫醒负责人（ADR-0036）；不在任何目标下的只开 MR、交给 GitLab 上的人。
+（rejected）、把理由记进时间线、叫醒负责人（ADR-0036）；不在任何目标下的 MR 交给 GitLab 上的人。
 
 真正拦住员工自己推主分支的是 GitLab 的分支保护：``GET /team/v1/goals/{id}/merge-protection`` 按任务涉及的项目现查
 主分支是否受保护、负责人自己的 GitLab 账号（它的 ``GITLAB_TOKEN``）能不能推 / 合并，没生效就如实标出来。
@@ -236,6 +236,12 @@ def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor
     try:
         if conn is None:
             raise TeamError("the team space's GitLab connection was removed", "team_vcs_not_connected")
+        data = vcs.gitlab_request(conn.instance_url, conn.access_token, "GET",
+                                  f"/projects/{_pid(row.repo)}/merge_requests/{row.mr_iid}")
+        if (not isinstance(data, dict) or data.get("source_branch") != row.source_branch
+                or data.get("target_branch") != row.target_branch):
+            raise TeamError("the merge request's branches changed; register it for review again",
+                            "team_merge_request_changed")
         vcs.gitlab_request(conn.instance_url, conn.access_token, "PUT",
                            f"/projects/{_pid(row.repo)}/merge_requests/{row.mr_iid}/merge",
                            {"should_remove_source_branch": False, "sha": row.reviewed_sha})
@@ -259,12 +265,13 @@ def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor
                 f"Merge request {row.mr_url or row.source_branch} was merged into {row.target_branch}.")
 
 
-def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]
-                         ) -> dict[str, Any]:
+def register_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]
+                           ) -> dict[str, Any]:
     from awb_cp.team.goals import paused_goal_for
+    from awb_cp.team.projects import issue_branch
 
     issue_id = str(args.get("issue_id") or ident.issue_id or "")
-    issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+    issue = session.get(tm.TeamIssue, issue_id, with_for_update=True) if issue_id else None
     if issue is not None:
         access.require_issue(session, issue, access.for_identity(session, ident))
     if issue is None or issue.space_id != ident.space_id:
@@ -281,57 +288,58 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
     if conn is None:
         raise TeamError(f"this team space has no GitLab connection for {host}; ask an owner to connect it",
                         "team_vcs_not_connected")
-    source = str(args.get("source_branch") or "").strip()
-    if not source:
-        source = session.scalar(select(tm.TeamRun.branch_name).where(
-            tm.TeamRun.issue_id == issue.id, tm.TeamRun.employee_id == ident.employee_id,
-            tm.TeamRun.branch_name.is_not(None)).order_by(tm.TeamRun.created_at.desc()).limit(1)) or ""
-    if not source:
-        raise TeamError("no branch of yours for this issue yet; pass source_branch", "team_merge_request_invalid")
     goal_id = issue.goal_id or ident.goal_id
     goal = session.get(tm.TeamGoal, goal_id) if goal_id else None
     if goal is not None and paused_goal_for(session, goal.id) is not None:
         raise TeamConflict("the goal is paused; stop and wait for a human", "goal_paused", data={"goal_id": goal.id})
-    existing = session.scalar(select(tm.TeamMergeRequest).where(
-        tm.TeamMergeRequest.issue_id == issue.id, tm.TeamMergeRequest.source_branch == source,
-        tm.TeamMergeRequest.state.in_(OPEN_STATES)))
-    if existing is not None:
-        return {**mr_view(session, existing), "message": "A merge request for this branch is already open."}
-    try:  # 平台只在运行结束时替员工推分支；运行中开合并请求要它自己先推，不然 GitLab 只回一句看不懂的 400
-        vcs.gitlab_request(conn.instance_url, conn.access_token, "GET",
-                           f"/projects/{_pid(repo)}/repository/branches/{quote(source, safe='')}")
+    mr_url = check_len(args["mr_url"].strip(), "mr_url", 2048)
+    try:
+        link = vcs.normalize_pr_url(mr_url)
+        parsed_url = urlparse(mr_url)
+    except ValueError:
+        link, parsed_url = None, None
+    if (link is None or parsed_url is None or parsed_url.scheme not in ("http", "https")
+            or parsed_url.username is not None or link[1] <= 0 or link[1] > 2_147_483_647):
+        raise TeamError("pass the GitLab merge request URL for this project's repository", "team_merge_request_invalid")
+    _, iid = link
+    try:
+        data = vcs.gitlab_request(conn.instance_url, conn.access_token, "GET",
+                                  f"/projects/{_pid(repo)}/merge_requests/{iid}")
     except vcs.GitLabHTTPError as error:
         if error.http_status != 404:
             raise
-        raise TeamError(f"branch {source} is not on the remote yet. Commit, then run `git push origin HEAD` in your "
-                        "checkout before asking to merge: the platform only pushes your branch when the run ends.",
-                        "team_merge_request_branch_missing") from error
-    target = str(args.get("target_branch") or "").strip() or _target_branch(conn, repo, resource)
-    # GitLab 的 MR 标题上限 255：自己给的超长就报错，按任务拼出来的默认标题截掉
-    title = check_len(str(args.get("title") or "").strip(), "title", 255) or \
-        f"{_ident(session, issue)} {issue.title}"[:255]
-    # 先在 GitLab 建 MR、再写库：校验必须在发请求之前，否则写库失败会在 GitLab 留下一个孤儿 MR
-    description = check_len(str(args.get("description") or ""), "description", LONG_TEXT_MAX)
-    try:
-        data = vcs.gitlab_request(conn.instance_url, conn.access_token, "POST", f"/projects/{_pid(repo)}/merge_requests",
-                                  {"source_branch": source, "target_branch": target, "title": title,
-                                   "description": description})
-    except vcs.GitLabHTTPError as error:
-        if error.http_status != 409:
-            raise
-        found = vcs.gitlab_request(
-            conn.instance_url, conn.access_token, "GET",
-            f"/projects/{_pid(repo)}/merge_requests?state=opened&source_branch={quote(source, safe='')}"
-            f"&target_branch={quote(target, safe='')}")
-        data = found[0] if isinstance(found, list) and found else None
-        if data is None:
-            raise
+        raise TeamNotFound("merge request not found in the task's GitLab repository",
+                           "team_merge_request_not_found") from error
+    if not isinstance(data, dict) or data.get("iid") != iid:
+        raise TeamError("GitLab did not return the requested merge request", "team_merge_request_invalid")
+    canonical_url = check_len(str(data.get("web_url") or ""), "mr_url", 2048)
+    # GitLab can advertise its public hostname while the team connects by LAN address.
+    canonical_link = vcs.normalize_pr_url(canonical_url)
+    connected = urlparse(conn.instance_url)
+    connected_link = vcs.normalize_pr_url(f"{connected.scheme}://{connected.netloc}{urlparse(canonical_url).path}")
+    if (canonical_link is None or link not in (canonical_link, connected_link)
+            or not data.get("source_project_id") or data["source_project_id"] != data.get("target_project_id")):
+        raise TeamError("pass a merge request within the task's GitLab repository", "team_merge_request_invalid")
+
+    source = str(data.get("source_branch") or "")
+    target = check_len(str(data.get("target_branch") or ""), "target_branch", 256)
+    if source != issue_branch(session, ident.employee_id, _ident(session, issue)) or not target or source == target:
+        raise TeamError("the merge request must be from your branch for this task", "team_merge_request_invalid")
+    existing = session.scalars(select(tm.TeamMergeRequest).where(
+        tm.TeamMergeRequest.issue_id == issue.id, tm.TeamMergeRequest.connection_id == conn.id,
+        tm.TeamMergeRequest.repo == repo, tm.TeamMergeRequest.mr_iid == iid,
+        tm.TeamMergeRequest.state.in_((*OPEN_STATES, "merged")))
+        .order_by(tm.TeamMergeRequest.created_at.desc()).limit(1).with_for_update()).first()
+    if existing is not None:
+        return {**mr_view(session, existing), "message": "This merge request is already registered."}
+    if data.get("state") != "opened":
+        raise TeamError("open the merge request in GitLab before registering it", "team_merge_request_invalid")
     now = iso()
     row = tm.TeamMergeRequest(
         id=new_id("tmr"), space_id=issue.space_id, goal_id=goal.id if goal else None, issue_id=issue.id,
         project_id=issue.project_id, employee_id=ident.employee_id, run_id=ident.run_id, connection_id=conn.id,
-        repo=repo, source_branch=source, target_branch=target, title=title, description=description,
-        mr_iid=int((data or {}).get("iid") or 0) or None, mr_url=str((data or {}).get("web_url") or ""),
+        repo=repo, source_branch=source, target_branch=target, title=str(data.get("title") or "")[:255],
+        description=str(data.get("description") or "")[:LONG_TEXT_MAX], mr_iid=iid, mr_url=canonical_url,
         state="verifying" if goal is not None else "open", error="", reason="",
         created_at=now, updated_at=now)
     session.add(row)
@@ -341,10 +349,10 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
     _publish(session, row, ACTOR_EMPLOYEE, ident.employee_id)
     if row.state == "verifying":
         start_review(session, ctx, row)
-        return {**mr_view(session, row), "message": "Merge request opened. An independent review now checks your "
+        return {**mr_view(session, row), "message": "Merge request registered. An independent review now checks your "
                 "branch against the goal and the platform merges it if the review passes; you will hear back in a "
                 "later iteration. Do not merge it yourself."}
-    return {**mr_view(session, row), "message": "Merge request opened in GitLab; humans merge it there."}
+    return {**mr_view(session, row), "message": "Merge request registered. Humans merge it in GitLab."}
 
 
 # ---------------------------------------------------------------------------
@@ -432,19 +440,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     current_user = user_dependency(ctx)
     p = tl._p  # noqa: SLF001
-    schema = {"type": "object", "additionalProperties": False, "properties": {
-        "issue_id": p("string", "Issue whose branch to merge; defaults to the issue of your current run"),
-        "source_branch": p("string", "Defaults to your latest branch for that issue"),
-        "target_branch": p("string", "Defaults to the project's default branch"),
-        "title": p("string", "Merge request title"), "description": p("string", "What changed and why")}}
+    schema = {"type": "object", "required": ["mr_url"], "additionalProperties": False, "properties": {
+        "issue_id": p("string", "Issue for your source branch; defaults to the issue of your current run"),
+        "mr_url": p("string", "URL of the open GitLab merge request for your task branch (up to 2048 characters)")}}
 
     def tool(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return create_merge_request(session, tctx, ident, args)
+        return register_merge_request(session, tctx, ident, args)
 
-    ctx.tools.register("merge_request_create", category="goal", input_schema=schema, description=(
-        "Ask to merge your issue branch into the project's default branch. The platform opens the GitLab merge "
-        "request; under a goal, an independent review checks the branch against the goal and the platform merges it "
-        "if the review passes. Never merge or push to the default branch yourself."))(tl._checked(schema, tool))  # noqa: SLF001
+    ctx.tools.register("merge_request_register", category="goal", input_schema=schema, description=(
+        "Register an existing GitLab merge request for your task branch. Open it in GitLab from your runtime using "
+        "your own GitLab credentials first. Under a goal, an independent review checks the branch against the goal "
+        "and the platform merges it if the review passes. Never merge or push to the default branch yourself."))(tl._checked(schema, tool))  # noqa: SLF001
 
     @router.get("/v1/goals/{goal_id}/merge-protection")
     def protection_route(goal_id: str, user: dict = Depends(current_user)):
