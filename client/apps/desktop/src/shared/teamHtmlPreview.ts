@@ -1,1 +1,1 @@
-export const TEAM_HTML_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
+export const TEAM_HTML_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;

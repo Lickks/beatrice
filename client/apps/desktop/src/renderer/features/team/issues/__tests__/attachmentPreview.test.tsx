@@ -123,8 +123,8 @@ describe('AttachmentPreview', () => {
     expect(await screen.findByText('attachment.previewAccessDenied')).toBeTruthy();
   });
 
-  it('previews HTML up to 8 MiB and refuses larger attachments before reading', async () => {
-    const limit = 8 * 1024 * 1024;
+  it('previews HTML up to 16 MiB and refuses larger attachments before reading', async () => {
+    const limit = 16 * 1024 * 1024;
     api.readBlob.mockResolvedValue(encode('x'.repeat(limit)));
     const { unmount } = render(<AttachmentPreview file={file('report.html', 'text/html', limit)} onClose={() => {}} />);
     await waitFor(() => expect(api.mountHtml).toHaveBeenCalled());
