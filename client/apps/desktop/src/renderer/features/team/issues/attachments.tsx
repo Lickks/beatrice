@@ -19,6 +19,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentProps,
   type DragEvent,
   type ReactNode,
   type SyntheticEvent,
@@ -295,12 +296,7 @@ export function AttachmentTray({
 }
 
 /** 附件预览弹窗。弹窗是 portal，React 事件仍沿组件树冒泡到评论卡片（右键菜单等），在这里截住 */
-export function AttachmentPreviewLayer(props: {
-  file: PreviewFile;
-  onClose: () => void;
-  sequence?: PreviewSequence;
-  portalContainer?: HTMLElement;
-}) {
+export function AttachmentPreviewLayer(props: ComponentProps<typeof AttachmentPreview>) {
   const stop = (e: SyntheticEvent) => e.stopPropagation();
   return (
     <div className="contents" onClick={stop} onContextMenu={stop} onKeyDown={stop} onPointerUp={stop} onMouseDown={stop}>

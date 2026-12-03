@@ -283,7 +283,7 @@ function DeliverablesOverview({
           </div>
         </div>
         {preview && content && (
-          <AttachmentPreviewLayer file={preview} onClose={closePreview} portalContainer={content} />
+          <AttachmentPreviewLayer file={preview} onClose={closePreview} portalContainer={content} refocusVideoOnPlay />
         )}
       </Dialog.Content>
     </Dialog.Portal>
