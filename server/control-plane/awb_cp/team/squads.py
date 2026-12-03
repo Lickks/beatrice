@@ -62,6 +62,7 @@ WORKING = ("dispatched", "running")
 COLLABORATION_MODES = ("leader", "direct")
 DIRECT_DAILY_MAX = 20
 DIRECT_PAIR_ROUNDS = 3
+DIRECT_HISTORY_LIMIT = 50
 
 
 def _collaboration_mode(value: Any) -> str:
@@ -711,28 +712,35 @@ def _has_self_continuation(session: Session, issue: tm.TeamIssue, run: tm.TeamRu
 
 def handoff_route(session: Session, issue: tm.TeamIssue, run: tm.TeamRun, squad: tm.TeamSquad,
                   mentions: list[Any], targets: list[Any], blocked: list[dict[str, str]],
-                  originator: str | None, trigger: Any) -> tuple[list[Any], list[dict[str, str]]]:
+                  originator: str | None, trigger: Any, *,
+                  for_dispatch: bool) -> tuple[list[Any], list[dict[str, str]]]:
     from awb_cp.team.triggers import Target
 
     A = tm.TeamActivity
-    activity = select(A).where(A.issue_id == issue.id, A.action == "squad_member_handoff",
-                               A.details_json["squad_id"].as_string() == squad.id)
-    history = list(session.scalars(activity.order_by(A.created_at.desc(), A.id.desc()).limit(24)))
-    today = session.scalar(select(func.count()).select_from(A).where(
-        A.issue_id == issue.id, A.action == "squad_member_handoff", A.created_at >= iso_after(-86400),
-        A.details_json["squad_id"].as_string() == squad.id, A.details_json["reason"].as_string() == "direct"
-    )) or 0
+    on_issue = (A.space_id == issue.space_id, A.issue_id == issue.id, A.action == "squad_member_handoff")
+    history: list[tm.TeamActivity] | None = None
+    today = 0
     kept = []
     redirect = ""
 
     for target in targets:
         target_id = target.employee.user_id
-        if target_id == squad.leader_id:
+        if target_id == squad.leader_id and target.squad_id == squad.id:
             target.handoff_squad_id, target.handoff_reason = squad.id, "named_leader"
         if (target.source != "mention" or target_id == squad.leader_id
                 or not session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, target_id))):
             kept.append(target)
             continue
+        if history is None:
+            recent = select(A).where(*on_issue).order_by(A.created_at.desc(), A.id.desc()).limit(DIRECT_HISTORY_LIMIT)
+            daily = (select(A.id).where(*on_issue, A.created_at >= iso_after(-86400),
+                                       A.details_json["reason"].as_string() == "direct")
+                     .order_by(A.created_at.desc(), A.id.desc()).limit(DIRECT_DAILY_MAX))
+            # 评论写入已更新任务行。锁定读拿到同卡上一笔已提交的交接，预览只读快照。
+            if for_dispatch:
+                recent, daily = recent.with_for_update(), daily.with_for_update()
+            history = list(session.scalars(recent))
+            today = len(list(session.scalars(daily)))
         round_number = 1
         for row in history:
             pair = row.actor_id, row.details_json.get("to")
@@ -759,6 +767,8 @@ def handoff_route(session: Session, issue: tm.TeamIssue, run: tm.TeamRun, squad:
     if redirect:
         existing = next((t for t in kept if t.employee.user_id == squad.leader_id), None)
         if existing:
+            existing.source = "squad_handoff_return"
+            existing.squad_id = existing.handoff_squad_id = squad.id
             existing.handoff_reason = redirect
         else:
             leader = trigger._space_employee(session, issue.space_id, squad.leader_id)
@@ -820,8 +830,9 @@ def member_brief(session: Session, squad: tm.TeamSquad, membership: tm.TeamSquad
             "If a person needs to decide, @ that person and wait for their reply. The leader is not woken.",
             "If you are waiting on a specific task property, register a bounded one-time wakeup for yourself and report progress; you remain responsible.",
             "Report a final result or an exception that requires the leader. Explicitly @ the leader if you still have a pending self-wakeup.",
-            f"Hand back to the leader after {DIRECT_PAIR_ROUNDS} rounds between the same two members "
-            f"or {DIRECT_DAILY_MAX} direct handoffs on this task within 24 hours. A failed run goes back to the leader.",
+            f"The platform returns the task to the leader if the same pair would exceed {DIRECT_PAIR_ROUNDS} rounds "
+            f"or the task already has {DIRECT_DAILY_MAX} direct handoffs in the last 24 hours. "
+            "A failed run goes back to the leader.",
         ))
     else:
         lines.append("Report your result in a task comment so the leader can decide what happens next.")

@@ -1174,7 +1174,7 @@ def issue_comment_receipt(session: Session, ctx: TeamContext, ident: RunIdentity
 
 @_tool("issue_comment_add", "comment", "Post a comment or reply on an issue (multica issue comment add). When this "
        "run was triggered by a comment on the same issue, parent must be that triggering comment (or one merged "
-       "into this run). Mentions [@Name](mention://employee/<id>) start that employee's run, or, if that employee is already running a turn on this issue, add this comment to that running turn instead (at most 10 comments per turn, and 3 from you per turn; beyond that it queues a run). Mentions inside code blocks or inline code do not count. A local image in the body, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.", {
+       "into this run). Mentions [@Name](mention://employee/<id>) start that employee's run, or, if that employee is already running a turn on this issue, add this comment to that running turn instead (at most 10 comments per turn, and 3 from you per turn; beyond that it queues a run). For a direct handoff inside the assigned squad, the next member gets a run. The platform returns the issue to the leader if the same pair would exceed three rounds or the issue already has 20 member handoffs in the previous 24 hours. Mentions inside code blocks or inline code do not count. A local image in the body, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.", {
            "issue_id": _ISSUE_REF,
            "content": _p("string", "Markdown body"),
            "parent": _p("string", "Comment id to reply to"),

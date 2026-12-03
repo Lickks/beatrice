@@ -58,7 +58,7 @@ MAX_PREVIEW_ISSUES = 500
 #: 员工 @ 员工插话的上限（Multica：每轮 10 条，每个员工每轮 3 条）；超了不插话，照常排一次后续运行
 STEER_TURN_CAP = 10
 STEER_EMPLOYEE_TURN_CAP = 3
-#: 数字员工之间连续互相叫醒的上限：沿 delegated_from_run_id 往上数，中间没有人插话就一直累加（ADR-0026 第 33 项）
+#: 小队直接交接之外的员工互相唤醒上限（ADR-0026）。
 MAX_AGENT_HOPS = 10
 HOP_LIMIT_REASON = "agent_hop_limit"
 CHILD_ATTENTION = "child_attention"
@@ -423,7 +423,7 @@ class TriggerService:
     def comment_targets(
         self, session: Session, issue: tm.TeamIssue, content: str, parent: tm.TeamComment | None,
         actor_type: str, actor_id: str, *, comment_id: str | None = None, prev_content: str | None = None,
-        run_id: str | None = None,
+        run_id: str | None = None, for_dispatch: bool = False,
     ) -> tuple[list[Target], list[dict[str, str]]]:
         """返回 (要触发的员工, 显式提及里被挡下的 outcome)。``prev_content`` 给了表示编辑：只认新增的显式提及。"""
         member = session.get(tm.TeamMember, (issue.space_id, actor_id)) if actor_type == ACTOR_MEMBER else None
@@ -437,13 +437,27 @@ class TriggerService:
                 return [], []
         originator = self.originator(session, actor_type, actor_id, run_id)
         if actor_type == ACTOR_EMPLOYEE and run_id:
-            from awb_cp.team.squads import handoff_route, squad_for_member_run
+            from awb_cp.team.squads import handoff_route, leader_squad, squad_for_member_run
 
             current_run = session.get(tm.TeamRun, run_id)
-            squad = squad_for_member_run(session, issue, current_run)
-            if squad and current_run.employee_id == actor_id and squad.collaboration_mode == "direct":
-                targets, blocked = self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator, run_id)
-                return handoff_route(session, issue, current_run, squad, mentions, targets, blocked, originator, self)
+            if current_run and current_run.employee_id == actor_id and current_run.issue_id == issue.id:
+                squad = squad_for_member_run(session, issue, current_run)
+                if squad and squad.collaboration_mode == "direct":
+                    targets, blocked = self._explicit_targets(session, issue, mentions, actor_type, actor_id,
+                                                              originator, run_id)
+                    return handoff_route(session, issue, current_run, squad, mentions, targets, blocked, originator,
+                                         self, for_dispatch=for_dispatch)
+                squad = leader_squad(session, current_run)
+                if squad and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id and any(
+                        m.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for m in mentions):
+                    targets, blocked = self._explicit_targets(session, issue, mentions, actor_type, actor_id,
+                                                              originator, run_id)
+                    for target in targets:
+                        if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, target.employee.user_id)):
+                            target.leader_dispatch = True
+                            if squad.collaboration_mode == "direct" and target.source == "mention":
+                                target.handoff_squad_id, target.handoff_reason = squad.id, "leader_dispatch"
+                    return targets, blocked
         if any(m.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for m in mentions):
             return self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator, run_id)
         if actor_type == ACTOR_MEMBER and any(m.type in ("all", ACTOR_MEMBER) for m in mentions):
@@ -592,27 +606,20 @@ class TriggerService:
         parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
         run_id = run_id or comment.source_run_id
         targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
-                                                comment_id=comment.id, run_id=run_id)
+                                                comment_id=comment.id, run_id=run_id, for_dispatch=True)
         steer = list(steer_run_ids or []) if actor_type == ACTOR_MEMBER else []
-        if actor_type == ACTOR_EMPLOYEE and run_id:
-            from awb_cp.team.squads import leader_squad, squad_for_member_run
+        if actor_type == ACTOR_EMPLOYEE and run_id and not targets and not blocked:
+            from awb_cp.team.squads import squad_for_member_run
 
             author_run = session.get(tm.TeamRun, run_id)
-            if author_run and author_run.employee_id == actor_id and author_run.issue_id == issue.id:
-                squad = leader_squad(session, author_run)
-                if squad and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id:
-                    for target in targets:
-                        if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, target.employee.user_id)):
-                            target.leader_dispatch = True
-                            if squad.collaboration_mode == "direct":
-                                target.handoff_squad_id, target.handoff_reason = squad.id, "leader_dispatch"
-                elif not targets and not blocked and (squad := squad_for_member_run(session, issue, author_run)) and squad.collaboration_mode == "direct":
-                    human = next((m for m in parse_mentions(comment.content) if m.type == ACTOR_MEMBER), None)
-                    if human and member_role(session, issue.space_id, human.id):
-                        record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
-                                        actor_id=actor_id, action="squad_member_handoff",
-                                        details={"squad_id": squad.id, "to": human.id, "target_type": ACTOR_MEMBER,
-                                                 "reason": "human", "comment_id": comment.id, "run_id": author_run.id})
+            squad = squad_for_member_run(session, issue, author_run)
+            if squad and author_run.employee_id == actor_id and squad.collaboration_mode == "direct":
+                human = next((m for m in parse_mentions(comment.content) if m.type == ACTOR_MEMBER), None)
+                if human and member_role(session, issue.space_id, human.id):
+                    record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
+                                    actor_id=actor_id, action="squad_member_handoff",
+                                    details={"squad_id": squad.id, "to": human.id, "target_type": ACTOR_MEMBER,
+                                             "reason": "human", "comment_id": comment.id, "run_id": author_run.id})
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
                    set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [],
                    steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE, include_run_id=include_run_id)
@@ -630,7 +637,8 @@ class TriggerService:
                 or (comment.author_type, comment.author_id) != (actor_type, actor_id)):
             run_id = None
         targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
-                                                comment_id=comment.id, prev_content=prev_content, run_id=run_id)
+                                                comment_id=comment.id, prev_content=prev_content, run_id=run_id,
+                                                for_dispatch=True)
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
                    set(comment.suppressed_employee_ids_json or []), [], outcomes if outcomes is not None else [])
 
@@ -702,7 +710,7 @@ class TriggerService:
                 tm.TeamComment.issue_id == issue.id, tm.TeamComment.author_type == ACTOR_SYSTEM,
                 tm.TeamComment.type == "system", tm.TeamComment.source_run_id == run_id).limit(1)):
             return
-        content = (f"数字员工之间已经连续互相叫醒了 {MAX_AGENT_HOPS} 次，中间没有人参与，这条评论里的 @ 没有再触发。"
+        content = (f"数字员工之间已经连续互相叫醒了 {MAX_AGENT_HOPS} 次，中间没有人参与，普通员工 @ 已暂停触发。"
                    "需要继续的话，请人来评论或 @ 相关的数字员工。")
         comments.create_comment(session, self.ctx, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
                                 type="system", parent_id=comment.id, content=content, run_id=run_id)
@@ -725,14 +733,16 @@ class TriggerService:
         if runs is None:
             return
         originator = self.originator(session, actor_type, actor_id, run_id)
-        hop_limited = actor_type == ACTOR_EMPLOYEE and bool(targets) and self.hop_limited(session, run_id)
-        if hop_limited and any(t.source != "squad_handoff_return" for t in targets):
+        hop_limited = (actor_type == ACTOR_EMPLOYEE
+                       and any(t.handoff_squad_id is None and t.employee.user_id not in suppressed for t in targets)
+                       and self.hop_limited(session, run_id))
+        if hop_limited:
             self._notice_hop_limit(session, issue, comment, run_id)
         for target in targets:
             emp_id = target.employee.user_id
             if emp_id in suppressed:
                 continue
-            if hop_limited and target.source != "squad_handoff_return":
+            if hop_limited and target.handoff_squad_id is None:
                 for target_type, target_id in target.names:
                     outcomes.append(_outcome(target_type, target_id, "blocked", HOP_LIMIT_REASON))
                 continue

@@ -556,6 +556,70 @@ def test_direct_handoff_routes_to_member_then_returns_to_leader() -> None:
     assert back.employee_id == lead and back.trigger_source == "squad_handoff_return"
 
 
+
+def test_direct_squad_can_use_twenty_handoffs_after_old_ten_hop_threshold() -> None:
+    e = Env()
+    lead, first, second, third = (e.employee(name=name) for name in ("Lead", "First", "Second", "Third"))
+    squad = e.squad(lead, collaboration_mode="direct")
+    for emp in (first, second, third):
+        e.call("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": emp})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
+    e.set_runs(issue_id, "completed")
+    run_id = e.run(lead, issue_id, leader_of=squad["id"])
+    e.emp_comment(issue_id, lead, m("employee", first), run_id=run_id)
+    [pending] = e.runs_of(issue_id, status="queued")
+    for n in range(21):
+        members = (first, second, third)
+        current, following = members[n % 3], members[(n + 1) % 3]
+        assert pending.employee_id == current
+        with e.h.ctx.session() as session:
+            session.get(tm.TeamRun, pending.id).status = "running"
+        _, outcomes = e.emp_comment(issue_id, current, m("employee", following), run_id=pending.id)
+        [pending] = e.runs_of(issue_id, status="queued")
+        if n < 20:
+            assert pending.employee_id == following and pending.trigger_source == "squad_handoff_direct"
+            assert [outcome["target_id"] for outcome in outcomes] == [following]
+        else:
+            assert pending.employee_id == lead and pending.trigger_source == "squad_handoff_return"
+            assert "daily_limit" in pending.handoff_note
+            assert any(outcome["reason_code"] == "handed_to_leader" for outcome in outcomes)
+        with e.h.ctx.session() as session:
+            session.get(tm.TeamRun, pending.delegated_from_run_id).status = "completed"
+    with e.h.ctx.session() as session:
+        assert not session.scalar(select(tm.TeamInboxItem.id).where(tm.TeamInboxItem.type == "agent_hop_limit"))
+    # Move the counted handoffs outside the rolling window. A leader returning with a long run chain can dispatch again.
+    with e.h.ctx.session() as session:
+        for activity in session.scalars(select(tm.TeamActivity).where(
+                tm.TeamActivity.issue_id == issue_id, tm.TeamActivity.action == "squad_member_handoff",
+                tm.TeamActivity.details_json["reason"].as_string() == "direct")):
+            activity.created_at = iso_after(-86401)
+        session.get(tm.TeamRun, pending.id).status = "running"
+    e.emp_comment(issue_id, lead, m("employee", first), run_id=pending.id)
+    [resumed] = e.runs_of(issue_id, status="queued")
+    assert resumed.employee_id == first
+
+
+def test_direct_squad_returns_fourth_handoff_in_the_same_direction() -> None:
+    e = Env()
+    lead, first, second = (e.employee(name=name) for name in ("Lead", "First", "Second"))
+    squad = e.squad(lead, collaboration_mode="direct")
+    for emp in (first, second):
+        e.call("POST", f"/squads/{squad['id']}/members", json={"member_type": "employee", "member_id": emp})
+    issue_id = e.issue(assignee_type="squad", assignee_id=squad["id"])["id"]
+    e.set_runs(issue_id, "completed")
+    for current, following in ((first, second), (second, first)) * 3:
+        run_id = e.run(current, issue_id)
+        e.emp_comment(issue_id, current, m("employee", following), run_id=run_id)
+        [next_run] = e.runs_of(issue_id, status="queued")
+        assert next_run.employee_id == following
+        e.set_runs(issue_id, "completed")
+    e.emp_comment(issue_id, first, m("employee", second) + " " + m("employee", lead),
+                  run_id=e.run(first, issue_id))
+    [returned] = e.runs_of(issue_id, status="queued")
+    assert returned.is_leader and returned.employee_id == lead
+    assert returned.trigger_source == "squad_handoff_return" and "pair_limit" in returned.handoff_note
+
+
 def test_direct_member_waiting_for_own_wakeup_keeps_the_work() -> None:
     e = Env()
     lead, worker = e.employee(name="Lead"), e.employee(name="Worker")
