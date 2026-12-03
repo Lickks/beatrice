@@ -48,6 +48,7 @@ TIMEOUT_SEC = 590 if DESKTOP_TOOL else 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024
+MAX_PROJECT_FILE_BYTES = 512 * 1024 * 1024
 CATEGORIES = ["issue", "view", "comment", "project", "workflow", "label", "property", "space", "employee", "skill",
               "squad", "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
 
@@ -142,7 +143,7 @@ def session_credentials() -> tuple[str, str]:
     return str(data.get("url") or ""), str(data.get("token") or "")
 
 
-def post(path: str, body: dict, *, receive=None):
+def post(path: str, body: dict, *, receive=None, timeout=TIMEOUT_SEC):
     base, token = session_credentials()
     base = base.rstrip("/")
     if not base or not token:
@@ -151,7 +152,7 @@ def post(path: str, body: dict, *, receive=None):
         f"{base}/{path}", data=json.dumps({**body, "token": token}).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST",
     )
-    return request_result(request, receive=receive)
+    return request_result(request, receive=receive, timeout=timeout)
 
 
 def request_result(request, *, receive=None, timeout=TIMEOUT_SEC):
@@ -190,10 +191,32 @@ def upload_attachment(args: dict, *, ignore_missing: bool = False):
     if any(k not in {"path", "filename", "content_type", "issue_id", "space"} or not isinstance(v, str)
            for k, v in args.items()):
         raise ToolError("use path with optional filename, content_type, issue_id or space", "INVALID_ARGS")
+    path = args["path"]
+    filename = args.get("filename") or os.path.basename(path)
+    metadata = {k: args[k] for k in ("issue_id", "space") if k in args}
+    metadata["filename"] = filename
+    content_type = args.get("content_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    if not content_type.isascii() or not content_type.isprintable() or len(content_type) > 256:
+        raise ToolError("invalid content_type", "INVALID_ARGS")
+    return upload_file(path, "attachments", "POST", MAX_ATTACHMENT_BYTES, content_type,
+                       "X-Team-Attachment", metadata, ignore_missing=ignore_missing)
+
+
+def upload_project_file(args: dict):
+    if (not all(isinstance(args.get(k), str) and args[k] for k in ("local_path", "resource_id", "path"))
+            or any(k not in {"local_path", "resource_id", "path", "space"} or not isinstance(v, str)
+                   for k, v in args.items())):
+        raise ToolError("use local_path, resource_id, and path, with optional space", "INVALID_ARGS")
+    metadata = {k: v for k, v in args.items() if k != "local_path"}
+    return upload_file(args["local_path"], "project-files", "PUT", MAX_PROJECT_FILE_BYTES,
+                       "application/octet-stream", "X-Team-Project-File", metadata)
+
+
+def upload_file(path: str, endpoint: str, method: str, limit: int, content_type: str,
+                metadata_header: str, metadata: dict, *, ignore_missing: bool = False):
     base, token = session_credentials()
     if not base or not token:
         raise ToolError("team tools are not configured for this session", "UNAVAILABLE")
-    path = args["path"]
     try:
         stream = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb")
     except OSError as error:
@@ -204,14 +227,8 @@ def upload_attachment(args: dict, *, ignore_missing: bool = False):
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ToolError(f"not a regular file: {path}", "INVALID_ARGS")
-        if info.st_size > MAX_ATTACHMENT_BYTES:
-            raise ToolError("file exceeds 100 MiB", "TOO_LARGE")
-        filename = args.get("filename") or os.path.basename(path)
-        metadata = {k: args[k] for k in ("issue_id", "space") if k in args}
-        metadata["filename"] = filename
-        content_type = args.get("content_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        if not content_type.isascii() or not content_type.isprintable() or len(content_type) > 256:
-            raise ToolError("invalid content_type", "INVALID_ARGS")
+        if info.st_size > limit:
+            raise ToolError(f"file exceeds {limit // (1024 ** 2)} MiB", "TOO_LARGE")
 
         def chunks():
             remaining = info.st_size
@@ -223,9 +240,9 @@ def upload_attachment(args: dict, *, ignore_missing: bool = False):
                 yield data
 
         request = urllib.request.Request(
-            f"{base.rstrip('/')}/attachments", data=chunks(), method="POST",
+            f"{base.rstrip('/')}/{endpoint}", data=chunks(), method=method,
             headers={"Content-Length": str(info.st_size), "Content-Type": content_type, "X-Team-Token": token,
-                     "X-Team-Attachment": json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))},
+                     metadata_header: json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))},
         )
         return request_result(request, timeout=300)
 
@@ -315,15 +332,15 @@ def attachment_local_name(directory: str, filename: str) -> str:
     return stem + suffix
 
 
-def save_attachment_stream(args: dict, response):
+def save_file_stream(args: dict, response, metadata_header: str):
     try:
-        meta = json.loads(response.headers["X-Team-Attachment"])
+        meta = json.loads(response.headers[metadata_header])
         size = int(response.headers["Content-Length"])
-        filename = os.path.basename(meta["filename"]) or meta["blob_id"]
-        if filename in (".", "..") or size < 0 or meta["size_bytes"] != size:
+        filename = os.path.basename(meta["filename"]) or meta.get("blob_id", "")
+        if filename in ("", ".", "..") or size < 0 or meta["size_bytes"] != size:
             raise ValueError("invalid attachment file metadata")
     except (KeyError, TypeError, ValueError) as error:
-        raise ToolError("invalid attachment response", "DOWNLOAD_FAILED") from error
+        raise ToolError("invalid file download response", "DOWNLOAD_FAILED") from error
     directory = os.path.abspath(args.get("output_dir") or ".")
     target = os.path.join(directory, filename)
     temporary = None
@@ -336,15 +353,21 @@ def save_attachment_stream(args: dict, response):
             output = tempfile.NamedTemporaryFile(dir=directory, prefix=".attachment-", delete=False)
             temporary = output.name
             _attachment_parts.add(temporary)
+        expected_hash = meta.get("sha256")
+        digest = hashlib.sha256() if expected_hash else None
         with output:
             received = 0
             while chunk := response.read(256 * 1024):
                 received += len(chunk)
                 if received > size:
-                    raise ToolError("attachment exceeded its declared size", "DOWNLOAD_FAILED")
+                    raise ToolError("download exceeded its declared size", "DOWNLOAD_FAILED")
+                if digest is not None:
+                    digest.update(chunk)
                 output.write(chunk)
         if received != size:
-            raise ToolError("attachment download was incomplete", "DOWNLOAD_FAILED")
+            raise ToolError("download was incomplete", "DOWNLOAD_FAILED")
+        if digest is not None and digest.hexdigest() != expected_hash:
+            raise ToolError("download checksum does not match", "DOWNLOAD_FAILED")
         with _attachment_parts_lock:
             if _attachment_shutdown:
                 raise ToolError("attachment download cancelled", "DOWNLOAD_FAILED")
@@ -363,21 +386,6 @@ def save_attachment_stream(args: dict, response):
                 with _attachment_parts_lock:
                     _attachment_parts.discard(temporary)
     return {**meta, "path": target}
-
-
-def save_download(args: dict, result):
-    if not isinstance(result, dict) or "content_base64" not in result:
-        return result
-    directory = os.path.abspath(args.get("output_dir") or ".")
-    name = os.path.basename(str(result.get("filename") or "")) or str(result.get("blob_id") or "attachment")
-    target = os.path.join(directory, name)
-    try:
-        os.makedirs(directory, exist_ok=True)
-        with open(target, "wb") as fh:
-            fh.write(base64.b64decode(result["content_base64"]))
-    except OSError as error:
-        raise ToolError(f"cannot save to {target}: {error.strerror or error}", "INVALID_ARGS") from None
-    return {**{k: v for k, v in result.items() if k != "content_base64"}, "path": target}
 
 
 def git(*argv: str, cwd: str | None = None) -> None:
@@ -473,8 +481,7 @@ def call_tool(arguments: dict):
     if not isinstance(args, dict):
         raise ToolError("args must be a JSON object", "INVALID_ARGS")
     if name == "project_file_upload" and args.get("local_path"):
-        local = prepare_upload({"path": args["local_path"]})
-        args = {**{k: v for k, v in args.items() if k != "local_path"}, "content_base64": local["content_base64"]}
+        return upload_project_file(args)
     if name == "attachment_upload" and args.get("path"):
         return upload_attachment(args)
     if name in ("employee_avatar", "skill_import"):
@@ -484,8 +491,10 @@ def call_tool(arguments: dict):
     body_field = BODY_FIELDS.get(name)
     if body_field and isinstance(args.get(body_field), str):
         args = {**args, body_field: inline_local_images(args[body_field], args.get("space"))}
-    if name == "attachment_download":
-        return post("tool", {"name": name, "args": args}, receive=lambda response: save_attachment_stream(args, response))
+    if name in ("attachment_download", "project_file_download"):
+        header = "X-Team-Attachment" if name == "attachment_download" else "X-Team-Project-File"
+        return post("tool", {"name": name, "args": args}, timeout=300,
+                    receive=lambda response: save_file_stream(args, response, header))
     if name == "issue_comment_add":
         # Keep expanded attachment IDs and the key identical across the bounded replay.
         args.setdefault("request_id", uuid.uuid4().hex)
@@ -503,9 +512,7 @@ def call_tool(arguments: dict):
                         "retry_args": args, "receipt_tool": "issue_comment_receipt",
                     }) from None
     result = post("tool", {"name": name, "args": args})
-    if name == "project_file_download":
-        result = save_download(args, result)
-    elif name == "repo_checkout":
+    if name == "repo_checkout":
         result = run_checkout(args, result)
     return result
 

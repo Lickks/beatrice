@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import posixpath
 import re
@@ -58,12 +59,14 @@ from urllib.parse import quote, urlparse
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
+from starlette.requests import ClientDisconnect
 from sqlalchemy.orm import Session
 
 from awb_common.objectstore import ObjectNotFound
+from awb_common.team_attachments import MAX_BLOB_BYTES
 from awb_cp.client_release import ClientReleaseError, _UploadReader
 from awb_cp.team import models as tm, project_access as access
-from awb_cp.team.blobs import MAX_BLOB_BYTES, FileDownload, _RequestBodyStream
+from awb_cp.team.blobs import FileDownload, _RequestBodyStream
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -73,6 +76,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    RunIdentity,
     authenticate_node,
     iso,
     new_id,
@@ -91,8 +95,8 @@ MAX_FILE_BYTES = MAX_BLOB_BYTES
 MAX_PATH = 512
 KEEP_VERSIONS = 20
 KEEP_DAYS = 90
-#: 数字员工工具一次能读写的大小（base64 进出 MCP）
-MAX_TOOL_BYTES = 20 * 1024 * 1024
+#: 数字员工工具打包下载一个文件夹时的源文件总量
+MAX_TOOL_ARCHIVE_INPUT_BYTES = 20 * 1024 * 1024
 GIT_TREE_PAGE_SIZE = 100
 GIT_TREE_MAX_PAGES = 10
 MAX_GIT_BLOB_PATH = 4096
@@ -144,16 +148,17 @@ def shared_resource(session: Session, resource_id: str) -> tm.TeamProjectResourc
 def _row(session: Session, resource_id: str, path: str, *, lock: bool = False) -> tm.TeamProjectFile | None:
     stmt = select(tm.TeamProjectFile).where(tm.TeamProjectFile.resource_id == resource_id,
                                             tm.TeamProjectFile.path == path)
-    return session.scalar(stmt.with_for_update() if lock else stmt)
+    return session.scalar(stmt.with_for_update().execution_options(populate_existing=True) if lock else stmt)
 
 
-def _subtree(session: Session, resource_id: str, path: str) -> list[tm.TeamProjectFile]:
+def _subtree(session: Session, resource_id: str, path: str, *, lock: bool = False) -> list[tm.TeamProjectFile]:
     """``path`` 本身和它下面的全部行；根（空串）就是整个文件夹。"""
     stmt = select(tm.TeamProjectFile).where(tm.TeamProjectFile.resource_id == resource_id)
     if path:
         prefix = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
         stmt = stmt.where((tm.TeamProjectFile.path == path) | tm.TeamProjectFile.path.like(prefix, escape="\\"))
-    return list(session.scalars(stmt.order_by(tm.TeamProjectFile.path)))
+    stmt = stmt.order_by(tm.TeamProjectFile.path)
+    return list(session.scalars(stmt.with_for_update().execution_options(populate_existing=True) if lock else stmt))
 
 
 def file_view(row: tm.TeamProjectFile) -> dict[str, Any]:
@@ -219,16 +224,17 @@ def manifest(session: Session, resource_id: str) -> list[dict[str, Any]]:
     return [{"path": r.path, "kind": r.kind, "sha256": r.sha256, "size_bytes": int(r.size_bytes)} for r in rows]
 
 
-def used_bytes(session: Session, resource_id: str) -> int:
-    return int(session.scalar(select(func.coalesce(func.sum(tm.TeamProjectFile.size_bytes), 0))
-                              .where(tm.TeamProjectFile.resource_id == resource_id)) or 0)
+def used_bytes(session: Session, resource_id: str, *, current: bool = False) -> int:
+    query = select(func.coalesce(func.sum(tm.TeamProjectFile.size_bytes), 0)).where(
+        tm.TeamProjectFile.resource_id == resource_id)
+    return int(session.scalar(query.with_for_update() if current else query) or 0)
 
 
-def _check_parents(session: Session, resource_id: str, path: str) -> None:
+def _check_parents(session: Session, resource_id: str, path: str, *, lock: bool = False) -> None:
     """上级路径不能是文件（``a.txt/b`` 不行）。"""
     parts = path.split("/")[:-1]
     for i in range(len(parts)):
-        parent = _row(session, resource_id, "/".join(parts[: i + 1]))
+        parent = _row(session, resource_id, "/".join(parts[: i + 1]), lock=lock)
         if parent is not None and parent.kind == "file":
             raise TeamError(f"{parent.path!r} is a file, not a folder", "team_project_file_not_dir")
 
@@ -272,6 +278,10 @@ def write_file(session: Session, resource: tm.TeamProjectResource, path: str, *,
     对不上回 409 并带上当前 sha。内容和现在一样返回 False（调用方删掉 ``key``）。"""
     if size > MAX_FILE_BYTES:
         raise TeamError("file too large", "team_project_file_too_large", status=413)
+    # Serialize capacity checks across different paths in the same shared folder.
+    if session.scalar(select(tm.TeamProjectResource.id).where(
+            tm.TeamProjectResource.id == resource.id).with_for_update()) is None:
+        raise TeamNotFound("project resource not found", "team_project_file_not_found")
     row = _row(session, resource.id, path, lock=True)
     if row is not None and row.kind == "dir":
         raise TeamError(f"{path!r} is a folder", "team_project_file_is_dir")
@@ -283,10 +293,10 @@ def write_file(session: Session, resource: tm.TeamProjectResource, path: str, *,
     if row is not None and row.sha256 == sha:
         return False
     if row is None:
-        if _subtree(session, resource.id, path):
+        if _subtree(session, resource.id, path, lock=True):
             raise TeamError(f"{path!r} is a folder", "team_project_file_is_dir")
-        _check_parents(session, resource.id, path)
-    if used_bytes(session, resource.id) - (int(row.size_bytes) if row else 0) + size > MAX_PROJECT_BYTES:
+        _check_parents(session, resource.id, path, lock=True)
+    if used_bytes(session, resource.id, current=True) - (int(row.size_bytes) if row else 0) + size > MAX_PROJECT_BYTES:
         raise TeamError(f"the shared folder would exceed {MAX_PROJECT_BYTES // (1024 ** 3)} GiB",
                         "team_project_files_quota", status=413)
     fields = {"sha256": sha, "size_bytes": size, "object_key": key, "updated_by_type": actor_type,
@@ -470,10 +480,11 @@ def prune(ctx: TeamContext) -> int:
 
 def drop_resource_files(session: Session, ctx: TeamContext, resource_id: str) -> None:
     """删资源时连同共享文件夹的内容一起删。"""
+    session.scalar(select(tm.TeamProjectResource.id).where(tm.TeamProjectResource.id == resource_id).with_for_update())
     keys = set(session.scalars(select(tm.TeamProjectFileVersion.object_key)
-                               .where(tm.TeamProjectFileVersion.resource_id == resource_id)))
+                               .where(tm.TeamProjectFileVersion.resource_id == resource_id).with_for_update()))
     keys |= set(session.scalars(select(tm.TeamProjectFile.object_key)
-                                .where(tm.TeamProjectFile.resource_id == resource_id)))
+                                .where(tm.TeamProjectFile.resource_id == resource_id).with_for_update()))
     session.execute(delete(tm.TeamProjectFile).where(tm.TeamProjectFile.resource_id == resource_id))
     session.execute(delete(tm.TeamProjectFileVersion).where(tm.TeamProjectFileVersion.resource_id == resource_id))
     for key in keys - {""}:
@@ -620,22 +631,56 @@ def _stream(ctx: TeamContext, key: str, name: str, size: int, sha: str) -> Strea
                                  "X-Sha256": sha})
 
 
-def _archive(ctx: TeamContext, rows: list[tuple[str, str]]) -> Iterator[bytes]:
-    """[(zip 里的名字, 对象 key)] → zip 字节流。先写进临时文件（大于 64 MiB 落盘），再分块吐出。"""
+def _write_archive(ctx: TeamContext, rows: list[tuple[str, str]]):
     spool = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
-    with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, key in rows:
-            with archive.open(name, "w", force_zip64=True) as out:
-                for chunk in ctx.objects.iter_bytes(key):
-                    out.write(chunk)
+    try:
+        with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, key in rows:
+                with archive.open(name, "w", force_zip64=True) as out:
+                    for chunk in ctx.objects.iter_bytes(key):
+                        out.write(chunk)
+        return spool
+    except BaseException:
+        spool.close()
+        raise
+
+
+def _archive_chunks(spool: Any) -> Iterator[bytes]:
+    with spool:
+        while chunk := spool.read(1024 * 1024):
+            yield chunk
+
+
+def _archive(ctx: TeamContext, rows: list[tuple[str, str]]) -> Iterator[bytes]:
+    spool = _write_archive(ctx, rows)
     spool.seek(0)
+    return _archive_chunks(spool)
 
-    def chunks() -> Iterator[bytes]:
-        with spool:
-            while chunk := spool.read(1024 * 1024):
-                yield chunk
 
-    return chunks()
+def tool_download(session: Session, ctx: TeamContext, resource: tm.TeamProjectResource, path: str) -> StreamingResponse:
+    row = _row(session, resource.id, path)
+    if row is not None and row.kind == "file":
+        filename, size = posixpath.basename(row.path), int(row.size_bytes)
+        response = _stream(ctx, row.object_key, filename, size, row.sha256)
+        metadata = {"sha256": row.sha256}
+    else:
+        files = [file for file in _subtree(session, resource.id, path) if file.kind == "file"]
+        if not files:
+            raise TeamNotFound(f"{path!r} not found", "team_project_file_not_found")
+        if sum(int(file.size_bytes) for file in files) > MAX_TOOL_ARCHIVE_INPUT_BYTES:
+            raise TeamError("folder contains more than 20 MiB; download single files", "TOO_LARGE")
+        try:
+            spool = _write_archive(ctx, [(file.path[len(path) + 1:], file.object_key) for file in files])
+        except ObjectNotFound:
+            raise TeamNotFound("file content is missing", "team_project_file_not_found") from None
+        filename, size = posixpath.basename(path) + ".zip", spool.tell()
+        spool.seek(0)
+        response = FileDownload(_archive_chunks(spool), media_type="application/zip", close=spool.close,
+                                headers={"Content-Length": str(size), "Content-Disposition": _disposition(filename)})
+        metadata = {}
+    response.headers["X-Team-Project-File"] = json.dumps({**metadata, "filename": filename, "size_bytes": size},
+                                                         ensure_ascii=True, separators=(",", ":"))
+    return response
 
 
 def _ssh_files(ctx: TeamContext, resource_id: str, user_id: str, path: str, *, action: str, offset: int | None = None) -> dict[str, Any]:
@@ -719,7 +764,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     async def receive(request: Request, resource_id: str) -> tuple[str, str, int]:
         declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > MAX_FILE_BYTES:
+        if declared and (len(declared) > 20 or not declared.isascii() or not declared.isdecimal()):
+            raise TeamError("invalid Content-Length", "team_invalid")
+        size = int(declared) if declared else None
+        if size is not None and size > MAX_FILE_BYTES:
             raise TeamError("file too large", "team_project_file_too_large", status=413)
         key = object_key(resource_id, new_id("tpfv"))
         reader = _UploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(), MAX_FILE_BYTES,
@@ -728,6 +776,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         def store() -> tuple[str, str, int]:
             try:
                 ctx.objects.put_stream(key, reader, content_type="application/octet-stream")
+                if size is not None and size != reader.size:
+                    raise TeamError("incomplete upload", "team_invalid")
+            except ClientDisconnect:
+                _forget(ctx, key)
+                raise TeamError("upload cancelled", "team_upload_cancelled", status=499) from None
             except ClientReleaseError as error:
                 _forget(ctx, key)
                 if error.code == "file_too_large":
@@ -975,6 +1028,69 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if raw != "none" and (len(raw) != 64 or any(c not in "0123456789abcdef" for c in raw)):
             raise TeamError("base must be a sha256 or none", "team_invalid")
         return raw
+
+    @router.put("/node/v1/project-files")
+    async def upload_tool_file(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_team_token: str = Header(default="", max_length=512),
+        x_team_project_file: str = Header(default="", max_length=8192),
+    ) -> Any:
+        from awb_cp.team import solo_tokens
+        from awb_cp.team.tools import _shared
+
+        node_id = authenticate_node(ctx, request, authorization)
+        try:
+            options = json.loads(x_team_project_file)
+        except (ValueError, RecursionError):
+            raise TeamError("invalid project file metadata", "INVALID_ARGS") from None
+        if (not isinstance(options, dict) or not options.get("resource_id") or not options.get("path")
+                or any(key not in {"resource_id", "path", "space"} or not isinstance(value, str)
+                       for key, value in options.items())):
+            raise TeamError("invalid project file metadata", "INVALID_ARGS")
+        resource_id, path = options["resource_id"], norm_path(options["path"])
+
+        def target(session: Session) -> tuple[tm.TeamProjectResource, RunIdentity]:
+            if x_team_token.startswith(solo_tokens.SOLO_TOKEN_PREFIX):
+                ident = solo_tokens.identity(session, solo_tokens.resolve(session, x_team_token), options)
+            else:
+                if "space" in options:
+                    raise TeamError("space is determined by the run", "INVALID_ARGS")
+                ident = ctx.services["runs"].resolve_token(session, x_team_token, node_id=node_id)
+            spec = ctx.tools.get("project_file_upload")
+            if spec is None or not ctx.tools.is_visible(spec, session, ident):
+                raise TeamNotFound("unknown tool: project_file_upload", "UNKNOWN_TOOL")
+            return _shared(session, ident, resource_id), ident
+
+        def read_base() -> str:
+            with ctx.session() as session:
+                resource, _ = target(session)
+                row = _row(session, resource.id, path)
+                if row is not None and row.kind == "dir":
+                    raise TeamError(f"{path!r} is a folder", "team_project_file_is_dir")
+                return row.sha256 if row else "none"
+
+        expected = await asyncio.to_thread(read_base)
+        key, sha, size = await receive(request, resource_id)
+
+        def commit() -> dict[str, Any]:
+            try:
+                with ctx.session() as session:
+                    resource, ident = target(session)
+                    actor = {"actor_type": ident.actor_type, "actor_id": ident.employee_id}
+                    changed = write_file(session, resource, path, key=key, sha=sha, size=size, base=expected,
+                                         run_id=ident.run_id, issue_id=ident.issue_id, **actor)
+                    if changed:
+                        notify(session, resource, [path], **actor)
+                    view = file_view(_row(session, resource.id, path))
+            except Exception:
+                _forget(ctx, key)
+                raise
+            if not changed:
+                _forget(ctx, key)
+            return view
+
+        return ok(await asyncio.to_thread(commit))
 
     @router.get("/node/v1/project-resources/{resource_id}/manifest")
     def node_manifest(resource_id: str, request: Request, run_id: str = "",

@@ -113,7 +113,7 @@ class CPClient:
         data = json_codec.dump_bytes(body)
         return self._json(self._call("POST", path, data, self._headers(), timeout))
 
-    def open_attachment(self, body: dict[str, Any]) -> Any:
+    def open_tool_download(self, body: dict[str, Any]) -> Any:
         request = urllib.request.Request(
             f"{self.base}/team/node/v1/tool", data=json_codec.dump_bytes(body),
             headers=self._headers(), method="POST",
@@ -125,6 +125,11 @@ class CPClient:
         headers = {**self._headers(), "Content-Length": str(size), "Content-Type": content_type,
                    "X-Team-Token": token, "X-Team-Attachment": metadata}
         return self._json(self._call("POST", "/node/v1/attachments", body, headers, 300))
+
+    def upload_project_file(self, body: Any, size: int, token: str, metadata: str) -> Any:
+        headers = {**self._headers(), "Content-Length": str(size), "Content-Type": "application/octet-stream",
+                   "X-Team-Token": token, "X-Team-Project-File": metadata}
+        return self._json(self._call("PUT", "/node/v1/project-files", body, headers, 300))
 
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
         return self._json(self._call("GET", path, None, self._headers(), timeout))

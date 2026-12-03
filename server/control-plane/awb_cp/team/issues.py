@@ -52,7 +52,7 @@ from awb_common import json_codec
 from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
 from awb_cp.team import models as tm, project_access as access
-from awb_cp.team.blobs import MAX_BLOB_BYTES
+from awb_common.team_attachments import MAX_BLOB_BYTES
 from awb_cp.team.issue_attachment_refs import validate_description_attachments
 from awb_cp.team.core import (
     unblock_issue_ids,

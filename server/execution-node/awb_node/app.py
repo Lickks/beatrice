@@ -135,6 +135,7 @@ _STREAMING_UPLOAD_PATHS = frozenset(
         "/fs/upload",
         "/fs/operator/put",
         "/internal/team/attachments",
+        "/internal/team/project-files",
         "/internal/admin/transfer/plan",
         "/internal/admin/transfer/export",
         "/internal/admin/transfer/stage",
@@ -993,14 +994,16 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         return host in {"127.0.0.1", "::1", "localhost", "testclient"}
 
     @app.post("/internal/team/attachments")
-    async def team_attachment_upload(
+    @app.put("/internal/team/project-files")
+    async def team_file_upload(
         request: Request,
         content_length: str = Header(default="", max_length=20),
         content_type: str = Header(default="application/octet-stream", max_length=256),
         x_team_token: str = Header(default="", max_length=512),
         x_team_attachment: str = Header(default="", max_length=4096),
+        x_team_project_file: str = Header(default="", max_length=8192),
     ) -> Any:
-        from awb_common.team_attachments import MAX_ATTACHMENT_BYTES
+        from awb_common.team_attachments import MAX_ATTACHMENT_BYTES, MAX_BLOB_BYTES
         from awb_node.team.runner import CPError
 
         if not _loopback_client(request):
@@ -1011,11 +1014,16 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         if not content_length.isascii() or not content_length.isdecimal():
             raise HTTPException(status_code=411, detail={"error": "Content-Length required", "code": "INVALID_ARGS"})
         size = int(content_length)
-        if size > MAX_ATTACHMENT_BYTES:
-            return JSONResponse(status_code=413, content={"error": "file exceeds 100 MiB", "code": "TOO_LARGE"})
+        project_file = request.method == "PUT"
+        limit = MAX_BLOB_BYTES if project_file else MAX_ATTACHMENT_BYTES
+        if size > limit:
+            return JSONResponse(status_code=413,
+                                content={"error": f"file exceeds {limit // (1024 ** 2)} MiB", "code": "TOO_LARGE"})
 
         def upload() -> Any:
             with _request_reader(request, loop) as source:
+                if project_file:
+                    return runner.cp.upload_project_file(source, size, x_team_token, x_team_project_file)
                 return runner.cp.upload_attachment(source, size, content_type, x_team_token, x_team_attachment)
 
         loop = asyncio.get_running_loop()
@@ -1061,20 +1069,20 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                                     content={"error": str(error), "code": error.code})
         elif action not in {"tool", "ssh"}:
             raise HTTPException(status_code=404, detail={"error": "unknown action", "code": "not_found"})
-        if action == "tool" and body.get("name") == "attachment_download":
+        if action == "tool" and body.get("name") in ("attachment_download", "project_file_download"):
             try:
-                source = await asyncio.to_thread(runner.cp.open_attachment, body)
+                source = await asyncio.to_thread(runner.cp.open_tool_download, body)
             except CPError as error:
                 return JSONResponse(status_code=error.status or 502,
                                     content={"error": str(error), "code": error.code, "data": error.data})
             headers = {key: source.headers[key] for key in (
-                "Content-Length", "Content-Type", "Content-Disposition", "X-Team-Attachment",
+                "Content-Length", "Content-Type", "Content-Disposition", "X-Team-Attachment", "X-Team-Project-File",
             ) if key in source.headers}
-            def attachment_chunks():
+            def download_chunks():
                 with source:
                     while chunk := source.read(256 * 1024):
                         yield chunk
-            return StreamingResponse(attachment_chunks(), headers=headers, background=BackgroundTask(source.close))
+            return StreamingResponse(download_chunks(), headers=headers, background=BackgroundTask(source.close))
         try:
             proxy = runner.proxy_ssh if action == "ssh" else runner.proxy_tool
             return {"result": await asyncio.to_thread(proxy, body)}

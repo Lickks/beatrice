@@ -434,8 +434,13 @@ def test_solo_reads_and_writes_project_shared_folders_as_the_user() -> None:
     e.ok(token, "project_file_upload", {"resource_id": res["id"], "path": "docs/a.md", "content": "hi"})
     listed = e.ok(token, "project_file_list", {"resource_id": res["id"], "path": "docs"})
     assert [x["name"] for x in listed["entries"]] == ["a.md"]
-    got = e.ok(token, "project_file_download", {"resource_id": res["id"], "path": "docs/a.md"})
-    assert base64.b64decode(got["content_base64"]) == b"hi"
+    headers = {**e.h.default_node["headers"], "X-Team-Token": token,
+               "X-Team-Project-File": json.dumps({"resource_id": res["id"], "path": "docs/a.md"})}
+    write = e.h.client.put("/team/node/v1/project-files", headers=headers, content=b"stream")
+    assert write.status_code == 200, write.text
+    assert write.json()["result"]["updated_by_id"] == e.alice["id"]
+    got = e.call(token, "project_file_download", {"resource_id": res["id"], "path": "docs/a.md"})
+    assert got.status_code == 200 and got.content == b"stream"
     e.ok(token, "project_file_delete", {"resource_id": res["id"], "path": "docs/a.md"})
     assert e.ok(token, "project_file_list", {"resource_id": res["id"]})["entries"] == []
 

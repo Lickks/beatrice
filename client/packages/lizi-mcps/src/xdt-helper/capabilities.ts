@@ -402,7 +402,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '文件页: 项目详情头部「文件」, 或点资源区里共享文件夹 / Git 仓库的名称(指到那一行也有「浏览文件」)。网盘式列表, 点文件弹出预览(图片、PDF、Markdown、文本、表格; 文本和代码可搜索、复制，常见代码有高亮，无扩展名的项目文件也会识别文本（文本预览上限 2 MiB）; Excel / Word / PPT 用「用系统程序打开」, 打开的是副本, 改完要重新上传), 右上角「上传」里选文件或文件夹, 也能直接拖进来, 「…」里下载、改名、历史版本、删除, 右上角「最近删除」能找回删掉的文件。Git 仓库在同一个页面只读浏览默认分支(要在空间连的 GitLab 上), 目录先显示，文件大小从 GitLab 补齐，未取得时显示「—」。空间所有者、管理员和项目负责人可在有访问权的项目里只读浏览 SSH 机器，从常用目录或远程账号主目录打开，文件下载按块读取。',
       'SSH 和 Git 的文件行可直接下载，文件夹行会打成 ZIP。SSH 目录最多 5,000 个文件，由桌面分块下载后打包；GitLab ZIP 流式下载。共享文件夹的下载在「…」里。',
       '老的「每名员工各一份」的空目录 / 上传资源已经自动转成共享文件夹。',
-      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: shared}} 加共享文件夹; project_file_list / project_file_download / project_file_upload / project_file_delete 读写有权限的项目共享文件夹。',
+      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: shared}} 加共享文件夹; project_file_list / project_file_download / project_file_upload / project_file_delete 读写有权限的项目共享文件夹。用 local_path 流式上传工位文件，单文件上传和下载上限 512 MiB，文件夹容量 2 GiB。目录打包下载时源文件合计最多 20 MiB。',
     ].join(' '),
   },
   {

@@ -26,6 +26,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from awb_common.admin import platform_settings
 from awb_common.objectstore import ObjectNotFound
+from awb_common.team_attachments import MAX_BLOB_BYTES
 from awb_cp.client_release import ClientReleaseError, _UploadReader
 from awb_cp.team import image_thumbnails, models as tm, project_access as access
 from awb_cp.team.image_metadata import IMAGE_HEADER_LIMIT, image_size, may_have_image_header
@@ -44,10 +45,6 @@ from awb_cp.team.core import (
 )
 
 log = logging.getLogger(__name__)
-
-#: 单个文件上限（项目 zip 也走这里）
-MAX_BLOB_BYTES = 512 * 1024 * 1024
-
 
 class _BlobUploadReader(_UploadReader):
     def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, limit: int, *, capture_image: bool):

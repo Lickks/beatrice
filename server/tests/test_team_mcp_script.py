@@ -29,7 +29,7 @@ class FakeNode:
         class H(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 size = int(self.headers["Content-Length"])
-                if self.path.endswith("/attachments"):
+                if self.path.endswith(("/attachments", "/project-files")):
                     digest = hashlib.sha256()
                     remaining = size
                     while remaining:
@@ -38,14 +38,27 @@ class FakeNode:
                             return
                         digest.update(chunk)
                         remaining -= len(chunk)
-                    args = json.loads(self.headers["X-Team-Attachment"])
-                    args["content_type"] = self.headers["Content-Type"]
-                    body = {"token": self.headers["X-Team-Token"], "name": "attachment_upload", "args": args,
+                    project_file = self.path.endswith("/project-files")
+                    args = json.loads(self.headers["X-Team-Project-File" if project_file else "X-Team-Attachment"])
+                    if not project_file:
+                        args["content_type"] = self.headers["Content-Type"]
+                    body = {"token": self.headers["X-Team-Token"],
+                            "name": "project_file_upload" if project_file else "attachment_upload", "args": args,
                             "size_bytes": size, "sha256": digest.hexdigest()}
                 else:
                     body = json.loads(self.rfile.read(size))
                 node.requests.append((self.path, body))
                 args = body.get("args") or {}
+                if body.get("token") == TOKEN and body.get("name") == "project_file_download":
+                    data = b"shared file"
+                    digest = hashlib.sha256(data).hexdigest() if args["path"] != "corrupt" else "0" * 64
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("X-Team-Project-File",
+                                     json.dumps({"filename": "shared.txt", "size_bytes": len(data), "sha256": digest}))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if body.get("token") == TOKEN and body.get("name") == "attachment_download":
                     data = b"file body"
                     size = len(data) + (1 if args.get("attachment_id") == "truncated" else 0)
@@ -68,6 +81,8 @@ class FakeNode:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            do_PUT = do_POST
 
             def log_message(self, *_: Any) -> None:
                 pass
@@ -218,6 +233,32 @@ def test_attachment_mcp_streams_a_report_above_the_json_cap(tmp_path: Path) -> N
         assert path.endswith("/attachments") and len(node.requests) == 1
         assert uploaded["size_bytes"] == len(data)
         assert uploaded["sha256"] == hashlib.sha256(data).hexdigest()
+    finally:
+        node.server.shutdown()
+
+
+
+def test_project_file_mcp_streams_upload_and_verifies_download(tmp_path: Path) -> None:
+    node = FakeNode()
+    try:
+        document = tmp_path / "report.html"
+        document.write_bytes(b"x" * (31 * 1024 * 1024))
+        env = {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}
+        out, _, _ = run_session([
+            call(1, "project_file_upload", {"local_path": document.name, "resource_id": "project1", "path": "报告/01.html"}),
+            call(2, "project_file_download", {"resource_id": "project1", "path": "report.html"}),
+        ], env, tmp_path)
+        assert payload(out[1])["args"] == {"resource_id": "project1", "path": "报告/01.html"}
+        url, uploaded = next(row for row in node.requests if row[1]["name"] == "project_file_upload")
+        assert url.endswith("/project-files") and uploaded["size_bytes"] == document.stat().st_size
+        saved = tmp_path / "shared.txt"
+        assert payload(out[2])["path"] == str(saved) and saved.read_bytes() == b"shared file"
+        saved.write_bytes(b"previous valid copy")
+        out, _, _ = run_session([call(1, "project_file_download", {"resource_id": "project1", "path": "corrupt"})],
+                                env, tmp_path)
+        assert payload(out[1])["code"] == "DOWNLOAD_FAILED"
+        assert saved.read_bytes() == b"previous valid copy"
+        assert list(tmp_path.glob(".attachment-*")) == []
     finally:
         node.server.shutdown()
 

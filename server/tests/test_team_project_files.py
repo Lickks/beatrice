@@ -15,7 +15,7 @@ import pytest
 
 from awb_cp.team import models as tm
 from awb_cp.team import project_files, vcs
-from awb_cp.team.core import iso
+from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
 from test_team_projects import MACHINE, call, setup
 
 
@@ -195,11 +195,92 @@ def test_employee_tools_read_and_write_the_shared_folder() -> None:
         project_file_upload(s, x.h.ctx, ident, {"resource_id": f.id, "path": "notes/a.md", "content": "hello"})
         assert project_file_list(s, x.h.ctx, ident, {"resource_id": f.id})["entries"][0]["name"] == "notes"
         got = project_file_download(s, x.h.ctx, ident, {"resource_id": f.id, "path": "notes/a.md"})
-        assert base64.b64decode(got["content_base64"]) == b"hello" and got["filename"] == "a.md"
+        assert json.loads(got.headers["X-Team-Project-File"]) == {
+            "filename": "a.md", "size_bytes": 5, "sha256": sha(b"hello"),
+        }
         folder = project_file_download(s, x.h.ctx, ident, {"resource_id": f.id, "path": "notes"})
-        assert folder["filename"] == "notes.zip"
+        assert json.loads(folder.headers["X-Team-Project-File"])["filename"] == "notes.zip"
+        folder.close_source()
         project_file_delete(s, x.h.ctx, ident, {"resource_id": f.id, "path": "notes"})
     assert ls(x, f, x.bob) == []
+
+
+
+def tool_upload_headers(x, f, path, run_id):
+    token = new_token("trt")
+    with x.h.ctx.session() as session:
+        session.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=x.emp,
+                                    created_at=iso(), expires_at=iso_after(3600), space_id="tsp"))
+    return {**x.h.default_node["headers"], "X-Team-Token": token,
+            "X-Team-Project-File": json.dumps({"resource_id": f.id, "path": path})}
+
+
+def test_employee_streams_large_shared_file_both_ways() -> None:
+    from fastapi.testclient import TestClient
+
+    from awb_cp.app import _BodySizeLimit
+
+    x = setup()
+    f = shared(x)
+    run_id = run_for(x)
+    url, path = "/team/node/v1/project-files", "报告/验证.html"
+    headers = tool_upload_headers(x, f, path, run_id)
+    token = headers["X-Team-Token"]
+    with TestClient(_BodySizeLimit(x.h.app)) as client:
+        assert client.put(url, headers={**headers, "X-Team-Token": "bad"}, content=b"file").status_code == 403
+        other = x.h.add_node("other-node")
+        assert client.put(url, headers={**headers, **other["headers"]}, content=b"file").status_code == 403
+        too_large = {**headers, "Content-Length": str(project_files.MAX_FILE_BYTES + 1)}
+        assert client.put(url, headers=too_large, content=b"x").status_code == 413
+        block = b"x" * (1024 * 1024)
+        result = client.put(url, headers=headers, content=(block for _ in range(31)))
+        assert result.status_code == 200, result.text
+        assert result.json()["result"]["run_id"] == run_id
+        args = {"resource_id": f.id, "path": path}
+        download = client.post("/team/node/v1/tool", headers=x.h.default_node["headers"],
+                               json={"name": "project_file_download", "token": token, "args": args})
+        assert download.status_code == 200, download.text
+        metadata = json.loads(download.headers["X-Team-Project-File"])
+        assert metadata == {"filename": "验证.html", "size_bytes": len(block) * 31, "sha256": sha(download.content)}
+        assert download.content == block * 31
+        args["path"] = "报告"
+        folder = client.post("/team/node/v1/tool", headers=x.h.default_node["headers"],
+                             json={"name": "project_file_download", "token": token, "args": args})
+        assert folder.status_code == 400 and folder.json()["code"] == "TOO_LARGE"
+
+
+def test_employee_upload_rechecks_revision_and_run_before_commit(monkeypatch, object_store) -> None:
+    x = setup()
+    f = shared(x)
+    run_id = run_for(x)
+    path, url = "a.txt", "/team/node/v1/project-files"
+    headers = tool_upload_headers(x, f, path, run_id)
+    put(x, f, x.bob, path, b"initial")
+    store = object_store.put_stream
+
+    def edit_during_write(*args, **kwargs):
+        store(*args, **kwargs)
+        with x.h.ctx.session() as session:
+            row = project_files.shared_resource(session, f.id)
+            project_files.save_bytes(session, x.h.ctx, row, path, b"the other writer", base=None,
+                                     actor_type="member", actor_id=x.bob["id"])
+
+    monkeypatch.setattr(object_store, "put_stream", edit_during_write)
+    conflict = x.h.client.put(url, headers=headers, content=b"employee")
+    assert conflict.status_code == 409 and conflict.json()["code"] == "team_project_file_conflict"
+    assert content(x, f, x.bob, path) == b"the other writer"
+    assert len(object_store.objects) == 2
+
+    def revoke_during_write(*args, **kwargs):
+        store(*args, **kwargs)
+        with x.h.ctx.session() as session:
+            session.get(tm.TeamRun, run_id).status = "cancelled"
+
+    monkeypatch.setattr(object_store, "put_stream", revoke_during_write)
+    rejected = x.h.client.put(url, headers=headers, content=b"after revocation")
+    assert rejected.status_code == 403 and rejected.json()["code"] == "team_run_token_invalid"
+    assert content(x, f, x.bob, path) == b"the other writer"
+    assert len(object_store.objects) == 2
 
 
 def test_employee_download_reports_lost_content(object_store) -> None:

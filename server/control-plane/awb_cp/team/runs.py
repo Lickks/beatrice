@@ -2609,7 +2609,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if token.startswith(SOLO_TOKEN_PREFIX):
                 result = solo_tokens.call(ctx, session, token, name, args)
                 return result if isinstance(result, Response) else ok(result)
-            ident = service.resolve_token(session, token, node_id=node_id if name == "attachment_download" else None)
+            ident = service.resolve_token(session, token, node_id=node_id if name in {"attachment_download", "project_file_download"} else None)
             spec = ctx.tools.get(name)
             if spec is None or not ctx.tools.is_visible(spec, session, ident):
                 raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",

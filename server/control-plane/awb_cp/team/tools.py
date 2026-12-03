@@ -1740,41 +1740,21 @@ def project_file_list(session: Session, ctx: TeamContext, ident: RunIdentity, ar
 
 
 @_tool("project_file_download", "project", "Download a file from a project's shared folder into output_dir (default: "
-       "your working directory); a folder path downloads the folder as a .zip. Returns the saved path.", {
+       "your working directory). Single files are streamed up to 512 MiB; a folder downloads as a .zip "
+       "when its files total at most 20 MiB. Returns the saved path.", {
            "resource_id": _SHARED_ID, "path": _SHARED_PATH,
            "output_dir": _p("string", "Directory to save into, relative to your working directory")},
        required=("resource_id", "path"))
 def project_file_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    import io
-    import posixpath
-    import zipfile
-
     from awb_cp.team import project_files
 
     res = _shared(session, ident, args["resource_id"])
-    where = project_files.norm_path(args["path"])
-    rows = [r for r in project_files._subtree(session, res.id, where) if r.kind == "file"]  # noqa: SLF001
-    if not rows:
-        raise TeamNotFound(f"{where!r} not found", "team_project_file_not_found")
-    if sum(int(r.size_bytes) for r in rows) > MAX_TOOL_BYTES:
-        raise TeamError(f"more than {MAX_TOOL_BYTES // (1024 * 1024)} MiB; download single files", "TOO_LARGE")
-    try:
-        if len(rows) == 1 and rows[0].path == where:
-            data, name = ctx.objects.get_bytes(rows[0].object_key), posixpath.basename(where)
-        else:
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
-                for r in rows:
-                    archive.writestr(r.path[len(where) + 1:], ctx.objects.get_bytes(r.object_key))
-            data, name = buf.getvalue(), posixpath.basename(where) + ".zip"
-    except ObjectNotFound:
-        raise TeamNotFound("file content is missing", "team_project_file_not_found") from None
-    return {"filename": name, "size_bytes": len(data), "content_base64": base64.b64encode(data).decode("ascii")}
+    return project_files.tool_download(session, ctx, res, project_files.norm_path(args["path"]))
 
 
 @_tool("project_file_upload", "project", "Write a file into a project's shared folder (creates it, or replaces it; "
-       "the old version stays in its history). Give local_path (a file in your working directory, read by the tool "
-       "bridge) or content / content_base64.", {
+       "the old version stays in its history). Give local_path (streams a workdir file up to 512 MiB) or small inline "
+       "content / content_base64. If a same-name file changes during streaming, the tool returns a conflict.", {
            "resource_id": _SHARED_ID, "path": _SHARED_PATH,
            "local_path": _p("string", "Local file to upload, relative to your working directory"),
            "content": _p("string", "Text file content"), "content_base64": _p("string", "File content, base64")},
@@ -1784,8 +1764,13 @@ def project_file_upload(session: Session, ctx: TeamContext, ident: RunIdentity, 
 
     res = _shared(session, ident, args["resource_id"])
     where = project_files.norm_path(args["path"])
+    if sum(key in args for key in ("local_path", "content_base64", "content")) != 1 or "local_path" in args:
+        raise _bad("give exactly one of local_path through the MCP bridge, content, or content_base64")
     if args.get("content_base64") is not None:
-        data = base64.b64decode(str(args["content_base64"]))
+        try:
+            data = base64.b64decode(args["content_base64"], validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise _bad("content_base64 is not valid base64") from error
     elif args.get("content") is not None:
         data = str(args["content"]).encode("utf-8")
     else:
@@ -2709,7 +2694,7 @@ def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, a
        "A digital employee can download private attachments from its current chat. "
        "The file is streamed into output_dir (default: your working directory) and its path is returned. "
        "Folders sent in Team chat arrive as ZIP attachments. "
-       "The desktop app previews HTML attachments up to 8 MiB; larger HTML files can be downloaded. "
+       "The desktop app previews HTML attachments up to 16 MiB; larger HTML files can be downloaded. "
        "Images and files embedded in an issue description or comment appear in its Markdown as "
        "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
            "attachment_id": _p("string", "Attachment id (or blob id) from a task, comment, or chat message; the <id> of an `attachment://<id>` link"),
