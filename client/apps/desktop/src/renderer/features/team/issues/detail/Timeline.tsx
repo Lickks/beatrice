@@ -594,15 +594,16 @@ const CommentCard = memo(function CommentCard({
   const [logShown, setShowLog] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const sourceRun = kind !== 'system' && comment.source_run_id ? runs.find((r) => r.id === comment.source_run_id) : undefined;
+  const focus = useCommentFocus();
+  const targeted = focus.target === comment.id;
   // 查找词在收起的正文 / 报错原文里时跟着展开
   const found = useFindHit(() => [displayMentions(text)]);
-  const open = expanded || found;
+  const open = expanded || found || (targeted && focus.isSearchTarget);
   const showLog = logShown || found;
   const ctx = useContextMenu();
-  const focus = useCommentFocus();
   useEffect(() => {
-    if (focus.target === comment.id) setOpen(true);
-  }, [focus.target, comment.id]);
+    if (targeted && !focus.isSearchTarget) setOpen(true);
+  }, [targeted, focus.isSearchTarget]);
   const highlight = focus.highlighted === comment.id && 'rounded-md bg-[color-mix(in_srgb,var(--accent-cta-bg)_10%,transparent)]';
   const subIssue = focus.onCreateSubIssue && kind === 'comment' ? focus.onCreateSubIssue : undefined;
   const me = catalog.me;
