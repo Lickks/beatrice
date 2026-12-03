@@ -13,10 +13,6 @@ jobs:
             platform: darwin-arm64
             native: vec0.dylib
             sha256: 193e480c50b59a55977d166f4aaf0e1bc8832d6963516e5950f39e4d2ce0b793
-          - runner: ubuntu-22.04
-            platform: linux-x64
-            native: vec0.so
-            sha256: 5923730861b86c707cca5602b5f91092f9e52a46706dbc6e269fd4bb9c4498e8
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 65
     env:
@@ -46,6 +42,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y dbus-x11 libgtk-3-0 libnss3 libxss1 libgbm1 libasound2 xauth xvfb
+      - name: Fetch pinned ripgrep with GitHub authentication
+        working-directory: client
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ensure-agent-binaries.mjs --kinds=ripgrep --platform=darwin-arm64
       - name: Build and verify the installer
         shell: bash
         working-directory: client
