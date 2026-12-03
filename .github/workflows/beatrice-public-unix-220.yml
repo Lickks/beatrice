@@ -1,0 +1,123 @@
+name: Beatrice public macOS and Linux 2.2.0
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin-arm64
+            native: vec0.dylib
+            sha256: 193e480c50b59a55977d166f4aaf0e1bc8832d6963516e5950f39e4d2ce0b793
+          - runner: ubuntu-22.04
+            platform: linux-x64
+            native: vec0.so
+            sha256: 5923730861b86c707cca5602b5f91092f9e52a46706dbc6e269fd4bb9c4498e8
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    env:
+      BEATRICE_BUILD_FLAVOR: awb
+      BEATRICE_PUBLIC_BUILD: "1"
+      AWB_CONTROL_PLANE_URL: ""
+      CINDY_AUTH_REGION: cn
+      XDT_MIGRATION_BASE_REF: HEAD
+      XDT_DESKTOP_LOW_MEMORY_BUILD: "1"
+      npm_config_registry: https://registry.npmjs.org
+      EXPECTED_SHA: 6d796450e32cb7b4303ba92ed3941fcda15b2ba4
+      RELEASE_PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v2.2.0
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.3.14"
+      - name: Install Linux packaging and desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-x11 libgtk-3-0 libnss3 libxss1 libgbm1 libasound2 xauth xvfb
+      - name: Build and verify the installer
+        shell: bash
+        working-directory: client
+        env:
+          VEC_NAME: ${{ matrix.native }}
+          VEC_SHA: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          file="apps/desktop/native/sqlite-vec/$RELEASE_PLATFORM/$VEC_NAME"
+          test "$(shasum -a 256 "$file" | cut -d ' ' -f 1)" = "$VEC_SHA"
+          bun run install:deps
+          (
+            cd apps/desktop
+            bun -e 'import { loadConfigFromFile } from "vite"; const result = await loadConfigFromFile({command:"build",mode:"production"},"vite.main.config.ts"); if (result.config.define["process.env.AWB_CONTROL_PLANE_URL"] !== JSON.stringify("")) throw Error("Public package embeds a server URL");'
+          )
+          if [[ "$RELEASE_PLATFORM" = linux-x64 ]]; then
+            dbus-run-session -- xvfb-run -a bun run release:package -- --region cn --version 2.2.0 --no-sign
+            archive=apps/desktop/out/Beatrice-linux-x64/resources/app.asar
+          else
+            bun run release:package -- --region cn --version 2.2.0 --no-sign
+            archive=apps/desktop/out/Beatrice-darwin-arm64/Beatrice.app/Contents/Resources/app.asar
+          fi
+          node --input-type=module - "$archive" <<'JS'
+          import fs from 'node:fs';
+          const pattern = /bgintech[.]local|10[.]0[.](?:9|53)[.][0-9]+/i;
+          let previous = '';
+          for await (const chunk of fs.createReadStream(process.argv[2])) {
+            const text = previous + chunk.toString('latin1');
+            if (pattern.test(text)) throw Error('Packaged desktop contains a known internal address');
+            previous = text.slice(-64);
+          }
+          JS
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          const root = 'release/2.2.0/client/' + process.env.RELEASE_PLATFORM;
+          const info = JSON.parse(fs.readFileSync(root + '/build-info.json', 'utf8'));
+          if (info.version !== '2.2.0' || info.commitSha !== process.env.EXPECTED_SHA || info.platformKey !== process.env.RELEASE_PLATFORM) throw Error('Build metadata mismatch');
+          JS
+          cd "release/2.2.0/client/$RELEASE_PLATFORM"
+          if [[ "$RELEASE_PLATFORM" = linux-x64 ]]; then
+            dpkg-deb -f beatrice-2.2.0-amd64.deb Architecture | grep -qx amd64
+            shasum -a 256 beatrice-2.2.0-amd64.deb > beatrice-2.2.0-amd64.deb.sha256
+            shasum -a 256 beatrice-2.2.0-linux-x64.tar.gz > beatrice-2.2.0-linux-x64.tar.gz.sha256
+          else
+            shasum -a 256 beatrice-2.2.0-macos-arm64.app.zip > beatrice-2.2.0-macos-arm64.app.zip.sha256
+          fi
+      - name: Attach only installers and checksums
+        shell: bash
+        working-directory: client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Lickks/beatrice/git/ref/tags/v2.2.0 --jq '.object.sha')" = "$EXPECTED_SHA"
+          cd "release/2.2.0/client/$RELEASE_PLATFORM"
+          if [[ "$RELEASE_PLATFORM" = linux-x64 ]]; then
+            files=(beatrice-2.2.0-amd64.deb beatrice-2.2.0-linux-x64.tar.gz)
+          else
+            files=(beatrice-2.2.0-macos-arm64.app.zip)
+          fi
+          for file in "${files[@]}"; do
+            shasum -a 256 -c "$file.sha256"
+            for item in "$file" "$file.sha256"; do
+              digest=$(shasum -a 256 "$item" | cut -d ' ' -f 1)
+              existing=$(gh api repos/Lickks/beatrice/releases/463181490/assets --jq ".[] | select(.name==\"$item\") | .digest")
+              if [[ -z "$existing" ]]; then
+                gh release upload v2.2.0 "$item" --repo Lickks/beatrice
+              else
+                test "$existing" = "sha256:$digest"
+              fi
+              actual=$(gh api repos/Lickks/beatrice/releases/463181490/assets --jq ".[] | select(.state==\"uploaded\" and .name==\"$item\") | .digest")
+              test "$actual" = "sha256:$digest"
+            done
+          done
