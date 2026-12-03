@@ -233,9 +233,11 @@ test(acc.case('D-2030', '侧栏只显示最近交付物，全窗口总览可查�
   await viewAll.click();
   const overview = page.getByRole('dialog', { name: /交付物/ });
   await overview.waitFor();
-  const dialogBox = await overview.boundingBox();
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-  assert.ok(dialogBox && dialogBox.width >= viewport.width - 1 && dialogBox.height >= viewport.height - 1);
+  await until(async () => {
+    const box = await overview.boundingBox();
+    return box && box.width >= viewport.width - 1 && box.height >= viewport.height - 1;
+  }, '总览入场动画结束后应占满窗口');
   assert.equal(await overview.getByRole('button', { name: /acc-out-\d+\.txt/ }).count(), 40);
   const image = overview.getByRole('button', { name: imageName, exact: true });
   const video = overview.getByRole('button', { name: videoName, exact: true });
@@ -257,10 +259,9 @@ test(acc.case('D-2030', '侧栏只显示最近交付物，全窗口总览可查�
   await player.waitFor();
   await page.waitForFunction(() => document.querySelector('[data-team-preview] video')?.readyState >= 2);
   assert.ok(await player.evaluate((element) => element.controls));
-  const playerBox = await player.boundingBox();
-  assert.ok(playerBox, '预览播放器没有显示');
   // Chromium 的原生播放按钮在控制条左侧、进度条上方。
-  const playButton = { x: 24, y: playerBox.height - 48 };
+  const playerHeight = await player.evaluate((element) => element.clientHeight);
+  const playButton = { x: 24, y: playerHeight - 48 };
   await player.hover({ position: playButton });
   await player.click({ position: playButton });
   await until(() => player.evaluate((element) => !element.paused && element.currentTime > 0.2), '点击原生播放按钮后进度没有推进');
