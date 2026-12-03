@@ -214,7 +214,12 @@ def main():
         reserve_batch = None
         if args.resource == "lab" and os.name == "posix":
             from team_resource_lease import reserve as reserve_batch
+            from task_desktop_job import dispatch_reserved, reconcile_jobs
+            reconcile_jobs(args.db)
         envelope = report(args, lock_free, now=int(time.time()), reserve_batch=reserve_batch)
+        if envelope and args.resource == "lab" and os.name == "posix":
+            if not dispatch_reserved(envelope):
+                envelope = None
         receipts = notify(args.db, webhook, envelope, signing_secret, args.retry_delivery) if envelope else []
         for receipt in receipts:
             log_message(f"资源交接投递 {receipt['delivery_id']} 状态 {receipt['status']}")
