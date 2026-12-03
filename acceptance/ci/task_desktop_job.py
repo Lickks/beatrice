@@ -15,6 +15,7 @@ import time
 
 ROOT = Path.home() / "beatrice-desktop-linux" / "task-jobs"
 RUNNER = Path(__file__).resolve().with_name("task_lab.py")
+LEASE = Path.home() / "beatrice-lab" / "tools" / "team_resource_lease.py"
 
 
 def write_json(path, value):
@@ -32,15 +33,23 @@ def run(job, lock_fd):
     env["ACC_WEEKLY"] = "1" if request["weekly"] else "0"
     env.setdefault("ELECTRON_MIRROR", "https://npmmirror.com/mirrors/electron/")
     env["PYTHONUNBUFFERED"] = "1"
+    command = [sys.executable, str(RUNNER), request["task"], request["sha"], "--desktop", *request["files"]]
+    if request.get("peer_window"):
+        command.append("--peer-window")
+    if request.get("ticket"):
+        lease = [sys.executable, str(LEASE), "--issue", request["task"], "--ticket", request["ticket"],
+                 "--run-id", request["run_id"], "--task-desktop-version", request["sha"]]
+        if request.get("previous_ticket"):
+            lease.extend(("--previous-ticket", request["previous_ticket"], "--previous-run", request["previous_run"]))
+        command = [*lease, "--", *command]
     code = 1
     try:
         deadline = time.monotonic() + 900
         while True:
             code = subprocess.run(
-                [sys.executable, str(RUNNER), request["task"], request["sha"], "--desktop", *request["files"]],
-                env=env, stdin=subprocess.DEVNULL, pass_fds=(lock_fd,), check=False,
+                command, env=env, stdin=subprocess.DEVNULL, pass_fds=(lock_fd,), check=False,
             ).returncode
-            if code != 75 or time.monotonic() >= deadline:
+            if code != 75 or request.get("ticket") or time.monotonic() >= deadline:
                 break
             print("独立 lab 暂无名额，30 秒后复查。", flush=True)
             time.sleep(30)
@@ -74,6 +83,11 @@ def main():
     start.add_argument("--case", action="append", default=[])
     start.add_argument("--weekly", action="store_true")
     start.add_argument("--attempt", type=int, default=1)
+    start.add_argument("--peer-window", action="store_true")
+    start.add_argument("--ticket")
+    start.add_argument("--run-id")
+    start.add_argument("--previous-ticket")
+    start.add_argument("--previous-run")
     status = commands.add_parser("status")
     status.add_argument("id")
     worker = commands.add_parser("_run", help=argparse.SUPPRESS)
@@ -86,10 +100,20 @@ def main():
                 or not re.fullmatch(r"[a-f0-9]{40}", args.sha)
                 or not all(re.fullmatch(r"acceptance/desktop/[\w.-]+\.test\.mjs", f) for f in args.files)
                 or not all(re.fullmatch(r"D-\d+", case) for case in args.case)
-                or args.attempt < 1):
+                or args.attempt < 1
+                or bool(args.ticket) != bool(args.run_id)
+                or bool(args.previous_ticket) != bool(args.previous_run)
+                or args.previous_ticket and not args.ticket
+                or any(ticket and not re.fullmatch(r"[a-f0-9]{32}", ticket)
+                       for ticket in (args.ticket, args.previous_ticket))):
             parser.error("请提供任务号、完整提交、桌面用例路径和有效的用例编号")
         request = {key: value for key, value in vars(args).items() if key != "command"}
-        args.id = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()[:32]
+        for key in ("peer_window", "ticket", "run_id", "previous_ticket", "previous_run"):
+            if not request[key]:
+                del request[key]
+        # The same ticket and attempt only create one job, even when Team reconnects.
+        identity = {key: value for key, value in request.items() if key not in ("run_id", "previous_run", "previous_ticket")}
+        args.id = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:32]
         job = ROOT / args.id
         ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
         job.mkdir(mode=0o700, exist_ok=True)

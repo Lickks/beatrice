@@ -1,8 +1,12 @@
 from argparse import Namespace
 from pathlib import Path
+import fcntl
+import json
+import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -128,6 +132,89 @@ class ResourceLeaseTest(unittest.TestCase):
         self.assertEqual(candidate["batch_state"], "needs_restore")
         self.assertEqual(self.entry_result("linux-desktop.lock"), 0)
         self.assertEqual(self.entry_result("lab.lock"), 0)
+
+    def test_six_independent_desktop_cards_wait_for_real_locks_and_continue_after_failure(self):
+        version = "b" * 40
+        items = [dict(issue=f"DEV-{n}", ticket=uuid4().hex, mode="exclusive", version=version)
+                 for n in range(1, 7)]
+        for item in items:
+            result = execute(Namespace(action="enqueue", db=self.args.db, resource="lab",
+                                       task_desktop=True, **item), now=self.now)
+            self.assertEqual((result["state"], result["ready"]), ("waiting", []))
+        self.now += 61
+        names = ("task-lab-capacity.lock", "linux-desktop.lock")
+        for name in names:
+            with (self.root / name).open("a") as busy:
+                fcntl.flock(busy, fcntl.LOCK_EX)
+                self.assertIsNone(self.watch())
+        with (self.root / "lab.lock").open("a") as batch:
+            fcntl.flock(batch, fcntl.LOCK_EX)
+            for index, item in enumerate(items):
+                [candidate] = self.watch()["eventPayload"]["reserved"]
+                self.assertEqual(candidate["ticket"], item["ticket"])
+                self.assertNotIn("batch_state", candidate)
+                for name in names:
+                    self.assertNotEqual(self.entry_result(name), 0)
+                args = Namespace(db=self.args.db, resource="lab", action="claim", issue=item["issue"],
+                                 ticket=item["ticket"], run_id="run-" + item["issue"])
+                with self.assertRaisesRegex(ValueError, "持锁领取独立桌面票"):
+                    execute(args, now=self.now)
+                args.previous_ticket = args.previous_run = None
+                args.task_desktop_version = version
+                exit_code = 1 if index == 1 else 0
+                args.command = ["sh", "-ec", 'flock -n "$ACC_TEAM_TASK_CAPACITY_FD"; '
+                                'flock -n "$ACC_TEAM_LINUX_DESKTOP_FD"; exit "$1"', "_", str(exit_code)]
+                self.assertEqual(run(args), exit_code)
+                self.assertEqual(self.change("status", item)["state"], "absent")
+                self.now += 61
+        self.assertIsNone(self.watch())
+        for name in names:
+            self.assertEqual(self.entry_result(name), 0)
+
+    def test_detached_job_reuses_ticket_across_team_runs_until_result(self):
+        ci = Path(__file__).resolve().parent
+        tools = self.root / "beatrice-lab" / "tools"
+        tools.mkdir(parents=True)
+        for name in ("team_resource_lease.py", "team_resource_queue.py"):
+            shutil.copy(ci / name, tools / name)
+        launcher = shutil.copy(ci / "task_desktop_job.py", self.root)
+        (self.root / "task_lab.py").write_text(
+            "import os, sys, time\nfrom pathlib import Path\n"
+            "root = Path.home()\n"
+            "(root / 'test-running').write_text(os.environ['ACC_CASE'])\n"
+            "for _ in range(150):\n"
+            "    if (root / 'test-stop').exists(): sys.exit(1)\n"
+            "    time.sleep(0.02)\n"
+            "sys.exit(2)\n"
+        )
+        self.addCleanup((self.root / "test-stop").touch)
+        self.args.db = self.root / ".beatrice-locks" / "team-resource-queue.sqlite3"
+        item = dict(issue="TEST-2", ticket=uuid4().hex, mode="exclusive", version="b" * 40)
+        execute(Namespace(action="enqueue", db=self.args.db, resource="lab", task_desktop=True, **item), now=self.now)
+        self.now += 61
+        self.watch()
+        start = ["start", item["issue"], item["version"], "acceptance/desktop/teamchat.test.mjs",
+                 "--case", "D-2314", "--peer-window", "--ticket", item["ticket"]]
+
+        def launch(*args):
+            return json.loads(subprocess.check_output([sys.executable, launcher, *args],
+                                                      env={**os.environ, "HOME": str(self.root)}, timeout=5))
+
+        first = launch(*start, "--run-id", "run-original")
+        for _ in range(100):
+            if (self.root / "test-running").exists():
+                break
+            time.sleep(0.02)
+        self.assertEqual((self.root / "test-running").read_text(), "(D-2314)")
+        second = launch(*start, "--run-id", "run-resumed")
+        self.assertEqual((second["id"], second["status"]), (first["id"], "running"))
+        (self.root / "test-stop").touch()
+        for _ in range(50):
+            result = launch("status", first["id"])
+            if result["status"] == "finished":
+                break
+        self.assertEqual(result["exit_code"], 1)
+        self.assertEqual(execute(Namespace(action="status", db=self.args.db, resource="lab", **item))["state"], "absent")
 
 
 if __name__ == "__main__":

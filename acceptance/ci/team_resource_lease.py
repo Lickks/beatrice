@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the actual 227 batch locks until the matching queue ticket takes them."""
+"""Keep the actual 227 workbench locks until the matching queue ticket takes them."""
 
 import argparse
 from contextlib import ExitStack
@@ -13,7 +13,7 @@ import sys
 import time
 from uuid import UUID
 
-from team_resource_queue import batch_readiness, execute, held_batch_socket
+from team_resource_queue import batch_readiness, execute, held_batch_socket, lease_locks
 
 
 def reserve(db, item, *, recovering=False):
@@ -40,22 +40,18 @@ def _reserve(db, item, recovering):
 
     path.parent.mkdir(mode=0o700, exist_ok=True)
     with ExitStack() as stack:
-        files = []
-        if item["mode"] == "exclusive":
-            files.append(("linux-desktop.lock", fcntl.LOCK_EX))
-        shared = item["mode"] == "shared" and not recovering
-        files.append(("lab.lock", fcntl.LOCK_SH if shared else fcntl.LOCK_EX))
         fds = []
-        for name, mode in files:
+        for name, shared in lease_locks(item, recovering):
             fd = stack.enter_context((db.parent / name).open("a")).fileno()
             try:
-                fcntl.flock(fd, mode | fcntl.LOCK_NB)
+                fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
             except BlockingIOError:
                 return "busy"
             fds.append(fd)
-        state = batch_readiness(db, item["version"], "shared" if shared else "exclusive", held_fd=fds[-1])
-        if state != "ready":
-            return state
+        if not item["task_desktop"]:
+            state = batch_readiness(db, item["version"], "shared" if shared else "exclusive", held_fd=fds[-1])
+            if state != "ready":
+                return state
         wait_state = "waiting" if recovering else "reserved"
         grant = argparse.Namespace(action="grant", db=db, resource="lab", issue=item["issue"], ticket=item["ticket"],
                                    expected_state=wait_state, expected_deadline=item["deadline"])
@@ -120,14 +116,20 @@ def hold(db, issue, ticket, state, queue_deadline, deadline, inode, listener_fd,
 def run(args):
     args.resource = "lab"
     args.action = "status"
-    if execute(args)["state"] == "absent":
+    ticket = execute(args)
+    if ticket["state"] == "absent":
         raise ValueError("预留已过期，请从原测试进度重新入队")
+    task_desktop = ticket.get("task_desktop", False)
+    version = getattr(args, "task_desktop_version", None)
+    if task_desktop != bool(version) or version and version != ticket["version"]:
+        raise ValueError("独立桌面票须与作业提交一致")
     path = held_batch_socket(args.db, args.ticket)
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(str(path))
         client.settimeout(5)
         client.sendall(b"R")
         content, fds, _, _ = socket.recv_fds(client, 1, 2)
+    claimed = False
     try:
         if content != b"L" or len(fds) not in (1, 2):
             raise ValueError("未收到工位锁")
@@ -135,15 +137,22 @@ def run(args):
         args.held_batch_fds = fds
         try:
             execute(args)
+            claimed = True
         except (OSError, ValueError, sqlite3.Error) as error:
             raise ValueError(f"{error}。回读本票状态；确认无人领取且本票已失效后结束旧票并按原进度重排") from error
-        names = ("ACC_TEAM_LAB_FD",) if len(fds) == 1 else ("ACC_TEAM_LINUX_DESKTOP_FD", "ACC_TEAM_LAB_FD")
+        if task_desktop:
+            names = ("ACC_TEAM_TASK_CAPACITY_FD", "ACC_TEAM_LINUX_DESKTOP_FD")
+        else:
+            names = ("ACC_TEAM_LAB_FD",) if len(fds) == 1 else ("ACC_TEAM_LINUX_DESKTOP_FD", "ACC_TEAM_LAB_FD")
         env = {**os.environ, **dict(zip(names, map(str, fds)))}
         result = subprocess.run(args.command, env=env, pass_fds=fds, check=False)
         return result.returncode if result.returncode >= 0 else 128 - result.returncode
     finally:
         for fd in fds:
             os.close(fd)
+        if claimed and task_desktop:
+            args.action = "finish"
+            execute(args)
 
 
 def main(argv):
@@ -158,6 +167,7 @@ def main(argv):
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--previous-ticket", type=lambda value: UUID(value).hex)
     parser.add_argument("--previous-run")
+    parser.add_argument("--task-desktop-version")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.command[:1] == ["--"]:
@@ -167,7 +177,7 @@ def main(argv):
     try:
         return run(args)
     except (ValueError, OSError, sqlite3.Error) as error:
-        parser.exit(75, f"未能接手批测工位：{error}\n")
+        parser.exit(75, f"未能接手工位：{error}\n")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,27 @@ import task_lab
 
 
 class TaskLabTest(unittest.TestCase):
+    def test_peer_window_uses_the_same_lease_and_only_exposes_task_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lab = task_lab.Lab(Path(directory), "task-7", "a" * 40)
+            peer = {
+                "Config": {"Labels": {task_lab.RESOURCE_LABEL: lab.name}},
+                "NetworkSettings": {"Networks": {lab.name: {"IPAddress": "192.168.12.3"}}},
+            }
+            info = subprocess.CompletedProcess([], 0, json.dumps([peer]), "")
+            with patch.object(task_lab, "command", side_effect=[None, info, None]) as run:
+                address = task_lab.desktop_peer(lab.sha, lab, {}, (8,))
+            self.assertEqual(address, "http://192.168.12.3:9333")
+            self.assertEqual(run.call_args_list[0].kwargs["pass_fds"], (8,))
+            self.assertEqual(run.call_args_list[0].kwargs["env"]["ACC_TASK_LAB_PEER"], "1")
+            self.assertEqual(run.call_args_list[2].args[-1], "192.168.12.3")
+            peer["Config"]["Labels"] = {}
+            mismatch = subprocess.CompletedProcess([], 0, json.dumps([peer]), "")
+            with patch.object(task_lab, "command", side_effect=[None, mismatch]) as run:
+                with self.assertRaisesRegex(RuntimeError, "对照窗口不属于"):
+                    task_lab.desktop_peer(lab.sha, lab, {}, (8,))
+            self.assertEqual(run.call_count, 2)
+
     def test_model_bootstrap_uses_only_the_shared_test_gateway(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)

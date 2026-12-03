@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+from ipaddress import IPv4Address
 import hashlib
 import json
 import os
@@ -39,10 +40,11 @@ class Busy(RuntimeError):
     pass
 
 
-def command(*args, check=True, capture=False, env=None, input=None, timeout=1800):
+def command(*args, check=True, capture=False, env=None, input=None, timeout=1800, pass_fds=()):
     try:
         return subprocess.run(args, check=check, text=True, capture_output=capture, env=env,
-                              input=input, stdin=subprocess.DEVNULL if input is None else None, timeout=timeout)
+                              input=input, stdin=subprocess.DEVNULL if input is None else None,
+                              timeout=timeout, pass_fds=pass_fds)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"{' '.join(args[:2])} exited with status {exc.returncode}") from None
     except subprocess.TimeoutExpired:
@@ -50,14 +52,20 @@ def command(*args, check=True, capture=False, env=None, input=None, timeout=1800
 
 
 @contextlib.contextmanager
-def reserve(locks, task_id, desktop):
+def reserve(locks, task_id, desktop, capacity_fd=None):
     with contextlib.ExitStack() as stack:
         task = stack.enter_context((locks / f"task-lab-issue-{task_id}.lock").open("a"))
         try:
             fcntl.flock(task, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Busy("同一任务已有独立 lab 在运行") from None
-        capacity = stack.enter_context((locks / "task-lab-capacity.lock").open("a"))
+        capacity_lock = locks / "task-lab-capacity.lock"
+        if capacity_fd is None:
+            capacity = stack.enter_context(capacity_lock.open("a"))
+        else:
+            if not desktop or not os.path.samestat(os.fstat(capacity_fd), capacity_lock.stat()):
+                raise ValueError("独立桌面作业的容量锁不匹配")
+            capacity = capacity_fd
         try:
             fcntl.flock(capacity, (fcntl.LOCK_EX if desktop else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -566,6 +574,31 @@ def desktop_session(capacity, base_sha, env):
             fcntl.flock(capacity, fcntl.LOCK_UN)
 
 
+def desktop_peer(sha, lab, env, display_fds):
+    peer_env = dict(env, ACC_TASK_LAB_PEER="1", ACC_TASK_LAB_KEEP_WINDOW="1")
+    print("准备独立对照窗口", flush=True)
+    command("bash", str(CI / "linux_selftest.sh"), sha, "--check-window", env=peer_env, pass_fds=display_fds)
+    peer = f"beatrice-selftest-{os.getuid()}-peer"
+    info = json.loads(command("docker", "inspect", peer, capture=True, timeout=15).stdout)[0]
+    if (info["Config"]["Labels"] or {}).get(RESOURCE_LABEL) != lab.name:
+        raise RuntimeError("对照窗口不属于本次独立 lab")
+    address = IPv4Address(info["NetworkSettings"]["Networks"][lab.name]["IPAddress"])
+    # Publish the peer CDP inside this task's private Docker network only.
+    command("docker", "exec", "-d", peer, "node", "-e", """
+const net = require('node:net');
+net.createServer(client => {
+  const browser = net.connect(9222, '127.0.0.1');
+  for (const [stream, other] of [[client, browser], [browser, client]]) {
+    stream.on('error', () => other.destroy());
+    stream.on('close', () => other.destroy());
+    stream.pipe(other);
+  }
+}).listen(9333, process.argv[1]);
+""", str(address), timeout=15)
+    print("对照窗口已就绪", flush=True)
+    return f"http://{address}:9333"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task_id")
@@ -576,9 +609,12 @@ def main(argv=None):
     modes.add_argument("--desktop", nargs="+", metavar="CASE")
     modes.add_argument("--window", action="store_true")
     modes.add_argument("--desktop-session", action="store_true")
+    parser.add_argument("--peer-window", action="store_true")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", args.task_id) or not re.fullmatch(r"[a-f0-9]{40}", args.sha):
         parser.error("请提供任务 ID 和已推送的完整提交号")
+    if args.peer_window and not args.desktop:
+        parser.error("对照窗口仅用于桌面用例")
     desktop = args.window or args.desktop_session or bool(args.desktop)
     locks = Path.home() / ".beatrice-locks"
     locks.mkdir(exist_ok=True)
@@ -586,10 +622,18 @@ def main(argv=None):
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, stop)
     try:
+        leased = os.environ.get("ACC_TEAM_TASK_CAPACITY_FD")
+        desktop_fd = os.environ.get("ACC_TEAM_LINUX_DESKTOP_FD")
+        if leased is not None and (not args.desktop or desktop_fd is None):
+            raise ValueError("持独立桌面工位票时须提交桌面用例")
+        if args.peer_window and leased is None:
+            raise ValueError("双窗口作业须先持独立桌面工位票")
+        capacity_fd = int(leased) if leased is not None else None
+        display_fds = (int(desktop_fd),) if leased is not None else ()
         stdin_script = sys.stdin.read() if args.web == "-" else None
         if stdin_script is not None and not stdin_script.strip():
             raise RuntimeError("未收到网页用例")
-        with reserve(locks, args.task_id, desktop) as capacity, tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
+        with reserve(locks, args.task_id, desktop, capacity_fd) as capacity, tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
             recover_abandoned_labs(locks)
             model_config = shared_model_config(source)
             root = Path(temp)
@@ -614,7 +658,10 @@ def main(argv=None):
                         desktop_session(capacity, args.sha, env)
                     elif desktop:
                         checks = ["--check-window"] if args.window else args.desktop
-                        command("bash", str(CI / "linux_selftest.sh"), args.sha, *checks, env=env)
+                        if args.peer_window:
+                            env["ACC_PEER_CDP_URL"] = desktop_peer(args.sha, lab, env, display_fds)
+                        print("准备主窗口并运行用例", flush=True)
+                        command("bash", str(CI / "linux_selftest.sh"), args.sha, *checks, env=env, pass_fds=display_fds)
                     elif args.web:
                         if args.web == "-":
                             script = stdin_script

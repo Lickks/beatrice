@@ -59,9 +59,14 @@ if [[ -n "$task_network$task_id" ]]; then
   fi
 fi
 state=$HOME/beatrice-desktop-linux/selftest
-repo=$state/repo
 locks=$HOME/.beatrice-locks
 name=beatrice-selftest-$(id -u)
+if [[ ${ACC_TASK_LAB_PEER:-0} == 1 ]]; then
+  [[ -n "$task_network" && "$keep_task_window" == 1 && "$check_window" == true ]] || exit 2
+  state=$state-peer
+  name=$name-peer
+fi
+repo=$state/repo
 mkdir -p "$locks" "$state/runs"
 out=$(mktemp -d "$state/runs/${sha:0:10}.XXXXXX")
 echo "证据目录 $out"
@@ -276,8 +281,11 @@ if (( batch )); then
 fi
 if [[ $check_window == false ]]; then
   start_stage desktop_test
+  if [[ -n ${ACC_PEER_CDP_URL:-} ]]; then
+    docker exec "$name" curl -fsS --retry 3 --retry-connrefused --max-time 3 "$ACC_PEER_CDP_URL/json/version" >/dev/null
+  fi
   docker exec -e ACC_SELFTEST_READY_HASH -e ACC_SELFTEST_READY_SELECTOR -e ACC_SELFTEST_STAGE_LOG="$inside/stages.tsv" \
-    -e ACC_SELFTEST_WINDOW=/opt/selftest-window.mjs -e ACC_SELFTEST_SHA="$sha" -e ACC_CASE -e ACC_WEEKLY -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_RECORD_INPUT -e ACC_REPORT_PATH="$inside/report.xml" \
+    -e ACC_SELFTEST_WINDOW=/opt/selftest-window.mjs -e ACC_SELFTEST_SHA="$sha" -e ACC_CASE -e ACC_WEEKLY -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_RECORD_INPUT -e ACC_PEER_CDP_URL -e ACC_REPORT_PATH="$inside/report.xml" \
     "$name" bash acceptance/ci/desktop_test.sh "$@"
   end_stage
 fi

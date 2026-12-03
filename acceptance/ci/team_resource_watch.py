@@ -37,7 +37,7 @@ def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
     changed = False
     for row in rows:
         if (row["state"] != "reserved" or row["run_id"] is not None
-                or row["deadline"] > now or not lock_free(row["mode"])):
+                or row["deadline"] > now or (not row["task_desktop"] and not lock_free(row["mode"]))):
             continue
         action = "renew" if (row["wait_deadline"] or 0) > now else "discard"
         if execute(argparse.Namespace(action=action, resource=args.resource, db=args.db,
@@ -51,30 +51,38 @@ def report(args, lock_free, *, now, batch_probe=None, reserve_batch=None):
     reservations = [candidate(row) for row in rows
                     if row["state"] == "reserved" and row["deadline"] > now
                     and (row["ticket"] in renewed or row["deadline"] <= now + RESERVATION - HANDOFF_GRACE)
-                    and (row.get("batch") and reserve_batch is not None or lock_free(row["mode"]))]
+                    and (row["task_desktop"] or row["batch"] and reserve_batch is not None or lock_free(row["mode"]))]
     active = [row for row in rows if row["state"] != "waiting"]
     waiting = next((row for row in rows if row["state"] == "waiting" and row["deadline"] > now), None)
     recovery = None
     if (not reservations and len(active) == 1 and active[0]["state"] == "running"
             and active[0]["run_id"] and waiting
             and active[0]["deadline"] <= now + RUN_LIMIT - HANDOFF_GRACE
-            and (waiting.get("batch") and reserve_batch is not None or lock_free("exclusive"))):
+            and (waiting["task_desktop"] or waiting["batch"] and reserve_batch is not None or lock_free("exclusive"))):
         owner = active[0]
         recovery = {"previous": {**candidate(owner), "run_id": owner["run_id"]}, "next": candidate(waiting)}
     if not reservations and recovery is None:
         return None
     candidates = [recovery["next"]] if recovery else reservations
+    independent = {row["ticket"] for row in rows if row["task_desktop"]}
     batch_tickets = {row["ticket"] for row in rows if row.get("batch")}
     observations = {}
     for item in candidates.copy():
-        if item["ticket"] in batch_tickets:
+        if item["ticket"] in independent:
+            if not reserve_batch or reserve_batch(args.db, {**item, "task_desktop": True},
+                                                 recovering=recovery is not None) != "ready":
+                if recovery:
+                    return None
+                reservations.remove(item)
+        elif item["ticket"] in batch_tickets:
             probe = batch_probe or batch_readiness
             key = (item["version"], item["mode"])
             if key in observations and observations[key] != "ready":
                 reservations.remove(item)
                 continue
             if reserve_batch:
-                observations[key] = reserve_batch(args.db, item, recovering=recovery is not None)
+                observations[key] = reserve_batch(args.db, {**item, "task_desktop": False},
+                                                  recovering=recovery is not None)
             elif key not in observations:
                 observations[key] = probe(args.db, *key)
             state = observations[key]
