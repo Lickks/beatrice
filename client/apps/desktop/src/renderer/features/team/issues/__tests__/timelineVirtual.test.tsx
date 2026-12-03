@@ -273,8 +273,8 @@ describe('timeline find', () => {
       ...comment('reply'), parent_id: 'root', thread_root_id: 'root', content: 'Long reply\n'.repeat(30),
     } as TimelineEntry;
     const timeline = [root, reply];
-    const view = (target: string | null, isSearchTarget = false) => (
-      <CommentFocusContext.Provider value={{ target, isSearchTarget, highlighted: null }}>
+    const view = (target: string | null, searchTarget: string | null = null) => (
+      <CommentFocusContext.Provider value={{ target, searchTarget, highlighted: null }}>
         <Timeline {...props} entries={timeline} />
       </CommentFocusContext.Provider>
     );
@@ -283,19 +283,29 @@ describe('timeline find', () => {
 
     const result = render(view(null));
     expect(preview()).not.toBeNull();
-    result.rerender(view('reply', true));
+    result.rerender(view(null, 'reply'));
     expect(content()).not.toBeNull();
     result.rerender(view(null));
     expect(preview()).not.toBeNull();
     expect(content()).toBeNull();
 
     fireEvent.click(preview()!);
-    result.rerender(view('reply', true));
+    result.rerender(view(null, 'reply'));
     result.rerender(view(null));
     expect(content()).not.toBeNull();
 
     fireEvent.click(screen.getByText('comment.collapseComment'));
     expect(preview()).not.toBeNull();
+    result.rerender(view('reply'));
+    expect(content()).not.toBeNull();
+    fireEvent.click(screen.getByText('comment.collapseComment'));
+    result.rerender(view('reply', 'reply'));
+    expect(content()).not.toBeNull();
+    result.rerender(view('reply'));
+    expect(preview()).not.toBeNull();
+    expect(content()).toBeNull();
+
+    result.rerender(view(null));
     result.rerender(view('reply'));
     result.rerender(view(null));
     expect(content()).not.toBeNull();

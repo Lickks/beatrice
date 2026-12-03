@@ -9,10 +9,10 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { scrollParent } from '../../components/scrollFollow';
 
 export interface CommentFocus {
-  /** 要定位的评论 */
+  /** 从通知或深链定位的评论 */
   target: string | null;
   /** 查找结果只在命中期间展开全文 */
-  isSearchTarget?: boolean;
+  searchTarget?: string | null;
   /** 正在高亮的评论（落地后 2.5 秒淡出） */
   highlighted: string | null;
   onCreateSubIssue?: (commentId: string) => void;

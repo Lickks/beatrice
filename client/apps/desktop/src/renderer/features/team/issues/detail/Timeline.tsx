@@ -595,15 +595,14 @@ const CommentCard = memo(function CommentCard({
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const sourceRun = kind !== 'system' && comment.source_run_id ? runs.find((r) => r.id === comment.source_run_id) : undefined;
   const focus = useCommentFocus();
-  const targeted = focus.target === comment.id;
   // 查找词在收起的正文 / 报错原文里时跟着展开
   const found = useFindHit(() => [displayMentions(text)]);
-  const open = expanded || found || (targeted && focus.isSearchTarget);
+  const open = expanded || found || focus.searchTarget === comment.id;
   const showLog = logShown || found;
   const ctx = useContextMenu();
   useEffect(() => {
-    if (targeted && !focus.isSearchTarget) setOpen(true);
-  }, [targeted, focus.isSearchTarget]);
+    if (focus.target === comment.id) setOpen(true);
+  }, [focus.target, comment.id]);
   const highlight = focus.highlighted === comment.id && 'rounded-md bg-[color-mix(in_srgb,var(--accent-cta-bg)_10%,transparent)]';
   const subIssue = focus.onCreateSubIssue && kind === 'comment' ? focus.onCreateSubIssue : undefined;
   const me = catalog.me;
@@ -1001,7 +1000,8 @@ const Thread = memo(function Thread({
   const edits = useContext(TimelineEditsContext);
   const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
   const [jumpOpened, setJumpOpened] = useState(false);
-  const { target } = useCommentFocus();
+  const { target: landingTarget, searchTarget } = useCommentFocus();
+  const target = searchTarget ?? landingTarget;
   // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
   const focusReply = useCallback(() => setFocusToken((n) => n + 1), []);

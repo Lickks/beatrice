@@ -412,7 +412,7 @@ export function IssueDetailBody({
   const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
   const createdToast = useIssueCreatedToast(spaceId);
   const commentFocus = useMemo(
-    () => ({ target: searchTarget ?? focusTarget, isSearchTarget: searchTarget !== null, highlighted, onCreateSubIssue: setSubIssueFrom }),
+    () => ({ target: focusTarget, searchTarget, highlighted, onCreateSubIssue: setSubIssueFrom }),
     [focusTarget, searchTarget, highlighted],
   );
   /** 小地图的讨论：和时间线同样合并掉重复的运行报错，按时间排 */
