@@ -109,6 +109,7 @@ type PreviewProps = {
   onClose: () => void;
   sequence?: PreviewSequence;
   portalContainer?: HTMLElement;
+  refocusVideoOnPlay?: boolean;
 };
 
 export function AttachmentPreview(props: PreviewProps) {
@@ -116,7 +117,7 @@ export function AttachmentPreview(props: PreviewProps) {
   return <PreviewContent key={file.url ?? file.external_image_url ?? file.blob_id} {...props} />;
 }
 
-function PreviewContent({ file: requestedFile, onClose, sequence, portalContainer }: PreviewProps) {
+function PreviewContent({ file: requestedFile, onClose, sequence, portalContainer, refocusVideoOnPlay }: PreviewProps) {
   const [metadata, setMetadata] = useState<PreviewFile | null>(null);
   const [metadataFailed, setMetadataFailed] = useState(false);
   const file = metadata ?? requestedFile;
@@ -333,10 +334,10 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
       src={mediaUrl ?? undefined}
       controls
       className="h-full w-full bg-black object-contain"
-      onPlay={({ currentTarget }) => {
+      onPlay={refocusVideoOnPlay ? ({ currentTarget }) => {
         // Refocus the video host so Escape can reach the dialog from Chromium's native Play button.
         if (currentTarget === currentTarget.ownerDocument.activeElement) currentTarget.focus({ preventScroll: true });
-      }}
+      } : undefined}
     />
   );
   else if (kind === 'audio')
