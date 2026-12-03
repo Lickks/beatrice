@@ -37,19 +37,28 @@ const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/is
 // 1×1 PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-// 64×36 VP9 WebM, three frames of a solid color (generated with FFmpeg).
+// 64×36 VP9 WebM, four seconds at 10 fps (generated with FFmpeg).
 const WEBM = Buffer.from(
-  'GkXfowEAAAAAAAAfQoaBAUL3gQFC8oEEQvOBCEKChHdlYm1Ch4ECQoWBAhhTgGcBAAAAAAACvxFNm3RAO027i1OrhBVJqWZTrIHl' +
-  'TbuMU6uEFlSua1OsggEjTbuMU6uEElTDZ1OsggFqTbuMU6uEHFO7a1OsggKi7AEAAAAAAACbAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
-  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
-  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmAQAAAAAAADIq17GD' +
-  'D0JATYCNTGF2ZjU4LjI0LjEwMFdBjUxhdmY1OC4yNC4xMDBEiYhAcsAAAAAAABZUrmsBAAAAAAAAO64BAAAAAAAAMteBAXPFgQGc' +
-  'gQAitZyDdW5khoVWX1ZQOYOBASPjg4QF9eEA4AEAAAAAAAAGsIFAuoEkElTDZwEAAAAAAADDc3MBAAAAAAAALmPAAQAAAAAAAABn' +
-  'yAEAAAAAAAAaRaOHRU5DT0RFUkSHjUxhdmY1OC4yNC4xMDBzcwEAAAAAAAA9Y8ABAAAAAAAABGPFgQFnyAEAAAAAAAAlRaOHRU5D' +
-  'T0RFUkSHmExhdmM1OC40Mi4xMDAgbGlidnB4LXZwOXNzAQAAAAAAADpjwAEAAAAAAAAEY8WBAWfIAQAAAAAAACJFo4hEVVJBVElP' +
-  'TkSHlDAwOjAwOjAwLjMwMDAwMDAwMAAAH0O2dQEAAAAAAABd54EAo66BAACAgkmDQgAD8AI2ADgkHBhCAAAwYAAAE7//8NfgAEf/' +
-  '//8m2f////4a2QAAo5OBAGQAhgBAkpwASUAAAyAAAFRwo5OBAMgAhgBAkpwASsAAAyAAAFRwHFO7awEAAAAAAAARu4+zgQC3iveB' +
-  'AfGCAjnwgQM=',
+  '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',
   'base64',
 );
 
@@ -241,14 +250,24 @@ test(acc.case('D-2030', '侧栏只显示最近交付物，全窗口总览可查�
   const faces = await Promise.all([image, video, csv].map((card) => card.locator('[data-deliverable-face]').boundingBox()));
   assert.ok(faces.every((face) => face && Math.abs(face.height - faces[0].height) < 1 && Math.abs(face.width / face.height - 1.6) < 0.02));
 
-  await overview.getByRole('button', { name: /^视频/ }).click();
+  const videos = overview.getByRole('button', { name: /^视频/ });
+  await videos.click();
   await video.click();
   const player = overview.locator('[data-team-preview] video');
   await player.waitFor();
   await page.waitForFunction(() => document.querySelector('[data-team-preview] video')?.readyState >= 2);
   assert.ok(await player.evaluate((element) => element.controls));
+  const playerBox = await player.boundingBox();
+  assert.ok(playerBox, '预览播放器没有显示');
+  // Chromium 的原生播放按钮在控制条左侧、进度条上方。
+  const playButton = { x: 24, y: playerBox.height - 48 };
+  await player.hover({ position: playButton });
+  await player.click({ position: playButton });
+  await until(() => player.evaluate((element) => !element.paused && element.currentTime > 0.2), '点击原生播放按钮后进度没有推进');
+  assert.ok(await player.evaluate((element) => element === document.activeElement), '播放后焦点应在视频播放器');
   await page.keyboard.press('Escape');
   await player.waitFor({ state: 'hidden' });
+  assert.equal(await videos.getAttribute('aria-pressed'), 'true');
   await until(() => video.evaluate((el) => el === document.activeElement), '关闭视频预览后焦点没有回到视频卡片');
 
   const documents = overview.getByRole('button', { name: /^文档/ });

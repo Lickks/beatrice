@@ -328,7 +328,17 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
         <TeamMarkdown content={text ?? ''} />
       </div>
     );
-  else if (kind === 'video') body = <video src={mediaUrl ?? undefined} controls className="h-full w-full bg-black object-contain" />;
+  else if (kind === 'video') body = (
+    <video
+      src={mediaUrl ?? undefined}
+      controls
+      className="h-full w-full bg-black object-contain"
+      onPlay={({ currentTarget }) => {
+        // Refocus the video host so Escape can reach the dialog from Chromium's native Play button.
+        if (currentTarget === currentTarget.ownerDocument.activeElement) currentTarget.focus({ preventScroll: true });
+      }}
+    />
+  );
   else if (kind === 'audio')
     body = (
       <div className="flex h-full items-center justify-center p-8">
