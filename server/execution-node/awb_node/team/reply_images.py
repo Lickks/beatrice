@@ -1,8 +1,7 @@
 """员工正文里的本地图片（``![名](相对路径)``）换成团队附件。
 
 员工写的路径只在它自己的工作区里有效，团队里的人读不到。节点能读这个工作区，所以在上报结果前
-把能读到的图逐张经团队工具 ``attachment_upload`` 传上去，正文里的路径换成 ``attachment://<blob_id>``。
-读不到、越界、不是图片或超过大小的，原样留着（前端会显示「图片无法显示」）。
+把已上传的本地图换成 ``attachment://<blob_id>``。传不上去的本地图用文字注明。
 """
 
 from __future__ import annotations
@@ -11,19 +10,19 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Callable
+from typing import BinaryIO, Callable, Iterator
+
+from awb_common.team_attachments import MAX_ATTACHMENT_BYTES
 
 from awb_common.ownership import open_operator_dir
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
-# 自动识别正文图片时，节点会先读入内存。
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
 LOCAL_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)\)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
-def _read_image(trusted_root: Path, path: str) -> tuple[str, bytes] | None:
-    """按 ``trusted_root`` 下的相对分量逐级 ``O_NOFOLLOW`` 打开再读：节点以 root 读，路上任何一级（包括工作区目录
+def _open_image(trusted_root: Path, path: str) -> tuple[str, BinaryIO, int] | None:
+    """按 ``trusted_root`` 下的相对分量逐级 ``O_NOFOLLOW`` 打开：节点以 root 读，路上任何一级（包括工作区目录
     本身）被换成软链都读不到，不会把工作区外的文件当图片传出去。"""
     rel = os.path.relpath(path, trusted_root)
     parts = tuple(rel.split(os.sep))
@@ -40,18 +39,26 @@ def _read_image(trusted_root: Path, path: str) -> tuple[str, bytes] | None:
     finally:
         os.close(dir_fd)
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_IMAGE_BYTES:
-            return None
-        with os.fdopen(os.dup(fd), "rb") as fh:
-            data = fh.read(MAX_IMAGE_BYTES + 1)
-        return (parts[-1], data) if len(data) <= MAX_IMAGE_BYTES else None
-    finally:
-        os.close(fd)
+        info = os.fstat(fd)
+        if stat.S_ISREG(info.st_mode) and info.st_size <= MAX_ATTACHMENT_BYTES:
+            return parts[-1], os.fdopen(fd, "rb"), info.st_size
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _chunks(source: BinaryIO, size: int) -> Iterator[bytes]:
+    while size:
+        chunk = source.read(min(size, 256 * 1024))
+        if not chunk:
+            raise OSError("reply image was truncated during upload")
+        size -= len(chunk)
+        yield chunk
 
 
 def inline_local_images(text: str, *, root: Path, trusted_root: Path,
-                        upload: Callable[[str, bytes, str], str | None]) -> str:
+                        upload: Callable[[str, Iterator[bytes], int, str], str | None]) -> str:
     """能在工作区 ``root`` 下读到的本地图换成附件引用；``upload(文件名, 字节, 类型)`` 返回 blob id，失败返回 None。
     ``trusted_root`` 是 operator 的 personal root（它自己换不掉），``root`` 必须在它下面。"""
     base = os.path.normpath(str(root))
@@ -65,12 +72,15 @@ def inline_local_images(text: str, *, root: Path, trusted_root: Path,
         if ctype is None:
             return match.group(0)
         path = os.path.normpath(src if os.path.isabs(src) else os.path.join(base, src))
+        unavailable = f"（图片未能上传：{alt or os.path.basename(path)}）"
         if not path.startswith(base + os.sep):
-            return match.group(0)
-        found = _read_image(Path(trusted), path)
+            return unavailable
+        found = _open_image(Path(trusted), path)
         if found is None:
-            return match.group(0)
-        blob_id = upload(found[0], found[1], ctype)
-        return f"![{alt}](attachment://{blob_id})" if blob_id else match.group(0)
+            return unavailable
+        filename, source, size = found
+        with source:
+            blob_id = upload(filename, _chunks(source, size), size, ctype)
+        return f"![{alt}](attachment://{blob_id})" if blob_id else unavailable
 
     return LOCAL_IMAGE.sub(swap, text)

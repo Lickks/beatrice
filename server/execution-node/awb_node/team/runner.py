@@ -1328,10 +1328,10 @@ class RunExecution(threading.Thread):
                             attempt, delay)
                 self.runner._stop.wait(delay)  # noqa: SLF001 - 节点停机时立刻放弃
 
-    def _upload_reply_image(self, name: str, data: bytes, ctype: str) -> str | None:
-        """经控制面团队工具传一张图，身份认这一轮的运行令牌；传不上去返回 None，正文里的路径原样保留。"""
+    def _upload_reply_image(self, name: str, data: Iterator[bytes], size: int, ctype: str) -> str | None:
+        """按本轮的运行令牌流式上传图片。"""
         try:
-            result = self.runner.cp.upload_attachment(data, len(data), ctype, str(self.payload.get("run_token") or ""),
+            result = self.runner.cp.upload_attachment(data, size, ctype, str(self.payload.get("run_token") or ""),
                                                       json.dumps({"filename": name}, ensure_ascii=True))
         except CPError:
             log.exception("team run %s: upload reply image %s failed", self.run_id, name)

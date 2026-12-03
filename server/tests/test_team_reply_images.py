@@ -1,4 +1,4 @@
-"""员工正文里的本地图换成附件：节点收尾时只动工作区里读得到的图，其余原样保留。"""
+"""员工正文里的本地图换成附件：节点收尾时只动工作区里读得到的图，无法上传的本地图会显示原因。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from awb_node.team.reply_images import inline_local_images
 
 
 def recorder(sent: list[tuple[str, bytes, str]]):
-    def upload(name: str, data: bytes, ctype: str) -> str:
-        sent.append((name, data, ctype))
+    def upload(name, data, size, ctype):
+        payload = b"".join(data)
+        assert len(payload) == size
+        sent.append((name, payload, ctype))
         return f"blob-{len(sent)}"
 
     return upload
@@ -35,32 +37,34 @@ def test_absolute_path_inside_workspace_is_accepted(tmp_path: Path) -> None:
     assert sent[0][2] == "image/jpeg"
 
 
-def test_paths_that_leave_the_workspace_are_kept(tmp_path: Path) -> None:
+def test_paths_that_leave_the_workspace_are_not_uploaded(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
     (tmp_path / "outside.png").write_bytes(b"secret")
     (ws / "link.png").symlink_to(tmp_path / "outside.png")
     text = f"![上一级](../outside.png) ![软链](link.png) ![绝对](" + str(tmp_path / "outside.png") + ")"
     sent: list[tuple[str, bytes, str]] = []
-    assert inline_local_images(text, root=ws, trusted_root=tmp_path, upload=recorder(sent)) == text
+    assert inline_local_images(text, root=ws, trusted_root=tmp_path, upload=recorder(sent)) == (
+        "（图片未能上传：上一级） （图片未能上传：软链） （图片未能上传：绝对）")
     assert sent == []
 
 
 def test_other_sources_are_kept_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "notes.txt").write_text("x")
     (tmp_path / "big.png").write_bytes(b"0123456789")
-    monkeypatch.setattr(reply_images, "MAX_IMAGE_BYTES", 4)
+    monkeypatch.setattr(reply_images, "MAX_ATTACHMENT_BYTES", 4)
     text = ("![文本](notes.txt) ![外链](https://x.test/a.png) ![内嵌](data:image/png;base64,AA) "
             "![附件](attachment://blob-9) ![不存在](none.png) ![超大](big.png)")
     sent: list[tuple[str, bytes, str]] = []
-    assert inline_local_images(text, root=tmp_path, trusted_root=tmp_path, upload=recorder(sent)) == text
+    assert inline_local_images(text, root=tmp_path, trusted_root=tmp_path, upload=recorder(sent)) == text.replace(
+        "![不存在](none.png) ![超大](big.png)", "（图片未能上传：不存在） （图片未能上传：超大）")
     assert sent == []
 
 
-def test_failed_upload_keeps_the_path(tmp_path: Path) -> None:
+def test_failed_upload_marks_image_unavailable(tmp_path: Path) -> None:
     (tmp_path / "cat.png").write_bytes(b"png")
     text = "![猫](cat.png)"
-    assert inline_local_images(text, root=tmp_path, trusted_root=tmp_path, upload=lambda *_: None) == text
+    assert inline_local_images(text, root=tmp_path, trusted_root=tmp_path, upload=lambda *_: None) == "（图片未能上传：猫）"
 
 
 def test_workspace_swapped_for_a_symlink_is_not_read(tmp_path: Path) -> None:
@@ -74,7 +78,8 @@ def test_workspace_swapped_for_a_symlink_is_not_read(tmp_path: Path) -> None:
     ws.symlink_to(secret)
     sent: list[tuple[str, bytes, str]] = []
     text = f"![x](shadow.png) ![y]({ws / 'shadow.png'})"
-    assert inline_local_images(text, root=ws, trusted_root=personal, upload=recorder(sent)) == text
+    assert inline_local_images(text, root=ws, trusted_root=personal, upload=recorder(sent)) == (
+        "（图片未能上传：x） （图片未能上传：y）")
     assert sent == []
 
 
@@ -85,3 +90,22 @@ def test_real_workspace_under_personal_root_still_works(tmp_path: Path) -> None:
     sent: list[tuple[str, bytes, str]] = []
     text = inline_local_images("![猫](out/cat.png)", root=ws, trusted_root=tmp_path, upload=recorder(sent))
     assert text == "![猫](attachment://blob-1)" and sent == [("cat.png", b"png", "image/png")]
+
+
+def test_large_image_is_streamed_in_bounded_chunks(tmp_path: Path) -> None:
+    size = 21 * 1024 * 1024
+    with (tmp_path / "large.png").open("wb") as stream:
+        stream.truncate(size)
+
+    def upload(name, chunks, length, content_type):
+        assert (name, length, content_type) == ("large.png", size, "image/png")
+        received = 0
+        for chunk in chunks:
+            assert 0 < len(chunk) <= 256 * 1024
+            received += len(chunk)
+        assert received == size
+        return "large-blob"
+
+    assert inline_local_images("![large](large.png)", root=tmp_path, trusted_root=tmp_path, upload=upload) == (
+        "![large](attachment://large-blob)"
+    )
