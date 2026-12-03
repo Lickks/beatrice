@@ -1,5 +1,5 @@
 // 核对当前窗口。热复用仅在窗口仍是旧提交时刷新一次。
-import { accAutomations, app, attach, detach, go, node, TEAM_MODEL, USER } from '/workspace/acceptance/desktop/desktop.mjs';
+import { app, attach, detach, go, node, TEAM_MODEL, USER } from '/workspace/acceptance/desktop/desktop.mjs';
 
 const [sha, option] = process.argv.slice(2);
 const readSha = () => document.querySelector('meta[name="beatrice-selftest-sha"]')?.content;
@@ -20,9 +20,8 @@ if (option === '--workbench') {
       throw new Error('227 客户端未进入指定测试账号的工作台');
     }
     if (await page.evaluate(readSha) !== sha) throw new Error('227 客户端窗口与批次提交不一致');
-    await accAutomations(page);
     await go(page, '#/cc-agent/new');
-    console.log(`227 Linux 客户端窗口实际提交：${sha}；测试账号、自动化页和 ${TEAM_MODEL} 目录已就绪。`);
+    console.log(`227 Linux 客户端窗口实际提交：${sha}；测试账号和 ${TEAM_MODEL} 目录已就绪。`);
   } finally {
     await detach();
   }
