@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import zipfile
 from typing import Any
 
@@ -21,6 +22,8 @@ class FakeGitLab:
         self.fail_on = fail_on
 
     def __call__(self, instance_url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        if hasattr(body, "read"):
+            body = json.load(body)
         self.calls.append((method, path, body))
         if self.fail_on and self.fail_on in f"{method} {path}":
             raise vcs.GitLabHTTPError(f"GitLab returned HTTP 400 for {method} {path}: boom", 400)
@@ -140,13 +143,27 @@ def test_name_already_taken_is_a_conflict(gitlab: FakeGitLab) -> None:
                 {"kind": "awb", "ref": {"source": "new", "name": "taken"}}, status=409)["code"] == "team_gitlab_repo_exists"
 
 
+
+def test_rollback_after_creating_git_resource_deletes_repo(gitlab: FakeGitLab) -> None:
+    from awb_cp.team import gitlab_repos
+
+    x = setup()
+    conn = connect(x)
+    with pytest.raises(RuntimeError, match="project rolled back"):
+        with x.h.ctx.session() as session:
+            gitlab_repos.create_repo(session, session.get(tm.TeamVcsConnection, conn), name="T",
+                                     path="project", archive=None)
+            raise RuntimeError("project rolled back")
+    assert ("DELETE", "/projects/7", None) in gitlab.calls
+
+
 def test_unsafe_zip_paths_are_rejected() -> None:
     from awb_cp.team.core import TeamError
-    from awb_cp.team.gitlab_repos import zip_files
+    from awb_cp.team.gitlab_repos import zip_entries
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("../evil", b"x")
-    with pytest.raises(TeamError):
-        zip_files(buf.getvalue())
+    with zipfile.ZipFile(buf) as archive, pytest.raises(TeamError):
+        zip_entries(archive)
 

@@ -39,6 +39,7 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 
 DESKTOP_TOOL = next((tool for tool in ("host", "browser") if f"--desktop-{tool}" in sys.argv[1:]), None)
 SERVER_NAME = f"beatrice_{DESKTOP_TOOL}" if DESKTOP_TOOL else "beatrice_team"
@@ -347,9 +348,12 @@ def attachment_local_name(directory: str, filename: str) -> str:
 def save_file_stream(args: dict, response, metadata_header: str):
     try:
         meta = json.loads(response.headers[metadata_header])
-        size = int(response.headers["Content-Length"])
+        archive = metadata_header == "X-Team-Project-File" and meta.get("archive") is True
+        length = response.headers.get("Content-Length")
+        size = int(length) if length is not None else None
         filename = os.path.basename(meta["filename"]) or meta.get("blob_id", "")
-        if filename in ("", ".", "..") or size < 0 or meta["size_bytes"] != size:
+        if (filename in ("", ".", "..") or (size is None and not archive) or
+                (size is not None and size < 0) or meta["size_bytes"] != size):
             raise ValueError("invalid attachment file metadata")
     except (KeyError, TypeError, ValueError) as error:
         raise ToolError("invalid file download response", "DOWNLOAD_FAILED") from error
@@ -367,17 +371,20 @@ def save_file_stream(args: dict, response, metadata_header: str):
             _attachment_parts.add(temporary)
         expected_hash = meta.get("sha256")
         digest = hashlib.sha256() if expected_hash else None
+        limit = size if size is not None else 4 * 1024**3
         with output:
             received = 0
             while chunk := response.read(256 * 1024):
                 received += len(chunk)
-                if received > size:
-                    raise ToolError("download exceeded its declared size", "DOWNLOAD_FAILED")
+                if received > limit:
+                    raise ToolError("download exceeded its size limit", "DOWNLOAD_FAILED")
                 if digest is not None:
                     digest.update(chunk)
                 output.write(chunk)
-        if received != size:
+        if size is not None and received != size:
             raise ToolError("download was incomplete", "DOWNLOAD_FAILED")
+        if archive and not zipfile.is_zipfile(temporary):
+            raise ToolError("ZIP download was incomplete", "DOWNLOAD_FAILED")
         if digest is not None and digest.hexdigest() != expected_hash:
             raise ToolError("download checksum does not match", "DOWNLOAD_FAILED")
         with _attachment_parts_lock:
@@ -397,7 +404,7 @@ def save_file_stream(args: dict, response, metadata_header: str):
             finally:
                 with _attachment_parts_lock:
                     _attachment_parts.discard(temporary)
-    return {**meta, "path": target}
+    return {**meta, "size_bytes": received, "path": target}
 
 
 def git(*argv: str, cwd: str | None = None) -> None:

@@ -45,12 +45,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import posixpath
 import re
-import tempfile
 import zipfile
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Any, Iterator
@@ -77,6 +78,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     RunIdentity,
+    after_rollback,
     authenticate_node,
     iso,
     new_id,
@@ -95,8 +97,6 @@ MAX_FILE_BYTES = MAX_BLOB_BYTES
 MAX_PATH = 512
 KEEP_VERSIONS = 20
 KEEP_DAYS = 90
-#: 数字员工工具打包下载一个文件夹时的源文件总量
-MAX_TOOL_ARCHIVE_INPUT_BYTES = 20 * 1024 * 1024
 GIT_TREE_PAGE_SIZE = 100
 GIT_TREE_MAX_PAGES = 10
 MAX_GIT_BLOB_PATH = 4096
@@ -496,44 +496,89 @@ def drop_resource_files(session: Session, ctx: TeamContext, resource_id: str) ->
 # ---------------------------------------------------------------------------
 
 
-def import_zip(session: Session, ctx: TeamContext, resource: tm.TeamProjectResource, data: bytes, *,
-               actor_type: str, actor_id: str) -> int:
-    """把 zip 里的文件放进共享文件夹（新加时带的本机文件夹、老的上传资源）。返回放进去的文件数。"""
-    from awb_cp.team.gitlab_repos import zip_files
+class _ZipEntryReader:
+    def __init__(self, source: Any, size: int) -> None:
+        self.source, self.expected = source, size
+        self.size = 0
+        self.digest = hashlib.sha256()
 
+    def read(self, size: int) -> bytes:
+        chunk = self.source.read(size)
+        self.size += len(chunk)
+        if self.size > self.expected:
+            raise TeamError("ZIP entry exceeds its declared size", "team_project_file_too_large", status=413)
+        self.digest.update(chunk)
+        return chunk
+
+
+def import_zip(session: Session, ctx: TeamContext, resource: tm.TeamProjectResource, blob_id: str, *,
+               actor_type: str, actor_id: str) -> int:
+    """Check paths and sizes first, then store each entry. Rollback also drops uploaded objects."""
+    from awb_cp.team.gitlab_repos import open_project_zip, zip_entries
+
+    keys: set[str] = set()
+    def discard_import() -> None:
+        for key in keys:
+            _forget(ctx, key)
+        keys.clear()
+
+    after_rollback(session, discard_import)
     count = 0
-    for rel, content in zip_files(data):
-        path = norm_path(rel)
-        if save_bytes(session, ctx, resource, path, content, base=None, actor_type=actor_type, actor_id=actor_id):
-            count += 1
+    with open_project_zip(ctx, blob_id) as archive:
+        entries = [(norm_path(path), info) for path, info in
+                   zip_entries(archive, file_limit=MAX_FILE_BYTES, total_limit=MAX_PROJECT_BYTES)]
+        paths = {path for path, _ in entries}
+        if len(paths) != len(entries):
+            raise TeamError("duplicate shared folder path in ZIP", "team_invalid")
+        for path, _ in entries:
+            parts = path.split("/")
+            if any("/".join(parts[:i]) in paths for i in range(1, len(parts))):
+                raise TeamError("a ZIP file path is also used as a folder", "team_invalid")
+        for path, info in entries:
+            key = object_key(resource.id, new_id("tpfv"))
+            keys.add(key)
+            with archive.open(info) as entry:
+                reader = _ZipEntryReader(entry, info.file_size)
+                ctx.objects.put_stream(key, reader)
+            if reader.size != info.file_size:
+                raise TeamError("ZIP entry is incomplete", "team_invalid")
+            if write_file(session, resource, path, key=key, sha=reader.digest.hexdigest(), size=reader.size,
+                          base=None, actor_type=actor_type, actor_id=actor_id):
+                count += 1
+            else:
+                _forget(ctx, key)
+                keys.remove(key)
     return count
 
 
 def convert_legacy_resources(ctx: TeamContext) -> int:
     """老的空目录 / 上传资源 → 共享文件夹。上传资源用当初的 zip 填满；员工工位里各自的老文件由节点在这名员工
     下一次跑这个资源时传上来（节点上还没有基线，工位里的文件按「新增」传，撞上就另存副本）。返回转好的个数。"""
-    from awb_cp.team.blobs import read_blob
     from awb_cp.team.projects import resource_view
 
-    done = 0
-    with ctx.session() as session:
-        ids = [r.id for r in session.scalars(select(tm.TeamProjectResource).where(tm.TeamProjectResource.kind == "awb"))
-               if (r.ref_json or {}).get("source") in LEGACY_SOURCES]
-    for rid in ids:
+    def convert(resource_id: str, *, seed: bool) -> bool:
         with ctx.session() as session:
-            row = session.get(tm.TeamProjectResource, rid, with_for_update=True)
+            row = session.get(tm.TeamProjectResource, resource_id, with_for_update=True)
             ref = dict((row.ref_json if row is not None else None) or {})
             if ref.get("source") not in LEGACY_SOURCES:
-                continue
-            if ref["source"] == "upload" and ref.get("blob_id"):
-                try:
-                    import_zip(session, ctx, row, read_blob(ctx, ref["blob_id"]), actor_type=ACTOR_SYSTEM, actor_id="")
-                except TeamError:
-                    pass  # zip 读不到 / 坏了：照样转，员工工位里的那份会被传上来
+                return False
+            if seed and ref["source"] == "upload" and ref.get("blob_id"):
+                import_zip(session, ctx, row, ref["blob_id"], actor_type=ACTOR_SYSTEM, actor_id="")
             row.ref_json = {"source": SHARED, "converted_from": ref["source"]}
             publish(session, "project_resource:updated", {"project_id": row.project_id, "resource": resource_view(row)},
                     space_id=row.space_id, actor_type=ACTOR_SYSTEM, actor_id="")
-            done += 1
+            return True
+
+    with ctx.session() as session:
+        ids = [r.id for r in session.scalars(select(tm.TeamProjectResource).where(tm.TeamProjectResource.kind == "awb"))
+               if (r.ref_json or {}).get("source") in LEGACY_SOURCES]
+    done = 0
+    for resource_id in ids:
+        try:
+            done += convert(resource_id, seed=True)
+        except TeamError:
+            # 回滚 ZIP 的全部写入，再转换空目录，由节点传回工位里的文件。
+            done += convert(resource_id, seed=False)
     return done
 
 
@@ -600,15 +645,13 @@ def git_sizes(instance: str, token: str, project: str, ref: str, paths: list[str
     return sizes
 
 
-def git_file(instance: str, token: str, project: str, ref: str, path: str) -> bytes:
+def git_file(instance: str, token: str, project: str, ref: str, path: str):
     from awb_cp.team import vcs
 
-    pid = quote(project, safe="")
     if not ref:
+        pid = quote(project, safe="")
         ref = str((vcs.gitlab_request(instance, token, "GET", f"/projects/{pid}") or {}).get("default_branch") or "")
-    data = vcs.gitlab_request(instance, token, "GET",
-                              f"/projects/{pid}/repository/files/{quote(path, safe='')}?ref={quote(ref, safe='')}") or {}
-    return base64.b64decode(str(data.get("content") or ""))
+    return vcs.gitlab_file_stream(instance, token, project, ref, path)
 
 
 # ---------------------------------------------------------------------------
@@ -631,30 +674,44 @@ def _stream(ctx: TeamContext, key: str, name: str, size: int, sha: str) -> Strea
                                  "X-Sha256": sha})
 
 
-def _write_archive(ctx: TeamContext, rows: list[tuple[str, str]]):
-    spool = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
-    try:
-        with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as archive:
-            for name, key in rows:
-                with archive.open(name, "w", force_zip64=True) as out:
-                    for chunk in ctx.objects.iter_bytes(key):
-                        out.write(chunk)
-        return spool
-    except BaseException:
-        spool.close()
-        raise
+class _ArchiveBuffer:
+    """A non-seekable ZIP sink. The generator drains it after each input chunk."""
+
+    def __init__(self) -> None:
+        self.pending = bytearray()
+
+    def write(self, data: bytes) -> int:
+        self.pending.extend(data)
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def drain(self) -> bytes:
+        data = bytes(self.pending)
+        self.pending.clear()
+        return data
 
 
-def _archive_chunks(spool: Any) -> Iterator[bytes]:
-    with spool:
-        while chunk := spool.read(1024 * 1024):
-            yield chunk
-
-
-def _archive(ctx: TeamContext, rows: list[tuple[str, str]]) -> Iterator[bytes]:
-    spool = _write_archive(ctx, rows)
-    spool.seek(0)
-    return _archive_chunks(spool)
+def _archive(ctx: TeamContext, rows: list[tuple[str, str, int]]) -> Iterator[bytes]:
+    sink = _ArchiveBuffer()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, key, expected in rows:
+            size = 0
+            with archive.open(name, "w", force_zip64=True) as out, closing(ctx.objects.iter_bytes(key)) as source:
+                for chunk in source:
+                    size += len(chunk)
+                    if size > expected:
+                        raise OSError("project file exceeded its declared size")
+                    out.write(chunk)
+                    if data := sink.drain():
+                        yield data
+                if size != expected:
+                    raise OSError("project file is incomplete")
+            if data := sink.drain():
+                yield data
+    if data := sink.drain():
+        yield data
 
 
 def tool_download(session: Session, ctx: TeamContext, resource: tm.TeamProjectResource, path: str) -> StreamingResponse:
@@ -667,17 +724,18 @@ def tool_download(session: Session, ctx: TeamContext, resource: tm.TeamProjectRe
         files = [file for file in _subtree(session, resource.id, path) if file.kind == "file"]
         if not files:
             raise TeamNotFound(f"{path!r} not found", "team_project_file_not_found")
-        if sum(int(file.size_bytes) for file in files) > MAX_TOOL_ARCHIVE_INPUT_BYTES:
-            raise TeamError("folder contains more than 20 MiB; download single files", "TOO_LARGE")
+        if sum(int(file.size_bytes) for file in files) > MAX_PROJECT_BYTES:
+            raise TeamError("folder exceeds the project capacity", "team_project_files_quota", status=413)
         try:
-            spool = _write_archive(ctx, [(file.path[len(path) + 1:], file.object_key) for file in files])
+            for file in files:
+                ctx.objects.stat(file.object_key)
         except ObjectNotFound:
             raise TeamNotFound("file content is missing", "team_project_file_not_found") from None
-        filename, size = posixpath.basename(path) + ".zip", spool.tell()
-        spool.seek(0)
-        response = FileDownload(_archive_chunks(spool), media_type="application/zip", close=spool.close,
-                                headers={"Content-Length": str(size), "Content-Disposition": _disposition(filename)})
-        metadata = {}
+        filename, size = posixpath.basename(path) + ".zip", None
+        chunks = _archive(ctx, [(file.path[len(path) + 1:], file.object_key, int(file.size_bytes)) for file in files])
+        response = FileDownload(chunks, media_type="application/zip", close=chunks.close,
+                                headers={"Content-Disposition": _disposition(filename)})
+        metadata = {"archive": True}
     response.headers["X-Team-Project-File"] = json.dumps({**metadata, "filename": filename, "size_bytes": size},
                                                          ensure_ascii=True, separators=(",", ":"))
     return response
@@ -826,9 +884,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = member_resource(session, resource_id, user["id"])
             where = norm_path(path, allow_root=True)
             cut = len(where) + 1 if where else 0
-            files = [(f.path[cut:], f.object_key) for f in _subtree(session, row.id, where) if f.kind == "file"]
+            files = [(f.path[cut:], f.object_key, int(f.size_bytes)) for f in _subtree(session, row.id, where) if f.kind == "file"]
             name = (posixpath.basename(where) or "shared-folder") + ".zip"
-        return FileDownload(_archive(ctx, files), media_type="application/zip",
+        chunks = _archive(ctx, files)
+        return FileDownload(chunks, media_type="application/zip", close=chunks.close,
                                  headers={"Content-Disposition": _disposition(name)})
 
     @router.put("/v1/project-resources/{resource_id}/files/content")
@@ -937,10 +996,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def git_content_route(resource_id: str, path: str = "", user: dict[str, Any] = Depends(current_user)) -> Any:
         target = git_target_for_member(resource_id, user["id"])
         where = norm_path(path)
-        data = git_file(*target, where)
-        return FileDownload(iter((data,)), media_type="application/octet-stream",
-                            headers={"Content-Length": str(len(data)),
-                                     "Content-Disposition": _disposition(posixpath.basename(where))})
+        upstream = git_file(*target, where)
+        headers = {"Content-Disposition": _disposition(posixpath.basename(where)), "Cache-Control": "no-store"}
+        length = upstream.headers.get("Content-Length", "")
+        if length.isdigit():
+            headers["Content-Length"] = length
+        return FileDownload(iter(lambda: upstream.read(256 * 1024), b""), media_type="application/octet-stream",
+                            headers=headers, close=upstream.close)
 
     @router.get("/v1/project-resources/{resource_id}/git/archive")
     def git_archive_route(resource_id: str, path: str, user: dict[str, Any] = Depends(current_user)) -> Any:

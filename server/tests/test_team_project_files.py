@@ -172,6 +172,72 @@ def test_legacy_resources_turn_into_shared_folders() -> None:
     assert "project_resource:updated" in [e["type"] for e in x.h.events_for(x.alice)]
 
 
+
+def test_project_zip_checks_limits_and_rolls_back_uploaded_objects(monkeypatch, object_store) -> None:
+    x = setup()
+    f = shared(x)
+    spool = io.BytesIO()
+    with zipfile.ZipFile(spool, "w") as archive:
+        archive.writestr("one.txt", b"first entry")
+        archive.writestr("two.txt", b"second entry")
+    blob = x.h.client.post("/team/v1/spaces/tsp/blobs", content=spool.getvalue(),
+                           headers={**x.alice["headers"], "X-Filename": "project.zip"}).json()["result"]["id"]
+
+    def import_files() -> None:
+        with x.h.ctx.session() as session:
+            resource = project_files.shared_resource(session, f.id)
+            project_files.import_zip(session, x.h.ctx, resource, blob, actor_type="member", actor_id=x.alice["id"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project_files, "MAX_PROJECT_BYTES", 15)
+        with pytest.raises(project_files.TeamError) as quota:
+            import_files()
+        assert quota.value.status == 413
+    assert not any(key.startswith("team-project-files/") for key in object_store.objects)
+
+    store = object_store.put_stream
+
+    def fail_second(key, reader, *args, **kwargs):
+        store(key, reader, *args, **kwargs)
+        if sum(k.startswith("team-project-files/") for k in object_store.objects) == 2:
+            raise OSError("second upload interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(object_store, "put_stream", fail_second)
+        with pytest.raises(OSError, match="interrupted"):
+            import_files()
+    assert ls(x, f, x.alice) == []
+    assert not any(key.startswith("team-project-files/") for key in object_store.objects)
+
+    with pytest.raises(RuntimeError, match="roll back project"):
+        with x.h.ctx.session() as session:
+            resource = project_files.shared_resource(session, f.id)
+            assert project_files.import_zip(session, x.h.ctx, resource, blob, actor_type="member",
+                                            actor_id=x.alice["id"]) == 2
+            raise RuntimeError("roll back project")
+    assert ls(x, f, x.alice) == []
+    assert not any(key.startswith("team-project-files/") for key in object_store.objects)
+
+
+def test_stopping_zip_stream_closes_the_current_object() -> None:
+    opened = []
+    closed = []
+
+    def read(key):
+        opened.append(key)
+        try:
+            for _ in range(30):
+                yield b"x" * 1024 * 1024
+        finally:
+            closed.append(key)
+
+    context = SimpleNamespace(objects=SimpleNamespace(iter_bytes=read))
+    chunks = project_files._archive(context, [("first", "one", 30 * 1024 * 1024), ("second", "two", 0)])
+    assert next(chunks).startswith(b"PK")
+    chunks.close()
+    assert opened == closed == ["one"]
+
+
 def test_versions_are_pruned_but_the_current_content_stays(monkeypatch) -> None:
     x = setup()
     f = shared(x)
@@ -246,7 +312,9 @@ def test_employee_streams_large_shared_file_both_ways() -> None:
         args["path"] = "报告"
         folder = client.post("/team/node/v1/tool", headers=x.h.default_node["headers"],
                              json={"name": "project_file_download", "token": token, "args": args})
-        assert folder.status_code == 400 and folder.json()["code"] == "TOO_LARGE"
+        assert folder.status_code == 200 and "Content-Length" not in folder.headers
+        with zipfile.ZipFile(io.BytesIO(folder.content)) as archive:
+            assert archive.read("验证.html") == block * 31
 
 
 def test_employee_upload_rechecks_revision_and_run_before_commit(monkeypatch, object_store) -> None:
@@ -317,11 +385,20 @@ def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkey
                 {"id": "empty-oid", "path": "empty.txt", "name": "empty.txt", "type": "blob"},
                 {"id": "old-oid", "path": "changed.txt", "name": "changed.txt", "type": "blob"},
             ]
-        if "/repository/files/" in path:
-            return {"content": base64.b64encode(b"# app").decode()}
         raise AssertionError(path)
 
     def fake_graphql(request, *, timeout):
+        if request.full_url.endswith("/repository/files/README.md/raw?ref=main"):
+            assert request.get_header("Private-token") == "t"
+
+            class RawResponse(io.BytesIO):
+                headers = {"Content-Length": "5"}
+
+                def read(self, size=-1):
+                    assert 0 < size <= 256 * 1024
+                    return super().read(size)
+
+            return RawResponse(b"# app")
         assert 0 < timeout <= 10
         assert request.full_url == "http://gitlab.x/api/graphql"
         assert request.get_method() == "POST"
@@ -364,7 +441,7 @@ def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkey
     assert sizes == {"sizes": {"readme-oid": 5, "empty-oid": 0, "new-oid": 42}}
     assert size_queries == [{"project": "grp/app", "ref": "HEAD", "paths": paths}]
     raw = x.h.client.get(f"/team/v1/project-resources/{r['id']}/git/content?path=README.md", headers=x.bob["headers"])
-    assert raw.content == b"# app" and any("ref=main" in c for c in calls)
+    assert raw.content == b"# app" and raw.headers["Content-Length"] == "5"
     call(x, "GET", f"/project-resources/{r['id']}/git/tree", x.carol, status=404)
 
 

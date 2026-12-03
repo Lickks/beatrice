@@ -218,6 +218,25 @@ def after_commit(session: Session, fn: Callable[[], Any]) -> None:
     event.listen(session, "after_commit", fire)
 
 
+
+def after_rollback(session: Session, fn: Callable[[], Any]) -> None:
+    """Clean up external writes if this transaction or an enclosing savepoint is rolled back."""
+    scope = session.get_nested_transaction() or session.get_transaction()
+    if scope is None:
+        raise RuntimeError("rollback cleanup requires an active transaction")
+
+    def fire(_session: Session, rolled_back: Any) -> None:
+        nonlocal scope
+        ancestor = scope
+        while ancestor is not None:
+            if ancestor is rolled_back:
+                scope = None
+                fn()
+                return
+            ancestor = ancestor.parent
+
+    event.listen(session, "after_soft_rollback", fire)
+
 def insert_if_absent(session: Session, row: Any) -> bool:
     """「先查后插」的并发兜底：撞唯一键说明别人刚插过，当作已存在（返回 False），不让 IntegrityError 冒成 500。"""
     try:

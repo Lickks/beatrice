@@ -57,6 +57,23 @@ from awb_common.store.transfer import TransferError
 from awb_node.session.term import TermError, TermHost
 
 
+class _TeamDownloadResponse(StreamingResponse):
+    def __init__(self, source: Any, headers: dict[str, str]) -> None:
+        self.source = source
+
+        def chunks():
+            while chunk := source.read(256 * 1024):
+                yield chunk
+
+        super().__init__(chunks(), headers=headers)
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.source.close()
+
+
 class RpcBody(BaseModel):
     method: str
     params: dict[str, Any] | None = Field(default=None)
@@ -1084,11 +1101,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             headers = {key: source.headers[key] for key in (
                 "Content-Length", "Content-Type", "Content-Disposition", "X-Team-Attachment", "X-Team-Project-File",
             ) if key in source.headers}
-            def download_chunks():
-                with source:
-                    while chunk := source.read(256 * 1024):
-                        yield chunk
-            return StreamingResponse(download_chunks(), headers=headers, background=BackgroundTask(source.close))
+            return _TeamDownloadResponse(source, headers)
         try:
             proxy = runner.proxy_ssh if action == "ssh" else runner.proxy_tool
             return {"result": await asyncio.to_thread(proxy, body)}

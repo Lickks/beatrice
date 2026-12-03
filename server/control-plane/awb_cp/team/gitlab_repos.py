@@ -8,18 +8,24 @@
 from __future__ import annotations
 
 import base64
-import io
+import stat
+import tempfile
 import re
 import zipfile
-from typing import Any
+from contextlib import closing, contextmanager
+from typing import Any, Iterator
 from urllib.parse import quote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from awb_common import json_codec
+from awb_common.team_attachments import MAX_BLOB_BYTES
+from awb_cp.team.blobs import blob_key
 from awb_cp.team import models as tm
 from awb_cp.team import vcs
-from awb_cp.team.core import TeamConflict, TeamError
+from awb_cp.team.core import TeamConflict, TeamContext, TeamError, TeamNotFound, after_rollback
+from awb_common.objectstore import ObjectNotFound
 
 #: 一次提交请求最多带多少字节的文件内容（base64 前），GitLab 默认请求体上限远大于这个
 BATCH_BYTES = 20 * 1024 * 1024
@@ -57,39 +63,96 @@ def repo_path(name: str) -> str:
     return re.sub(r"[^a-z0-9._-]+", "-", name.strip().lower()).strip("-._")[:100]
 
 
-def zip_files(data: bytes) -> list[tuple[str, bytes]]:
-    """上传的 zip → [(相对路径, 内容)]；跳过目录，拒绝绝对路径和 ..。"""
+ZIP_TOTAL_BYTES = 2 * 1024**3
+
+
+def _zip_too_large() -> TeamError:
+    return TeamError("the uploaded folder exceeds its file or total size limit", "team_project_file_too_large",
+                     status=413)
+
+
+@contextmanager
+def open_project_zip(ctx: TeamContext, blob_id: str) -> Iterator[zipfile.ZipFile]:
+    """Make the compressed object seekable on disk without keeping it in RAM."""
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as error:
-        raise TeamError("the uploaded folder is not a valid zip archive", "team_invalid") from error
-    out: list[tuple[str, bytes]] = []
-    with archive:
-        for info in archive.infolist():
-            name = info.filename.replace("\\", "/")
-            if info.is_dir() or not name:
-                continue
-            if name.startswith("/") or ".." in name.split("/"):
-                raise TeamError(f"the uploaded folder has an unsafe path: {name}", "team_invalid")
-            out.append((name, archive.read(info)))
-    return out
+        key = blob_key(blob_id)
+        expected = ctx.objects.stat(key).size
+        if expected > MAX_BLOB_BYTES:
+            raise _zip_too_large()
+        with tempfile.TemporaryFile() as spool:
+            size = 0
+            with closing(ctx.objects.iter_bytes(key)) as source:
+                for chunk in source:
+                    size += len(chunk)
+                    if size > expected:
+                        raise TeamError("the uploaded ZIP changed while reading", "team_invalid")
+                    spool.write(chunk)
+            if size != expected:
+                raise TeamError("the uploaded ZIP is incomplete", "team_invalid")
+            with zipfile.ZipFile(spool) as archive:
+                yield archive
+    except ObjectNotFound:
+        raise TeamNotFound("uploaded ZIP not found", "team_blob_not_found") from None
+    except (zipfile.BadZipFile, NotImplementedError) as error:
+        raise TeamError("the uploaded folder is not a valid ZIP archive", "team_invalid") from error
 
 
-def _batches(files: list[tuple[str, bytes]]) -> list[list[tuple[str, bytes]]]:
-    out: list[list[tuple[str, bytes]]] = [[]]
+def zip_entries(archive: zipfile.ZipFile, *, file_limit: int = MAX_BLOB_BYTES,
+                total_limit: int = ZIP_TOTAL_BYTES) -> list[tuple[str, zipfile.ZipInfo]]:
+    entries = []
+    names: set[str] = set()
+    total = 0
+    for info in archive.infolist():
+        name = info.filename.replace("\\", "/")
+        if info.is_dir() or not name:
+            continue
+        parts = name.split("/")
+        if (any(part in ("", ".", "..") for part in parts) or "\x00" in name or ":" in parts[0]
+                or stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 1 or name in names):
+            raise TeamError(f"invalid or duplicate path in the uploaded ZIP: {name}", "team_invalid")
+        names.add(name)
+        total += info.file_size
+        if info.file_size > file_limit or total > total_limit:
+            raise _zip_too_large()
+        entries.append((name, info))
+    return entries
+
+
+def _batches(files: list[tuple[str, zipfile.ZipInfo]]) -> Iterator[list[tuple[str, zipfile.ZipInfo]]]:
+    batch = []
     size = 0
     for item in files:
-        if out[-1] and (size + len(item[1]) > BATCH_BYTES or len(out[-1]) >= BATCH_FILES):
-            out.append([])
-            size = 0
-        out[-1].append(item)
-        size += len(item[1])
-    return out
+        if batch and (size + item[1].file_size > BATCH_BYTES or len(batch) >= BATCH_FILES):
+            yield batch
+            batch, size = [], 0
+        batch.append(item)
+        size += item[1].file_size
+    if batch:
+        yield batch
 
 
-def create_repo(conn: tm.TeamVcsConnection, *, name: str, path: str,
-                files: list[tuple[str, bytes]] | None) -> dict[str, Any]:
+def _send_batch(url: str, token: str, pid: int, archive: zipfile.ZipFile,
+                batch: list[tuple[str, zipfile.ZipInfo]], message: str) -> None:
+    with tempfile.TemporaryFile() as body:
+        head = json_codec.dump_bytes({"branch": "main", "commit_message": message})
+        body.write(head[:-1] + b',"actions":[')
+        for index, (path, info) in enumerate(batch):
+            item = json_codec.dump_bytes({"action": "create", "file_path": path, "encoding": "base64"})
+            body.write((b"," if index else b"") + item[:-1] + b',"content":"')
+            with archive.open(info) as data:
+                # A multiple of three avoids Base64 padding between blocks.
+                for chunk in iter(lambda: data.read(3 * 64 * 1024), b""):
+                    body.write(base64.b64encode(chunk))
+            body.write(b'"}')
+        body.write(b"]}")
+        body.seek(0)
+        vcs.gitlab_request(url, token, "POST", f"/projects/{pid}/repository/commits", body)
+
+
+def create_repo(session: Session, conn: tm.TeamVcsConnection, *, name: str, path: str,
+                archive: zipfile.ZipFile | None) -> dict[str, Any]:
     """建仓库 → ``{"git_url", "web_url"}``。``files`` 为 None / 空时建带 README 的空仓库。"""
+    files = zip_entries(archive) if archive is not None else []
     url, token = conn.instance_url, conn.access_token
     namespace = vcs.gitlab_request(url, token, "GET", f"/namespaces/{quote(conn.repo_namespace, safe='')}")
     try:
@@ -103,13 +166,9 @@ def create_repo(conn: tm.TeamVcsConnection, *, name: str, path: str,
         raise
     pid = project["id"]
     try:
-        for i, batch in enumerate(_batches(files or [])):
-            if not batch:
-                continue
-            vcs.gitlab_request(url, token, "POST", f"/projects/{pid}/repository/commits", {
-                "branch": "main", "commit_message": "Initial upload" if i == 0 else f"Initial upload (part {i + 1})",
-                "actions": [{"action": "create", "file_path": p, "encoding": "base64",
-                             "content": base64.b64encode(content).decode("ascii")} for p, content in batch]})
+        if archive is not None:
+            for i, batch in enumerate(_batches(files)):
+                _send_batch(url, token, pid, archive, batch, "Initial upload" if i == 0 else f"Initial upload (part {i + 1})")
         try:  # 实例默认可能已按自己的规则保护了 main：先拆掉再按我们的规则保护
             vcs.gitlab_request(url, token, "DELETE", f"/projects/{pid}/protected_branches/main")
         except vcs.GitLabHTTPError as error:
@@ -118,9 +177,15 @@ def create_repo(conn: tm.TeamVcsConnection, *, name: str, path: str,
         vcs.gitlab_request(url, token, "POST", f"/projects/{pid}/protected_branches",
                            {"name": "main", "push_access_level": 40, "merge_access_level": 40})
     except Exception:
-        try:
-            vcs.gitlab_request(url, token, "DELETE", f"/projects/{pid}")
-        except Exception:  # noqa: BLE001 - 删不掉也要把原错误报出去
-            pass
+        _delete_repo(url, token, pid)
         raise
+    after_rollback(session, lambda: _delete_repo(url, token, pid))
     return {"git_url": str(project.get("http_url_to_repo") or ""), "web_url": str(project.get("web_url") or "")}
+
+
+
+def _delete_repo(url: str, token: str, pid: int) -> None:
+    try:
+        vcs.gitlab_request(url, token, "DELETE", f"/projects/{pid}")
+    except Exception:  # noqa: BLE001 - preserve the original import or transaction error
+        pass

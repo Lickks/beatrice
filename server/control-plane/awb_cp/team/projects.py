@@ -869,11 +869,9 @@ def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: 
               actor_type: str, actor_id: str) -> dict[str, Any]:
     """``{"source": "new", "name"?, "blob_id"?}`` → 在空间连的 GitLab 上建仓库，存成普通 Git 资源。"""
     from awb_cp.team import gitlab_repos
-    from awb_cp.team.blobs import read_blob
 
     name = _str(ref, "name") or project.title
     path = gitlab_repos.repo_path(name) or f"project-{project.id[-8:]}"
-    files = None
     blob_id = _str(ref, "blob_id")
     if blob_id:
         blob = session.get(tm.TeamBlob, blob_id)
@@ -882,9 +880,12 @@ def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: 
             raise TeamError("blob_id must be a file uploaded to this team space", "team_invalid")
         if not blob.filename.lower().endswith(".zip"):
             raise TeamError("the uploaded file must be a .zip archive", "team_invalid")
-        files = gitlab_repos.zip_files(read_blob(ctx, blob_id))
     conn = gitlab_repos.repo_connection(session, project.space_id)
-    created = gitlab_repos.create_repo(conn, name=name[:255], path=path, files=files)
+    if blob_id:
+        with gitlab_repos.open_project_zip(ctx, blob_id) as archive:
+            created = gitlab_repos.create_repo(session, conn, name=name[:255], path=path, archive=archive)
+    else:
+        created = gitlab_repos.create_repo(session, conn, name=name[:255], path=path, archive=None)
     return {"source": "git", "git_url": created["git_url"]}
 
 
@@ -943,14 +944,13 @@ def _insert_resource(
 def _seed_shared(session: Session, ctx: TeamContext, project: tm.TeamProject, row: tm.TeamProjectResource,
                  blob_id: str, *, actor_type: str, actor_id: str) -> None:
     """新加的共享文件夹带了本机文件夹（zip）：解开作初始内容。"""
-    from awb_cp.team.blobs import read_blob
     from awb_cp.team.project_files import import_zip
 
     blob = session.get(tm.TeamBlob, blob_id)
     if (blob is None or blob.space_id != project.space_id or not blob.filename.lower().endswith(".zip")
             or not access.allows_blob(session, blob, access.for_actor(session, actor_type, actor_id))):
         raise TeamError("blob_id must be a .zip uploaded to this team space", "team_invalid")
-    import_zip(session, ctx, row, read_blob(ctx, blob_id), actor_type=actor_type, actor_id=actor_id)
+    import_zip(session, ctx, row, blob_id, actor_type=actor_type, actor_id=actor_id)
 
 
 def add_resource(

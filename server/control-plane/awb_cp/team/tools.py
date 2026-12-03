@@ -1740,8 +1740,8 @@ def project_file_list(session: Session, ctx: TeamContext, ident: RunIdentity, ar
 
 
 @_tool("project_file_download", "project", "Download a file from a project's shared folder into output_dir (default: "
-       "your working directory). Single files are streamed up to 512 MiB; a folder downloads as a .zip "
-       "when its files total at most 20 MiB. Returns the saved path.", {
+       "your working directory). Single files are streamed up to 512 MiB; a folder streams as a .zip "
+       "up to the shared folder capacity (2 GiB of source files). Returns the saved path.", {
            "resource_id": _SHARED_ID, "path": _SHARED_PATH,
            "output_dir": _p("string", "Directory to save into, relative to your working directory")},
        required=("resource_id", "path"))

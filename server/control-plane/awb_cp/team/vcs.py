@@ -44,7 +44,7 @@ import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, BinaryIO
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -133,18 +133,26 @@ class GitLabHTTPError(TeamError):
         self.http_status = http_status
 
 
-def gitlab_request(instance_url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+def gitlab_request(instance_url: str, token: str, method: str, path: str, body: dict[str, Any] | BinaryIO | None = None) -> Any:
     """调 GitLab REST（``/api/v4`` + path）。测试里替换这个函数。"""
     return _gitlab_json_request(instance_url, token, method, path, body, prefix="/api/v4")
 
 
 def _gitlab_json_request(instance_url: str, token: str, method: str, path: str,
-                         body: dict[str, Any] | None, *, prefix: str, timeout: float = PROBE_TIMEOUT) -> Any:
-    data = json_codec.dump_bytes(body) if body is not None else None
+                         body: dict[str, Any] | BinaryIO | None, *, prefix: str, timeout: float = PROBE_TIMEOUT) -> Any:
     headers = {"PRIVATE-TOKEN": token, "Accept": "application/json"}
+    if body is not None and not isinstance(body, dict):
+        headers["Content-Length"] = str(body.seek(0, 2))
+        body.seek(0)
+        data = body
+    else:
+        data = json_codec.dump_bytes(body) if body is not None else None
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(instance_url + prefix + path, data=data, method=method, headers=headers)
+    if body is not None and not isinstance(body, dict):
+        req.remove_header("Private-token")
+        req.add_unredirected_header("PRIVATE-TOKEN", token)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - 只允许 http(s)
             raw = resp.read()
@@ -175,15 +183,27 @@ def gitlab_directory_archive(instance_url: str, token: str, project: str, ref: s
     if ref:
         query["sha"] = ref
     url = f"{instance_url}/api/v4/projects/{quote(project, safe='')}/repository/archive.zip?{urlencode(query)}"
-    request = urllib.request.Request(url, headers={"Accept": "application/zip"}, method="GET")
+    return _gitlab_open_download(url, token, "application/zip")
+
+
+def gitlab_file_stream(instance_url: str, token: str, project: str, ref: str, path: str):
+    from urllib.parse import quote, urlencode
+
+    url = (f"{instance_url}/api/v4/projects/{quote(project, safe='')}/repository/files/"
+           f"{quote(path, safe='')}/raw?{urlencode({'ref': ref})}")
+    return _gitlab_open_download(url, token, "application/octet-stream")
+
+
+def _gitlab_open_download(url: str, token: str, accept: str):
+    request = urllib.request.Request(url, headers={"Accept": accept}, method="GET")
     request.add_unredirected_header("PRIVATE-TOKEN", token)
     try:
         return urllib.request.urlopen(request, timeout=45)  # noqa: S310 - validated GitLab connection
     except urllib.error.HTTPError as error:
         error.close()
-        raise GitLabHTTPError(f"GitLab archive request returned HTTP {error.code}", error.code) from error
+        raise GitLabHTTPError(f"GitLab download returned HTTP {error.code}", error.code) from error
     except OSError as error:
-        raise TeamError("could not download the directory from GitLab", "team_vcs_unreachable", status=502) from error
+        raise TeamError("could not download from GitLab", "team_vcs_unreachable", status=502) from error
 
 
 def gitlab_blob_sizes(instance_url: str, token: str, project: str, ref: str, paths: list[str],
