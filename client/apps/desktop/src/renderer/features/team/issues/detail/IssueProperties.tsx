@@ -437,13 +437,13 @@ export function IssueProperties({
                 onCloseAutoFocus={fieldMenu.onCloseAutoFocus}
               >
                 {addable.map((k) => (
-                  <DropdownMenuItem key={k} onSelect={() => fieldMenu.queueSelection(k)}>
+                  <DropdownMenuItem key={k} className="gap-2 [&>svg]:shrink-0" onSelect={() => fieldMenu.queueSelection(k)}>
                     {k.startsWith('prop:') ? (
                       <SlidersHorizontal className="h-3.5 w-3.5" />
                     ) : (
                       addIcon[k as OptionalKey]
                     )}
-                    <span className="truncate">{addLabel(k)}</span>
+                    <span className="min-w-0 truncate">{addLabel(k)}</span>
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
