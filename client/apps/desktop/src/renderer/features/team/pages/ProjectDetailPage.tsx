@@ -20,7 +20,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, qs, teamApi } from '../api';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { ActivityRow } from '../components/ActivityRow';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
@@ -200,7 +200,7 @@ function FailedIssues({
                 <span className="min-w-0 truncate">{issue.title}</span>
               </span>
               <span className="flex w-full min-w-0 items-center gap-1.5 text-xs text-[var(--error-fg)]">
-                <ActorFace type="employee" id={run.employee_id} name={run.employee_name} />
+                <EmployeeProfileFace id={run.employee_id} name={run.employee_name} />
                 <span className="min-w-0 truncate">{run.employee_name} · {reason(run)}</span>
               </span>
               {detail && (

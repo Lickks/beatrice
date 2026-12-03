@@ -184,6 +184,13 @@ test(acc.case('D-2351', '项目活动与概览的数字员工头像悬停可打�
       await seen(card.getByText(employee.name, { exact: true }), '活动头像没有打开该员工的资料卡');
     };
     await openProject(project);
+    await page.getByRole('button', { name: '概览', exact: true }).click();
+    const assignee = page.getByRole('button', { name: new RegExp(`^${employee.name} 0/1$`) }).filter({ visible: true });
+    await assignee.getByText(employee.name, { exact: true }).hover();
+    await seen(card.getByText(employee.name, { exact: true }), '任务分布的员工名字没有打开资料卡');
+    await assignee.click();
+    await page.getByRole('button', { name: '清除分布筛选', exact: true }).waitFor();
+    await page.getByRole('button', { name: '概览', exact: true }).click();
     await showCard(row(page.getByTestId('project-activity-summary').filter({ visible: true })));
     await page.getByRole('button', { name: '活动', exact: true }).click();
     await card.waitFor({ state: 'hidden' });

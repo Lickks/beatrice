@@ -5,6 +5,7 @@ import { ActorFace } from '../avatar/ActorAvatar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
+import { EmployeeHoverCard, MemberHoverCard } from '../members/MemberBits';
 
 interface ProgressPoint {
   date: string;
@@ -222,18 +223,27 @@ export function ProjectDistribution({ data, onFilter }: {
             ? catalog.actorName(type, id) || t(key === 'none' ? 'insights.unassigned' : 'insights.unknownAssignee')
             : label?.name
               || t(key === 'none' ? 'insights.unlabeled' : 'insights.unknownLabel');
+          const employeeId = field === 'assignee' && type === 'employee' && id && catalog.employeeProfileIds.has(id) ? id : null;
+          const memberId = field === 'assignee' && type === 'member' && id && catalog.actorName(type, id) ? id : null;
+          const button = (
+            <button type="button" title={employeeId || memberId ? undefined : name} className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
+              onClick={() => onFilter({ field, value: key })}>
+              {field === 'assignee' && id && <span aria-hidden className="shrink-0"><ActorFace type={type} id={id} name={name} /></span>}
+              {label && <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: label.color }} />}
+              <span className="min-w-0 flex-1 truncate">{name}</span>{' '}
+              <span aria-hidden className={cn('h-1 w-10 shrink-0 overflow-hidden rounded-full', TRACK_COLOR)}>
+                <span className={cn('block h-full rounded-full', COMPLETED_COLOR)} style={{ width: `${completed / count * 100}%` }} />
+              </span>
+              <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">{completed}/{count}</span>
+            </button>
+          );
           return (
             <li key={key}>
-              <button type="button" title={name} className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
-                onClick={() => onFilter({ field, value: key })}>
-                {field === 'assignee' && id && <span aria-hidden className="shrink-0"><ActorFace type={type} id={id} name={name} /></span>}
-                {label && <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: label.color }} />}
-                <span className="min-w-0 flex-1 truncate">{name}</span>{' '}
-                <span aria-hidden className={cn('h-1 w-10 shrink-0 overflow-hidden rounded-full', TRACK_COLOR)}>
-                  <span className={cn('block h-full rounded-full', COMPLETED_COLOR)} style={{ width: `${completed / count * 100}%` }} />
-                </span>
-                <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">{completed}/{count}</span>
-              </button>
+              {employeeId ? (
+                <EmployeeHoverCard employeeId={employeeId} triggerClassName="flex">{button}</EmployeeHoverCard>
+              ) : memberId ? (
+                <MemberHoverCard userId={memberId} triggerClassName="flex">{button}</MemberHoverCard>
+              ) : button}
             </li>
           );
         })}

@@ -17,7 +17,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('../issues/catalog', async (orig) => ({
   ...((await orig()) as object),
-  useIssueCatalog: () => ({ spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], squads: [], projects: [], loaded: true, me: null, refresh: () => {}, status: () => undefined, actorName: () => '', actorAvatar: () => undefined }),
+  useIssueCatalog: () => ({ spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], employeeProfileIds: new Set<string>(), squads: [], projects: [], loaded: true, me: null, refresh: () => {}, status: () => undefined, actorName: () => '', actorAvatar: () => undefined }),
 }));
 vi.mock('../workflows/useIssueStatuses', () => ({
   useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),

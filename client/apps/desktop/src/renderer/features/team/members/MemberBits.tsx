@@ -93,14 +93,15 @@ function ProfileLinkIn({
 }
 
 /** 悬停资料卡（照 Multica MemberAvatarHoverCard），壳和提及卡片共用 */
-export function MemberHoverCard({ userId, children, avatarTrigger }: {
+export function MemberHoverCard({ userId, children, avatarTrigger, triggerClassName }: {
   userId: string;
   children: ReactNode;
   avatarTrigger?: boolean;
+  triggerClassName?: string;
 }) {
   const { t } = useTranslation('teamSpaces');
   return (
-    <HoverCard label={t('member.card')} card={<MemberProfileCard userId={userId} />} avatarTrigger={avatarTrigger}>
+    <HoverCard label={t('member.card')} card={<MemberProfileCard userId={userId} />} avatarTrigger={avatarTrigger} triggerClassName={triggerClassName}>
       {children}
     </HoverCard>
   );
@@ -111,10 +112,12 @@ export function EmployeeHoverCard({
   employeeId,
   children,
   isolateContentEvents,
+  triggerClassName,
 }: {
   employeeId: string;
   children: ReactNode;
   isolateContentEvents?: boolean;
+  triggerClassName?: string;
 }) {
   const { t } = useTranslation('teamEmployees');
   return (
@@ -123,6 +126,7 @@ export function EmployeeHoverCard({
       card={<EmployeeProfileCard employeeId={employeeId} />}
       avatarTrigger
       isolateContentEvents={isolateContentEvents}
+      triggerClassName={triggerClassName}
     >
       {children}
     </HoverCard>

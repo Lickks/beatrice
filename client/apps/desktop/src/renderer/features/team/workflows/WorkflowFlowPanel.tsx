@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
 
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { HandoffForm, useHandlerName } from './ColumnHandoff';
 import { NEVER_HANDS_OFF, stepHandlerActor, type TeamProjectLite, type Workflow } from './model';
 import { StatusLabel } from './parts';
@@ -72,7 +72,8 @@ export function WorkflowFlowPanel({
                     <span className="min-w-0 flex-1 font-medium"><StatusLabel statusKey={key} statusOf={data.statusOf} /></span>
                     {label ? (
                       <span className="flex min-w-0 items-center gap-1 text-12 text-muted-foreground">
-                        {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} size="xs" />}
+                        {actor?.type === 'employee' ? <EmployeeProfileFace name={label} id={actor.id} />
+                          : actor && <ActorAvatar name={label} type={actor.type} id={actor.id} />}
                         <span className="truncate">{label}</span>
                       </span>
                     ) : (

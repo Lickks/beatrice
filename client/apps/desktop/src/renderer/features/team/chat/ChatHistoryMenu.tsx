@@ -16,7 +16,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { ShimmerText } from '../components/motion';
 import { RenameInput } from './ChatMenu';
 import { ConfirmRow, RowIcon } from './ChatThreadList';
@@ -87,7 +87,7 @@ export function ChatHistoryMenu({
         }}
       >
         <span className="relative flex size-6 shrink-0 items-center justify-center">
-          <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size="md" />
+          <EmployeeProfileFace id={chat.employee_id} name={chat.employee_name} size="md" />
         </span>
         {stopping ? (
           <ConfirmRow

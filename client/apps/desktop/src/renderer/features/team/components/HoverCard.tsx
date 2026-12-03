@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 
 const SHOW_DELAY = 500;
 const HIDE_DELAY = 150;
@@ -29,6 +30,7 @@ export function HoverCard({
   children,
   delay,
   avatarTrigger = false,
+  triggerClassName,
   isolateContentEvents = false,
 }: {
   label: string;
@@ -38,6 +40,7 @@ export function HoverCard({
   delay?: number;
   /** 只包头像时，触发器贴合头像边界，不受文字基线影响。 */
   avatarTrigger?: boolean;
+  triggerClassName?: string;
   /** Portal 里的激活事件不能触发外层行或按钮。 */
   isolateContentEvents?: boolean;
 }) {
@@ -46,7 +49,7 @@ export function HoverCard({
     <Popover open={hover.open} onOpenChange={hover.setOpen}>
       <PopoverAnchor asChild>
         <span
-          className={avatarTrigger ? 'inline-flex shrink-0 items-center align-middle' : 'inline'}
+          className={cn(avatarTrigger ? 'inline-flex shrink-0 items-center align-middle' : 'inline', triggerClassName)}
           onMouseEnter={() => hover.schedule(true)}
           onMouseLeave={() => hover.schedule(false)}
         >

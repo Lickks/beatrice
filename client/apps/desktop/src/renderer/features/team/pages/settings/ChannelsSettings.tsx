@@ -90,7 +90,7 @@ function InstallationRow({ spaceId, inst, canManageSpace: spaceAdmin, onDisconne
       <ChannelMark type={inst.channel_type} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <ActorAvatar type="employee" id={inst.employee_id} />
+          <ActorAvatar type="employee" id={inst.employee_id} hoverCard />
           <span className="truncate text-13 font-medium">{face.name}</span>
           <ConnectionChip connection={inst.connection} />
         </div>

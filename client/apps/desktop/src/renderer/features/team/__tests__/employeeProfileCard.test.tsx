@@ -31,6 +31,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { TeamApiError } from '../api';
 import { ActorAvatar, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { ActivityRow } from '../components/ActivityRow';
+import { ProjectDistribution } from '../projects/ProjectProgress';
 import { employeeKeys } from '../query/pageQueries';
 import { workspaceKeys } from '../query/queries';
 import { createRealtimeSync } from '../query/realtime';
@@ -137,6 +138,29 @@ describe('数字员工头像', () => {
     expect(card.textContent).not.toContain('Claude');
     fireEvent.click(screen.getByRole('button', { name: 'profileCard.detailLink' }));
     expect(nav).toHaveBeenCalledWith('/team/s1/employees/e1');
+  });
+
+  it('任务分布悬停员工名字显示资料，点员工行仍按负责人筛选', async () => {
+    const onFilter = vi.fn();
+    inSpace(<ProjectDistribution onFilter={onFilter} data={{
+      scope: 3, completed: 1, started: 0, cancelled: 0, history: [], completion_date: null,
+      assignees: [
+        { key: 'employee:e1', count: 2, completed: 1 },
+        { key: 'employee:unknown', count: 1, completed: 0 },
+      ],
+      labels: [],
+    }} />);
+    const row = await screen.findByRole('button', { name: 'Zed 1/2' });
+    fireEvent.mouseEnter(screen.getByText('Zed'));
+    const card = await screen.findByRole('dialog', { name: 'profileCard.label' });
+    await waitFor(() => expect(card.textContent).toContain('Codex · gpt-6-sol'));
+    fireEvent.click(screen.getByRole('button', { name: 'profileCard.detailLink' }));
+    expect(nav).toHaveBeenCalledWith('/team/s1/employees/e1');
+    expect(onFilter).not.toHaveBeenCalled();
+
+    fireEvent.click(row);
+    expect(onFilter).toHaveBeenCalledWith({ field: 'assignee', value: 'employee:e1' });
+    expect(screen.getByRole('button', { name: 'insights.unknownAssignee 0/1' }).getAttribute('title')).toBe('insights.unknownAssignee');
   });
 
   it('能管的人看资料卡也没有「设置」按钮，只留「详情 →」', async () => {

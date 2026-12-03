@@ -68,7 +68,7 @@ export function IssueFlowCard({
                 <span className="min-w-0 flex-1"><StatusLabel statusKey={step.status_key} statusOf={data.statusOf} /></span>
                 {label && (
                   <span className="flex min-w-0 items-center gap-1 text-12 font-normal text-muted-foreground">
-                    {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} size="xs" />}
+                    {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} size="xs" hoverCard={actor.type === 'employee'} />}
                     <span className="truncate" title={label}>{label}</span>
                   </span>
                 )}

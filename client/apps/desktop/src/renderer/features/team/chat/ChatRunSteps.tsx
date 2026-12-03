@@ -14,7 +14,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
 
 import { ShimmerText } from '../components/motion';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
 import { useRunMessages } from '../issues/detail/runMessages';
 import { TeamMarkdown } from '../issues/mentions';
@@ -174,7 +174,7 @@ export function LiveStatus({
       <div className="flex min-w-0 items-center gap-1.5 text-14 text-[var(--text-secondary)]">
         {name && (
           <>
-            <ActorFace type="employee" id={employeeId} name={name} size="sm" />
+            <EmployeeProfileFace id={employeeId} name={name} size="sm" />
             <span className="min-w-0 max-w-[200px] truncate font-medium text-[var(--text-primary)]" title={name}>
               {name}
             </span>

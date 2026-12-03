@@ -47,7 +47,7 @@ import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { savedScrollOffset, useListScrollRestore } from '../components/scrollRestore';
 import { matchesPinyin } from '../employees/activity';
-import { ActorFace } from '../avatar/ActorAvatar';
+import { ActorFace, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { AvatarStack } from '@/components/avatar/AvatarStack';
 import type { Engine } from '../employees/types';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
@@ -90,23 +90,23 @@ function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: n
   if (employees.length === 1) {
     const e = employees[0];
     return (
-      <span className="flex max-w-48 items-center gap-1.5 text-13 text-[var(--text-primary)]" title={names}>
-        <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
-        <span className="truncate">{e.name}</span>
+      <span className="flex max-w-48 items-center gap-1.5 text-13 text-[var(--text-primary)]">
+        <EmployeeProfileFace id={e.id} name={e.name} size="sm" />
+        <span className="truncate" title={e.name}>{e.name}</span>
       </span>
     );
   }
   const shown = employees.slice(0, 3);
   return (
-    <span className="flex items-center" title={names}>
+    <span className="flex items-center">
       <span className="sr-only">{names}</span>
       <AvatarStack size="sm">
         {shown.map((e) => (
-          <ActorFace key={e.id} type="employee" id={e.id} name={e.name} size="sm" />
+          <EmployeeProfileFace key={e.id} id={e.id} name={e.name} size="sm" />
         ))}
       </AvatarStack>
       {employees.length > shown.length && (
-        <span className="ml-1.5 text-12 text-[var(--text-secondary)]">+{employees.length - shown.length}</span>
+        <span className="ml-1.5 text-12 text-[var(--text-secondary)]" title={names}>+{employees.length - shown.length}</span>
       )}
     </span>
   );

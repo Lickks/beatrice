@@ -53,7 +53,7 @@ import {
   type DropResult,
   type DndGroup,
 } from './issueDnd';
-import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace, EmployeeProfileFace } from '../avatar/ActorAvatar';
 import { AssigneePicker, LabelChips, LabelDot, PriorityPicker, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
 import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun, type WorkingEmployee } from './useIssues';
@@ -915,7 +915,8 @@ export function groupColumns(
         order: type ? (ASSIGNEE_ORDER[type] ?? 3) : 3,
         header: (
           <>
-            {type && <ActorFace name={name} type={type} id={i.assignee_id} size="xs" />}
+            {type === 'employee' ? <EmployeeProfileFace name={name} id={i.assignee_id} />
+              : type && <ActorFace name={name} type={type} id={i.assignee_id} />}
             {name}
           </>
         ),
