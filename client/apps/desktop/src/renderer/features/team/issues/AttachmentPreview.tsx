@@ -336,7 +336,8 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
       className="h-full w-full bg-black object-contain"
       onPlay={refocusVideoOnPlay ? ({ currentTarget }) => {
         // Refocus the video host so Escape can reach the dialog from Chromium's native Play button.
-        if (currentTarget === currentTarget.ownerDocument.activeElement) currentTarget.focus({ preventScroll: true });
+        const { activeElement, fullscreenElement } = currentTarget.ownerDocument;
+        if (currentTarget === activeElement && !fullscreenElement) currentTarget.focus({ preventScroll: true });
       } : undefined}
     />
   );
