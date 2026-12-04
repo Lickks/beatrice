@@ -1,5 +1,6 @@
 // Modified by the Beatrice project.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -315,6 +316,64 @@ describe('shared-drive installation policy', () => {
       expect(fs.existsSync(patchInfo)).toBe(false);
       expect(download).toHaveBeenCalledTimes(1);
     } finally {
+      service.stopUpdateService();
+    }
+  });
+});
+
+describe('shared-drive hotfix delivery', () => {
+  it('resolves macOS ZIP paths under a mounted volume and rejects other paths', async () => {
+    const { resolveSharedUpdateFile } = await import('../sharedUpdateDownload');
+    expect(resolveSharedUpdateFile('/Volumes/公共软件/AI', 'Beatrice.zip', 'darwin'))
+      .toBe('/Volumes/公共软件/AI/Beatrice.zip');
+    expect(() => resolveSharedUpdateFile('/Volumes/../private', 'Beatrice.zip', 'darwin')).toThrow();
+    expect(() => resolveSharedUpdateFile('/Volumes/share', '../Beatrice.zip', 'darwin')).toThrow();
+  });
+
+  it('reads the shared ZIP locally, discards a mismatched copy, and stages a verified retry without HTTP', async () => {
+    const service = await freshUpdateService('win32');
+    service.initUpdateService();
+    readAutoUpdateSettings.mockReturnValue({ autoRelaunchOnIdle: false });
+    const filename = 'beatrice-0.0.65-hotfix.zip';
+    const directory = String.raw`\\fileserver\公共软件\AI\beatrice`;
+    const sharedFile = `${directory}\\${filename}`;
+    const source = path.join(TEST_ROOT, filename);
+    const zip = Buffer.from('test ZIP archive');
+    const manifest = {
+      app: {
+        version: '0.0.65',
+        hotfix: {
+          file: `files/win32-x64/0.0.65/${filename}`,
+          sha256: createHash('sha256').update(zip).digest('hex'),
+          size: zip.length,
+          sharedDirectory: directory,
+        },
+      },
+    };
+    const openFile = fs.createReadStream;
+    const readFile = vi.spyOn(fs, 'createReadStream').mockImplementation((name, options) =>
+      openFile(name === sharedFile ? source : name, options),
+    );
+    const updates = path.join(TEST_USER_DATA, 'updates');
+    const patchInfo = path.join(updates, 'patch-info.json');
+    try {
+      expect(await service.checkForUpdate(manifest)).toBe('download_failed');
+      expect(fs.readdirSync(updates)).toEqual([]);
+
+      fs.writeFileSync(source, Buffer.alloc(zip.length));
+      expect(await service.checkForUpdate(manifest)).toBe('download_failed');
+      expect(fs.readdirSync(updates)).toEqual([]);
+
+      fs.writeFileSync(source, zip);
+      expect(await service.checkForUpdate(manifest)).toBe('ready');
+      expect(readFile).toHaveBeenCalledWith(sharedFile);
+      expect(download).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path.join(updates, filename))).toEqual(zip);
+      expect(JSON.parse(fs.readFileSync(patchInfo, 'utf8'))).toMatchObject({
+        version: manifest.app.version, fileName: filename, sha256: manifest.app.hotfix.sha256,
+      });
+    } finally {
+      readFile.mockRestore();
       service.stopUpdateService();
     }
   });

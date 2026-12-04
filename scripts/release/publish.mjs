@@ -73,17 +73,26 @@ export async function updateRelease(config, directory) {
     if (app.hotfix) {
       assert.equal(app.hotfix.sha256, asset.sha256);
       assert.equal(app.hotfix.size, asset.size);
-      const response = await fetch(new URL(`/client-updates/${app.hotfix.file}`, adminUrl), {
-        redirect: 'error', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.timeout(30_000),
-      });
-      await response.body?.cancel();
-      assert.equal(response.status, 206, `下载探测失败 ${platform}`);
+      assert.equal(app.hotfix.file, asset.file);
+      if (app.hotfix.sharedDirectory === undefined) {
+        const response = await fetch(new URL(`/client-updates/${app.hotfix.file}`, adminUrl), {
+          redirect: 'error', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.timeout(30_000),
+        });
+        await response.body?.cancel();
+        assert.equal(response.status, 206, `下载探测失败 ${platform}`);
+      } else {
+        assert(app.hotfix.sharedDirectory, `热更新清单缺少共享盘目录 ${platform}`);
+      }
     } else {
       assert(app.sharedInstallPath, `热更新清单缺少下载地址 ${platform}`);
     }
     const publicNotice = await responseJson(`/client-updates/${app.releaseNotes}`, {}, false);
     assert.equal(publicNotice.version, version);
-    verification[platform] = { sha256: asset.sha256, sharedInstallPath: app.sharedInstallPath };
+    verification[platform] = {
+      sha256: asset.sha256,
+      sharedDirectory: app.hotfix?.sharedDirectory,
+      sharedInstallPath: app.sharedInstallPath,
+    };
   }
   await writeFile(path.join(directory, 'publish-report.json'), JSON.stringify({ version, verification }, null, 2) + '\n');
   console.log(`管理端发布验证通过 ${version}`);
