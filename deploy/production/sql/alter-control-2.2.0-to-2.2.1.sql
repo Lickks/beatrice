@@ -12,3 +12,11 @@ CREATE TABLE IF NOT EXISTS team_github_repository_connections (
     PRIMARY KEY (id),
     CONSTRAINT uq_team_github_space_repository UNIQUE (space_id, repository_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_members' AND COLUMN_NAME = 'employee_full_access'
+), 'DO 0', 'ALTER TABLE team_members ADD COLUMN employee_full_access BOOL NOT NULL DEFAULT 0');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

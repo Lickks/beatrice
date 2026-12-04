@@ -784,6 +784,7 @@ class NativeChatService:
 
     def _command_allowed(self, session, chat, row, run, history=None):
         from awb_cp.team.chat import own_chat, require_chat_writable
+        from awb_cp.team.core import has_employee_full_access, run_has_employee_full_access
 
         if (row.generation != chat.generation or row.revision != chat.revision
                 or run is None or run.chat_id != chat.id or run.employee_id != chat.employee_id):
@@ -792,6 +793,10 @@ class NativeChatService:
             own_chat(session, chat.id, chat.user_id)
             require_chat_writable(session, chat, chat.user_id, allow_archived_chat=row.type == "fork")
         except (TeamNotFound, TeamForbidden, TeamConflict):
+            return False
+        if run_has_employee_full_access(run) and (
+            run.originator_user_id != chat.user_id or not has_employee_full_access(session, chat.space_id, chat.user_id)
+        ):
             return False
         if _command_source_projects(run) != ({chat.project_id} if chat.project_id else set()):
             return False

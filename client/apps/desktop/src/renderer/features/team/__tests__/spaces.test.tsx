@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Tooltip } from '@/components/ui/tooltip';
 
 import { teamQueryClient } from '../query/client';
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 
 vi.mock('react-i18next', () => ({
@@ -360,6 +360,17 @@ describe('GeneralSettings', () => {
 });
 
 describe('MembersSettings', () => {
+  it('lets the space owner grant standing full access to an administrator', async () => {
+    serve('owner', [member('alice', 'owner'), member('bob', 'admin')]);
+    api.put.mockResolvedValue({});
+    renderMembers();
+    await screen.findByText('BOB');
+    openMenu('members.actions');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.grantEmployeeAccess' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(
+      '/team/v1/spaces/s1/members/u-bob/employee-full-access', { enabled: true }));
+  });
+
   it('admin manages members but not owners or themselves', async () => {
     serve('admin', [member('owner1', 'owner'), member('alice', 'admin'), member('bob', 'member')]);
     api.patch.mockResolvedValue({});

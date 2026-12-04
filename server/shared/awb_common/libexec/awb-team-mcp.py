@@ -67,6 +67,10 @@ CALL_TOOL_DESC = (
 # Solo 会话：回复里提到的任务 / 项目 / 目标写成引用链接，桌面渲染成可点的卡片（数字员工照 Multica 只在任务运行的提示词里学这个写法）
 SOLO = "--session" in sys.argv[:-1]
 if SOLO:
+    LIST_TOOLS_DESC += (
+        " A team space owner can grant or revoke standing full digital employee access for an administrator "
+        "with the space category's space_member_employee_full_access_set tool."
+    )
     CALL_TOOL_DESC += (
         " When your reply to the user names a team issue, project or goal, write it as a link so it shows as a clickable "
         "card: [DEMO-5](mention://issue/<issue id>), [Project name](mention://project/<project id>) or "

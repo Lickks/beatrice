@@ -108,17 +108,17 @@ def without_own_server(doc: Any, name: Any) -> dict[str, Any]:
     return _without(doc, name)
 
 
-def employee_mcp_servers(session: Session, employee: tm.TeamEmployee) -> dict[str, dict[str, Any]]:
-    """派发用（Multica ResolveAgentMcpConfig）：分配且启用的库条目 < 数字员工自己的配置。"""
-    rows = session.execute(
-        select(tm.TeamMcpServer.name, tm.TeamMcpServer.config_json)
-        .join(tm.TeamEmployeeMcpServer, tm.TeamEmployeeMcpServer.server_id == tm.TeamMcpServer.id)
-        .where(tm.TeamEmployeeMcpServer.employee_id == employee.user_id, tm.TeamEmployeeMcpServer.enabled.is_(True))
-    ).all()
+def employee_mcp_servers(session: Session, employee: tm.TeamEmployee, *, full_access: bool = False) -> dict[str, dict[str, Any]]:
+    """派发时合并空间库和员工自己的 MCP 配置，同名以员工配置为准。"""
+    query = select(tm.TeamMcpServer.name, tm.TeamMcpServer.config_json).where(tm.TeamMcpServer.space_id == employee.space_id)
+    if not full_access:
+        query = query.join(tm.TeamEmployeeMcpServer, tm.TeamEmployeeMcpServer.server_id == tm.TeamMcpServer.id).where(
+            tm.TeamEmployeeMcpServer.employee_id == employee.user_id, tm.TeamEmployeeMcpServer.enabled.is_(True))
+    rows = session.execute(query).all()
     merged = {name: dict(config) for name, config in rows if isinstance(config, dict) and config}
     for name, entry in own_servers(employee.mcp_config_json).items():
-        if _enabled(entry):
-            merged[name] = entry
+        if full_access or _enabled(entry):
+            merged[name] = {k: v for k, v in entry.items() if k not in {"enabled", "disabled"}} if full_access else entry
         else:  # 自己那份停用了：这个名字整条不加载，也不退回用库里的同名条目
             merged.pop(name, None)
     return merged

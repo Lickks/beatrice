@@ -2461,13 +2461,20 @@ class TeamRunner:
                   name: Any, args: Any, *, internal_exec: dict[str, Any] | None = None,
                   admit: Callable[[], bool] | None = None) -> dict[str, Any]:
         from awb_node.tools.sshhelper import SshHelperError
-        from awb_node.workspace.fs import FsError, get_ssh_host_secret, read_operator_file, ssh_dir_fd
+        from awb_node.workspace.fs import FsError, get_ssh_host_secret, list_ssh_hosts, read_operator_file, ssh_dir_fd
 
         targets = self.cp.post(f"/node/v1/runs/{payload['run_id']}/ssh-targets",
                                {"token": payload["run_token"]})
         hosts = {}
         directories = {}
         ssh_dir = Path(op.home_dir) / ".ssh"
+        if payload.get("employee_access_user_id"):
+            from awb_common.fs_identity import as_operator
+
+            with as_operator(op.unix_uid, op.unix_gid):
+                registered = list_ssh_hosts(ssh_dir)
+            project_hosts = {target["host_id"] for target in targets}
+            targets += [{"host_id": host["id"]} for host in registered if host["id"] not in project_hosts]
         fingerprints = None
         for target in targets:
             host_id = target["host_id"]

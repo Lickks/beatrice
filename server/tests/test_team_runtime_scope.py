@@ -25,6 +25,9 @@ def test_runtime_key_scopes_employee_project_subject_and_workspace(tmp_path):
     paths.add(runtime_scope.TeamRuntimeScope.for_run(settings,
                     SimpleNamespace(id="other-employee", name="other", personal_root=operator.personal_root), payload, cwd).root)
     assert len(paths) == 5
+    first = runtime_scope.TeamRuntimeScope.for_run(settings, operator, {**payload, "employee_access_user_id": "a"}, cwd)
+    second = runtime_scope.TeamRuntimeScope.for_run(settings, operator, {**payload, "employee_access_user_id": "b"}, cwd)
+    assert first.root not in paths and second.root not in paths and first.key != second.key
     moved = tmp_path / "replacement" / "workspaces" / "repo"
     moved.mkdir(parents=True)
     reprovisioned = SimpleNamespace(id="new-employee-id", name="user", personal_root=str(moved.parents[1]))

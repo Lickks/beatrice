@@ -427,7 +427,7 @@ def test_restart_is_stop_then_comment() -> None:
 def test_steer_into_running_turn() -> None:
     e = Env()
     emp = e.employee()
-    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    issue = e.issue(e.bob, assignee_type="employee", assignee_id=emp)
     (run,) = e.runs_of(issue["id"])
     e.set_run(run.id, status="running")
     out = e.comment(issue["id"], "also handle Y", e.bob, steer_run_ids=[run.id])["trigger_outcomes"]
@@ -480,7 +480,7 @@ def test_pending_dedup_keys_on_review_head_sha() -> None:
     add_pr("aaaa", 1)
     from_backlog(status="todo")
     assert len(e.queued(issue["id"])) == 2
-    assert e.queued(issue["id"])[-1].context_json == {"head_sha": "aaaa"}
+    assert e.queued(issue["id"])[-1].context_json["head_sha"] == "aaaa"
     # 同一个 SHA 上再触发仍合并：这条已经是针对 aaaa 的排队任务
     from_backlog(status="todo")
     assert len(e.queued(issue["id"])) == 2
@@ -489,7 +489,7 @@ def test_pending_dedup_keys_on_review_head_sha() -> None:
     add_pr("bbbb", 2)
     from_backlog(status="todo")
     assert len(e.queued(issue["id"])) == 3
-    assert e.queued(issue["id"])[-1].context_json == {"head_sha": "bbbb"}
+    assert e.queued(issue["id"])[-1].context_json["head_sha"] == "bbbb"
 
 
 def test_pending_wakeup_run_does_not_block_status_trigger() -> None:
@@ -739,7 +739,7 @@ def test_employee_mention_steers_running_turn_of_the_mentioned_employee() -> Non
     e = Env()
     a, b = e.employee(), e.employee()
     issue = e.issue()
-    e.comment(issue["id"], m("employee", a, "a") + " start")
+    e.comment(issue["id"], m("employee", a, "a") + " start", e.bob)
     (run,) = e.queued(issue["id"])
     e.set_run(run.id, status="running")
     out = e.emp_comment(issue["id"], b, m("employee", a, "a") + " also check the tests")
@@ -757,7 +757,7 @@ def test_employee_steer_caps_and_replay_on_turn_end() -> None:
     e = Env()
     a = e.employee()
     issue = e.issue()
-    e.comment(issue["id"], m("employee", a, "a") + " start")
+    e.comment(issue["id"], m("employee", a, "a") + " start", e.bob)
     (run,) = e.queued(issue["id"])
     e.set_run(run.id, status="running")
     steerers = [e.employee() for _ in range(4)]
@@ -782,7 +782,7 @@ def test_employee_steer_caps_and_replay_on_turn_end() -> None:
     assert len(replayed) == 10 and {r.trigger_source for r in replayed} == {"mention"}
     # 人停掉的那一轮不补
     e.cancel_all(issue["id"])
-    e.comment(issue["id"], f"{mention} again")
+    e.comment(issue["id"], f"{mention} again", e.bob)
     (run2,) = [r for r in e.queued(issue["id"]) if r.employee_id == a][-1:]
     e.set_run(run2.id, status="running")
     assert e.emp_comment(issue["id"], steerers[0], f"{mention} during")[0]["status"] == "steered"

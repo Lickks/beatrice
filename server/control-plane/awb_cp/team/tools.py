@@ -49,6 +49,8 @@ from awb_cp.team.core import (
     can_view_employee,
     display_name,
     member_role,
+    has_employee_full_access,
+    run_has_employee_full_access,
     preload_kept,
 )
 from awb_cp.team.employees import MAX_INSTRUCTIONS
@@ -2049,13 +2051,24 @@ def space_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 
 
 @_tool("space_member_list", "space", "Human members of this team space with their roles (multica workspace member "
-       "list). Mention a member as [@Name](mention://member/<user_id>).")
+       "list), including employee_full_access. Mention a member as [@Name](mention://member/<user_id>).")
 def space_member_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.spaces import member_view
 
     rows = session.execute(select(tm.TeamMember, cm.User).outerjoin(cm.User, cm.User.id == tm.TeamMember.user_id)
                            .where(tm.TeamMember.space_id == ident.space_id).order_by(tm.TeamMember.created_at))
     return {"members": [member_view(m, u) for m, u in rows]}
+
+
+@_tool("space_member_employee_full_access_set", "space", "Grant or revoke an administrator's standing full digital "
+       "employee access in this team space. Only a team space owner acting as themselves. Use the member user_id.",
+       {"user_id": _p("string", "Administrator user id"), "enabled": _p("boolean", "Whether to grant access")},
+       required=("user_id", "enabled"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_member_employee_full_access_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.spaces import set_employee_full_access
+
+    _person_only(ident, "grant full employee access")
+    return set_employee_full_access(session, ident.space_id, ident.employee_id, args["user_id"], args["enabled"])
 
 
 _SPACE_PROPS = {
@@ -2240,7 +2253,7 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "model": _p("string", "Model id"),
            "thinking_level": _p("string", "Reasoning effort"),
            "max_concurrent_tasks": _p("integer", "Max concurrent runs for this employee; the node may still queue runs while its memory is busy", minimum=1),
-           "access": _p("string", "Who may invoke it: private (owner only) / members / space"),
+           "access": _p("string", "Who may invoke it: private / members / space. The employee owner or a person with full digital employee access can change this."),
            "access_members": _p("array", "User ids allowed when access is members", items={"type": "string"}),
            "engine": _p("string", "Switch the engine; give model (from the new engine's catalog) in the same call, "
                                   "thinking_level is reset unless given", enum=["claude", "codex"]),
@@ -2257,7 +2270,7 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
     from awb_cp.team.employees import employee_view
 
     target = _employee(session, ident, args["employee_id"])
-    owner, _ = _owner_role(session, ident)
+    owner = _employee_run_administrator(session, ident) or _owner_role(session, ident)[0]
     if not owner or not can_manage_employee(session, target, owner):
         raise TeamForbidden("only the employee's owner or a team-space owner / admin can manage it",
                             "team_employee_manage_forbidden")
@@ -2320,7 +2333,7 @@ def _person_only(ident: RunIdentity, what: str) -> None:
 def _manageable(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> tuple[tm.TeamEmployee, str]:
     """归档、恢复、改头像：照 Multica canManageAgent，令牌背后的人（员工的所有者）得能管目标员工。"""
     target = _employee(session, ident, ref)
-    owner, _ = _owner_role(session, ident)
+    owner = _employee_run_administrator(session, ident) or _owner_role(session, ident)[0]
     if target.deleted_at:
         raise TeamNotFound(f"employee not found: {ref}", "team_employee_not_found")
     if not owner or not can_manage_employee(session, target, owner):
@@ -2397,11 +2410,22 @@ def employee_avatar(session: Session, ctx: TeamContext, ident: RunIdentity, args
     return employee_view(session, row, _viewer(ident))
 
 
+def _employee_run_administrator(session: Session, ident: RunIdentity) -> str | None:
+    if ident.actor_type != ACTOR_EMPLOYEE or not ident.run_id:
+        return None
+    run = session.get(tm.TeamRun, ident.run_id)
+    if (run and run.employee_id == ident.employee_id and run.space_id == ident.space_id
+            and run_has_employee_full_access(run)
+            and has_employee_full_access(session, ident.space_id, run.originator_user_id)):
+        return run.originator_user_id
+    return None
+
+
 def _may_manage_employees(session: Session, ident: RunIdentity) -> bool:
     if ident.actor_type == ACTOR_MEMBER:  # 用户本人：和界面一样，空间成员都能新建 / 复制
         return True
     me = session.get(tm.TeamEmployee, ident.employee_id)
-    return bool(me and me.allow_manage_employees)
+    return bool(me and me.allow_manage_employees) or _employee_run_administrator(session, ident) is not None
 
 
 def target_space(session: Session, ident: RunIdentity, ref: str) -> str:
@@ -2422,15 +2446,16 @@ def target_space(session: Session, ident: RunIdentity, ref: str) -> str:
 
 def _creator(session: Session, ident: RunIdentity) -> str:
     """新员工的所有者 = 令牌背后的人；他得还在这个空间里。"""
+    if administrator := _employee_run_administrator(session, ident):
+        return administrator
     owner, role = _owner_role(session, ident)
     if not owner or role is None:
         raise TeamForbidden("your owner is no longer a member of this team space", "team_employee_manage_forbidden")
     return owner
 
 
-_CREATE_NOTE = (" It takes disk and quota on the execution node, so it only exists for employees whose "
-                "\"allow managing employees\" switch a team-space owner / admin turned on. The new employee is "
-                "owned by your owner, private, and cannot manage employees itself.")
+_CREATE_NOTE = (" Employees can use this tool when their allow-managing-employees switch is on or this run has "
+                "full digital employee access. The new employee starts private with its own management switch off.")
 
 
 @_tool("employee_create", "employee", "Create a new digital employee in this team space (multica agent create)."
