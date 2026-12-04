@@ -197,11 +197,11 @@ def test_view_manage_invoke_matrix() -> None:
         v = h.client.get(f"/team/v1/employees/{emp['id']}", headers=user["headers"]).json()["result"]
         return v["can_manage"], v["can_invoke"]
 
-    # private：所有者看得见能用；空间 owner/admin 看得见能管不能用；普通成员看不见
+    # 员工所有者和空间 owner 可以调用；未获授权的 admin 可以管理。
     assert flags(creator) == (True, True)
     assert h.client.get(f"/team/v1/employees/{emp['id']}", headers=creator["headers"]).json()["result"]["is_owner"]
     assert not h.client.get(f"/team/v1/employees/{emp['id']}", headers=owner["headers"]).json()["result"]["is_owner"]
-    assert flags(owner) == (True, False) and flags(admin) == (True, False)
+    assert flags(owner) == (True, True) and flags(admin) == (True, False)
     assert not visible(member) and not visible(listed)
 
     h.client.patch(f"/team/v1/employees/{emp['id']}", json={"access": "members", "access_members": [listed["id"]]},
@@ -219,18 +219,28 @@ def test_view_manage_invoke_matrix() -> None:
         assert session.get(tm.TeamEmployee, emp["id"]).access_members_json == []
 
 
-def test_only_owner_changes_access_admin_can_edit_rest() -> None:
+def test_full_employee_access_controls_who_may_change_access() -> None:
     h = TeamHarness(node_handler=_catalogs)
-    owner, creator = h.add_user("owner"), h.add_user("creator")
+    owner, creator, admin = (h.add_user(name) for name in ("owner", "creator", "admin"))
     sid = _space(h, owner)
     _add(h, owner, sid, creator)
+    _add(h, owner, sid, admin, role="admin")
     emp = _emp(h, creator, sid)
     url = f"/team/v1/employees/{emp['id']}"
-    r = h.client.patch(url, json={"access": "space"}, headers=owner["headers"])
+    access_url = f"/team/v1/spaces/{sid}/members/{admin['id']}/employee-full-access"
+    assert h.client.get(url, headers=owner["headers"]).json()["result"]["can_invoke"]
+    assert not h.client.get(url, headers=admin["headers"]).json()["result"]["can_invoke"]
+    r = h.client.patch(url, json={"access": "space"}, headers=admin["headers"])
     assert r.status_code == 403 and r.json()["code"] == "team_employee_access_owner_only"
     # 原样重交不算改
     assert h.client.patch(url, json={"access": "private", "instructions": "do x"},
-                          headers=owner["headers"]).status_code == 200
+                          headers=admin["headers"]).status_code == 200
+    assert h.client.put(access_url, json={"enabled": True}, headers=admin["headers"]).status_code == 403
+    assert h.client.put(access_url, json={"enabled": "true"}, headers=owner["headers"]).status_code == 400
+    assert h.client.put(access_url, json={"enabled": True}, headers=owner["headers"]).status_code == 200
+    view = h.client.get(url, headers=admin["headers"]).json()["result"]
+    assert view["can_invoke"] and view["can_edit_access"]
+    assert h.client.patch(url, json={"access": "space"}, headers=admin["headers"]).status_code == 200
     r = h.client.patch(url, json={"name": "Renamed", "engine": "codex", "model": "gpt-x", "max_concurrent": 3},
                        headers=owner["headers"]).json()["result"]
     assert (r["name"], r["engine"], r["model"], r["max_concurrent"], r["instructions"]) == (

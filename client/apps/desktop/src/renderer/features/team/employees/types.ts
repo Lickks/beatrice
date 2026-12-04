@@ -71,6 +71,7 @@ export interface TeamEmployee {
   updated_at: string;
   can_manage?: boolean;
   can_invoke?: boolean;
+  can_edit_access?: boolean;
   is_owner?: boolean;
   /** 当前查看的人是否团队空间 owner / admin（只有他们能改「允许管理员工」） */
   is_space_admin?: boolean;

@@ -749,7 +749,7 @@ class Router:
                 # IM 消息不受我们的长度限制，用户也没法在 IM 里改短重发：超出聊天正文上限的部分截掉
                 content = _compose_input(msg.context, msg.text, list(zip(media, attachment_ids)), speaker)[:LONG_TEXT_MAX]
                 sent = chats.send(session, chat, user_id, content, attachment_ids or None,
-                                  force_fresh=msg.force_fresh or route.pending_fresh)
+                                  force_fresh=msg.force_fresh or route.pending_fresh, directly_requested=True)
         except TeamError as error:
             return refused(error), None
         route.pending_fresh, route.updated_at = False, iso()

@@ -1042,6 +1042,7 @@ CREATE TABLE IF NOT EXISTS team_members (
 	user_id VARCHAR(64) NOT NULL,
 	`role` VARCHAR(16) NOT NULL,
 	created_at VARCHAR(40) NOT NULL,
+	employee_full_access BOOL NOT NULL DEFAULT 0,
 	guest_project_ids JSON,
 	pinned_at VARCHAR(40),
 	PRIMARY KEY (space_id, user_id),

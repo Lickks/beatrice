@@ -133,7 +133,10 @@ class TeamRuntimeScope:
         project = spec.get("project_id")
         owner = (payload.get("employee") or {}).get("user_id") or operator.name
         workspace = cwd.relative_to(Path(operator.personal_root))
-        digest = _digest(owner, project, field, str(payload[field]), workspace.as_posix())
+        scope = (owner, project, field, str(payload[field]), workspace.as_posix())
+        if administrator := payload.get("employee_access_user_id"):
+            scope += (administrator,)
+        digest = _digest(*scope)
         root = cls.employee_root(settings, operator) / digest
         chat_dir = None
         if field == "chat_id" and not (payload.get("issue_id") or payload.get("goal_id")):

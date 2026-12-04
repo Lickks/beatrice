@@ -547,7 +547,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
           // 员工名单、字典和详情都含按查看者权限返回的字段。
           void qc.resetQueries({ queryKey: workspaceKeys.employees(spaceId) });
         }
-        if (event.type === 'employee:access_changed') {
+        if (event.type === 'employee:access_changed' || event.type === 'member:updated') {
           void refreshTeamEventQueries(qc, { queryKey: restoredChatKeys.space(spaceId) });
         }
       }

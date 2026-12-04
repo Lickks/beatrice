@@ -116,6 +116,11 @@
     "autoArchiveDays": "After {{count}} days"
   },
   "members": {
+    "employeeFullAccess": "Full digital employee access",
+    "grantEmployeeAccess": "Grant full digital employee access",
+    "revokeEmployeeAccess": "Revoke full digital employee access",
+    "grantEmployeeAccessDesc": "{{name}} can manage and run every digital employee in this team space. Runs they start automatically use tools and resources allowed by the space.",
+    "revokeEmployeeAccessDesc": "Standard administrator permissions will apply to {{name}}. Unfinished runs that rely on this grant will stop.",
     "tab": "Members",
     "addTitle": "Add member",
     "done": "Done",

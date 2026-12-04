@@ -72,6 +72,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    has_employee_full_access,
     can_manage_employee,
     can_view_employee,
     ROLE_ADMIN,
@@ -321,6 +322,7 @@ def employee_view(
         view["can_manage"] = secrets_ok
         view["can_invoke"] = can_invoke_employee(session, row, actor_type=ACTOR_MEMBER, actor_id=viewer_id)
         view["is_owner"] = row.owner_id == viewer_id
+        view["can_edit_access"] = view["is_owner"] or has_employee_full_access(session, row.space_id, viewer_id)
         view["is_space_admin"] = member_role(session, row.space_id, viewer_id) in (ROLE_OWNER, ROLE_ADMIN)
     return view
 
@@ -1127,9 +1129,9 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     return renamed
 
 
-def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any], actor_user_id: str) -> None:
-    """照 Multica UpdateAgent：Access 只有所有者能改，空间 owner/admin 也不行；原样重交不算改。
-    员工经工具改时 ``actor_user_id`` 是它的所有者（Multica 任务令牌的 user_id 是运行时所有者）。"""
+def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any], actor_user_id: str,
+                  *, actor_type: str = ACTOR_MEMBER) -> None:
+    """员工所有者和有完整员工权限的真人可以修改调用范围。原样重交不算改。"""
     if "access" not in fields and "access_members" not in fields:
         return
     access = _access(fields.get("access", row.access))
@@ -1137,8 +1139,10 @@ def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
                if access == "members" else [])
     if (access, sorted(members)) == (row.access, sorted(row.access_members_json or [])):
         return
-    if actor_user_id != row.owner_id:
-        raise TeamForbidden("only the employee owner can change access", "team_employee_access_owner_only")
+    if actor_user_id != row.owner_id and (
+        actor_type != ACTOR_MEMBER or not has_employee_full_access(session, row.space_id, actor_user_id)
+    ):
+        raise TeamForbidden("employee owner or full employee access required", "team_employee_access_owner_only")
     previous = {uid for uid in space_member_ids(session, row.space_id) if can_view_employee(session, row, uid)}
     row.access, row.access_members_json = access, members
     for uid in previous:
@@ -1162,7 +1166,7 @@ def update_employee(
     before = revisions.snapshot(row)
     if _apply_fields(session, row, fields, ctx, actor_user_id):
         push_after_commit(ctx, session, [row.user_id])
-    _apply_access(session, row, fields, actor_user_id)
+    _apply_access(session, row, fields, actor_user_id, actor_type=actor_type)
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
                      changes=revisions.since(before, row))
     row.updated_at = iso()

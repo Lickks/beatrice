@@ -1003,6 +1003,20 @@ def display_name(session: Session, user_id: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def has_employee_full_access(session: Session, space_id: str, user_id: str | None) -> bool:
+    if not user_id:
+        return False
+    member = get_kept(session, tm.TeamMember, (space_id, user_id))
+    if member is None or not (member.role == ROLE_OWNER or (member.role == ROLE_ADMIN and member.employee_full_access)):
+        return False
+    user = get_kept(session, cm.User, user_id)
+    return bool(user and user.active and user.kind == USER_KIND_HUMAN)
+
+
+def run_has_employee_full_access(run: tm.TeamRun) -> bool:
+    return (run.context_json or {}).get("employee_full_access") is True
+
+
 def can_invoke_employee(
     session: Session,
     employee: tm.TeamEmployee,
@@ -1011,11 +1025,12 @@ def can_invoke_employee(
     actor_id: str,
     originator_user_id: str | None = None,
     allow_archived: bool = False,
+    allow_full_access: bool = True,
 ) -> bool:
     """谁能让它干活（分配、@、对话、放进小队、插话、重跑）。照 Multica invokeAgentDecision：
 
     - 人来调用就按这个人；数字员工 / 系统来调用，只认整条链最上游的那个人
-    - 所有者永远可以；``private`` 只有所有者，团队空间 owner/admin 也不能绕过
+    - 员工所有者可调用；真人发起时，拥有空间员工全部权限的成员也可调用
     - ``space``：团队空间成员；没有上游人的系统 / 数字员工调用也放行（Multica workspaceBroad）
     - ``members``：所有者 + 名单
     - 所有者账号停用（未转交）的数字员工不接受唤醒（ADR-0006 不变量）
@@ -1028,6 +1043,8 @@ def can_invoke_employee(
         return False
     effective = actor_id if actor_type == ACTOR_MEMBER else (originator_user_id or "")
     if effective and effective == employee.owner_id:
+        return True
+    if allow_full_access and actor_type == ACTOR_MEMBER and has_employee_full_access(session, employee.space_id, effective):
         return True
     if employee.access == "space":
         if actor_type in (ACTOR_EMPLOYEE, ACTOR_SYSTEM) and not effective:

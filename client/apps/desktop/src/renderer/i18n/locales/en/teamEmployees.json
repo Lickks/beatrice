@@ -57,7 +57,7 @@
     "space": "Entire team space",
     "noMembers": "No other members in this team space yet.",
     "pickMembers": "Choose members",
-    "ownerOnly": "Only the owner can change Access."
+    "editAccessRequired": "Changing Access requires employee ownership or full digital employee access."
   },
   "actions": {
     "more": "More actions",

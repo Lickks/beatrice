@@ -57,7 +57,7 @@
     "space": "整個團隊空間",
     "noMembers": "團隊空間里還沒有其他成員。",
     "pickMembers": "選擇成員",
-    "ownerOnly": "只有所有者能改誰能用。"
+    "editAccessRequired": "需要員工所有者或數位員工完整權限才能修改。"
   },
   "actions": {
     "more": "更多操作",

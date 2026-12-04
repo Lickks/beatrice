@@ -86,6 +86,7 @@ class TeamMember(ControlBase):
     #: owner / admin / member
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    employee_full_access: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     guest_project_ids: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     pinned_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
