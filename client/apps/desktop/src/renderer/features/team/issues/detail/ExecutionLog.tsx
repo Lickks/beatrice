@@ -1157,12 +1157,12 @@ export function RunTranscriptDialog({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="z-[10001]">
-                <DropdownMenuItem onSelect={() => updatePrefs({ kinds: [] })}>
+                <DropdownMenuItem className="gap-2" onSelect={() => updatePrefs({ kinds: [] })}>
                   <Check className={cn('h-3.5 w-3.5', kinds.length > 0 && 'invisible')} />
                   {t('filter.all')}
                 </DropdownMenuItem>
                 {FILTER_ITEMS.map(([kind, key]) => (
-                  <DropdownMenuItem key={kind} onSelect={() => toggleKind(kind)}>
+                  <DropdownMenuItem key={kind} className="gap-2" onSelect={() => toggleKind(kind)}>
                     <Check className={cn('h-3.5 w-3.5', !kinds.includes(kind) && 'invisible')} />
                     {t(`filter.${key}`)}
                   </DropdownMenuItem>

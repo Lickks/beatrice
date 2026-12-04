@@ -422,7 +422,7 @@ function TeamShell() {
       style={{ '--team-nav-width': `${width}px` } as CSSProperties}
     >
       {chatMenu.menu(
-        <DropdownMenuItem onSelect={() => void markChatsRead()}>
+        <DropdownMenuItem className="gap-2" onSelect={() => void markChatsRead()}>
           <CheckCheck size={14} />{tChat('readAll')}
         </DropdownMenuItem>,
       )}

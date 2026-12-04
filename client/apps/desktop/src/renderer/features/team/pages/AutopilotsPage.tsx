@@ -290,17 +290,17 @@ export function AutopilotsPage() {
   const rowItems = (a: Autopilot) => (
     <>
       {a.status === 'active' && (
-        <DropdownMenuItem onSelect={() => void setStatus(a, false)}>
+        <DropdownMenuItem className="gap-2" onSelect={() => void setStatus(a, false)}>
           <Pause size={14} />{t('batch.pause')}
         </DropdownMenuItem>
       )}
       {a.status === 'paused' && (
-        <DropdownMenuItem onSelect={() => void setStatus(a, true)}>
+        <DropdownMenuItem className="gap-2" onSelect={() => void setStatus(a, true)}>
           <Play size={14} />{t('batch.resume')}
         </DropdownMenuItem>
       )}
       {(a.status === 'active' || a.status === 'paused') && <DropdownMenuSeparator />}
-      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void removeOne(a)}>
+      <DropdownMenuItem className="gap-2 text-[var(--error-fg)]" onSelect={() => void removeOne(a)}>
         <Trash2 size={14} />{t('batch.delete')}
       </DropdownMenuItem>
     </>

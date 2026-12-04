@@ -222,20 +222,20 @@ export function CodeSettings() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => setGroupOf(conn)}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => setGroupOf(conn)}>
                       <FolderPlus size={14} />
                       {t('code.repoGroupMenu')}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
                       <Copy size={14} />
                       {t('code.copyUrl')}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void rotate(conn)}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => void rotate(conn)}>
                       <RefreshCw size={14} />
                       {t('code.rotate')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="danger" onSelect={() => void disconnect(conn)}>
+                    <DropdownMenuItem className="gap-2" variant="danger" onSelect={() => void disconnect(conn)}>
                       <Unplug size={14} />
                       {t('code.disconnect')}
                     </DropdownMenuItem>

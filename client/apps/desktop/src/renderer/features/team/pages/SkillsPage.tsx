@@ -286,14 +286,14 @@ export function SkillsPage() {
   const rowItems = (s: TeamSkill) => (
     <>
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={attachable.length === 0}>
+        <DropdownMenuSubTrigger className="gap-2" disabled={attachable.length === 0}>
           <Plus size={14} />{t('detail.attachTo')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="max-h-72 min-w-48 overflow-auto">
           {attachable.map((e) => {
             const has = (e.skills ?? []).some((x) => x.id === s.id);
             return (
-              <DropdownMenuItem key={e.id} disabled={has} onSelect={() => void attachTo(e.id, [s])}>
+              <DropdownMenuItem key={e.id} className="gap-2" disabled={has} onSelect={() => void attachTo(e.id, [s])}>
                 <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
                 <span className="min-w-0 flex-1 truncate">{e.name}</span>
                 {has && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('batch.attachedAll')}</span>}
@@ -303,14 +303,14 @@ export function SkillsPage() {
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       {updatable(s) && (
-        <DropdownMenuItem onSelect={() => void updateFromSource([s])}>
+        <DropdownMenuItem className="gap-2" onSelect={() => void updateFromSource([s])}>
           <RefreshCw size={14} />{t('batch.update')}
         </DropdownMenuItem>
       )}
       {s.can_manage && (
         <>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void removePicked([s])}>
+          <DropdownMenuItem className="gap-2 text-[var(--error-fg)]" onSelect={() => void removePicked([s])}>
             <Trash2 size={14} />{t('detail.delete')}
           </DropdownMenuItem>
         </>

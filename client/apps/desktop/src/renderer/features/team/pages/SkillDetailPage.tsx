@@ -616,14 +616,14 @@ function FileTree({ files, current, dirty, onOpen, manage }: {
   };
   const items = (path: string) => manage && (
     <>
-      <DropdownMenuItem onSelect={() => manage.onEdit(path)}><Pencil size={14} />{t('tree.edit')}</DropdownMenuItem>
+      <DropdownMenuItem className="gap-2" onSelect={() => manage.onEdit(path)}><Pencil size={14} />{t('tree.edit')}</DropdownMenuItem>
       {path !== SKILL_MD && (
         <>
-          <DropdownMenuItem onSelect={() => setRenaming({ path, draft: path, error: null })}>
+          <DropdownMenuItem className="gap-2" onSelect={() => setRenaming({ path, draft: path, error: null })}>
             <TextCursorInput size={14} />{t('tree.rename')}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => manage.onDelete(path)}>
+          <DropdownMenuItem className="gap-2 text-[var(--error-fg)]" onSelect={() => manage.onDelete(path)}>
             <Trash2 size={14} />{t('tree.delete')}
           </DropdownMenuItem>
         </>
