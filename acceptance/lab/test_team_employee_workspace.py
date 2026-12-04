@@ -226,11 +226,14 @@ def test_full_workspace_grant_keeps_private_chat_isolated(cp: Cp, me: Node, engi
     from test_team_chat import new_chat, send
     from test_team_tools import new_issue, wait_run
 
+    need_docker()
+    node_id = str(me.login["node"]["id"])
     acct = tmp_account()
     admin = acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id, "admin")
         emp = new_employee(me, sid, made, engine=engine, access="private", instructions=TEAM_FAKE_PRELUDE)
+        wait_owner(node_id, f"/data/operators/{emp['username']}/home")
         emp_path = f"/employees/{emp['id']}"
         grant = f"/spaces/{sid}/members/{acct.user_id}/employee-full-access"
         must(team("PUT", grant, me, {"enabled": True}), "授予工位完整权限")
@@ -241,7 +244,7 @@ def test_full_workspace_grant_keeps_private_chat_isolated(cp: Cp, me: Node, engi
         work = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
                         description=fake({"bash": "printf marker > work-marker.txt"}, HAND_IN, {"text": "done"}))
         run = wait_run(me, work["id"])
-        assert run["status"] == "completed" and run["employee_full_access"]
+        assert run["status"] == "completed" and run["employee_full_access"], run
         workspace = open_workspace(me, emp, run_id=run["id"])["focus"]["workspace"]
 
         chat = new_chat(me, sid, emp)
@@ -260,7 +263,7 @@ def test_full_workspace_grant_keeps_private_chat_isolated(cp: Cp, me: Node, engi
         issue = new_issue(admin, sid, assignee_type="employee", assignee_id=emp["id"],
                          description=fake({"bash": command}, HAND_IN, {"text": "done"}))
         run = wait_run(admin, issue["id"])
-        assert run["status"] == "completed" and run["employee_full_access"]
+        assert run["status"] == "completed" and run["employee_full_access"], run
         access = open_workspace(admin, emp, run_id=run["id"])
         content = ticket(access).must("fs_read", {
             "workspace": access["focus"]["workspace"], "path": "workspace-verified.txt",
