@@ -35,9 +35,17 @@ test(acc.case('D-2813', 'GitHub 仓库连接始终可自助使用，App 授权�
   const space = await api('POST', '/team/v1/spaces', { name: slug, slug });
   path = `/team/v1/spaces/${space.id}`;
   const config = await api('GET', path + '/github');
+  const rendererConfig = await page.evaluate((route) =>
+    window.electronAPI.team.request('GET', route), '/team/v1' + path + '/github');
+  assert.equal(rendererConfig.configured, config.configured, '桌面与测试准备应连接同一控制面');
   await go(page, `#/settings?space=${space.id}&team=code`);
   const row = page.getByTestId('github-hosting');
-  await seen(row, '设置页面缺少 GitHub 托管入口');
+  try {
+    await seen(row, '设置页面缺少 GitHub 托管入口', 25_000);
+  } catch (error) {
+    const hash = await page.evaluate(() => location.hash);
+    throw new Error(`${error.message}（当前页面 ${hash}）`, { cause: error });
+  }
   const connect = row.getByRole('button', { name: '连接 GitHub', exact: true });
   assert.equal(await connect.isEnabled(), true);
   assert.equal(await row.getByRole('button', { name: '通过 GitHub App 连接', exact: true }).count(),
