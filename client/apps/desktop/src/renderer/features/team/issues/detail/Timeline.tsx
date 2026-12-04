@@ -72,7 +72,7 @@ import { revealThread } from './reveal';
 import { landOnRun, registerTimelineNav } from './timelineNav';
 import { TimelineSkeleton } from './IssueDetailSkeleton';
 import { useCommentFocus } from './commentFocus';
-import { useFindHit } from './IssueFind';
+import { useFindHit, useFindRevealsThread } from './IssueFind';
 import { ResolvedThreadBar } from './ResolvedThreadBar';
 import { retryPath, RunTranscriptDialog, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
@@ -997,6 +997,7 @@ const Thread = memo(function Thread({
   const catalog = useIssueCatalog();
   const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
   const [expanded, setExpanded] = useResolvedExpanded(issue.id, root.id);
+  const findRevealsThread = useFindRevealsThread(root.id);
   const edits = useContext(TimelineEditsContext);
   const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
   const [jumpOpened, setJumpOpened] = useState(false);
@@ -1030,7 +1031,7 @@ const Thread = memo(function Thread({
       setJumpOpened(true);
     }
   }, [jumpToReply, replyTarget, threadFolded, visibilityBeforeJump.onlyReplyId, visibilityBeforeJump.summaryOnly]);
-  const thread = resolveThreadVisibility(resolved, expanded || jumpOpened, root.conclusion_comment_id, Boolean(root.quick_action_id));
+  const thread = resolveThreadVisibility(resolved, expanded || jumpOpened || findRevealsThread, root.conclusion_comment_id, Boolean(root.quick_action_id));
   // A deep link or find controls temporary expansion through CommentFocus.
   const targeted = runTargeted || Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
   const targetHidden = targeted && (thread.summaryOnly
