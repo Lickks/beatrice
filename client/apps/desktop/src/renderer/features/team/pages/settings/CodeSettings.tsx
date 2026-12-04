@@ -596,7 +596,8 @@ function GitHubRepositoryWebhook({ hook, connected, onClose }: {
         <div key={key} className="flex items-end gap-2">
           <div className="min-w-0 flex-1">
             <FormField label={t(`code.${key}`)}>
-              {(control) => <Input {...control} readOnly mono value={key === 'webhookSecret' ? '••••••••••••••••' : value} />}
+              {(control) => <Input {...control} readOnly mono onChange={() => undefined}
+                value={key === 'webhookSecret' ? '••••••••••••••••' : value} />}
             </FormField>
           </div>
           <Button size="sm" variant="secondary" aria-label={t(`code.${key}`) + ' · ' + t('code.copy')}
