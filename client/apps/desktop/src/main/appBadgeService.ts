@@ -2,6 +2,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 
 import { SESSION_ATTENTION_CLEARED_CHANNEL, type SessionAttentionClearIntent } from '../shared/sessionAttention';
+import { getCurrentDbClientSnapshot } from './localDb/client/current';
 import { ensureSessionFlagRegistryLoaded, isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
 import { createLogger } from './logger';
 
@@ -30,8 +31,9 @@ export function initAppBadgeService(deps: AppBadgeServiceDeps): void {
   onSessionAttentionCleared = deps.onSessionAttentionCleared ?? null;
   ipcMain.handle('notification:mark-session-attention', async (_event, sessionId: unknown): Promise<void> => {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    const owner = getCurrentDbClientSnapshot();
     await ensureSessionFlagRegistryLoaded();
-    markSessionNeedsAttention(sessionId);
+    if (owner === getCurrentDbClientSnapshot()) markSessionNeedsAttention(sessionId);
   });
   ipcMain.handle('notification:set-team-unread', async (_event, count: unknown): Promise<void> => {
     setTeamUnreadCount(typeof count === 'number' && Number.isFinite(count) ? count : 0);

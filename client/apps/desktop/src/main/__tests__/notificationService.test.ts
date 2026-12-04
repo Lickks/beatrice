@@ -443,7 +443,7 @@ describe('notificationService — channels 分发', () => {
     const { initNotificationService } = await freshService();
     initNotificationService(baseDeps(makeFeishuIm('ou_owner')));
     // 发起时代次 1;drain 结束后(模拟登出/换号已发生)当前代次已是 7(默认实现)。
-    getMobileNotifyGeneration.mockReturnValueOnce(1).mockReturnValueOnce(1);
+    getMobileNotifyGeneration.mockReturnValueOnce(1);
 
     await invokeHandler({
       sessionId: 's1',

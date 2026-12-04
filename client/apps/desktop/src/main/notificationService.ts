@@ -23,6 +23,7 @@ import type { FeishuIM } from '@cindy/im';
 import { markSessionNeedsAttention } from './appBadgeService';
 import { isFocusedAppContentWindow } from './windowFocusClassifier';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from './device-link';
+import { getCurrentDbClientSnapshot } from './localDb/client/current';
 import { latestMessageText } from './localDb/latestMessageText';
 import { ensureSessionFlagRegistryLoaded, isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
 import { drainPersistQueue } from './messagePersistBroadcaster';
@@ -318,8 +319,9 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       const wantDesktop = channels?.desktop ?? true;
       const wantFeishu = channels?.feishu === true;
       const generation = getMobileNotifyGeneration();
+      const owner = getCurrentDbClientSnapshot();
       await ensureSessionFlagRegistryLoaded();
-      if (generation !== getMobileNotifyGeneration()) return;
+      if (owner !== getCurrentDbClientSnapshot()) return;
       if (isSessionNotificationsMutedSync(sessionId)) {
         markSessionNeedsAttention(sessionId);
         return;

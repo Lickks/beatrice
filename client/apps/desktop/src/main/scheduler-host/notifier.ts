@@ -21,6 +21,7 @@ import type { Logger } from '@cindy/maker-scheduler';
 import { stripTrailingPathSeparators } from '../../shared/pathText';
 import { markSessionNeedsAttention } from '../appBadgeService';
 import { showDesktopSessionEvent } from '../notificationService';
+import { getCurrentDbClientSnapshot } from '../localDb/client/current';
 import { ensureSessionFlagRegistryLoaded, isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from '../device-link';
 import type { WecomGroupNotificationPublisher } from '../wecomGroupNotification';
@@ -43,8 +44,9 @@ export class DesktopNotifier implements Notifier {
     const generation = getMobileNotifyGeneration();
     // 「消息免打扰」任务不再发个人提醒。wecomGroup 是共享群通知,不跟个人静音走;
     // 手机通道在 sendMobileSessionNotify 内另有同一道门,覆盖不走这里的调用方。
+    const owner = getCurrentDbClientSnapshot();
     if (run.sessionId) await ensureSessionFlagRegistryLoaded();
-    if (generation !== getMobileNotifyGeneration()) return;
+    if (owner !== getCurrentDbClientSnapshot()) return;
     const muted = run.sessionId ? isSessionNotificationsMutedSync(run.sessionId) : false;
     if (schedule.notify.desktop && this.deps.shouldNotifyDesktop()) {
       try {
