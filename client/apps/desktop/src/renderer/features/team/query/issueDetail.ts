@@ -158,9 +158,12 @@ export const issueSubscribersOptions = (issueId: string) =>
   });
 
 /** 一次运行的详情（比列表多 `result_output`、`supplements`），执行记录弹窗用 */
-export const runDetailOptions = (runId: string) =>
+export const runDetailOptions = (runId: string, nativeTranscriptKey?: string) =>
   queryOptions({
-    queryKey: runDetailKey(runId),
+    queryKey: nativeTranscriptKey === undefined
+      ? runDetailKey(runId)
+      : [...runDetailKey(runId), 'native-transcript', nativeTranscriptKey] as const,
     queryFn: () => teamApi.get<TeamRun>(`/team/v1/runs/${encodeURIComponent(runId)}`),
     enabled: !!runId,
+    ...(nativeTranscriptKey === undefined ? {} : { gcTime: 0, retry: false }),
   });

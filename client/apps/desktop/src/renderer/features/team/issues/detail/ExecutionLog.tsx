@@ -1027,14 +1027,8 @@ export function RunTranscriptDialog({
   const blockKey = useMemo(() => `team-run:${runId}:${Date.now()}`, [runId]);
 
   // 运行详情（比列表多结果、补充说明）：run:* 事件让这份缓存过期，realtime 层负责刷新
-  const runOptions = runDetailOptions(runId ?? '');
   const native = nativeMessages !== undefined;
-  const detailQuery = useQuery({
-    ...runOptions,
-    queryKey: native ? [...runOptions.queryKey, 'native-transcript', blockKey] : runOptions.queryKey,
-    ...(native ? { gcTime: 0, retry: false } : {}),
-    enabled: Boolean(runId),
-  }, teamQueryClient);
+  const detailQuery = useQuery(runDetailOptions(runId ?? '', native ? blockKey : undefined), teamQueryClient);
   const detail = native && !detailQuery.isSuccess ? null : detailQuery.data ?? null;
   const view = detail ?? run;
   const { messages } = useRunMessages(runId, !native, view ? isActiveRun(view) : false);

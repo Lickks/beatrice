@@ -5,8 +5,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
-import { teamQueryClient } from '../../query/client';
-import { runMessagesOptions } from '../../query/runMessages';
+import { refreshTeamEventQueries, teamQueryClient } from '../../query/client';
+import { runMessageKeys, runMessagesOptions } from '../../query/runMessages';
 import type { TeamRunMessage } from '../types';
 
 export type RunMessagesLoad = 'idle' | 'loading' | 'done' | 'error';
@@ -15,17 +15,19 @@ const NONE: TeamRunMessage[] = [];
 
 /**
  * 一次运行的消息：`enabled` 时才建缓存条目并拉一次全量（`after=0`），之后靠实时事件增量并入。
- * `live` 从真变假（运行结束）时再拉一次兜底。换 runId 就是另一份缓存（旧的不会闪一下）。
+ * 同一次运行结束时使缓存失效：展开时立即补拉，收起时等下次查看。
  */
 export function useRunMessages(runId: string | null | undefined, enabled = true, live = false) {
   const id = runId ?? '';
   const query = useQuery({ ...runMessagesOptions(id), enabled: Boolean(id) && enabled }, teamQueryClient);
   const { refetch } = query;
-  const wasLive = useRef(live);
+  const liveRunId = useRef(live ? id : null);
   useEffect(() => {
-    if (wasLive.current && !live && id && enabled) void refetch();
-    wasLive.current = live;
-  }, [live, id, enabled, refetch]);
+    if (!live && id && liveRunId.current === id) {
+      void refreshTeamEventQueries(teamQueryClient, { queryKey: runMessageKeys.run(id), exact: true });
+    }
+    liveRunId.current = live ? id : null;
+  }, [live, id]);
 
   const messages = query.data ?? NONE;
   const load: RunMessagesLoad =
