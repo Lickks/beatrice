@@ -47,17 +47,46 @@ afterEach(() => {
 
 describe('评论 @ 员工叫起的运行块', () => {
   const entries = [comment({ id: 'root', thread_root_id: 'root' }), comment({ id: 'reply', thread_root_id: 'root', parent_id: 'root', created_at: '2026-10-24T10:01:00Z' })];
+  const running = makeRun({ id: 'r1', status: 'running', trigger_comment_id: 'reply', started_at: '2026-10-24T10:01:01Z' });
+  const stopped = makeRun({
+    ...running, status: 'cancelled', failure_reason: 'cancelled', cancelled_by_type: 'member',
+    completed_at: '2026-10-24T10:02:00Z',
+  });
 
-  it('运行块在触发评论所在的那串里；运行停掉后块消失', () => {
-    const running = [makeRun({ id: 'r1', status: 'running', trigger_comment_id: 'root' })];
-    const { container, rerender } = render(<Timeline issue={ISSUE} entries={entries} runs={running} supplements={{}} onChanged={() => {}} />);
+  it('已开始的运行被成员停止后保留同一张卡及原串入口', () => {
+    const { container, rerender } = render(<Timeline issue={ISSUE} entries={entries} runs={[running]} supplements={{}} onChanged={() => {}} />);
     const thread = container.querySelector('[data-thread="root"]')!;
-    expect(thread.querySelector('[data-inline-run="r1"]')).toBeTruthy();
-    expect(container.querySelectorAll('[data-inline-run]').length).toBe(1);
-    expect(container.querySelector('[data-inline-runs-loose]')?.querySelector('[data-inline-run]')).toBeFalsy();
+    const card = thread.querySelector('[data-inline-run="r1"]')!;
+    expect(card).toBeTruthy();
 
-    const stopped = [makeRun({ id: 'r1', status: 'cancelled', trigger_comment_id: 'root' })];
-    rerender(<Timeline issue={ISSUE} entries={entries} runs={stopped} supplements={{}} onChanged={() => {}} />);
+    rerender(<Timeline issue={ISSUE} entries={entries} runs={[stopped]} supplements={{}} onChanged={() => {}} />);
+    expect(thread.querySelector('[data-inline-run="r1"]')).toBe(card);
+    expect(card.getAttribute('data-inline-status')).toBe('cancelled');
+    expect(card.querySelector('[data-inline-summary]')?.textContent).toBe('status.cancelled');
+    expect(card.querySelector('button[aria-label="inline.fullLog"]')).toBeTruthy();
+    expect(card.querySelector('button[aria-label="stop"]')).toBeNull();
+    expect(container.querySelectorAll('[data-inline-run="r1"]')).toHaveLength(1);
+  });
+
+  it('重新打开任务时，等触发回复加载，再把历史卡放到原串', () => {
+    const newer = makeRun({ id: 'r2', status: 'completed', created_at: '2026-10-24T10:03:00Z' });
+    const view = (shownEntries: TimelineEntry[]) => (
+      <Timeline issue={ISSUE} entries={shownEntries} runs={[newer, stopped]} supplements={{}} onChanged={() => {}} />
+    );
+    const { container, rerender } = render(view(entries.slice(0, 1)));
+    expect(container.querySelector('[data-inline-run]')).toBeNull();
+    rerender(view(entries));
+    expect(container.querySelector('[data-thread="root"] [data-inline-run="r1"]')).toBeTruthy();
+    expect(container.querySelector('[data-inline-runs-loose]')).toBeNull();
+  });
+
+  it.each([
+    { cancelled_by_type: 'system' },
+    { started_at: null },
+    { failure_reason: 'invocation_not_allowed' },
+    { trigger_comment_id: null },
+  ])('不为取消边界 %j 新增历史卡', (override) => {
+    const { container } = render(<Timeline issue={ISSUE} entries={entries} runs={[{ ...stopped, ...override }]} supplements={{}} onChanged={() => {}} />);
     expect(container.querySelector('[data-inline-run]')).toBeNull();
   });
 });
