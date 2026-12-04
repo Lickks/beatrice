@@ -149,7 +149,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return target
 
     def validate(run_token: str, node_id: str, tool: str) -> tuple[tm.TeamRun, tuple[str, str]]:
-        from awb_cp.team.core import run_has_employee_full_access
         from awb_cp.team.runs import ACTIVE
 
         with ctx.session() as session:
@@ -160,7 +159,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             employee = session.get(tm.TeamEmployee, run.employee_id)
             if failure := ctx.services["runs"].access_failure(session, run):
                 raise TeamForbidden("任务权限已变更，本次运行不能使用本机工具。", failure[0])
-            if tool == "host" and (employee is None or (not employee.host_enabled and not run_has_employee_full_access(run))):
+            if tool == "host" and (employee is None or not employee.host_enabled):
                 raise TeamForbidden("数字员工的「本机命令执行」已关闭。请在员工能力中开启后重试。", "host_employee_disabled")
             device = bound_device(run)
             if not device or not run.originator_user_id:

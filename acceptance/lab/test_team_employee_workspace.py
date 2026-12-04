@@ -217,3 +217,52 @@ def ssh_term_whoami(n: Node, host_id: str, cwd: str) -> str:
             return ""
 
     return asyncio.run(run())
+
+
+@pytest.mark.case("W-1198")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_full_workspace_grant_keeps_private_chat_isolated(cp: Cp, me: Node, engine: str, tmp_account) -> None:
+    from lab import HAND_IN, TEAM_FAKE_PRELUDE
+    from test_team_chat import new_chat, send
+    from test_team_tools import new_issue, wait_run
+
+    acct = tmp_account()
+    admin = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id, "admin")
+        emp = new_employee(me, sid, made, engine=engine, access="private", instructions=TEAM_FAKE_PRELUDE)
+        emp_path = f"/employees/{emp['id']}"
+        grant = f"/spaces/{sid}/members/{acct.user_id}/employee-full-access"
+        must(team("PUT", grant, me, {"enabled": True}), "授予工位完整权限")
+        assert must(team("GET", emp_path, admin), "读员工")["can_invoke"] is False
+        assert team("PATCH", emp_path, admin, {"access": "space"}).status == 403
+        must(team("PATCH", emp_path, me, {"access": "space"}), "允许空间成员调用")
+
+        work = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
+                        description=fake({"bash": "printf marker > work-marker.txt"}, HAND_IN, {"text": "done"}))
+        run = wait_run(me, work["id"])
+        assert run["status"] == "completed" and run["employee_full_access"]
+        workspace = open_workspace(me, emp, run_id=run["id"])["focus"]["workspace"]
+
+        chat = new_chat(me, sid, emp)
+        private_run = send(me, chat["id"], fake({"bash": "printf private > private-marker.txt"}, {"text": "done"}))
+        private_run_id = private_run["run_id"]
+
+        def chat_finished():
+            result = team("GET", f"/runs/{private_run_id}", me)
+            return result.ok and result.result["status"] in ("completed", "failed", "cancelled") and result.result
+
+        assert until(chat_finished, "私聊运行结束")["status"] == "completed"
+        assert open_workspace(admin, emp, run_id=private_run_id)["focus"] is None
+        command = (f'test -r "$HOME/workspaces/{workspace}/work-marker.txt"'
+                   ' && ! find "$HOME/workspaces" -name private-marker.txt -print | grep -q .'
+                   ' && printf verified > workspace-verified.txt')
+        issue = new_issue(admin, sid, assignee_type="employee", assignee_id=emp["id"],
+                         description=fake({"bash": command}, HAND_IN, {"text": "done"}))
+        run = wait_run(admin, issue["id"])
+        assert run["status"] == "completed" and run["employee_full_access"]
+        access = open_workspace(admin, emp, run_id=run["id"])
+        content = ticket(access).must("fs_read", {
+            "workspace": access["focus"]["workspace"], "path": "workspace-verified.txt",
+        })
+        assert content["content"] == "verified"

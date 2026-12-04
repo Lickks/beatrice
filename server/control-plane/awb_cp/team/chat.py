@@ -73,8 +73,8 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
-    has_employee_full_access,
-    run_has_employee_full_access,
+    has_full_employee_workspace_access,
+    run_has_full_employee_workspace_access,
     can_view_employee,
     check_len,
     deadline_delay,
@@ -676,7 +676,7 @@ class ChatService:
         current = chat_runs(session, chat.id, PENDING + ACTIVE)
         guidance_run = current[0] if (
             steer and member_input and current and not attachment_ids and "](slash://skill/" not in content
-            and run_has_employee_full_access(current[0]) == has_employee_full_access(session, chat.space_id, user_id)
+            and run_has_full_employee_workspace_access(current[0]) == has_full_employee_workspace_access(session, employee, user_id)
             and _can_supplement(session, chat, current[0])
         ) else None
         queued = guidance_run is None and (bool(current) or has_open_guidance(session, chat.id))

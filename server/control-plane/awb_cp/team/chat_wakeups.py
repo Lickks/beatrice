@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.chat import TERMINAL, _channel_binding, _publish_chat, _str, _user_messages_of, own_chat, require_chat_writable
 from awb_cp.team.core import (
+    run_has_full_employee_workspace_access,
     RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee,
     deadline_delay, iso, new_id, now_dt, ok, parse_iso, require_member, sha256_hex, user_dependency, wake_job,
 )
@@ -412,6 +413,8 @@ class ChatWakeups:
         result = self.ctx.services["runs"].enqueue(
             session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
             trigger_source="chat_wakeup", originator_user_id=row.requester_id,
+            directly_requested=(source is not None and source.originator_user_id == row.requester_id
+                                and run_has_full_employee_workspace_access(source)),
             continuation_of=source,
             inherit_host=row.kind != "check" and reason != "expired"
             and desktop_host.has_wakeup_grant(source, row.id, _instruction_digest(row)),

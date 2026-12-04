@@ -393,7 +393,9 @@ function MemberRow({
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => onEmployeeAccessChange(member)}>
-                    {t(member.employee_full_access ? 'members.revokeEmployeeAccess' : 'members.grantEmployeeAccess')}
+                    <span className="min-w-0 whitespace-normal break-words">
+                      {t(member.employee_full_access ? 'members.revokeEmployeeAccess' : 'members.grantEmployeeAccess')}
+                    </span>
                   </DropdownMenuItem>
                 </>
               )}

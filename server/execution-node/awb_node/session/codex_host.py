@@ -956,7 +956,8 @@ class CodexHost:
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=daemon_dir,
                                  scoped_memory_bind=scope.memory_bind,
                                  scoped_chat_dir=scope.chat_dir,
-                                 scoped_team_git_objects=scope.git_objects)
+                                 scoped_team_git_objects=scope.git_objects,
+                                 scoped_workspace_reads=scope.workspace_reads)
 
         try:
             proc = spawn_as_operator(

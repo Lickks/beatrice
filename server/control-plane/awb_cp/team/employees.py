@@ -72,7 +72,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
-    has_employee_full_access,
+    has_full_employee_workspace_access,
     can_manage_employee,
     can_view_employee,
     ROLE_ADMIN,
@@ -322,7 +322,6 @@ def employee_view(
         view["can_manage"] = secrets_ok
         view["can_invoke"] = can_invoke_employee(session, row, actor_type=ACTOR_MEMBER, actor_id=viewer_id)
         view["is_owner"] = row.owner_id == viewer_id
-        view["can_edit_access"] = view["is_owner"] or has_employee_full_access(session, row.space_id, viewer_id)
         view["is_space_admin"] = member_role(session, row.space_id, viewer_id) in (ROLE_OWNER, ROLE_ADMIN)
     return view
 
@@ -667,18 +666,31 @@ def record_workspace_event(session: Session, row: tm.TeamEmployee, actor_id: str
                        action=action, field="workspace", old=None, new=new)
 
 
+def _workspace_principals(session: Session, employee: tm.TeamEmployee, actor_id: str) -> project_access.Principals:
+    viewer = employee.owner_id if has_full_employee_workspace_access(session, employee, actor_id) else actor_id
+    return project_access.member(viewer)
+
+
 def _managed_workspace(session: Session, employee_id: str, actor_id: str) -> tm.TeamEmployee:
     """工位票有整个数字员工目录的权限，按工位里已有和即将写入的项目判断。"""
     employee = _managed(session, employee_id, actor_id)
     actor = session.get(cm.User, actor_id)
     if actor is None or not actor.active:
         raise TeamForbidden("workspace access was withdrawn", "team_employee_workspace_forbidden")
+    if has_full_employee_workspace_access(session, employee, actor_id):
+        return employee
     hidden = project_access.hidden_projects(session, employee.space_id, project_access.member(actor_id))
     if hidden:
         runs = session.scalars(select(tm.TeamRun).where(tm.TeamRun.employee_id == employee_id))
         if any(not hidden.isdisjoint(project_access.run_projects(session, run)) for run in runs):
             raise TeamForbidden("you do not have access to this workspace", "team_employee_workspace_forbidden")
     return employee
+
+
+def _workspace_visibility(session: Session, employee: tm.TeamEmployee, actor_id: str) -> tuple[frozenset[str], bool]:
+    if has_full_employee_workspace_access(session, employee, actor_id):
+        return project_access.employee_workspace_scope(session, employee)
+    return project_access.private_workspace_scope(session, employee.user_id)
 
 
 def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) -> dict[str, Any]:
@@ -1129,9 +1141,9 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     return renamed
 
 
-def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any], actor_user_id: str,
-                  *, actor_type: str = ACTOR_MEMBER) -> None:
-    """员工所有者和有完整员工权限的真人可以修改调用范围。原样重交不算改。"""
+def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any], actor_user_id: str) -> None:
+    """照 Multica UpdateAgent：Access 只有所有者能改，空间 owner/admin 也不行；原样重交不算改。
+    员工经工具改时 ``actor_user_id`` 是它的所有者（Multica 任务令牌的 user_id 是运行时所有者）。"""
     if "access" not in fields and "access_members" not in fields:
         return
     access = _access(fields.get("access", row.access))
@@ -1139,10 +1151,8 @@ def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
                if access == "members" else [])
     if (access, sorted(members)) == (row.access, sorted(row.access_members_json or [])):
         return
-    if actor_user_id != row.owner_id and (
-        actor_type != ACTOR_MEMBER or not has_employee_full_access(session, row.space_id, actor_user_id)
-    ):
-        raise TeamForbidden("employee owner or full employee access required", "team_employee_access_owner_only")
+    if actor_user_id != row.owner_id:
+        raise TeamForbidden("only the employee owner can change access", "team_employee_access_owner_only")
     previous = {uid for uid in space_member_ids(session, row.space_id) if can_view_employee(session, row, uid)}
     row.access, row.access_members_json = access, members
     for uid in previous:
@@ -1166,7 +1176,7 @@ def update_employee(
     before = revisions.snapshot(row)
     if _apply_fields(session, row, fields, ctx, actor_user_id):
         push_after_commit(ctx, session, [row.user_id])
-    _apply_access(session, row, fields, actor_user_id, actor_type=actor_type)
+    _apply_access(session, row, fields, actor_user_id)
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
                      changes=revisions.since(before, row))
     row.updated_at = iso()
@@ -1695,11 +1705,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                  if h.get("id")]
         with ctx.session() as session:
             row = _managed_workspace(session, employee_id, user["id"])
-            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            blocked, ssh_denied = _workspace_visibility(session, row, user["id"])
             if ssh_denied:
                 hosts = []
             entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []),
-                                               {h["id"] for h in hosts}, run_id, project_access.member(user["id"]), blocked)
+                                               {h["id"] for h in hosts}, run_id,
+                                               _workspace_principals(session, row, user["id"]), blocked)
             access = issue_workspace_access(ctx, employee_id, user["id"])
             record_workspace_open(session, row, user["id"])
         return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
@@ -1717,7 +1728,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 row = _managed_workspace(session, employee_id, actor)
             except (TeamNotFound, TeamForbidden):
                 return ok({"allowed": False})
-            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            blocked, ssh_denied = _workspace_visibility(session, row, actor)
             return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied})
 
     @router.post("/v1/employees/{employee_id}/workspace-events")
@@ -1725,7 +1736,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed_workspace(session, employee_id, user["id"])
-            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            blocked, ssh_denied = _workspace_visibility(session, row, user["id"])
             workspace = body.get("workspace")
             if (isinstance(workspace, str) and (is_team_chat_workspace(workspace) or workspace in blocked)
                     or body.get("ssh") is not None and ssh_denied):

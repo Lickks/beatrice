@@ -42,6 +42,25 @@ def test_runtime_key_scopes_employee_project_subject_and_workspace(tmp_path):
         runtime_scope.TeamRuntimeScope.for_run(settings, operator, payload, alias)
 
 
+def test_full_workspace_scope_excludes_chat_legacy_and_symlink(tmp_path):
+    personal = tmp_path / "employee"
+    cwd = personal / "workspaces" / "current"
+    cwd.mkdir(parents=True)
+    for name in ("another-task", "team-chat-private", "legacy-mixed"):
+        cwd.with_name(name).mkdir()
+    cwd.with_name("alias").symlink_to(cwd.with_name("team-chat-private"), target_is_directory=True)
+    settings = SimpleNamespace(data_dir=tmp_path)
+    operator = SimpleNamespace(id="employee", name="employee", personal_root=str(personal),
+                               unix_uid=os.getuid(), unix_gid=os.getgid())
+    build = runtime_scope.TeamRuntimeScope.for_run
+    assert build(settings, operator, {"issue_id": "t"}, cwd).workspace_reads == ()
+    scope = build(settings, operator, {
+        "issue_id": "t", "employee_access_user_id": "alice",
+        "workspace_read_scope": {"blocked_workspaces": ["legacy-mixed"], "ssh_denied": False},
+    }, cwd)
+    assert {directory.name for directory in scope.workspace_reads} == {"current", "another-task"}
+
+
 def test_chat_temp_scope_selects_one_directory_and_detects_replacement(tmp_path):
     personal = tmp_path / "operator"
     cwd = personal / "workspaces" / "repo"

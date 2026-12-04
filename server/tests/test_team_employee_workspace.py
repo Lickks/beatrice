@@ -224,6 +224,51 @@ def test_management_workspace_excludes_private_chat_locations() -> None:
     assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False}
 
 
+def test_workspace_grant_uses_employee_resources_without_granting_invocation() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    _member(h, alice, space, bob, "admin")
+    employee = _employee(h, alice, space)
+    project = h.client.post(f"/team/v1/spaces/{space}/projects",
+                            json={"title": "Private project", "visibility": "private"}, headers=alice["headers"])
+    assert project.status_code == 200, project.text
+    issue = h.client.post(f"/team/v1/spaces/{space}/issues", headers=alice["headers"],
+                          json={"title": "Work files", "project_id": project.json()["result"]["id"]})
+    assert issue.status_code == 200, issue.text
+    _run(h, space, employee, work_dir=f"{ROOT}/team-acme-1", issue_id=issue.json()["result"]["id"])
+    chat = "team-chat-another"
+    legacy = "legacy-chat"
+    for name in (chat, legacy):
+        LISTED.append({"name": name, "path": f"{ROOT}/{name}", "exists": True})
+        run_id = _run(h, space, employee, work_dir=f"{ROOT}/{name}")
+        with h.ctx.session() as session:
+            run = session.get(tm.TeamRun, run_id)
+            run.kind = "chat"
+            run.chat_id = "closed-chat"
+
+    employee_url = f"/team/v1/employees/{employee}"
+    access_url = employee_url + "/workspace-access"
+    grant = f"/team/v1/spaces/{space}/members/{bob['id']}/employee-full-access"
+    assert h.client.put(grant, json={"enabled": True}, headers=alice["headers"]).status_code == 200
+    with h.ctx.session() as session:
+        session.get(tm.TeamEmployee, employee).access = "private"
+    assert not h.client.get(employee_url, headers=bob["headers"]).json()["result"]["can_invoke"]
+    assert h.client.post(access_url, headers=bob["headers"]).status_code == 403
+    assert h.client.patch(employee_url, json={"access": "space"}, headers=bob["headers"]).status_code == 403
+    assert h.client.patch(employee_url, json={"access": "space"}, headers=alice["headers"]).status_code == 200
+
+    result = h.client.post(access_url, headers=bob["headers"])
+    assert result.status_code == 200, result.text
+    assert {entry["name"] for entry in result.json()["result"]["workspaces"]} == {"team-acme-1"}
+    check = f"/team/node/v1/employees/{employee}/workspace-permission"
+    kwargs = {"json": {"actor_id": bob["id"]}, "headers": h.default_node["headers"]}
+    permitted = h.client.post(check, **kwargs).json()["result"]
+    assert permitted["allowed"] and permitted["blocked_workspaces"] == [legacy]
+    assert h.client.put(grant, json={"enabled": False}, headers=alice["headers"]).status_code == 200
+    assert h.client.post(check, **kwargs).json()["result"] == {"allowed": False}
+
+
 def test_ssh_projects_are_listed_before_any_run_when_the_host_is_registered() -> None:
     h = _harness()
     alice = h.add_user("alice")

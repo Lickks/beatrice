@@ -68,7 +68,7 @@ CALL_TOOL_DESC = (
 SOLO = "--session" in sys.argv[:-1]
 if SOLO:
     LIST_TOOLS_DESC += (
-        " A team space owner can grant or revoke standing full digital employee access for an administrator "
+        " A team space owner can grant or revoke standing full employee workspace access for an administrator "
         "with the space category's space_member_employee_full_access_set tool."
     )
     CALL_TOOL_DESC += (

@@ -669,6 +669,7 @@ class CcMgrHost:
                                  scoped_memory_bind=scope.memory_bind,
                                  scoped_chat_dir=scope.chat_dir,
                                  scoped_team_git_objects=scope.git_objects,
+                                 scoped_workspace_reads=scope.workspace_reads,
                                  extra_ro_bind_pairs=list(scope.user_assets),
                                  extra_tmp_bind_pairs=[(str(socket_dir), str(sock.parent))])
 

@@ -1140,8 +1140,7 @@ class AutopilotService:
             return "autopilot is not active"
         if emp.archived_at:
             return "assignee employee is archived"
-        if principal and can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=principal,
-                                             allow_full_access=False):
+        if principal and can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=principal):
             return ""
         if manual:
             return "you are not allowed to trigger this autopilot's assignee employee"

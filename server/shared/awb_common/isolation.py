@@ -930,6 +930,7 @@ def build_bwrap_command(
     scoped_chat_dir: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    scoped_workspace_reads: tuple[Path, ...] = (),
     workspace_git_views: tuple[Path, ...] = (),
     writable_root: Path | None = None,
     new_session: bool = True,
@@ -1205,6 +1206,20 @@ def build_bwrap_command(
         _declare_bind_parent_dirs(args, list(map(str, paths)))
         for path in paths:
             args.extend([bind_flag, str(path), str(path)])
+        if scoped_workspace_reads:
+            from awb_common.store.types import is_team_chat_workspace
+
+            target = scoped_root / "home" / "workspaces"
+            if target.resolve() != target:
+                raise IsolationError("invalid Team workspace read target", "isolation_sandbox_scope_invalid")
+            args.extend(["--perms", "0755", "--tmpfs", str(target)])
+            for source in scoped_workspace_reads:
+                if (source.parent != personal / "workspaces" or source.name.startswith(".")
+                        or is_team_chat_workspace(source.name) or source.resolve() != source
+                        or not source.is_dir()):
+                    raise IsolationError("invalid Team workspace read mount", "isolation_sandbox_scope_invalid")
+                dest = target / source.name
+                args.extend(["--ro-bind", str(source), str(dest)])
         if scoped_chat_dir is not None:
             _declare_bind_parent_dirs(args, [str(scoped_chat_dir)])
             args.extend([bind_flag, str(scoped_chat_dir), str(scoped_chat_dir)])
@@ -1549,6 +1564,7 @@ def spawn_as_operator(
     scoped_chat_dir: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    scoped_workspace_reads: tuple[Path, ...] = (),
     workspace_git_views: tuple[Path, ...] = (),
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
@@ -1659,6 +1675,7 @@ def spawn_as_operator(
             scoped_chat_dir=scoped_chat_dir,
             scoped_git_ro_binds=scoped_git_ro_binds,
             scoped_team_git_objects=scoped_team_git_objects,
+            scoped_workspace_reads=scoped_workspace_reads,
             workspace_git_views=workspace_git_views,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),

@@ -240,7 +240,7 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
         "space_id": member.space_id,
         "user_id": member.user_id,
         "role": member.role,
-        "employee_full_access": member.role == ROLE_OWNER or (member.role == ROLE_ADMIN and bool(member.employee_full_access)),
+        "employee_full_access": member.role == ROLE_ADMIN and bool(member.employee_full_access),
         "username": user.username if user else "",
         "display_name": (user.display_name or user.username) if user else "",
         "avatar": (user.avatar or "") if user else "",

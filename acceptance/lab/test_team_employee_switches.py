@@ -35,44 +35,38 @@ def test_tool_switches_owner_edits_member_is_refused_and_copy_keeps_them(cp: Cp,
 
 @pytest.mark.case("W-1084")
 @pytest.mark.parametrize("engine", ENGINES)
-def test_docs_switch_off_means_no_docx_is_attached(cp: Cp, me: Node, engine: str, tmp_account) -> None:
+def test_docs_switch_off_means_no_docx_is_attached(cp: Cp, me: Node, engine: str) -> None:
     fname = f"{acc_name('w1084')}.docx"
     # 脚本调 make_docx 写 docx，再把它挂到本任务；开关关着时工具不挂载，脚本里这一步找不到工具，文件就没生成
     description = fake(
         {"tool": "make_docx", "input": {"markdown": "acc", "outPath": f"documents/{fname}", "title": fname}},
         {"tool": "attachment_upload", "input": {"path": f"documents/{fname}", "issue_id": ASSIGNED_ISSUE}},
         HAND_IN, {"text": "done"})
-    acct = tmp_account()
-    member = acct.login()
     with space_with_employees(cp, me) as (sid, made):
-        add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, engine=engine, access="space", docs_enabled=False,
                            instructions=TEAM_FAKE_PRELUDE)
-        off = new_issue(member, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
+        off = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
         assert wait_run(me, off["id"])["status"] == "completed"
         attached = {a["filename"] for a in must(team("GET", f"/issues/{off['id']}", me), "读任务")["attachments"]}
         assert fname not in attached, "文档工具开关关着，却挂上了 docx"
 
         must(team("PATCH", f"/employees/{emp['id']}", me, {"docs_enabled": True}), "打开文档开关")
-        on = new_issue(member, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
+        on = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
         assert wait_run(me, on["id"])["status"] == "completed"
         attached = {a["filename"] for a in must(team("GET", f"/issues/{on['id']}", me), "读任务")["attachments"]}
         assert fname in attached, "文档工具打开后仍没挂上 docx"
 
 
 @pytest.mark.case("W-1085")
-def test_ssh_switch_off_blocks_an_svn_project_until_it_is_on(cp: Cp, me: Node, tmp_account) -> None:
-    acct = tmp_account()
-    member = acct.login()
+def test_ssh_switch_off_blocks_an_svn_project_until_it_is_on(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space", ssh_enabled=False, instructions=TEAM_FAKE_PRELUDE)
         project = _svn_project(me, sid)
-        blocked = new_issue(member, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"])
+        blocked = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"])
         assert runs(me, blocked["id"]) == [], "SSH 开关关着，SVN 项目的派单却起了运行"
 
         must(team("PATCH", f"/employees/{emp['id']}", me, {"ssh_enabled": True}), "打开 SSH 开关")
-        later = new_issue(member, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+        later = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
                           description=fake({"text": "OK"}))
         assert wait_run(me, later["id"])["status"] in ("completed", "failed")
         assert runs(me, later["id"]), "SSH 开关打开后派单仍没起运行"
@@ -86,29 +80,22 @@ def _svn_project(me: Node, sid: str) -> str:
 
 
 @pytest.mark.case("W-1087")
-def test_ssh_switch_off_refuses_a_chat_message_on_an_svn_project(cp: Cp, me: Node, tmp_account) -> None:
-    acct = tmp_account()
-    member = acct.login()
+def test_ssh_switch_off_refuses_a_chat_message_on_an_svn_project(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space", ssh_enabled=False)
-        project = _svn_project(me, sid)
-        chat = must(team("POST", f"/spaces/{sid}/chats", member,
-                         {"employee_id": emp["id"], "project_id": project}), "建对话")
-        refused = team("POST", f"/chats/{chat['id']}/messages", member, {"content": "ping", "locale": "zh-CN"})
+        chat = must(team("POST", f"/spaces/{sid}/chats", me,
+                         {"employee_id": emp["id"], "project_id": _svn_project(me, sid)}), "建对话")
+        refused = team("POST", f"/chats/{chat['id']}/messages", me, {"content": "ping", "locale": "zh-CN"})
         assert refused.status == 409 and refused.body.get("code") == "ssh_disabled", refused.body
         must(team("PATCH", f"/employees/{emp['id']}", me, {"ssh_enabled": True}), "打开 SSH 开关")
-        must(team("POST", f"/chats/{chat['id']}/messages", member, {"content": "ping", "locale": "zh-CN"}), "发消息")
+        must(team("POST", f"/chats/{chat['id']}/messages", me, {"content": "ping", "locale": "zh-CN"}), "发消息")
 
 
 @pytest.mark.case("W-1088")
-def test_blocked_assignment_leaves_a_timeline_entry(cp: Cp, me: Node, tmp_account) -> None:
-    acct = tmp_account()
-    member = acct.login()
+def test_blocked_assignment_leaves_a_timeline_entry(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space", ssh_enabled=False)
-        issue = new_issue(member, sid, project_id=_svn_project(me, sid), assignee_type="employee", assignee_id=emp["id"])
+        issue = new_issue(me, sid, project_id=_svn_project(me, sid), assignee_type="employee", assignee_id=emp["id"])
         assert runs(me, issue["id"]) == [], "SSH 开关关着，派单却起了运行"
         entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
         blocked = [e for e in entries if e["type"] == "activity" and e["action"] == "run_blocked"]
@@ -116,51 +103,18 @@ def test_blocked_assignment_leaves_a_timeline_entry(cp: Cp, me: Node, tmp_accoun
 
 
 @pytest.mark.case("W-1159")
-def test_ssh_switch_off_still_takes_a_project_that_only_has_an_ssh_machine(cp: Cp, me: Node, tmp_account) -> None:
+def test_ssh_switch_off_still_takes_a_project_that_only_has_an_ssh_machine(cp: Cp, me: Node) -> None:
     from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 
-    acct = tmp_account()
-    member = acct.login()
     with space_with_employees(cp, me) as (sid, made):
-        add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space", ssh_enabled=False, instructions=TEAM_FAKE_PRELUDE)
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password"},
                    "secret": TARGET_PASSWORD}), "挂 SSH 机器")
-        issue = new_issue(member, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+        issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
                           description=fake({"text": "OK"}))
         assert wait_run(me, issue["id"])["status"] in ("completed", "failed")
         assert runs(me, issue["id"]), "只挂 SSH 机器的项目，SSH 开关关着却没起运行"
         entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
         assert not [e for e in entries if e["type"] == "activity" and e["action"] == "run_blocked"]
-
-@pytest.mark.case("W-1198")
-@pytest.mark.parametrize("engine", ENGINES)
-def test_standing_employee_access_works_without_per_run_grants(cp: Cp, me: Node, engine: str, tmp_account) -> None:
-    acct = tmp_account()
-    admin = acct.login()
-    name = f"{acc_name('full-access')}.docx"
-    description = fake(
-        {"tool": "make_docx", "input": {"markdown": "acc", "outPath": f"documents/{name}", "title": name}},
-        {"tool": "attachment_upload", "input": {"path": f"documents/{name}", "issue_id": ASSIGNED_ISSUE}},
-        HAND_IN, {"text": "done"})
-    with space_with_employees(cp, me) as (sid, made):
-        add_member(me, sid, acct.user_id, "admin")
-        emp = new_employee(me, sid, made, engine=engine, access="private", docs_enabled=False,
-                           instructions=TEAM_FAKE_PRELUDE)
-        member_url = f"/spaces/{sid}/members/{acct.user_id}/employee-full-access"
-        employee_url = f"/employees/{emp['id']}"
-        assert not must(team("GET", employee_url, admin), "查询管理员调用权限")["can_invoke"]
-        assert team("PUT", member_url, admin, {"enabled": True}).status == 403
-        must(team("PUT", member_url, me, {"enabled": True}), "授予长期权限")
-
-        issue = new_issue(admin, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
-        run = wait_run(admin, issue["id"])
-        assert run["status"] == "completed" and run["employee_full_access"]
-        attached = {a["filename"] for a in must(team("GET", f"/issues/{issue['id']}", admin), "读任务")["attachments"]}
-        assert name in attached
-        assert not must(team("GET", employee_url, admin), "查询员工原配置")["docs_enabled"]
-
-        must(team("PUT", member_url, me, {"enabled": False}), "收回长期权限")
-        assert not must(team("GET", employee_url, admin), "查询撤权后的调用权限")["can_invoke"]

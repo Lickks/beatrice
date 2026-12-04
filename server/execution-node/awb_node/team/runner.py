@@ -2162,6 +2162,11 @@ class TeamRunner:
             mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
                                                                 "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
+        if runtime_scope is not None and runtime_scope.workspace_reads:
+            brief_parts.append(
+                "Other workspaces belonging to this digital employee are available read-only under "
+                "~/workspaces. Use your current working directory for changes."
+            )
         if builtin["host"]:
             brief_parts.append(
                 "## Local computer tools\n"
@@ -2468,7 +2473,8 @@ class TeamRunner:
         hosts = {}
         directories = {}
         ssh_dir = Path(op.home_dir) / ".ssh"
-        if payload.get("employee_access_user_id"):
+        read_scope = payload.get("workspace_read_scope")
+        if payload.get("employee_access_user_id") and read_scope is not None and not read_scope["ssh_denied"]:
             from awb_common.fs_identity import as_operator
 
             with as_operator(op.unix_uid, op.unix_gid):

@@ -102,9 +102,10 @@ def test_employee_full_access_is_bound_to_the_request_and_revocable() -> None:
     assert elevated["run_id"] != ordinary["run_id"]
     dispatch = poll(h)[0]["run"]
     assert dispatch["run_id"] == elevated["run_id"]
-    assert dispatch["builtin_tools"]["ssh"] and dispatch["builtin_tools"]["docs"]
-    assert dispatch["memory"]["enabled"]
-    assert dispatch["mcp_servers"] == {"local": {"command": "x"}, "shared": {"command": "y"}}
+    assert dispatch["workspace_read_scope"] == {"blocked_workspaces": [], "ssh_denied": False}
+    assert dispatch["employee_access_user_id"] == admin["id"]
+    assert not dispatch["builtin_tools"]["ssh"] and not dispatch["builtin_tools"]["docs"]
+    assert not dispatch["memory"]["enabled"] and dispatch["mcp_servers"] == {}
     h.start_dispatch(dispatch, {})
     with h.ctx.session() as session:
         run = session.get(tm.TeamRun, elevated["run_id"])
@@ -118,6 +119,7 @@ def test_employee_full_access_is_bound_to_the_request_and_revocable() -> None:
     h.run_jobs()
     dispatch = poll(h)[0]["run"]
     assert dispatch["run_id"] == ordinary["run_id"]
+    assert dispatch["workspace_read_scope"] is None
     assert not dispatch["builtin_tools"]["ssh"] and not dispatch["builtin_tools"]["docs"]
     assert not dispatch["memory"]["enabled"] and dispatch["mcp_servers"] == {}
 

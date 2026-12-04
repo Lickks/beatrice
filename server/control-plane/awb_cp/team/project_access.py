@@ -276,6 +276,36 @@ def private_workspace_scope(session: Session, employee_id: str) -> tuple[frozens
     return frozenset(legacy), svn
 
 
+def employee_workspace_scope(session: Session, employee: tm.TeamEmployee) -> tuple[frozenset[str], bool]:
+    """工位完整权限依照员工的项目授权，并始终排除历史私聊目录。"""
+    blocked, ssh_denied = private_workspace_scope(session, employee.user_id)
+    hidden = hidden_projects(session, employee.space_id, member(employee.owner_id))
+    if not hidden:
+        return blocked, ssh_denied
+    denied = set(blocked)
+    from awb_cp.team.projects import resource_workspace
+
+    for resource in session.scalars(select(tm.TeamProjectResource).where(
+        tm.TeamProjectResource.space_id == employee.space_id, tm.TeamProjectResource.project_id.in_(hidden)
+    )):
+        name = resource_workspace(resource)
+        denied.update((name, public_workspace_name(name, blocked)))
+    for run in session.scalars(select(tm.TeamRun).where(
+        tm.TeamRun.employee_id == employee.user_id, tm.TeamRun.chat_id.is_(None)
+    )):
+        if hidden.isdisjoint(run_projects(session, run)):
+            continue
+        name = (run.context_json or {}).get("runtime_workspace")
+        if name:
+            denied.add(name)
+        parts = str(run.work_dir or "").split("/workspaces/", 1)
+        if len(parts) == 2:
+            denied.add(parts[1].split("/", 1)[0])
+        if (run.lock_key or "").startswith("svn:") or (run.context_json or {}).get("svn"):
+            ssh_denied = True
+    return frozenset(denied), ssh_denied
+
+
 def legacy_chat_memory(session: Session, employee_id: str, scope: str) -> bool:
     """旧私聊跟任务共用的记忆分区没有条目级来源，留存但退出任务的提示上下文。"""
     R = tm.TeamRun

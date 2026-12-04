@@ -458,7 +458,7 @@ const PART_FIELDS: Record<SettingsPart, (keyof EmployeeDraft)[]> = {
   tools: ['memory_enabled', 'ssh_enabled', 'docs_enabled', 'host_enabled', 'allow_manage_employees'],
 };
 
-/** 这一页要存的字段；调用范围按员工的可编辑权限保存，允许管理员工只有空间管理员能改 */
+/** 这一页要存的字段；谁能用只有所有者能改，允许管理员工只有空间管理员能改 */
 function settingsBody(draft: EmployeeDraft, part: SettingsPart, accessEditable: boolean, manageEditable: boolean): string {
   const all = draftPayload(draft);
   const keys = PART_FIELDS[part].filter(
@@ -487,7 +487,7 @@ export function SettingsTab({
 }) {
   const { t } = useTranslation('teamEmployees');
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
-  const accessEditable = editable && Boolean(employee.can_edit_access ?? employee.is_owner);
+  const accessEditable = editable && Boolean(employee.is_owner);
   const manageEditable = editable && Boolean(employee.is_space_admin);
   const [draft, setDraft] = useState<EmployeeDraft>(() => draftOf(employee));
   const [error, setError] = useState<EmployeeError | null>(null);
@@ -568,7 +568,7 @@ export function SettingsTab({
 
   return (
     <div className={TAB_BODY} onBlur={flush}>
-      <EmployeeTabHeader title={t(`tabs.${part}`)} hint={part === 'access' && !accessEditable ? t('access.editAccessRequired') : undefined}>
+      <EmployeeTabHeader title={t(`tabs.${part}`)} hint={part === 'access' && !employee.is_owner ? t('access.ownerOnly') : undefined}>
         {editable && (
           <div className="flex min-h-5 items-center justify-end text-12 text-[var(--text-secondary)]" aria-live="polite">
             {error ? (

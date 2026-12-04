@@ -2319,6 +2319,16 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         } & {source for _flag, source, _dest in binds}
         assert ["--tmpfs", "/tmp"] == command[command.index("/tmp") - 1:command.index("/tmp") + 1]
 
+        command = build_bwrap_command(op, [engine], **options, scoped_workspace_reads=(private_workspace,))
+        mount = command.index(str(private_workspace))
+        assert command[mount - 1:mount + 2] == [
+            "--ro-bind", str(private_workspace), str(scoped_root / "home" / "workspaces" / private_workspace.name),
+        ]
+        private_chat_workspace = workspace.with_name("team-chat-denied")
+        private_chat_workspace.mkdir(exist_ok=True)
+        with pytest.raises(IsolationError, match="invalid Team workspace read mount"):
+            build_bwrap_command(op, [engine], **options, scoped_workspace_reads=(private_chat_workspace,))
+
     alias = chat.with_name("alias")
     alias.symlink_to(chat, target_is_directory=True)
     for invalid in (chat.parent, chat.parent.parent, alias, chat.parent / ".." / "chats" / chat.name):
