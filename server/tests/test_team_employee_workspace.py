@@ -269,6 +269,44 @@ def test_workspace_grant_uses_employee_resources_without_granting_invocation() -
     assert h.client.post(check, **kwargs).json()["result"] == {"allowed": False}
 
 
+def test_solo_employee_file_grant_uses_existing_management_and_home_permissions() -> None:
+    from awb_cp.team.solo_tokens import issue_token
+
+    h = _harness()
+    owner, admin, member = (h.add_user(name) for name in ("owner", "admin", "member"))
+    space = _space(h, owner)
+    _member(h, owner, space, admin, "admin")
+    _member(h, owner, space, member)
+    employee = _employee(h, owner, space, access="space")
+    with h.ctx.session() as session:
+        tokens = {user["id"]: issue_token(session, user["id"], user["id"]) for user in (owner, admin, member)}
+
+    def command(user, name, **args):
+        return h.client.post("/team/node/v1/tool", headers=h.default_node["headers"], json={
+            "token": tokens[user["id"]], "name": name,
+            "args": {"space": space, "employee_id": employee, **args},
+        })
+
+    roots = command(owner, "employee_workspace_list")
+    assert roots.status_code == 200 and roots.json()["result"]["shared_home"] is True
+    assert "token" not in roots.json()["result"]
+    assert command(member, "employee_file_list", area="home").status_code == 403
+    assert command(admin, "employee_file_list", area="home").status_code == 403
+    assert command(admin, "employee_file_list", workspace="team-acme-1").status_code == 200
+    assert command(owner, "employee_file_read", area="home", path=".claude/history.jsonl").status_code == 400
+
+    path = f"/team/v1/spaces/{space}/members/{admin['id']}/employee-full-access"
+    assert h.client.put(path, json={"enabled": True}, headers=owner["headers"]).status_code == 200
+    result = command(admin, "employee_file_upload", area="home", path="notes/file", local_path="note")
+    assert result.status_code == 200, result.text
+    grant = result.json()["result"]
+    claims = h.signer.verifier.verify_workspace_token(grant["token"], node_id=h.default_node["id"])
+    assert claims["actor"] == admin["id"] and claims["sub"] == employee
+    assert grant["scope"]["path"] == "notes/file"
+    assert h.client.put(path, json={"enabled": False}, headers=owner["headers"]).status_code == 200
+    assert command(admin, "employee_file_download", area="home", path="notes/file").status_code == 403
+
+
 def test_ssh_projects_are_listed_before_any_run_when_the_host_is_registered() -> None:
     h = _harness()
     alice = h.add_user("alice")

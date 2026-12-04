@@ -571,6 +571,7 @@ USER_TOOLS = GUEST_TOOLS | frozenset({
     "employee_skills_add", "employee_skills_list", "employee_skills_set", "employee_update",
     "employee_ssh_host_add", "employee_ssh_host_list", "employee_ssh_host_remove", "employee_ssh_host_test",
     "employee_ssh_host_update", "employee_transfer", "employee_delete", "employee_disk_usage", "employee_cancel_runs",
+    "employee_workspace_list", "employee_file_list", "employee_file_read", "employee_file_upload", "employee_file_download",
     "employee_subscription_usage",
     "employee_usage", "employee_revisions", "employee_skill_enable", "employee_skill_disable",
     "employee_local_skill_list", "employee_local_skill_enable", "employee_local_skill_disable",

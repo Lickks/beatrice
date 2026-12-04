@@ -17,6 +17,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+from urllib.parse import urlencode, urlsplit
 import uuid
 from collections import deque
 from dataclasses import replace
@@ -198,6 +200,48 @@ class CPClient:
             raise CPError(f"HTTP {error.code}", "", error.code) from error
         except (urllib.error.URLError, OSError) as error:
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
+
+
+class _NoFileRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # The workspace ticket is issued to a single execution node.
+        return None
+
+
+_EMPLOYEE_FILE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoFileRedirect())
+
+
+def open_employee_file_request(cp: CPClient, body: dict[str, Any], *, operation: str,
+                               source: Any = None, size: int = 0):
+    from awb_common.team_employee_files import EMPLOYEE_FILE_ENDPOINT
+
+    grant = cp.post("/node/v1/tool", body)
+    base = urlsplit(grant["url"])
+    if base.scheme not in ("http", "https") or not base.hostname or base.username or base.password:
+        raise CPError("employee node returned an invalid address", "employee_node_unreachable", 502)
+    query = urlencode({**grant["scope"], "operation": operation})
+    headers = {"Authorization": f"Bearer {grant['token']}"}
+    method = "GET"
+    if operation == "upload":
+        method = "POST"
+        headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(size)})
+    request = urllib.request.Request(f"{grant['url'].rstrip('/')}{EMPLOYEE_FILE_ENDPOINT}?{query}",
+                                     data=source, headers=headers, method=method)
+    try:
+        return _EMPLOYEE_FILE_OPENER.open(request, timeout=300)
+    except urllib.error.HTTPError as error:
+        with error:
+            try:
+                payload = json_codec.loads(error.read(65536))
+            except ValueError:
+                payload = {}
+        detail = (payload.get("detail") or payload) if isinstance(payload, dict) else {}
+        if not isinstance(detail, dict):
+            detail = {}
+        raise CPError(str(detail.get("error") or f"employee file request failed (HTTP {error.code})"),
+                      str(detail.get("code") or "employee_file_failed"), error.code) from None
+    except OSError:
+        raise CPError("employee execution node unavailable", "employee_node_unreachable", 502) from None
 
 
 class _CPBody:

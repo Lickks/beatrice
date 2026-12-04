@@ -711,6 +711,35 @@ def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) ->
             "expires_at": ctx.service._timestamp(expires_at)}  # noqa: SLF001
 
 
+def employee_workspace_snapshot(ctx: TeamContext, employee_id: str, actor_id: str,
+                                run_id: str | None = None, *, issue_ticket: bool = False) -> dict[str, Any]:
+    """The desktop and Solo see the same authorized workspace inventory."""
+    with ctx.session() as session:
+        _managed_workspace(session, employee_id, actor_id)
+    listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
+    hosts = [{"id": str(h["id"]), "user": str(h.get("user") or ""), "host": str(h.get("host") or "")}
+             for h in (_node(ctx, employee_id, "team_ssh_host_list", {}, timeout=15) or {}).get("hosts") or []
+             if h.get("id")]
+    with ctx.session() as session:
+        row = _managed_workspace(session, employee_id, actor_id)
+        blocked, ssh_denied = _workspace_visibility(session, row, actor_id)
+        if ssh_denied:
+            hosts = []
+        workspaces = list((listed or {}).get("workspaces") or [])
+        entries, focus = workspace_entries(session, row, workspaces,
+                                           {h["id"] for h in hosts}, run_id,
+                                           _workspace_principals(session, row, actor_id), blocked)
+        if (not any(entry["scratch"] for entry in entries)
+                and has_full_employee_workspace_access(session, row, actor_id)
+                and DEFAULT_WORKSPACE not in blocked
+                and any(w.get("name") == DEFAULT_WORKSPACE and w.get("exists") for w in workspaces)):
+            entries.insert(0, _entry(DEFAULT_WORKSPACE, title="HOME"))
+        access = issue_workspace_access(ctx, employee_id, actor_id) if issue_ticket else {}
+        shared_home = has_full_employee_workspace_access(session, row, actor_id)
+        record_workspace_open(session, row, actor_id)
+    return {**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus, "shared_home": shared_home}
+
+
 # ---------------------------------------------------------------------------
 # 写入
 # ---------------------------------------------------------------------------
@@ -1697,29 +1726,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         run_id = body.get("run_id")
         if run_id is not None and not isinstance(run_id, str):
             raise TeamError("run_id must be a string", "team_invalid")
-        with ctx.session() as session:
-            _managed_workspace(session, employee_id, user["id"])
-        listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
-        hosts = [{"id": str(h["id"]), "user": str(h.get("user") or ""), "host": str(h.get("host") or "")}
-                 for h in (_node(ctx, employee_id, "team_ssh_host_list", {}, timeout=15) or {}).get("hosts") or []
-                 if h.get("id")]
-        with ctx.session() as session:
-            row = _managed_workspace(session, employee_id, user["id"])
-            blocked, ssh_denied = _workspace_visibility(session, row, user["id"])
-            if ssh_denied:
-                hosts = []
-            workspaces = list((listed or {}).get("workspaces") or [])
-            entries, focus = workspace_entries(session, row, workspaces,
-                                               {h["id"] for h in hosts}, run_id,
-                                               _workspace_principals(session, row, user["id"]), blocked)
-            if (not any(entry["scratch"] for entry in entries)
-                    and has_full_employee_workspace_access(session, row, user["id"])
-                    and DEFAULT_WORKSPACE not in blocked
-                    and any(w.get("name") == DEFAULT_WORKSPACE and w.get("exists") for w in workspaces)):
-                entries.insert(0, _entry(DEFAULT_WORKSPACE, title="HOME"))
-            access = issue_workspace_access(ctx, employee_id, user["id"])
-            record_workspace_open(session, row, user["id"])
-        return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
+        return ok(employee_workspace_snapshot(ctx, employee_id, user["id"], run_id, issue_ticket=True))
 
     @router.post("/node/v1/employees/{employee_id}/workspace-permission")
     def workspace_permission(employee_id: str, request: Request, body: dict = Body(...),

@@ -2641,6 +2641,82 @@ def employee_subscription_usage(session: Session, ctx: TeamContext, ident: RunId
     return subscription_usage_for_employee(ctx, employee_id, viewer_id, session_epoch=epoch)
 
 
+@_tool("employee_workspace_list", "employee", "List the workspaces and registered SSH hosts you may open for a "
+       "digital employee. shared_home indicates whether you may use its public HOME. Only available in Solo.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_workspace_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_workspace_snapshot
+
+    _person_only(ident, "open an employee workspace from Solo")
+    employee_id = _employee(session, ident, args["employee_id"]).user_id
+    session.commit()
+    return employee_workspace_snapshot(ctx, employee_id, ident.employee_id)
+
+
+_EMPLOYEE_FILE_FIELDS = {
+    "employee_id": _EMPLOYEE_REF,
+    "area": _p("string", "File area (default workspace)", enum=["workspace", "home", "ssh"]),
+    "workspace": _p("string", "Workspace name from employee_workspace_list for area=workspace"),
+    "ssh_host": _p("string", "Registered host id from employee_workspace_list for area=ssh"),
+    "path": _p("string", "Path relative to the selected local directory, or absolute on an SSH host"),
+}
+
+
+def _employee_file_access(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any],
+                          *, listing: bool = False) -> dict[str, Any]:
+    from awb_common.team_employee_files import file_scope
+    from awb_cp.team.employees import _managed_workspace, issue_workspace_access
+
+    _person_only(ident, "operate on employee files from Solo")
+    try:
+        scope = file_scope(args, listing=listing)
+    except ValueError as error:
+        raise _bad(str(error)) from error
+    employee = _employee(session, ident, args["employee_id"])
+    _managed_workspace(session, employee.user_id, ident.employee_id)
+    if scope["area"] == "home":
+        from awb_cp.team.core import has_full_employee_workspace_access
+
+        if not has_full_employee_workspace_access(session, employee, ident.employee_id):
+            raise TeamForbidden("full employee workspace access required to open shared HOME",
+                                "team_employee_workspace_forbidden")
+    access = issue_workspace_access(ctx, employee.user_id, ident.employee_id)
+    node = ctx.store.get_node(access["node"]["id"])
+    url = ((node or {}).get("metadata") or {}).get("management_url") or access["node"]["url"]
+    return {"url": url, "token": access["token"], "scope": scope}
+
+
+@_tool("employee_file_list", "employee", "List files in an authorized digital employee directory from Solo. "
+       "For a local root, omit path. Use employee_workspace_list to discover accessible roots.",
+       _EMPLOYEE_FILE_FIELDS, required=("employee_id",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args, listing=True)
+
+
+@_tool("employee_file_read", "employee", "Read a small UTF-8 file from an authorized digital employee directory. "
+       "For binary or large files, use employee_file_download.", _EMPLOYEE_FILE_FIELDS,
+       required=("employee_id", "path"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_read(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args)
+
+
+@_tool("employee_file_download", "employee", "Copy an employee file into your current Solo workspace, preserving "
+       "the filename. Choose output_dir within your workspace (default current directory).",
+       {**_EMPLOYEE_FILE_FIELDS, "output_dir": _p("string", "Directory inside your current workspace")},
+       required=("employee_id", "path"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args)
+
+
+@_tool("employee_file_upload", "employee", "Copy a file from your current Solo workspace into an authorized "
+       "employee directory. Writes the target path and replaces an existing file at that path.",
+       {**_EMPLOYEE_FILE_FIELDS, "local_path": _p("string", "File inside your current Solo workspace")},
+       required=("employee_id", "path", "local_path"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_upload(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args)
+
+
 @_tool("employee_disk_usage", "employee", "How much disk a digital employee's workspace and home take on its node "
        "(what deleting it would free); bytes is null when the node cannot tell. Same permission as employee_update.",
        {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))

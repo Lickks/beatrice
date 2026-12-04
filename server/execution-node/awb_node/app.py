@@ -154,6 +154,8 @@ _STREAMING_UPLOAD_PATHS = frozenset(
         "/internal/team/attachments",
         "/internal/team/skill-archives",
         "/internal/team/project-files",
+        "/internal/team/employee-files",
+        "/fs/employee-files",
         "/internal/admin/transfer/plan",
         "/internal/admin/transfer/export",
         "/internal/admin/transfer/stage",
@@ -356,6 +358,7 @@ async def _fs_upload_stream(
     limit: int,
     settings: Any,
     chunk_bytes: int = FS_UPLOAD_STREAM_CHUNK_BYTES,
+    follow_symlinks: bool = True,
 ) -> dict[str, Any]:
     """/fs/upload 的流式落盘主体（B2）。
 
@@ -370,18 +373,16 @@ async def _fs_upload_stream(
     uid/gid 传参语义都由 :func:`fs_stream_to_file` 与本调用点保持。失败（超限/
     断连/磁盘满/取消）时临时文件被清理，原目标文件保持不变。
     """
-    target = fsmod.resolve_under(
-        root,
-        rel,
-        personal_root=Path(operator.personal_root) if operator else None,
-    )
     if not rel or rel in (".", "/"):
         raise fsmod.FsError("cannot write workspace root", "fs_path_invalid")
-    if target.exists():
-        fsmod._reject_special_file(target, op="write")
-
-    if target.parent.exists():
-        fsmod._reject_special_file(target.parent, op="write")
+    if follow_symlinks:
+        target = fsmod.resolve_under(
+            root, rel, personal_root=Path(operator.personal_root) if operator else None,
+        )
+        if target.exists():
+            fsmod._reject_special_file(target, op="write")
+        if target.parent.exists():
+            fsmod._reject_special_file(target.parent, op="write")
 
     async def _bounded_chunks() -> Any:
         total = 0
@@ -405,6 +406,7 @@ async def _fs_upload_stream(
             personal_root=Path(operator.personal_root) if operator else None,
             owner_uid=operator.unix_uid if operator else None,
             owner_gid=operator.unix_gid if operator else None,
+            follow_symlinks=follow_symlinks,
         )
     except _StagedUploadTooLarge:
         raise
@@ -1017,6 +1019,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.post("/internal/team/attachments")
     @app.post("/internal/team/skill-archives")
     @app.put("/internal/team/project-files")
+    @app.put("/internal/team/employee-files")
     async def team_file_upload(
         request: Request,
         content_length: str = Header(default="", max_length=20),
@@ -1025,6 +1028,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         x_team_attachment: str = Header(default="", max_length=4096),
         x_team_project_file: str = Header(default="", max_length=8192),
         x_team_skill_archive: str = Header(default="", max_length=4096),
+        x_team_employee_file: str = Header(default="", max_length=8192),
     ) -> Any:
         from awb_common.team_attachments import MAX_ATTACHMENT_BYTES, MAX_BLOB_BYTES, MAX_SKILL_ARCHIVE_BYTES
         from awb_node.team.runner import CPError
@@ -1038,6 +1042,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=411, detail={"error": "Content-Length required", "code": "INVALID_ARGS"})
         size = int(content_length)
         project_file = request.method == "PUT"
+        employee_file = request.url.path == "/internal/team/employee-files"
         skill_archive = request.url.path == "/internal/team/skill-archives"
         limit = MAX_SKILL_ARCHIVE_BYTES if skill_archive else (MAX_BLOB_BYTES if project_file else MAX_ATTACHMENT_BYTES)
         if size > limit:
@@ -1046,6 +1051,20 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         def upload() -> Any:
             with _request_reader(request, loop) as source:
+                if employee_file:
+                    from awb_common import json_codec
+                    from awb_node.team.runner import open_employee_file_request
+
+                    try:
+                        args = json_codec.loads(x_team_employee_file)
+                    except ValueError:
+                        args = None
+                    if not isinstance(args, dict):
+                        raise CPError("invalid employee file metadata", "INVALID_ARGS", 400)
+                    with open_employee_file_request(runner.cp, {
+                        "name": "employee_file_upload", "token": x_team_token, "args": args,
+                    }, operation="upload", source=source, size=size) as response:
+                        return runner.cp._json(response.read(65536))
                 if skill_archive:
                     return runner.cp.upload_skill_archive(source, size, x_team_token, x_team_skill_archive)
                 if project_file:
@@ -1095,6 +1114,34 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                                     content={"error": str(error), "code": error.code})
         elif action not in {"tool", "ssh"}:
             raise HTTPException(status_code=404, detail={"error": "unknown action", "code": "not_found"})
+        from awb_common.team_employee_files import EMPLOYEE_FILE_HEADER, EMPLOYEE_FILE_TOOLS
+
+        if action == "tool" and body.get("name") in EMPLOYEE_FILE_TOOLS:
+            from awb_node.team.runner import open_employee_file_request
+
+            operation = body["name"][len("employee_file_"):]
+            if operation == "upload":
+                return JSONResponse(status_code=400, content={
+                    "error": "employee_file_upload requires streaming the local file", "code": "INVALID_ARGS",
+                })
+            try:
+                def employee_file_request():
+                    source = open_employee_file_request(runner.cp, body, operation=operation)
+                    if operation == "download":
+                        return source
+                    with source:
+                        return runner.cp._json(source.read(MAX_REQUEST_BODY_BYTES))
+
+                result = await asyncio.to_thread(employee_file_request)
+                if operation == "download":
+                    headers = {key: result.headers[key] for key in (
+                        "Content-Length", "Content-Type", EMPLOYEE_FILE_HEADER,
+                    ) if key in result.headers}
+                    return _TeamDownloadResponse(result, headers)
+                return {"result": result}
+            except CPError as error:
+                return JSONResponse(status_code=error.status or 502,
+                                    content={"error": str(error), "code": error.code, "data": error.data})
         if action == "tool" and body.get("name") in ("attachment_download", "project_file_download"):
             try:
                 source = await asyncio.to_thread(runner.cp.open_tool_download, body)
@@ -1257,6 +1304,66 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 status_code=500,
                 content={"error": redact_text(f"upload failed: {type(e).__name__}: {e}"), "code": "fs_upload_failed"},
             )
+
+    @app.get("/fs/employee-files")
+    @app.post("/fs/employee-files")
+    async def employee_files(request: Request, ctx: AuthContext = Depends(workspace_auth)) -> Any:
+        """File-only use of a workspace ticket. Rechecked by workspace_auth for every request."""
+        from awb_common.team_attachments import MAX_BLOB_BYTES
+        from awb_common.team_employee_files import EMPLOYEE_FILE_HEADER
+        from awb_node.team import employee_files as files
+
+        args = dict(request.query_params)
+        operation = args.pop("operation", "")
+        if operation not in ({"list", "read", "download"} if request.method == "GET" else {"upload"}):
+            return _error(RpcError("invalid employee file operation", "bad_params"))
+        try:
+            scope = files.selection(ctx, args, listing=operation == "list")
+            remote = scope["area"] == "ssh"
+            if operation == "upload":
+                declared = request.headers.get("content-length", "")
+                if not declared.isascii() or not declared.isdecimal() or len(declared) > 20:
+                    raise RpcError("Content-Length required", "bad_params", 411)
+                size = int(declared)
+                limit = min(await asyncio.to_thread(platset.upload_max_bytes), MAX_BLOB_BYTES)
+                if size > limit:
+                    raise _StagedUploadTooLarge(limit)
+                reader = _RawBodyReader(request)
+                if remote:
+                    result = await files.ssh_upload(router, ctx, scope, reader, size)
+                else:
+                    root = await asyncio.to_thread(files.local_root, router, ctx, scope)
+                    path = await asyncio.to_thread(files.canonical_path, root, scope, ctx)
+                    result = await _fs_upload_stream(reader, root=root, rel=path, operator=ctx.operator,
+                                                     limit=limit, settings=settings, follow_symlinks=False)
+                return {"result": result}
+
+            result = await asyncio.to_thread(files.ssh_read if remote else files.local_read,
+                                             router, ctx, scope, operation)
+            if operation != "download":
+                return {"result": result}
+            source, size, name = result
+            if size > MAX_BLOB_BYTES:
+                source.close()
+                raise RpcError("file exceeds the download size limit", "fs_too_large", 413)
+            from json import dumps
+
+            meta = dumps({"filename": name, "size_bytes": size}, ensure_ascii=True)
+            headers = {"Content-Length": str(size), "Content-Type": "application/octet-stream",
+                       EMPLOYEE_FILE_HEADER: meta}
+            if not remote:
+                return _TeamDownloadResponse(source, headers)
+            return StreamingResponse(source, headers=headers, media_type="application/octet-stream")
+        except _StagedUploadTooLarge as error:
+            return _error(RpcError(f"file too large (max {error.max_bytes} bytes)", "fs_too_large", 413))
+        except FileNotFoundError:
+            return _error(RpcError("employee file not found", "fs_not_found", 404))
+        except (OSError, ValueError):
+            return _error(RpcError("employee file is outside the accessible scope", "fs_path_escape", 403))
+        except RpcError as error:
+            return _error(error)
+        except fsmod.FsError as error:
+            return _error(RpcError(error.message, error.code))
 
     def download_auth(request: Request, authorization: str | None = Header(default=None)) -> AuthContext:
         token = extract_bearer(authorization) or ""

@@ -221,6 +221,29 @@ def upload_project_file(args: dict):
                        "application/octet-stream", "X-Team-Project-File", metadata)
 
 
+def solo_workspace_path(value: str) -> str:
+    if not isinstance(value, str) or not value or "\0" in value:
+        raise ToolError("provide a path within the current Solo workspace", "INVALID_ARGS")
+    root = os.path.realpath(os.getcwd())
+    path = os.path.realpath(value)
+    try:
+        inside = os.path.commonpath((root, path)) == root
+    except ValueError:
+        inside = False
+    if not inside:
+        raise ToolError("path must stay within the current Solo workspace", "INVALID_ARGS")
+    return path
+
+
+def upload_employee_file(args: dict):
+    path = solo_workspace_path(args.get("local_path"))
+    metadata = {**args, "local_path": os.path.basename(path)}
+    if len(json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))) > 8192:
+        raise ToolError("employee upload metadata is too long", "INVALID_ARGS")
+    return upload_file(path, "employee-files", "PUT", MAX_PROJECT_FILE_BYTES,
+                       "application/octet-stream", "X-Team-Employee-File", metadata)
+
+
 def upload_skill_archive(args: dict):
     if any(k not in {"path", "filename", "on_conflict", "space"} or not isinstance(v, str)
            for k, v in args.items()):
@@ -482,6 +505,13 @@ def list_tools(arguments: dict) -> dict:
                 "Use ![label](attachment://<blob_id>) for images and [label](attachment://<blob_id>) for other files."
                 " Task description saves reject unavailable attachments and image syntax on non-images."
             )
+        if "employee_workspace_list" in names:
+            result.setdefault("rules", {})["employee-files"] = (
+                "In Solo, use employee_workspace_list to find the employee's workspaces and registered SSH hosts. "
+                "Select area=home for shared HOME when shared_home=true, area=workspace with a workspace name, "
+                "or area=ssh with a registered host ID and an absolute remote path. "
+                "Transfers use files inside your current Solo workspace. Your own existing worksite permissions apply."
+            )
         if "issue_status_list" in names:
             result.setdefault("rules", {})["issue-status-catalog"] = (
                 "Use issue_status_list and issue_status_get to read the team space's catalog. "
@@ -506,6 +536,12 @@ def call_tool(arguments: dict):
         args = {}
     if not isinstance(args, dict):
         raise ToolError("args must be a JSON object", "INVALID_ARGS")
+    if name == "employee_file_upload":
+        return upload_employee_file(args)
+    if name == "employee_file_download":
+        local = {**args, "output_dir": solo_workspace_path(args.get("output_dir", "."))}
+        return post("tool", {"name": name, "args": args}, timeout=300,
+                    receive=lambda response: save_file_stream(local, response, "X-Team-Employee-File"))
     if name == "project_file_upload" and args.get("local_path"):
         return upload_project_file(args)
     if name == "attachment_upload" and args.get("path"):
