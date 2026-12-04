@@ -2357,7 +2357,7 @@ def test_team_shared_home_mounts_read_only_for_run_and_writeable_for_authorized_
     shared_home = employee_shared_home(personal)
     for directory in (home, work, scope / "home", shared_home):
         directory.mkdir(parents=True)
-    for name in (".agents", ".claude", ".codex", ".m2"):
+    for name in (".agents", ".claude", ".codex", ".m2", ".xdt-server"):
         (scope / "home" / name).mkdir()
         (shared_home / name).mkdir()
     (shared_home / "opt").mkdir()
@@ -2367,8 +2367,9 @@ def test_team_shared_home_mounts_read_only_for_run_and_writeable_for_authorized_
     argv = build_bwrap_command(op, ["claude"], **options, scoped_root=scope, scoped_base=scope.parent.parent)
     idx = argv.index(str(shared_home))
     assert argv[idx - 1:idx + 2] == ["--ro-bind", str(shared_home), str(shared_home)]
-    idx = argv.index(str(scope / "home/.m2"))
-    assert argv[idx - 1:idx + 2] == ["--bind", str(scope / "home/.m2"), str(shared_home / ".m2")]
+    for name in (".m2", ".xdt-server"):
+        idx = argv.index(str(scope / "home" / name))
+        assert argv[idx - 1:idx + 2] == ["--bind", str(scope / "home" / name), str(shared_home / name)]
     legacy_tool = argv.index(str(home / "opt"))
     assert argv[legacy_tool - 2:legacy_tool + 1] == ["--ro-bind", str(shared_home / "opt"), str(home / "opt")]
     assert str(home / ".ssh") not in argv

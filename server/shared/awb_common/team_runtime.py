@@ -9,7 +9,7 @@ from pathlib import Path
 from awb_common.ownership import open_operator_dir
 
 
-TEAM_PRIVATE_HOME_DIRS = (".agents", ".claude", ".codex", ".m2")
+TEAM_PRIVATE_HOME_DIRS = (".agents", ".claude", ".codex", ".m2", ".xdt-server")
 TEAM_LEGACY_PUBLIC_TOOL_PATHS = (
     "bin", "opt", "jdk", "maven", ".local/bin", ".local/lib", ".local/share/pipx",
     ".local/share/mise", ".sdkman/candidates",
