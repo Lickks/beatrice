@@ -255,7 +255,8 @@ import {
   railPanelStore,
 } from './sidebar/railPanelStore';
 import { SessionEntryList } from './sidebar/SessionEntryList';
-import { AttentionDot } from '@/components/sidebar/AttentionDot';
+import { AttentionDot, type DotTone } from '@/components/sidebar/AttentionDot';
+import { dotToneOf, SESSION_LAMP_TONE_RANK } from './lib/sessionLampAggregation';
 import {
   getDialogueCollapseLimit,
   getProjectCollapseLimit,
@@ -4424,29 +4425,19 @@ function RailPanels({
   const projectAgg = useCallback(
     (list: readonly Session[]) => {
       let running = false;
-      let best: 'error' | 'awaiting' | 'done' | null = null;
-      const rank = { error: 3, awaiting: 2, done: 1 } as const;
-      const consider = (tone: 'error' | 'awaiting' | 'done' | null) => {
-        if (tone && (!best || rank[tone] > rank[best])) best = tone;
+      let best: DotTone | null = null;
+      const consider = (tone: DotTone | null) => {
+        if (tone && (!best || SESSION_LAMP_TONE_RANK[tone] > SESSION_LAMP_TONE_RANK[best])) best = tone;
       };
-      for (const s of list) {
-        if (runningSessionIds.has(s.id)) running = true;
-        // 远程会话灯语与 rail 段灯同源(remoteLampOf):本地 running/attention
-        // 对被控端后台会话是盲区,不并入会出现「段灯亮、项目行不亮」(codex review)。
-        const remote = remoteLampOf(s.id);
+      for (const session of list) {
+        if (runningSessionIds.has(session.id)) running = true;
+        const remote = remoteLampOf(session.id);
         if (remote) {
           if (remote.running) running = true;
-          consider(remote.tone);
+          consider(remote.tone && session.notificationsMuted ? 'muted' : remote.tone);
         }
-        if (!notifications.has(s.id)) continue;
-        const kind = attentionKinds.get(s.id);
-        consider(
-          kind === 'error' || urgentSet.has(s.id)
-            ? 'error'
-            : kind === 'awaiting'
-              ? 'awaiting'
-              : 'done',
-        );
+        const localTone = dotToneOf(session.id, notifications, attentionKinds, urgentSet);
+        consider(localTone && session.notificationsMuted ? 'muted' : localTone);
       }
       return { running, dotTone: best };
     },

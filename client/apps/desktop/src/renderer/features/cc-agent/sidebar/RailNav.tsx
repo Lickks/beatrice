@@ -36,7 +36,7 @@ import { getSessionDisplayTitle } from '../lib/sessionDisplayTitle';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { formatSidebarTime } from '../lib/formatSidebarTime';
 import { railPanelStore, type RailPanelSection } from './railPanelStore';
-import { remoteLampOf, SESSION_LAMP_TONE_RANK } from '../lib/sessionLampAggregation';
+import { dotToneOf, remoteLampOf, SESSION_LAMP_TONE_RANK } from '../lib/sessionLampAggregation';
 import { sessionActivityMs } from '../lib/dateSessionGrouping';
 import { sortPinnedSidebarEntries } from '../lib/pinnedSidebarOrder';
 import type { PinnedSortBy } from '../hooks/helpers/sidebarFilterCore';
@@ -73,20 +73,6 @@ function pinnedTileLabel(title: string): string {
   if (latinWord && latinWord.length >= 2) return latinWord.slice(0, 7);
   return trimmed.slice(0, 4);
 }
-
-function dotToneOf(
-  id: string,
-  notifications: ReadonlySet<string>,
-  attentionKinds: ReadonlyMap<string, AttentionKind>,
-  urgentSessionIds: ReadonlySet<string>,
-): AttentionKind | null {
-  if (!notifications.has(id)) return null;
-  const kind = attentionKinds.get(id);
-  if (kind === 'error' || urgentSessionIds.has(id)) return 'error';
-  if (kind === 'awaiting') return 'awaiting';
-  return 'done';
-}
-
 
 export { remoteLampOf };
 
