@@ -1,0 +1,10 @@
+ARG ACCEPTANCE_IMAGE=beatrice-desktop-linux:acceptance
+FROM ${ACCEPTANCE_IMAGE}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium xdg-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends feh ffmpeg xclip xdotool zenity \
+    && rm -rf /var/lib/apt/lists/*
