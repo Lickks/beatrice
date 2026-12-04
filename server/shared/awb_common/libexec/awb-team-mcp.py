@@ -81,7 +81,10 @@ if SOLO:
 else:
     LIST_TOOLS_DESC += (
         ' A project-bound run can access its assigned project. In a team conversation, category "chat" includes chat_wakeup_create and related tools. '
-        "Use them to return to the same conversation after a deadline, an observed condition, or a check."
+        "Use them to return to the same conversation after a deadline, an observed condition, or a check. "
+        "The employee's shared HOME is writable in every run. Files written there, including tools in ~/bin, "
+        "are available to later runs of the same employee. Keep private chat material and credentials in their "
+        "isolated locations."
     )
 
 TOOLS = [

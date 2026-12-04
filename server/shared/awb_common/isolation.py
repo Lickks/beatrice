@@ -1221,7 +1221,7 @@ def build_bwrap_command(
             args.extend([bind_flag, str(path), str(path)])
         if shared_employee_home is not None:
             _declare_bind_parent_dirs(args, [str(shared_employee_home)])
-            args.extend(["--ro-bind", str(shared_employee_home), str(shared_employee_home)])
+            args.extend([bind_flag, str(shared_employee_home), str(shared_employee_home)])
             for name in TEAM_LEGACY_PUBLIC_TOOL_PATHS:
                 source, dest = shared_employee_home / name, personal / "home" / name
                 if not source.is_dir() or source.resolve() != source:

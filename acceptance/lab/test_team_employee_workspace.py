@@ -314,6 +314,17 @@ def test_employee_shared_home_reuses_migrated_tools_across_projects(cp: Cp, me: 
         for index in (1, 2):
             project = must(team("POST", f"/spaces/{sid}/projects", me,
                                 {"title": acc_name(f"home-{index}")}), "创建项目")
+            if index == 1:
+                shared_action = (
+                    "printf '#!/bin/sh\necho shared-tool\n' > \"$HOME/bin/acc-shared-tool\""
+                    ' && chmod +x "$HOME/bin/acc-shared-tool"'
+                    ' && printf first-project > "$HOME/acc-run-shared.txt"'
+                )
+            else:
+                shared_action = (
+                    'test "$(acc-shared-tool)" = shared-tool'
+                    ' && test "$(cat "$HOME/acc-run-shared.txt")" = first-project'
+                )
             script = (
                 'test "$(java -version)" = java-from-legacy'
                 ' && test "$(mvn -version)" = maven-from-legacy'
@@ -321,7 +332,7 @@ def test_employee_shared_home_reuses_migrated_tools_across_projects(cp: Cp, me: 
                 ' && test -r "$HOME/.m2/repository/acc-public.jar"'
                 f' && test ! -r {legacy}/.ssh/acc-home-private'
                 ' && test ! -r "$HOME/.ssh/acc-home-private"'
-                ' && ! touch "$HOME/acc-run-cannot-modify"'
+                f' && {shared_action}'
                 ' && printf verified > acc-home-check.txt'
             )
             issue = new_issue(member, sid, project_id=project["id"], assignee_type="employee",

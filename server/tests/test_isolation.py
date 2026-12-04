@@ -2347,7 +2347,7 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         }))
 
 
-def test_team_shared_home_mounts_read_only_for_run_and_writeable_for_authorized_terminal(tmp_path: Path) -> None:
+def test_team_shared_home_permits_writes_and_respects_readonly_mounts(tmp_path: Path) -> None:
     from awb_common.team_runtime import employee_shared_home
 
     personal = tmp_path / "operators" / "alice"
@@ -2364,9 +2364,14 @@ def test_team_shared_home_mounts_read_only_for_run_and_writeable_for_authorized_
     op = make_operator(personal_root=str(personal), home_dir=str(home))
     options = {"cwd": work, "uid": 30001, "gid": 30001, "shared_employee_home": shared_home}
 
-    argv = build_bwrap_command(op, ["claude"], **options, scoped_root=scope, scoped_base=scope.parent.parent)
-    idx = argv.index(str(shared_home))
-    assert argv[idx - 1:idx + 2] == ["--ro-bind", str(shared_home), str(shared_home)]
+    runtime = {**options, "scoped_root": scope, "scoped_base": scope.parent.parent}
+    for engine in ("claude", "codex"):
+        argv = build_bwrap_command(op, [engine], **runtime)
+        idx = argv.index(str(shared_home))
+        assert argv[idx - 1:idx + 2] == ["--bind", str(shared_home), str(shared_home)]
+    readonly = build_bwrap_command(op, ["claude"], **runtime, readonly_personal=True)
+    idx = readonly.index(str(shared_home))
+    assert readonly[idx - 1:idx + 2] == ["--ro-bind", str(shared_home), str(shared_home)]
     for name in (".m2", ".xdt-server"):
         idx = argv.index(str(scope / "home" / name))
         assert argv[idx - 1:idx + 2] == ["--bind", str(scope / "home" / name), str(shared_home / name)]
