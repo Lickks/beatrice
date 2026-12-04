@@ -6,5 +6,5 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends feh ffmpeg xclip xdotool zenity \
+    && apt-get install -y --no-install-recommends feh ffmpeg file xclip xdotool zenity \
     && rm -rf /var/lib/apt/lists/*

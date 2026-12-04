@@ -2,7 +2,8 @@
 # Build from the existing desktop acceptance image under a separate tag:
 # docker build -f acceptance/ci/Dockerfile.linux-native-desktop -t beatrice-desktop-linux:native .
 # Create a writable evidence directory, then run with a new display and no network:
-# docker run --rm --network none --cap-drop ALL --user "$(id -u):$(id -g)" \
+# docker run --rm --network none --cap-drop ALL --tmpfs /tmp/.X11-unix:mode=1777 \
+#   --user "$(id -u):$(id -g)" \
 #   -v "$PWD/acceptance/ci/linux_native_desktop_smoke.sh:/smoke.sh:ro" \
 #   -v "$PWD/evidence:/evidence" beatrice-desktop-linux:native \
 #   dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1000x24" bash /smoke.sh /evidence
@@ -47,15 +48,15 @@ cat > "$XDG_DATA_HOME/applications/test-image-viewer.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Native test image viewer
-Exec=feh --title "Native test image viewer" %f
+Exec=feh --title ITKA30NativeViewer %f
 MimeType=image/png;
 DESKTOP
 xdg-mime default test-image-viewer.desktop image/png
 xdg-open "$work/pasted.png" >"$work/viewer.log" 2>&1 &
 pids+=("$!")
-viewer=$(wait_for_window --name 'Native test image viewer')
+viewer=$(wait_for_window --name 'ITKA30NativeViewer') || { cat "$work/viewer.log" >&2; exit 1; }
 shot 01-clipboard-image-in-default-viewer
-xdotool key --window "$viewer" Escape
+xdotool windowfocus --sync "$viewer" key --clearmodifiers Escape
 echo "Default image viewer opened the PNG"
 
 cat > "$work/browser" <<'BROWSER'
@@ -65,6 +66,14 @@ exec chromium --no-sandbox --disable-dev-shm-usage --no-first-run \
   --disable-background-networking --user-data-dir="$HOME/chromium" "$@"
 BROWSER
 chmod +x "$work/browser"
+cat > "$XDG_DATA_HOME/applications/test-browser.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Native browser smoke
+Exec=$work/browser %u
+MimeType=x-scheme-handler/http;x-scheme-handler/https;
+DESKTOP
+xdg-mime default test-browser.desktop x-scheme-handler/http x-scheme-handler/https
 export BROWSER="$work/browser"
 node --input-type=module - "$work/port" <<'JS' &
 import { createServer } from 'node:http';
@@ -82,9 +91,9 @@ for ((attempt=0; attempt<30; attempt++)); do
 done
 xdg-open "http://127.0.0.1:$(cat "$work/port")/" >"$work/browser.log" 2>&1 &
 pids+=("$!")
-browser=$(wait_for_window --name 'Native browser smoke')
+browser=$(wait_for_window --name 'Native browser smoke') || { cat "$work/browser.log" >&2; exit 1; }
 shot 02-external-browser-opened-loopback
-xdotool key --window "$browser" alt+F4
+xdotool windowfocus --sync "$browser" key --clearmodifiers ctrl+shift+w
 echo "External browser displayed the loopback page"
 
 zenity --file-selection --save --title='Native save confirmation' --filename="$work/suggested-name.png" \
