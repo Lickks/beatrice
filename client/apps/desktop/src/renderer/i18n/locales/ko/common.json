@@ -8114,6 +8114,7 @@
       "hasDraft": "보내지 않은 초안",
       "hasPausedQueue": "일시중지된 미전송 메시지",
       "status": {
+        "notificationsMuted": "알림 꺼짐",
         "running": "실행 중",
         "needsAttention": "사용자 조작 대기",
         "done": "완료 — 클릭하여 확인",

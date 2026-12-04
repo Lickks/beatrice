@@ -38,6 +38,7 @@ const DESCRIPTION = [
   '  - include_deleted: 默认 false (排除 status=deleted)',
   '',
   '【输出】messageCount 已过滤被 rewind 软删的消息, 是用户可见的真实条数。',
+  'notificationsMuted 表示当前桌面已为此会话开启免打扰，仅免打扰开启时返回。开关在 Solo 会话右键菜单。',
   'queuedCount 是当前尚未消费的输入队列条数，可用 list_session_queue 查看明细。',
   '时间戳均为 ISO 8601 字符串(对应 DB 里的 unix ms 转换)。',
   'orcaRole / parentSessionId / userSendAt 仅在非 null 时出现(默认场景几乎全为 null, 已 omit)。',
@@ -153,6 +154,7 @@ export function registerListSessionsTool(
             updatedAt: new Date(s.updatedAt).toISOString(),
             messageCount: s.messageCount,
           };
+          if (s.notificationsMuted) out.notificationsMuted = true;
           if (queuedCounts !== null) out.queuedCount = queuedCounts[s.id] ?? 0;
           if (s.orcaRole !== null) out.orcaRole = s.orcaRole;
           if (s.parentSessionId !== null) out.parentSessionId = s.parentSessionId;

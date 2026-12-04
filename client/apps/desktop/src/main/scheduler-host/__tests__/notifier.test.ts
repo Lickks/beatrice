@@ -4,9 +4,12 @@ import type { BrowserWindow } from 'electron';
 import type { Schedule, ScheduleRun } from '@cindy/maker-scheduler';
 import type { FeishuIM } from '@cindy/im';
 
+import { markSessionNeedsAttention } from '../../appBadgeService';
 import { showDesktopSessionEvent } from '../../notificationService';
 import { sendMobileSessionNotify } from '../../device-link';
 import { DesktopNotifier } from '../notifier';
+
+vi.mock('../../appBadgeService', () => ({ markSessionNeedsAttention: vi.fn() }));
 
 vi.mock('../../notificationService', () => ({
   showDesktopSessionEvent: vi.fn(),
@@ -20,6 +23,7 @@ vi.mock('../../device-link', () => ({
 
 const isSessionNotificationsMutedSync = vi.fn((_sessionId: string): boolean => false);
 vi.mock('../../localDb/sessionFlagRegistry', () => ({
+  ensureSessionFlagRegistryLoaded: vi.fn(async () => {}),
   isSessionNotificationsMutedSync: (sessionId: string) => isSessionNotificationsMutedSync(sessionId),
 }));
 
@@ -86,6 +90,8 @@ describe('DesktopNotifier desktop status mapping', () => {
 
     expect(isSessionNotificationsMutedSync).toHaveBeenCalledWith('session-1');
     expect(showDesktopSessionEvent).not.toHaveBeenCalled();
+    expect(sendMobileSessionNotify).not.toHaveBeenCalled();
+    expect(markSessionNeedsAttention).toHaveBeenCalledWith('session-1');
     expect(sendMarkdownText).not.toHaveBeenCalled();
     expect(publishMarkdown).toHaveBeenCalled();
   });

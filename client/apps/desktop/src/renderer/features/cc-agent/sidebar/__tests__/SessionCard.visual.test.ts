@@ -866,9 +866,7 @@ describe('SessionCard visual cases', () => {
     const rightStatus = container.querySelector(`[data-sidebar-right-status="${kind}"]`);
     expect(rightStatus?.className).toContain('right-2.5');
     expect(rightStatus?.className).toContain('bottom-2');
-    expect((rightStatus?.firstElementChild as HTMLElement | null)?.style.backgroundColor).toBe(
-      color,
-    );
+    expect(rightStatus?.firstElementChild?.classList.contains(`bg-[${color}]`)).toBe(true);
 
     const title = Array.from(container.querySelectorAll('span')).find(
       (node) =>

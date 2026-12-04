@@ -9,6 +9,7 @@ const dockSetBadge = vi.fn();
 const flashFrame = vi.fn();
 const setOverlayIcon = vi.fn();
 const warn = vi.fn();
+const mutedSessions = new Set<string>();
 const onSessionAttentionMarked = vi.fn();
 const onSessionAttentionCleared = vi.fn();
 const webContentsSend = vi.fn();
@@ -32,6 +33,11 @@ vi.mock('electron', () => ({
       },
     ],
   },
+}));
+
+vi.mock('../localDb/sessionFlagRegistry', () => ({
+  ensureSessionFlagRegistryLoaded: vi.fn(async () => {}),
+  isSessionNotificationsMutedSync: (id: string) => mutedSessions.has(id),
 }));
 
 vi.mock('../logger', () => ({
@@ -66,6 +72,7 @@ async function freshService(platform: NodeJS.Platform = 'darwin') {
 }
 
 beforeEach(() => {
+  mutedSessions.clear();
   setBadgeCount.mockClear();
   dockSetBadge.mockClear();
   flashFrame.mockClear();
@@ -81,6 +88,29 @@ afterEach(() => {
 });
 
 describe('appBadgeService', () => {
+  it('excludes muted sessions from the badge while preserving unread state', async () => {
+    const service = await freshService('darwin');
+    service.setTeamUnreadCount(2);
+    service.markSessionNeedsAttention('regular');
+    mutedSessions.add('quiet');
+    service.markSessionNeedsAttention('quiet');
+    expect(service.hasSessionAttention('quiet')).toBe(true);
+    expect(setBadgeCount).toHaveBeenLastCalledWith(3);
+
+    mutedSessions.delete('quiet');
+    service.refreshSessionAttentionBadge('quiet');
+    expect(setBadgeCount).toHaveBeenLastCalledWith(4);
+
+    mutedSessions.add('quiet');
+    service.refreshSessionAttentionBadge('quiet');
+    expect(setBadgeCount).toHaveBeenLastCalledWith(3);
+
+    service.clearSessionAttention('quiet');
+    mutedSessions.delete('quiet');
+    service.refreshSessionAttentionBadge('quiet');
+    expect(setBadgeCount).toHaveBeenLastCalledWith(3);
+  });
+
   it('macOS uses numeric Dock badge count and deduplicates sessions', async () => {
     const service = await freshService('darwin');
 

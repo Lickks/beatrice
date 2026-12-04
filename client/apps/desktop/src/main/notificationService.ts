@@ -24,7 +24,7 @@ import { markSessionNeedsAttention } from './appBadgeService';
 import { isFocusedAppContentWindow } from './windowFocusClassifier';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from './device-link';
 import { latestMessageText } from './localDb/latestMessageText';
-import { isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
+import { ensureSessionFlagRegistryLoaded, isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
 import { drainPersistQueue } from './messagePersistBroadcaster';
 import { createLogger } from './logger';
 import { closeSessionChibiToast, setChibiToastPalette, showSessionChibiToast } from './sessionChibiToast';
@@ -173,8 +173,6 @@ export function showDesktopSessionEvent(
 ): void {
   const { sessionId, title, kind, project, eventId } = payload;
   if (sessionId) markSessionNeedsAttention(sessionId);
-  // 「消息免打扰」任务不再走外向提醒通道（系统 toast / 灵动岛 / 手机 / 飞书）；
-  // 未读与角标已在上一行照常记账，任务内的提醒不受影响。
   if (isSessionNotificationsMutedSync(sessionId)) return;
   const safeTitle = title?.trim() || sessionId.slice(0, 8) || getSessionNotificationUntitled();
   if (chibiNotifyMode === 'off') return;
@@ -319,8 +317,9 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       // channels 缺省/未传 → 默认仅桌面 (防御漏传,见 ShowSessionEventPayload 注释)。
       const wantDesktop = channels?.desktop ?? true;
       const wantFeishu = channels?.feishu === true;
-      // 「消息免打扰」任务不再走任何外向提醒通道（系统 toast / 手机 / 飞书）；
-      // 未读与角标照常记账，任务内的提醒不受影响。
+      const generation = getMobileNotifyGeneration();
+      await ensureSessionFlagRegistryLoaded();
+      if (generation !== getMobileNotifyGeneration()) return;
       if (isSessionNotificationsMutedSync(sessionId)) {
         markSessionNeedsAttention(sessionId);
         return;
@@ -329,8 +328,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       if (wantDesktop) {
         showDesktopSessionEvent(getWindow, { sessionId, title: safeTitle, kind, project, eventId });
       } else {
-        // Dock/taskbar 角标独立于外发通道；即便只开飞书或两个通知开关都关闭，
-        // session 进入终态后仍要在 Beatrice 内标记为需要关注。
+        // 会话未读独立于外发通道。
         markSessionNeedsAttention(sessionId);
       }
 
@@ -341,7 +339,6 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
         // ws.send 同步 throw 也一并落到 catch,不 reject 整个 invoke。
         // 代次在 await 之前捕获:等待期间发生登出/换号,发送侧按代次不一致丢弃,
         // 旧账号的会话标题不会经新账号的链路推出去。
-        const generation = getMobileNotifyGeneration();
         void (async () => {
           // 体验优先(2026-07 产品决策):正文带该会话最近一条 assistant 内容,
           // 用户不打开 App 也能看到结果/提问。error 终态没有可靠的错误正文来源,

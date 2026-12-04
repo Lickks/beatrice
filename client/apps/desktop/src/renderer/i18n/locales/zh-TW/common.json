@@ -5039,8 +5039,8 @@
         "rename": "重新命名",
         "moreActions": "更多",
         "unpin": "取消置頂",
-        "muteNotifications": "訊息免打擾",
-        "unmuteNotifications": "允許訊息通知",
+        "muteNotifications": "開啟免打擾",
+        "unmuteNotifications": "取消免打擾",
         "compact": "壓縮上下文",
         "exportHtmlFailed": "HTML 匯出失敗",
         "exportShare": "匯出任務…"
@@ -5121,6 +5121,7 @@
         "archiveNone": "所選任務沒有可歸檔項"
       },
       "status": {
+        "notificationsMuted": "已開啟免打擾",
         "done": "已完成 — 點選檢視",
         "error": "任務出錯 — 點選檢視",
         "running": "執行中",

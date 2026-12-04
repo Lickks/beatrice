@@ -1216,7 +1216,7 @@ export class AgentIslandService {
 
   /** 「消息免打扰」变化后重绘展示面：抑制集合在 publish 开头按同步索引重算。 */
   handleNotificationMuteChanged(): void {
-    this.publish();
+    this.publish({ playSound: false });
   }
 
   handleSessionMetadataPatch(
@@ -1520,7 +1520,7 @@ export class AgentIslandService {
     }
   }
 
-  private publish(): void {
+  private publish({ playSound = true } = {}): void {
     this.syncDisplaySuppression();
     const now = Date.now();
     if (!this.enabledSynced) {
@@ -1562,7 +1562,7 @@ export class AgentIslandService {
     );
     this.emitSessionActivityToRenderer();
     this.scheduleNextPublish(now);
-    this.playSoundForDisplayTransition(this.lastSoundDisplayState, displayState, now);
+    if (playSound) this.playSoundForDisplayTransition(this.lastSoundDisplayState, displayState, now);
     this.mutedCompletionSoundSessionIds.clear();
     this.lastSoundDisplayState = displayState;
 

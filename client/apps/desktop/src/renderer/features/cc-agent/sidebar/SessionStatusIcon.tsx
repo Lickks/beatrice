@@ -154,7 +154,7 @@ export function SessionStatusIcon({
         />
       ))}
       {showAttentionDot && (hasAttentionNotification || orcaWorkerAttentionKind !== undefined) && (
-        <AttentionDot size={6} tone={attentionTone} className="absolute -top-0.5 -right-0.5" />
+        <AttentionDot size={6} tone={session.notificationsMuted ? 'muted' : attentionTone} className="absolute -top-0.5 -right-0.5" />
       )}
       {showDraftIndicator && (
         <span

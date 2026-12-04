@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
     persistedSdkSessionId: null,
   })),
   tapWindowBroadcast: vi.fn(),
+  sendToWindow: vi.fn(),
   getMakerIfReady: vi.fn(() => null),
   summarizeSession: vi.fn(async () => undefined),
   setPinnedSectionCardMode: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock('electron', () => ({
       h.handlers.set(channel, handler);
     }),
   },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: h.sendToWindow } }] },
   // status 写路径(removeHookAttachmentDir / removeTurnChangeSetsForSession)会调
   // app.getPath('userData') 并对真实文件系统做 fire-and-forget fs.rm。这里返回每次
   // 测试用 mkdtemp 生成的独立目录，避免并发 worktree 共享同一字面量路径互相删 fixture，
@@ -140,6 +141,9 @@ function createDb(): void {
       working_dir TEXT,
       model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
       scheduled_model_baseline TEXT,
+      pending_project_move TEXT,
+      project_moved INTEGER NOT NULL DEFAULT 0,
+      project_file_history TEXT,
       awb_session_id TEXT,
       awb_quota_resume_at INTEGER,
       awb_quota_resume_mode TEXT,
@@ -343,6 +347,26 @@ describe('local-db:sessions:update handler wiring', () => {
       .sqlite!.prepare('SELECT effort, title FROM sessions WHERE id = ?')
       .get('review-local') as { effort: string; title: string };
     expect(persisted).toEqual({ effort: 'high', title: '审查记录' });
+  });
+
+  it('persists each mute direction without bumping activity or sending it across device-link', async () => {
+    const saved = () => h.sqlite!.prepare(
+      'SELECT notifications_muted, updated_at FROM sessions WHERE id = ?',
+    ).get('codex-local');
+
+    await expect(invokeUpdate('codex-local', { notificationsMuted: true }))
+      .resolves.toMatchObject({ notificationsMuted: true });
+    expect(saved()).toEqual({ notifications_muted: 1, updated_at: 1 });
+
+    await expect(invokeUpdate('codex-local', { notificationsMuted: false }))
+      .resolves.toMatchObject({ notificationsMuted: false });
+    expect(saved()).toEqual({ notifications_muted: 0, updated_at: 1 });
+    for (const notificationsMuted of [true, false]) {
+      expect(h.sendToWindow).toHaveBeenCalledWith('local-db:sessions:patched', {
+        sessionId: 'codex-local', patch: { notificationsMuted },
+      });
+    }
+    expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
   });
 
   it('persists and broadcasts title-only patches to device-link subscribers', async () => {

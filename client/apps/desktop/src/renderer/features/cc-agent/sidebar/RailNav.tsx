@@ -26,16 +26,17 @@ import { cn } from '@/lib/utils';
 import type { Session } from '@/lib/ccAgent.types';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
 import { useRemoteSessionActivityRevision } from '@/features/device-link/remoteSessionActivityStore';
-import { AttentionDot } from '@/components/sidebar/AttentionDot';
+import { AttentionDot, type DotTone } from '@/components/sidebar/AttentionDot';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { isOrcaWorkerSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { projectIdentityKeyForSession } from '../lib/projectGrouping';
+import { SessionNotificationMuteIcon } from './SessionNotificationMuteControls';
 import { getSessionDisplayTitle } from '../lib/sessionDisplayTitle';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { formatSidebarTime } from '../lib/formatSidebarTime';
 import { railPanelStore, type RailPanelSection } from './railPanelStore';
-import { remoteLampOf } from '../lib/sessionLampAggregation';
+import { remoteLampOf, SESSION_LAMP_TONE_RANK } from '../lib/sessionLampAggregation';
 import { sessionActivityMs } from '../lib/dateSessionGrouping';
 import { sortPinnedSidebarEntries } from '../lib/pinnedSidebarOrder';
 import type { PinnedSortBy } from '../hooks/helpers/sidebarFilterCore';
@@ -64,7 +65,6 @@ export interface RailNavProps {
   onReorderPinned: (newOrderIds: string[]) => void;
 }
 
-const TONE_RANK: Record<AttentionKind, number> = { error: 3, awaiting: 2, done: 1 };
 
 /** 置顶瓷砖短标签:拉丁首词 ≤7 字符,否则 CJK 取前 4 字(CSS ellipsis 兜底)。 */
 function pinnedTileLabel(title: string): string {
@@ -210,26 +210,32 @@ export function RailNav({
   // store,不是 React 状态,必须靠版本号入依赖才能跟上被控端 relay 推送)。
   const remoteActivityRevision = useRemoteSessionActivityRevision();
 
+  const mutedSessionIds = useMemo(
+    () => new Set(sessions.filter((session) => session.notificationsMuted).map((session) => session.id)),
+    [sessions],
+  );
   const aggregateIds = useCallback(
     (ids: readonly string[]) => {
       let running = false;
-      let best: AttentionKind | null = null;
-      const consider = (tone: AttentionKind | null) => {
-        if (tone && (!best || TONE_RANK[tone] > TONE_RANK[best])) best = tone;
+      let best: DotTone | null = null;
+      const consider = (tone: DotTone | null) => {
+        if (tone && (!best || SESSION_LAMP_TONE_RANK[tone] > SESSION_LAMP_TONE_RANK[best])) best = tone;
       };
       for (const id of ids) {
         if (runningSessionIds.has(id)) running = true;
-        consider(dotToneOf(id, notifications, attentionKinds, urgentSessionIds));
+        const muted = mutedSessionIds.has(id);
+        const localTone = dotToneOf(id, notifications, attentionKinds, urgentSessionIds);
+        consider(localTone && muted ? 'muted' : localTone);
         const remote = remoteLampOf(id);
         if (remote) {
           if (remote.running) running = true;
-          consider(remote.tone);
+          consider(remote.tone && muted ? 'muted' : remote.tone);
         }
       }
       return { running, dotTone: best };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
-    [runningSessionIds, notifications, attentionKinds, urgentSessionIds, remoteActivityRevision],
+    [runningSessionIds, notifications, attentionKinds, urgentSessionIds, remoteActivityRevision, mutedSessionIds],
   );
 
   // 项目段聚合灯从 sessions(sessionsWithRemote,已按机器切换过滤)派生 ——
@@ -358,6 +364,9 @@ export function RailNav({
                 isActive={isActive}
                 size={15}
               />
+              {session.notificationsMuted && (
+                <SessionNotificationMuteIcon isActive={isActive} className="absolute -bottom-0.5 -right-0.5" />
+              )}
             </span>
             <span
               className={cn(

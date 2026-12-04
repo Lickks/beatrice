@@ -94,6 +94,7 @@ import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
 import { AutomationSessionButton } from './AutomationSessionButton';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
+import { SessionNotificationMuteIcon, SessionNotificationMuteMenuItem } from './SessionNotificationMuteControls';
 import {
   finishSessionDrag,
   isSplitGroupDragSource,
@@ -995,6 +996,7 @@ export const SessionItem = memo(function SessionItem({
           >
             {titleContent}
           </SidebarTitleMarquee>
+          {session.notificationsMuted && <SessionNotificationMuteIcon isActive={isActive} />}
           {/* 任务标签常显、紧跟标题，不属于任务信息复选；标题过长时标题截断让位。 */}
           <TaskTagDots tags={session.tags} />
           {sourceLabel && !inbox ? (
@@ -1044,7 +1046,12 @@ export const SessionItem = memo(function SessionItem({
               )}
             >
               {showRightStatus ? (
-                <SidebarRightStatusIndicator kind={rightStatusKind} isActive={isActive} sessionId={session.id} />
+                <SidebarRightStatusIndicator
+                  kind={rightStatusKind}
+                  isActive={isActive}
+                  sessionId={session.id}
+                  muted={session.notificationsMuted}
+                />
               ) : (
                 // 任务信息复选:按用户勾选拼装 pr / worktree / tokens / cost / time;默认仅
                 // time,与旧时间槽渲染等价。全不选 → SessionInfoMeta 渲染 null,槽宽归零。
@@ -1201,6 +1208,7 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.unarchive')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} />
                 <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}
@@ -1254,6 +1262,7 @@ export const SessionItem = memo(function SessionItem({
                     ? t('ccAgent.sidebar.sessionMenu.unpin')
                     : t('ccAgent.sidebar.sessionMenu.pin')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}

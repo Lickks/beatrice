@@ -8139,6 +8139,7 @@
       "hasDraft": "Unsent draft",
       "hasPausedQueue": "Paused unsent messages",
       "status": {
+        "notificationsMuted": "Do Not Disturb is on",
         "running": "Running",
         "needsAttention": "Awaiting your input",
         "done": "Completed — click to view",
@@ -8295,8 +8296,8 @@
         "delete": "Delete",
         "pin": "Pin",
         "unpin": "Unpin",
-        "muteNotifications": "Mute notifications",
-        "unmuteNotifications": "Allow notifications",
+        "muteNotifications": "Enable Do Not Disturb",
+        "unmuteNotifications": "Disable Do Not Disturb",
         "archived": "Archived",
         "moveToProject": "Move to project",
         "moveToProjectHeading": "Select project",

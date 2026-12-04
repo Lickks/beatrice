@@ -18,7 +18,7 @@ import { normalizeTaskTags } from '@cindy/maker-shared/task-tags';
 import { getDbClient } from '../client/current';
 import * as currentDb from '../client/current';
 import type { DbClient } from '../client/DbClient';
-import { clearSessionAttention } from '../../appBadgeService';
+import { clearSessionAttention, refreshSessionAttentionBadge } from '../../appBadgeService';
 import { sessions, messages } from '../schema';
 import {
   LIST_PREVIEW_EXTRACT_SQL,
@@ -236,12 +236,15 @@ export function broadcastSessionPatched(
   if (ownerScope !== undefined && !isOwnerScopeCurrent(ownerScope)) return;
   const hasCapturedScope = ownerScope !== undefined && ownerScope !== null;
   const ownerStamp = hasCapturedScope ? ownerScope.ownerStamp : getSafeOwnerPushStamp();
-  if (hasCapturedScope) {
-    broadcastTap.tapWindowBroadcast('local-db:sessions:patched', { sessionId, patch }, ownerStamp);
-  } else if (ownerStamp === undefined) {
-    broadcastTap.tapWindowBroadcast('local-db:sessions:patched', { sessionId, patch });
-  } else {
-    broadcastTap.tapWindowBroadcast('local-db:sessions:patched', { sessionId, patch }, ownerStamp);
+  // 免打扰是当前桌面账号的偏好，控制端使用它自己的设置。
+  const { notificationsMuted: _localMute, ...linkedPatch } = patch;
+  if (Object.keys(linkedPatch).length > 0) {
+    const payload = { sessionId, patch: linkedPatch };
+    if (ownerStamp === undefined && !hasCapturedScope) {
+      broadcastTap.tapWindowBroadcast('local-db:sessions:patched', payload);
+    } else {
+      broadcastTap.tapWindowBroadcast('local-db:sessions:patched', payload, ownerStamp);
+    }
   }
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) {
@@ -1651,6 +1654,7 @@ export function registerSessionIpc(
       'orcaRole',
       'extraDirs',
       'pinnedAt',
+      'notificationsMuted',
       'workingDir',
       'title',
     ]);
@@ -1716,12 +1720,6 @@ export function registerSessionIpc(
       row.summary = null;
     }
     const updated = sessionToCamel(row);
-    // 「消息免打扰」是通知面专用标记:同步给进程内索引,免得通知/灵动岛路径逐事件查库。
-    if (p.notificationsMuted !== undefined) {
-      noteSessionNotificationsMuted(sid, updated.notificationsMuted === true, dbClient);
-      // 岛面收敛:静音后要把已经上岛的任务从展示面收走,取消静音要放回来。
-      notifyAgentIslandSessionPatch(sid, { notificationsMuted: updated.notificationsMuted });
-    }
     // 删掉的任务不再占「需关注」:Windows 任务栏不会为它继续闪烁 / 显示角标。
     if (updated.status === 'deleted' && isOwnerScopeCurrent(ownerScope)) {
       clearSessionAttention(sid, 'explicit');
@@ -1750,21 +1748,26 @@ export function registerSessionIpc(
     // 之间无 await,同进程单事件循环下不可能再插入并发写;即便并发删除的广播
     // 晚于本广播到达,镜像最终也收敛到 deleted。
     let broadcastStatus = updated.status;
-    if (p.status !== undefined) {
+    let broadcastMuted = updated.notificationsMuted === true;
+    if (p.status !== undefined || p.notificationsMuted !== undefined) {
       const [currentRow] = await db
-        .select({ status: sessions.status })
+        .select({ status: sessions.status, notificationsMuted: sessions.notificationsMuted })
         .from(sessions)
         .where(eq(sessions.id, sid))
         .limit(1);
-      if (currentRow) broadcastStatus = currentRow.status;
+      if (currentRow) {
+        broadcastStatus = currentRow.status;
+        broadcastMuted = currentRow.notificationsMuted;
+      }
     }
     const broadcastPatch =
-      p.pinnedAt === undefined && p.status === undefined
+      p.pinnedAt === undefined && p.status === undefined && p.notificationsMuted === undefined
         ? p
         : {
             ...p,
             ...(p.pinnedAt !== undefined ? { pinnedAt: updated.pinnedAt } : {}),
             ...(p.status !== undefined ? { status: broadcastStatus } : {}),
+            ...(p.notificationsMuted !== undefined ? { notificationsMuted: broadcastMuted } : {}),
             ...(p.pinnedAt !== undefined && updated.pinnedAt === null ? { summary: null } : {}),
             ...(p.pinnedAt !== undefined && updated.pinnedAt !== null
               ? { status: broadcastStatus }
@@ -1775,9 +1778,15 @@ export function registerSessionIpc(
       settingsChanged ||
       titleChanged ||
       statusChanged ||
+      p.notificationsMuted !== undefined ||
       p.pinnedAt !== undefined
     ) {
       if (isOwnerScopeCurrent(ownerScope)) {
+        if (p.notificationsMuted !== undefined) {
+          noteSessionNotificationsMuted(sid, broadcastMuted, dbClient);
+          refreshSessionAttentionBadge(sid);
+          notifyAgentIslandSessionPatch(sid, { notificationsMuted: broadcastMuted });
+        }
         broadcastSessionPatched(sid, broadcastPatch, ownerScope);
       }
     }

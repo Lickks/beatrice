@@ -2,6 +2,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 
 import { SESSION_ATTENTION_CLEARED_CHANNEL, type SessionAttentionClearIntent } from '../shared/sessionAttention';
+import { ensureSessionFlagRegistryLoaded, isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
 import { createLogger } from './logger';
 
 const log = createLogger('appBadgeService');
@@ -29,6 +30,7 @@ export function initAppBadgeService(deps: AppBadgeServiceDeps): void {
   onSessionAttentionCleared = deps.onSessionAttentionCleared ?? null;
   ipcMain.handle('notification:mark-session-attention', async (_event, sessionId: unknown): Promise<void> => {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    await ensureSessionFlagRegistryLoaded();
     markSessionNeedsAttention(sessionId);
   });
   ipcMain.handle('notification:set-team-unread', async (_event, count: unknown): Promise<void> => {
@@ -46,7 +48,7 @@ export function markSessionNeedsAttention(sessionId: string): void {
   const before = attentionSessionIds.size;
   attentionSessionIds.add(sessionId);
   if (attentionSessionIds.size !== before) {
-    applyBadge();
+    if (!isSessionNotificationsMutedSync(sessionId)) applyBadge();
     onSessionAttentionMarked?.(sessionId);
   }
 }
@@ -61,7 +63,7 @@ export function setTeamUnreadCount(count: number): void {
 export function clearSessionAttention(sessionId: string, intent: SessionAttentionClearIntent = 'passive'): void {
   if (!sessionId) return;
   const hadAppBadgeAttention = attentionSessionIds.delete(sessionId);
-  if (hadAppBadgeAttention) applyBadge();
+  if (hadAppBadgeAttention && !isSessionNotificationsMutedSync(sessionId)) applyBadge();
   onSessionAttentionCleared?.(sessionId, intent);
   broadcastSessionAttentionCleared(sessionId, intent);
 }
@@ -85,15 +87,23 @@ export function clearAllSessionAttention(): void {
 }
 
 export function getAttentionCount(): number {
-  return attentionSessionIds.size;
+  let count = 0;
+  for (const sessionId of attentionSessionIds) {
+    if (!isSessionNotificationsMutedSync(sessionId)) count += 1;
+  }
+  return count;
 }
 
 export function hasSessionAttention(sessionId: string): boolean {
   return attentionSessionIds.has(sessionId);
 }
 
+export function refreshSessionAttentionBadge(sessionId: string): void {
+  if (attentionSessionIds.has(sessionId)) applyBadge();
+}
+
 function applyBadge(): void {
-  const count = attentionSessionIds.size + teamUnreadCount;
+  const count = getAttentionCount() + teamUnreadCount;
   if (process.platform === 'win32') {
     applyWindowsBadge(count);
     return;

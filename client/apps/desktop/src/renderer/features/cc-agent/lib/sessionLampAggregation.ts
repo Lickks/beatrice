@@ -22,9 +22,10 @@
 import { getRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { getStartingSessionIds } from '@/lib/sessionStartingStore';
 import { getSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
+import type { DotTone } from '@/components/sidebar/AttentionDot';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
 
-const TONE_RANK: Record<AttentionKind, number> = { error: 3, awaiting: 2, done: 1 };
+export const SESSION_LAMP_TONE_RANK: Record<DotTone, number> = { error: 3, awaiting: 2, done: 1, muted: 0 };
 
 /** device-link 远程会话的灯语补充。phase → 灯语映射与 SessionItem.remoteRightStatus
  *  同一张表;镜像里 completed/error 条目仅在未读(attention)期间存在,存在即未读。 */
@@ -62,29 +63,30 @@ export interface SessionLampContext {
 
 export interface SessionLampAggregate {
   running: boolean;
-  dotTone: AttentionKind | null;
+  dotTone: DotTone | null;
 }
 
 /** 聚合一组会话 id 的灯语:任一 running → running;未读点取最高优先级 tone。 */
 export function aggregateSessionLamps(
-  rows: Iterable<{ id: string; deviceLinkDeviceId?: string | null }>,
+  rows: Iterable<{ id: string; deviceLinkDeviceId?: string | null; notificationsMuted?: boolean }>,
   ctx: SessionLampContext,
 ): SessionLampAggregate {
   let running = false;
-  let best: AttentionKind | null = null;
-  const consider = (tone: AttentionKind | null) => {
-    if (tone && (!best || TONE_RANK[tone] > TONE_RANK[best])) best = tone;
+  let best: DotTone | null = null;
+  const consider = (tone: DotTone | null) => {
+    if (tone && (!best || SESSION_LAMP_TONE_RANK[tone] > SESSION_LAMP_TONE_RANK[best])) best = tone;
   };
-  for (const { id, deviceLinkDeviceId } of rows) {
+  for (const { id, deviceLinkDeviceId, notificationsMuted } of rows) {
     if (!deviceLinkDeviceId && ctx.runningSessionIds.has(id)) running = true;
     // A locally initiated remote send is optimistic activity only for its known owner.
     if (deviceLinkDeviceId && getSessionDeviceId(id) === deviceLinkDeviceId &&
         getStartingSessionIds().has(id)) running = true;
-    consider(dotToneOf(id, ctx.notifications, ctx.attentionKinds, ctx.urgentSessionIds));
+    const localTone = dotToneOf(id, ctx.notifications, ctx.attentionKinds, ctx.urgentSessionIds);
+    consider(localTone && notificationsMuted ? 'muted' : localTone);
     const remote = remoteLampOf(id);
     if (remote) {
       if (remote.running) running = true;
-      consider(remote.tone);
+      consider(remote.tone && notificationsMuted ? 'muted' : remote.tone);
     }
   }
   return { running, dotTone: best };

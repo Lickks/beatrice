@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
 import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
 import {
@@ -273,11 +274,16 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
   // 收起态按整组汇总补足组头(展开态仍严格只看最新一条),判据见
   // resolveCollapsedGroupRightStatus。isRunning 与 vendor / Timer 呼吸不受影响,仍跟
   // 最新一条 —— 保住「loading 与最新 session 一致」那条既有裁决。
+  const latestUnreadMuted = latestSession?.notificationsMuted === true
+    && latestRightStatusKind !== 'time' && latestRightStatusKind !== 'running';
   const groupRightStatusKind: SidebarRightStatusKind = resolveCollapsedGroupRightStatus({
     collapsed,
-    latestKind: latestRightStatusKind,
+    latestKind: collapsed && latestUnreadMuted ? 'time' : latestRightStatusKind,
     tone: collapsedAttention.tone,
   });
+  const showMutedUnread = collapsed
+    ? groupRightStatusKind === 'time' && (collapsedAttention.tone === 'muted' || latestUnreadMuted)
+    : latestUnreadMuted;
   const showRightStatus = groupRightStatusKind !== 'time';
   const actionButtonToneClassName = hasActiveHidden
     ? 'text-sidebar-item-active-foreground hover:text-sidebar-item-active-foreground hover:bg-[color-mix(in_srgb,var(--sidebar-item-active-foreground)_14%,transparent)]'
@@ -600,7 +606,9 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
                   menuOpen && 'opacity-0',
                 )}
               >
-                {showRightStatus ? (
+                {showMutedUnread ? (
+                  <SidebarRightStatusIndicator kind="muted" isActive={hasActiveHidden} />
+                ) : showRightStatus ? (
                   groupRightStatusKind === 'error' ? (
                     <span
                       role="img"

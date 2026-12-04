@@ -83,6 +83,7 @@ import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionAc
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
+import { SessionNotificationMuteIcon, SessionNotificationMuteMenuItem } from './SessionNotificationMuteControls';
 import { shouldPrefetchSessionOnPointerDown } from './sessionSwitchPrefetch';
 import {
   finishSessionDrag,
@@ -704,6 +705,7 @@ export const SessionCard = memo(function SessionCard({
                         })
                       : displayTitle}
                   </SidebarTitleMarquee>
+                  {session.notificationsMuted && <SessionNotificationMuteIcon isActive={isActive} />}
                 </div>
               )}
             </div>
@@ -774,6 +776,7 @@ export const SessionCard = memo(function SessionCard({
               kind={rightStatusKind}
               isActive={isActive}
               sessionId={session.id}
+              muted={session.notificationsMuted}
               className="absolute right-2.5 bottom-2"
             />
           )}
@@ -856,7 +859,7 @@ export const SessionCard = memo(function SessionCard({
           >
             <div
               data-session-card-title=""
-              className={cn('min-w-0 flex-1', cardTitleClass, isEditing && 'invisible')}
+              className={cn('flex min-w-0 flex-1 items-center gap-1', cardTitleClass, isEditing && 'invisible')}
               style={{ textIndent: 0, paddingLeft: 0 }}
             >
               {isEditing ? (
@@ -875,6 +878,7 @@ export const SessionCard = memo(function SessionCard({
                     : displayTitle}
                 </SidebarTitleMarquee>
               )}
+              {!isEditing && session.notificationsMuted && <SessionNotificationMuteIcon isActive={isActive} />}
             </div>
             {canQuickArchive && archivePending && !isEditing && (
               <span aria-hidden className="invisible h-0 min-w-14 shrink-0 overflow-hidden whitespace-nowrap px-[9px] text-11 font-semibold">
@@ -1016,6 +1020,7 @@ export const SessionCard = memo(function SessionCard({
                 >
                   {t('ccAgent.sidebar.sessionMenu.unarchive')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} />
                 {exportShareMenuItem}
                 {copySessionIdSubmenu}
                 <DropdownMenuSeparator />
@@ -1063,6 +1068,7 @@ export const SessionCard = memo(function SessionCard({
                     ? t('ccAgent.sidebar.sessionMenu.unpin')
                     : t('ccAgent.sidebar.sessionMenu.pin')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}

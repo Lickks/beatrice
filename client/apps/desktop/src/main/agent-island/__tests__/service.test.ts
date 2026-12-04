@@ -41,6 +41,7 @@ function handleInteractionRequestForTest(
 }
 
 const mocks = vi.hoisted(() => ({
+  mutedSessions: new Set<string>(),
   getSessionRowSnapshot: vi.fn<() => Promise<{
     status: string;
     title: string | null;
@@ -72,6 +73,10 @@ const mocks = vi.hoisted(() => ({
   writeLayoutPreference: vi.fn(),
   writeLayoutPreferences: vi.fn(),
   tapWindowBroadcast: vi.fn(),
+}));
+
+vi.mock('../../localDb/sessionFlagRegistry', () => ({
+  isSessionNotificationsMutedSync: (sessionId: string) => mocks.mutedSessions.has(sessionId),
 }));
 
 vi.mock('electron', () => {
@@ -114,6 +119,7 @@ vi.mock('../../device-link/broadcast-tap.js', () => ({
 
 
 beforeEach(() => {
+  mocks.mutedSessions.clear();
   setDeepLinkMainWindow(null);
   takePendingDeepLink();
   mocks.getSessionRowSnapshot.mockReset();
@@ -2091,6 +2097,38 @@ describe('AgentIslandService native publishing', () => {
 
     expect(playSound).toHaveBeenNthCalledWith(1, customSound('start.wav'));
     expect(playSound).toHaveBeenNthCalledWith(2, customSound('complete.wav'));
+  });
+
+  it('keeps a muted session silent and does not replay its completion when unmuted', () => {
+    const publish = vi.fn((_state: AgentIslandDisplayState, _frame: AgentIslandNativeFrame | AgentIslandNativeFrame[]) => true);
+    const playSound = vi.fn<(sound: AgentIslandSoundChoice) => boolean>(() => true);
+    const service = new AgentIslandService({
+      getMainWindow: () => null,
+      nativeHost: { failed: false, publish, playSound },
+    });
+    syncEnabledForTest(service, publish);
+    service.setSoundSettings({
+      enabled: true,
+      sounds: {
+        ...DEFAULT_AGENT_ISLAND_SOUND_SETTINGS.sounds,
+        start: customSound('start.wav'),
+        complete: customSound('complete.wav'),
+      },
+    });
+    playSound.mockClear();
+
+    const session = { sessionId: 'quiet', agentKind: 'codex' } as const;
+    mocks.mutedSessions.add(session.sessionId);
+    service.handleUserPrompt(session, 'run tests');
+    service.handleAgentEvent(session, doneEvent());
+    expect(playSound).not.toHaveBeenCalled();
+
+    mocks.mutedSessions.delete(session.sessionId);
+    service.handleNotificationMuteChanged();
+    expect(publish.mock.calls.at(-1)?.[0].sessions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sessionId: session.sessionId, phase: 'completed' })]),
+    );
+    expect(playSound).not.toHaveBeenCalled();
   });
 
   it('plays the start sound on user prompt without waiting for an isRunning status event', async () => {

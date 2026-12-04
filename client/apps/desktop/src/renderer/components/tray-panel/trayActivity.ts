@@ -27,7 +27,7 @@ export function useSoloTrayActivity(open: OpenRoute) {
     if (session.orcaRole === 'worker' || session.hiddenAt || !session.title.trim()) continue;
     const id = session.id;
     const row = { id, title: session.title, open: () => open(`/cc-agent/${encodeURIComponent(id)}`) };
-    if (attention.has(id)) unread.push(row);
+    if (!session.notificationsMuted && attention.has(id)) unread.push(row);
     const state = activity.get(id);
     if (state?.phase === 'running' || state?.currentTurnActive) running.push(row);
   }

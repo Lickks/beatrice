@@ -8114,6 +8114,7 @@
       "hasDraft": "未送信の下書き",
       "hasPausedQueue": "一時停止中の未送信メッセージ",
       "status": {
+        "notificationsMuted": "通知をミュート中",
         "running": "実行中",
         "needsAttention": "操作待ち",
         "done": "完了 — クリックして確認",
