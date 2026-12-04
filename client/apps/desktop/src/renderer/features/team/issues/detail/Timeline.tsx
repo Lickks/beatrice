@@ -1282,21 +1282,21 @@ export const Timeline = memo(function Timeline({
   }, [issue.id, blocks]);
   useEffect(() => () => forgetResolvedExpanded(issue.id), [issue.id]);
   const byThreadCache = useRef(new Map<string, TeamRun[]>());
-  // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
+  // 运行块按触发评论归位。已停止的评论运行等原串加载；其他无锚点的运行块放末尾。
   const { byThread, loose } = useMemo(() => {
     const roots = new Set(blocks.flatMap((b) => (b.kind === 'thread' ? [b.root.id] : [])));
     const rootOf = new Map<string, string>();
     const sourceRunIds = new Set<string>();
     for (const e of entries) {
       if (e.type !== 'comment') continue;
-      rootOf.set(e.id, e.thread_root_id);
+      if (roots.has(e.thread_root_id)) rootOf.set(e.id, e.thread_root_id);
       if (e.source_run_id) sourceRunIds.add(e.source_run_id);
     }
     const byThread = new Map<string, TeamRun[]>();
     const loose: TeamRun[] = [];
-    for (const r of inlineRunsOf(runs, sourceRunIds, unreadRunId)) {
+    for (const r of inlineRunsOf(runs, sourceRunIds, unreadRunId, rootOf)) {
       const root = r.trigger_comment_id ? rootOf.get(r.trigger_comment_id) : undefined;
-      if (root && roots.has(root)) {
+      if (root) {
         const list = byThread.get(root);
         if (list) list.push(r);
         else byThread.set(root, [r]);

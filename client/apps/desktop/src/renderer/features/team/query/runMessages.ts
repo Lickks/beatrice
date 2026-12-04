@@ -65,7 +65,10 @@ function writeRunMessages(qc: QueryClient, runId: string, batch: TeamRunMessage[
   const query = qc.getQueryCache().find({ queryKey: runMessageKeys.run(runId) });
   if (!query) return 'dropped';
   if (query.state.data === undefined) return query.state.fetchStatus === 'fetching' ? 'wait' : 'dropped';
+  const needsRefresh = query.state.isInvalidated;
   qc.setQueryData<TeamRunMessage[]>(runMessageKeys.run(runId), (old) => mergeRunMessagesBySeq(old ?? [], batch));
+  // 晚到的实时消息不代表全量已补齐，保留此前的终态补拉标记。
+  if (needsRefresh) query.invalidate();
   return 'written';
 }
 
