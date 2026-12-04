@@ -36,7 +36,7 @@ test(acc.case('D-2813', 'GitHub 仓库连接始终可自助使用，App 授权�
   path = `/team/v1/spaces/${space.id}`;
   const config = await api('GET', path + '/github');
   const rendererConfig = await page.evaluate((route) =>
-    window.electronAPI.team.request('GET', route), '/team/v1' + path + '/github');
+    window.electronAPI.team.request('GET', route), path + '/github');
   assert.equal(rendererConfig.configured, config.configured, '桌面与测试准备应连接同一控制面');
   await go(page, `#/settings?space=${space.id}&team=code`);
   const row = page.getByTestId('github-hosting');
