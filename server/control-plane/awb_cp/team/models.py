@@ -1547,6 +1547,23 @@ class TeamGitHubInstallation(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamGitHubRepositoryConnection(ControlBase):
+    __tablename__ = "team_github_repository_connections"
+    __table_args__ = (
+        UniqueConstraint("space_id", "repository_id", name="uq_team_github_space_repository"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    repository_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    repository: Mapped[str] = mapped_column(String(512), nullable=False)
+    credentials: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    checked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamGitHubDelivery(ControlBase):
     __tablename__ = "team_github_deliveries"
     __table_args__ = (Index("idx_team_github_delivery_due", "next_attempt_at"), {**_TABLE_ARGS})

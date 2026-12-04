@@ -73,8 +73,15 @@ export interface VcsConnection {
 }
 
 
+export interface GitHubRepositoryConnection {
+  id: string;
+  repository: string;
+  status: 'pending' | 'connected' | 'token_invalid';
+}
+
 export interface GitHubHosting {
   configured: boolean;
+  repositories: GitHubRepositoryConnection[];
   paused: boolean;
   connections: { id: string; account_login: string; connected_by: string }[];
 }

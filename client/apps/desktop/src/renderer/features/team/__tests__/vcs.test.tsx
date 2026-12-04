@@ -224,23 +224,42 @@ describe('CodeSettings', () => {
         return Promise.resolve({ status: 'connected' });
       }
       if (path.endsWith('/github')) return Promise.resolve({
-        configured: true, paused: false,
+        configured: true, repositories: [], paused: false,
         connections: connected ? [{ id: 'gh1', account_login: 'acme', connected_by: 'user' }] : [],
       });
       return Promise.resolve(path.endsWith('/vcs/connections') ? [] : STATUSES);
     });
     api.post.mockResolvedValue({ id: 'setup1', url });
     render(<CodeSettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connectApp' }));
     expect(await screen.findByText('GitHub · acme')).toBeTruthy();
     expect(window.electronAPI.openExternal).toHaveBeenCalledWith(url);
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/github/connect');
   });
 
+  it('connects a repository by token and shows webhook setup without a GitHub App', async () => {
+    api.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/github')
+      ? { configured: false, repositories: [], paused: false, connections: [] }
+      : path.endsWith('/vcs/connections') ? [] : STATUSES));
+    api.post.mockResolvedValue({ id: 'ghr1', repository: 'acme/platform',
+      webhook_url: 'https://cp.example/team/hooks/github/repo/ghr1', webhook_secret: 'ghwh_test' });
+    render(<CodeSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    fireEvent.change(screen.getByLabelText('github.repositoryURL'), { target: { value: 'https://github.com/acme/platform' } });
+    fireEvent.change(screen.getByLabelText('github.repositoryToken'), { target: { value: 'github_pat_test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'github.repositoryVerify' }));
+    expect(await screen.findByText('github.repositoryStepTwo')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/github/repositories', {
+      repository_url: 'https://github.com/acme/platform', access_token: 'github_pat_test',
+    });
+    expect(screen.getByDisplayValue('https://cp.example/team/hooks/github/repo/ghr1')).toBeTruthy();
+    expect(screen.queryByDisplayValue('ghwh_test')).toBeNull();
+  });
+
   it('shows GitHub connection status but gives members no management controls', async () => {
     space.role = 'member';
     api.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/github')
-      ? { configured: true, paused: true, connections: [{ id: 'gh1', account_login: 'acme', connected_by: 'user' }] }
+      ? { configured: true, repositories: [], paused: true, connections: [{ id: 'gh1', account_login: 'acme', connected_by: 'user' }] }
       : path.endsWith('/vcs/connections') ? [] : STATUSES));
     render(<CodeSettings />);
     expect(await screen.findByText('github.paused')).toBeTruthy();

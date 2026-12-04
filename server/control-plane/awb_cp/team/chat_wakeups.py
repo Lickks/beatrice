@@ -123,6 +123,11 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
                 raise _invalid("choose a unique synced pull request using pull_request_id")
             pr = matches[0]
         require_pull_request(session, pr, chat.space_id, principals)
+        if pr.provider == "github" and event == "checks_finished":
+            from awb_cp.team.github_vcs import can_refresh
+
+            if not can_refresh(session, pr, checks=True):
+                raise _invalid("GitHub check conditions require an active GitHub App connection")
         baseline = _pr_check(pr) if event == "checks_finished" else ""
         return {"type": kind, "pull_request_id": pr.id, "event": event, "baseline": baseline}
     if kind not in ("issue", "children_done", "issue_reply"):
@@ -189,9 +194,9 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
             return False, {}
         from awb_cp.team.github_vcs import can_refresh
 
-        if pr.provider == "github" and not can_refresh(session, pr):
-            return False, {}
         event = c["event"]
+        if pr.provider == "github" and not can_refresh(session, pr, checks=event == "checks_finished"):
+            return False, {}
         checks = _pr_check(pr)
         met = ((pr.state == "merged" if event == "merged" else pr.state in ("merged", "closed")) if
                event != "checks_finished" else bool(checks and checks != c["baseline"]))

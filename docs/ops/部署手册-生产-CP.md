@@ -57,7 +57,9 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 
 ### GitHub 代码托管
 
-部署 GitHub.com 集成时，创建自己的 GitHub App。关闭安装时请求用户授权的选项。Setup URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Callback URL 填为同一基址加 `/team/hooks/github/authorize`，Webhook URL 填为同一基址加 `/team/hooks/github`。用户可先安装 App，也可用已获 App 授权的仓库找到已有安装。两条路径都进入 GitHub 用户授权。
+空间自助接入使用控制面的「对外访问地址」生成仓库 Webhook。该地址须为 GitHub.com 可访问的 HTTPS 地址，反向代理转发 `/team/hooks/github/repo/`。仓库访问令牌和 Webhook 密钥加密存储，迁移控制面时备份数据库和现有控制面签名私钥。
+
+需要使用 GitHub App 授权和完整 CI 检查时，创建自己的 GitHub App。关闭安装时请求用户授权的选项。Setup URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Callback URL 填为同一基址加 `/team/hooks/github/authorize`，Webhook URL 填为同一基址加 `/team/hooks/github`。用户可先安装 App，也可用已获 App 授权的仓库找到已有安装。两条路径都进入 GitHub 用户授权。
 
 为 App 授予 Metadata、Pull requests、Checks 和 Commit statuses 的读取权限。订阅 Pull request、Check suite、Check run、Status 和 Repository 事件。Repository 事件用于同步仓库可见性变化。首次联调使用独立测试 App 和测试仓库。
 

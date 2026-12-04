@@ -77,7 +77,15 @@
 
 ### 连接 GitHub
 
-控制面配置 GitHub App 后，空间所有者或管理员可以在 **设置 → 代码 → 代码托管** 中点击 **连接 GitHub**。在浏览器安装 App 时选择个人账号或组织及仓库。如果账号或组织已经安装 App，输入它已授权的任意仓库名称，例如 `owner/repository`，即可找到安装并继续授权。完成后回到桌面。普通成员可以查看连接状态。
+空间所有者或管理员可以在 **设置 → 代码 → 代码托管 → 连接 GitHub** 自助连接 GitHub.com 仓库：
+
+1. 在 GitHub 创建细粒度访问令牌，只选择目标仓库，开启 **Pull requests** 的读取权限。
+2. 在 Beatrice 填仓库地址和令牌，点 **验证并继续**。
+3. 由仓库管理员打开 GitHub 仓库的 **Settings → Webhooks**，填入 Beatrice 给出的地址和密钥，选择 `application/json`，订阅 **Pull requests**。收到 GitHub 投递后，连接显示为 **已连接**。
+
+连接需要 GitHub 能访问 Beatrice 的 HTTPS Webhook 地址。令牌失效后，在仓库的 **⋯** 菜单选 **更换令牌**。普通成员可以查看连接状态。要同步完整的 CI 检查，可使用 GitHub App 连接。
+
+控制面配置 GitHub App 后，空间所有者或管理员可以在同一页面点击 **通过 GitHub App 连接**。在浏览器安装 App 时选择个人账号或组织及仓库。如果账号或组织已经安装 App，输入它已授权的任意仓库名称，例如 `owner/repository`，即可找到安装并继续授权。完成后回到桌面。普通成员可以查看连接状态。
 
 将 GitHub 仓库登记为项目的 Git 资源后，PR 标题或分支名中的任务编号可以自动关联任务。正文可以使用 `Closes DEMO-123`。也可以在任务侧栏粘贴 PR 链接。代码设置中的合并目标状态同时适用于 GitHub PR 和 GitLab MR。
 

@@ -159,7 +159,8 @@ def access_token(result: Any, key: str) -> str:
     return token
 
 
-def request(host: str, path: str, token: str = "", *, body: dict | None = None) -> Any:
+def request(host: str, path: str, token: str = "", *, body: dict | None = None,
+            repository_token: bool = False) -> Any:
     headers = {"Accept": "application/json", "User-Agent": "Beatrice-GitHub-App"}
     if host == API:
         headers.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
@@ -176,6 +177,14 @@ def request(host: str, path: str, token: str = "", *, body: dict | None = None) 
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ValueError("response too large")
         return json_codec.loads(raw)
+    except urllib.error.HTTPError as error:
+        if repository_token and (error.code in (401, 404) or
+                                 (error.code == 403 and error.headers.get("X-RateLimit-Remaining") != "0"
+                                  and not error.headers.get("Retry-After"))):
+            from awb_cp.team.github_repository import token_rejected
+
+            raise token_rejected() from error
+        raise TeamError("GitHub API request failed", "team_github_unavailable", status=502) from error
     except (OSError, ValueError) as error:
         raise TeamError("GitHub API request failed", "team_github_unavailable", status=502) from error
 

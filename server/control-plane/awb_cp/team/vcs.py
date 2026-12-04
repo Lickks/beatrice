@@ -1052,7 +1052,7 @@ def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> 
                        "merge request has been synced", "team_vcs_pr_not_found")
 
 
-def resolve_link_target(session: Session, space_id: str, body: dict[str, Any],
+def resolve_link_target(session: Session, ctx: TeamContext, space_id: str, body: dict[str, Any],
                         principals: access.Principals) -> tm.TeamPullRequest:
     try:
         pr = find_pull_request(session, space_id, body)
@@ -1062,7 +1062,7 @@ def resolve_link_target(session: Session, space_id: str, body: dict[str, Any],
             raise
         from awb_cp.team.github_vcs import resolve_url
 
-        return resolve_url(session, space_id, url, principals)
+        return resolve_url(session, ctx, space_id, url, principals)
     require_pull_request(session, pr, space_id, principals)
     return pr
 
@@ -1104,11 +1104,12 @@ def pull_request_projects(session: Session, pr: tm.TeamPullRequest) -> set[str]:
 def pull_request_visible(session: Session, pr: tm.TeamPullRequest, principals: access.Principals,
                          hidden: set[str] | None = None) -> bool:
     if pr.provider == "github":
-        from awb_cp.team.github_vcs import active_grants
+        from awb_cp.team.github_vcs import active_grants, repository_grant
 
         grants = active_grants(session, pr.space_id, pr.github_repo_id)
         private = pr.github_private or any(row.repositories[str(pr.github_repo_id)]["private"] for row in grants)
-        if private and (not principals or not grants or not repository_projects(session, pr)):
+        if private and (not principals or (not grants and not repository_grant(session, pr.space_id, pr.github_repo_id))
+                        or not repository_projects(session, pr)):
             return False
     hidden = access.hidden_projects(session, pr.space_id, principals) if hidden is None else hidden
     return not hidden or hidden.isdisjoint(pull_request_projects(session, pr))
@@ -1341,7 +1342,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue = load_issue(session, issue_id, user["id"])
             principals = access.member(user["id"])
-            pr = resolve_link_target(session, issue.space_id, body, principals)
+            pr = resolve_link_target(session, ctx, issue.space_id, body, principals)
             link_pull_request(session, ctx, issue, pr, user["id"])
             return ok(issue_pull_requests(session, issue, principals))
 
@@ -1403,8 +1404,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     "commit of an open one (mergeable / conflict / behind = needs a rebase onto the target branch / "
                     "blocked = something else such as CI or approvals; empty = not checked yet) "
                     "and what merging them will do to the issue status (auto_complete). "
-                    "A merge request links itself when its title or source branch contains the issue identifier, "
-                    "or its description says 'Closes S-12'. GitHub auto-linking requires a repository registered in the issue project.",
+                    "A webhook-synced pull request links itself when its title or source branch contains the issue identifier, "
+                    "or its description says 'Closes S-12'. GitHub auto-linking requires a repository registered in the issue project. "
+                    "A GitHub repository connected using a token and webhook syncs PRs and merge state. CI checks require the GitHub App.",
     )(_checked(schema, tool_issue_prs))
 
     diff_schema = {"type": "object", "additionalProperties": False, "required": ["issue_id", "pull_request_id"],
@@ -1439,7 +1441,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         issue = _issue(session, tctx, ident, args["issue_id"])
         principals = access.for_identity(session, ident)
         ref = args["pull_request"].strip()
-        pr = resolve_link_target(session, issue.space_id, {"url": ref} if normalize_pr_url(ref) else {"pull_request_id": ref}, principals)
+        pr = resolve_link_target(session, tctx, issue.space_id, {"url": ref} if normalize_pr_url(ref) else {"pull_request_id": ref}, principals)
         link_pull_request(session, tctx, issue, pr, ident.employee_id, actor_type=ident.actor_type)
         return issue_pull_requests(session, issue, principals)
 

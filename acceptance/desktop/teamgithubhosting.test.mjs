@@ -29,7 +29,7 @@ after(async () => {
   }
 });
 
-test(acc.case('D-2813', '代码托管并列 GitHub 与 GitLab，GitHub 按部署配置启用'), async () => {
+test(acc.case('D-2813', 'GitHub 仓库连接始终可自助使用，App 授权按部署配置显示'), async () => {
   auth = (await api('POST', '/auth/login', { username: USER, password: PASSWORD })).node_token;
   const slug = accName('github-hosting');
   const space = await api('POST', '/team/v1/spaces', { name: slug, slug });
@@ -38,7 +38,13 @@ test(acc.case('D-2813', '代码托管并列 GitHub 与 GitLab，GitHub 按部署
   await go(page, `#/settings?space=${space.id}&team=code`);
   const row = page.getByTestId('github-hosting');
   await seen(row, '设置页面缺少 GitHub 托管入口');
-  assert.equal(await row.getByRole('button').isEnabled(), config.configured);
+  const connect = row.getByRole('button', { name: '连接 GitHub', exact: true });
+  assert.equal(await connect.isEnabled(), true);
+  assert.equal(await row.getByRole('button', { name: '通过 GitHub App 连接', exact: true }).count(),
+    config.configured ? 1 : 0);
+  await connect.click();
+  await seen(page.getByRole('textbox', { name: '仓库地址' }), '缺少仓库地址输入框');
+  await seen(page.getByLabel('GitHub 访问令牌'), '缺少 GitHub 令牌输入框');
   await seen(page.getByText('自托管 GitLab', { exact: true }), '缺少 GitLab 托管入口');
   if (process.env.ACC_EVIDENCE_DIR) {
     await mkdir(process.env.ACC_EVIDENCE_DIR, { recursive: true });
