@@ -221,7 +221,7 @@ def test_management_workspace_excludes_private_chat_locations() -> None:
         assert result["focus"] is None
     check = f"/team/node/v1/employees/{employee}/workspace-permission"
     result = h.client.post(check, headers=h.default_node["headers"], json={"actor_id": bob["id"]}).json()["result"]
-    assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False}
+    assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False, "shared_home": False}
 
 
 def test_workspace_grant_uses_employee_resources_without_granting_invocation() -> None:
@@ -264,7 +264,7 @@ def test_workspace_grant_uses_employee_resources_without_granting_invocation() -
     check = f"/team/node/v1/employees/{employee}/workspace-permission"
     kwargs = {"json": {"actor_id": bob["id"]}, "headers": h.default_node["headers"]}
     permitted = h.client.post(check, **kwargs).json()["result"]
-    assert permitted["allowed"] and permitted["blocked_workspaces"] == [legacy]
+    assert permitted["allowed"] and permitted["shared_home"] and permitted["blocked_workspaces"] == [legacy]
     assert h.client.put(grant, json={"enabled": False}, headers=alice["headers"]).status_code == 200
     assert h.client.post(check, **kwargs).json()["result"] == {"allowed": False}
 

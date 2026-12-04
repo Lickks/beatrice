@@ -2121,6 +2121,12 @@ class TeamRunner:
         engine = payload["engine"]
         env = filter_custom_env(payload.get("env") or {})
         env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        if runtime_scope is not None and runtime_scope.shared_home is not None:
+            from awb_common.team_runtime import employee_home_env
+
+            home_env = employee_home_env(runtime_scope.shared_home, private_home=runtime_scope.home)
+            java_options = " ".join(filter(None, (env.get("JAVA_TOOL_OPTIONS"), home_env["JAVA_TOOL_OPTIONS"])))
+            env = {**home_env, **env, "PATH": home_env["PATH"], "JAVA_TOOL_OPTIONS": java_options}
         # 两个引擎都走 req.env（Claude 进程环境 / Codex shell_environment_policy.set）；自定义环境变量里的同名键不算
         from awb_node.team.repos import COAUTHOR_ENV, agent_git_config, with_git_config
 

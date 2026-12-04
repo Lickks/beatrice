@@ -61,6 +61,47 @@ def test_full_workspace_scope_excludes_chat_legacy_and_symlink(tmp_path):
     assert {directory.name for directory in scope.workspace_reads} == {"current", "another-task"}
 
 
+def test_shared_home_migrates_tools_and_keeps_private_data_at_original_paths(tmp_path):
+    from awb_common.team_runtime import employee_home_env, prepare_employee_shared_home, seed_employee_maven_cache
+
+    personal = tmp_path / "employee"
+    old = personal / "home"
+    sdk = old / ".sdkman" / "candidates" / "java"
+    java = sdk / "17" / "bin" / "java"
+    maven = old / "opt" / "maven" / "bin" / "mvn"
+    for file in (java, maven, old / ".ssh" / "id_key", old / ".claude" / "history.jsonl"):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(file.name)
+    (sdk / "current").symlink_to(sdk / "17", target_is_directory=True)
+    operator = SimpleNamespace(id="employee", name="user", personal_root=str(personal),
+                               unix_uid=os.getuid(), unix_gid=os.getgid())
+    shared = prepare_employee_shared_home(operator)
+    env = employee_home_env(shared)
+    assert Path(env["JAVA_HOME"], "bin", "java").read_text() == "java"
+    assert str(shared / "opt/maven/bin") in env["PATH"].split(os.pathsep)
+    assert not (shared / ".ssh").exists() and not (shared / ".claude/history.jsonl").exists()
+    assert (old / ".claude/history.jsonl").read_text() == "history.jsonl"
+    assert (shared.stat().st_uid, shared.stat().st_gid, shared.stat().st_mode & 0o777) == (
+        operator.unix_uid, operator.unix_gid, 0o700)
+    installed = shared / "opt/maven/bin/mvn"
+    installed.write_text("maintainer's new version")
+    assert prepare_employee_shared_home(operator) == shared
+    assert installed.read_text() == "maintainer's new version"
+    assert maven.read_text() == "mvn"
+
+    seed = shared / ".m2/repository"
+    seed.mkdir()
+    (seed / "public.jar").write_text("public")
+    for name in ("task-a", "task-b"):
+        private = tmp_path / name / "home"
+        (private / ".m2").mkdir(parents=True)
+        seed_employee_maven_cache(operator, shared, private)
+        assert (private / ".m2/repository/public.jar").read_text() == "public"
+        (private / ".m2/repository" / name).write_text(name)
+    assert not (seed / "task-a").exists()
+    assert not (tmp_path / "task-b/home/.m2/repository/task-a").exists()
+
+
 def test_chat_temp_scope_selects_one_directory_and_detects_replacement(tmp_path):
     personal = tmp_path / "operator"
     cwd = personal / "workspaces" / "repo"
@@ -71,6 +112,7 @@ def test_chat_temp_scope_selects_one_directory_and_detects_replacement(tmp_path)
     build = runtime_scope.TeamRuntimeScope.for_run
     chat = build(settings, operator, {"chat_id": "chat_1"}, cwd)
     chat.root.mkdir(parents=True)
+    chat.shared_home.mkdir()
     target = personal / "tmp" / "chats" / "chat_1"
     assert chat.chat_dir == target
     for key in ("issue_id", "goal_id"):

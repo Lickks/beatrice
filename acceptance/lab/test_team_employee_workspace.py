@@ -269,3 +269,69 @@ def test_full_workspace_grant_keeps_private_chat_isolated(cp: Cp, me: Node, engi
             "workspace": access["focus"]["workspace"], "path": "workspace-verified.txt",
         })
         assert content["content"] == "verified"
+
+
+@pytest.mark.case("W-1199")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_employee_shared_home_reuses_migrated_tools_across_projects(cp: Cp, me: Node, engine: str, tmp_account) -> None:
+    from lab import HAND_IN, TEAM_FAKE_PRELUDE
+    from test_team_tools import new_issue, wait_run
+
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        employee = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        legacy = f"/data/operators/{employee['username']}/home"
+        linux_user = wait_owner(node_id, legacy)
+        out = on_node(node_id, f"""
+            set -e
+            mkdir -p {legacy}/opt/jdk/bin {legacy}/opt/maven/bin {legacy}/.ssh
+            printf '#!/bin/sh\necho java-from-legacy\n' > {legacy}/opt/jdk/bin/java
+            printf '#!/bin/sh\necho maven-from-legacy\n' > {legacy}/opt/maven/bin/mvn
+            chmod +x {legacy}/opt/jdk/bin/java {legacy}/opt/maven/bin/mvn
+            printf protected > {legacy}/.ssh/acc-home-private
+            echo fixture-ready
+        """, user=linux_user)
+        assert "fixture-ready" in out, out
+
+        home = open_workspace(me, employee)
+        assert any(ws["name"] == "default" and ws["title"] == "HOME" for ws in home["workspaces"])
+        terminal, _ready = _open_term(ticket(home), "default")
+        try:
+            out = _run_shell(terminal, (
+                'mkdir -p "$HOME/.m2/repository"'
+                ' && printf public > "$HOME/.m2/repository/acc-public.jar"'
+                ' && printf reused > "$HOME/acc-shared.txt"'
+                ' && echo "home-$((1+1))-ready"'
+            ), wait_s=3)
+            assert "home-2-ready" in out, out
+        finally:
+            terminal.close()
+
+        for index in (1, 2):
+            project = must(team("POST", f"/spaces/{sid}/projects", me,
+                                {"title": acc_name(f"home-{index}")}), "创建项目")
+            script = (
+                'test "$(java -version)" = java-from-legacy'
+                ' && test "$(mvn -version)" = maven-from-legacy'
+                ' && test "$(cat "$HOME/acc-shared.txt")" = reused'
+                ' && test -r "$HOME/.m2/repository/acc-public.jar"'
+                f' && test ! -r {legacy}/.ssh/acc-home-private'
+                ' && test ! -r "$HOME/.ssh/acc-home-private"'
+                ' && ! touch "$HOME/acc-run-cannot-modify"'
+                ' && printf verified > acc-home-check.txt'
+            )
+            issue = new_issue(member, sid, project_id=project["id"], assignee_type="employee",
+                              assignee_id=employee["id"],
+                              description=fake({"bash": script}, HAND_IN, {"text": "done"}))
+            run = wait_run(member, issue["id"])
+            assert run["status"] == "completed", run
+            access = open_workspace(me, employee, run_id=run["id"])
+            focus = access["focus"]["workspace"]
+            result = ticket(access).must("fs_read", {"workspace": focus, "path": "acc-home-check.txt"})
+            assert result["content"] == "verified"
+
+        assert on_node(node_id, f"{legacy}/opt/jdk/bin/java", user=linux_user) == "java-from-legacy"

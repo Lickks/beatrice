@@ -2347,6 +2347,41 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         }))
 
 
+def test_team_shared_home_mounts_read_only_for_run_and_writeable_for_authorized_terminal(tmp_path: Path) -> None:
+    from awb_common.team_runtime import employee_shared_home
+
+    personal = tmp_path / "operators" / "alice"
+    home = personal / "home"
+    work = personal / "workspaces" / "current"
+    scope = tmp_path / "team-runtime" / "alice" / "scope"
+    shared_home = employee_shared_home(personal)
+    for directory in (home, work, scope / "home", shared_home):
+        directory.mkdir(parents=True)
+    for name in (".agents", ".claude", ".codex", ".m2"):
+        (scope / "home" / name).mkdir()
+        (shared_home / name).mkdir()
+    (shared_home / "opt").mkdir()
+    op = make_operator(personal_root=str(personal), home_dir=str(home))
+    options = {"cwd": work, "uid": 30001, "gid": 30001, "shared_employee_home": shared_home}
+
+    argv = build_bwrap_command(op, ["claude"], **options, scoped_root=scope, scoped_base=scope.parent.parent)
+    idx = argv.index(str(shared_home))
+    assert argv[idx - 1:idx + 2] == ["--ro-bind", str(shared_home), str(shared_home)]
+    idx = argv.index(str(scope / "home/.m2"))
+    assert argv[idx - 1:idx + 2] == ["--bind", str(scope / "home/.m2"), str(shared_home / ".m2")]
+    legacy_tool = argv.index(str(home / "opt"))
+    assert argv[legacy_tool - 2:legacy_tool + 1] == ["--ro-bind", str(shared_home / "opt"), str(home / "opt")]
+    assert str(home / ".ssh") not in argv
+    assert ("--bind", str(home), str(home)) not in list(zip(argv, argv[1:], argv[2:]))
+
+    terminal = build_bwrap_command(op, ["bash"], **options, include_agent_tools=False, writable_root=work)
+    idx = terminal.index(str(shared_home))
+    assert terminal[idx - 1:idx + 2] == ["--bind", str(shared_home), str(shared_home)]
+    with pytest.raises(IsolationError, match="invalid Team shared HOME"):
+        build_bwrap_command(op, ["bash"], **{**options, "shared_employee_home": home},
+                            include_agent_tools=False, writable_root=work)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="需要 POSIX 路径")
 def test_team_git_platform_mounts_explicit_sources_only(tmp_path: Path) -> None:
     personal = tmp_path / "operators" / "alice"

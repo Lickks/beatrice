@@ -635,6 +635,7 @@ class TermHost:
         workspace: str,
         cols: int = 80,
         rows: int = 24,
+        shared_home: bool = False,
     ) -> TermSession:
         if not _pty_available():
             raise TermError(
@@ -666,6 +667,12 @@ class TermHost:
             if ident is not None
             else (os.environ.get("USER") or "awb")
         )
+        employee_home = None
+        if shared_home:
+            from awb_common.team_runtime import employee_home_env, prepare_employee_shared_home
+
+            employee_home = prepare_employee_shared_home(operator)
+            home = employee_home
         # bashrc + deny-bin under $HOME/.awb/term. The sandbox gives /term a
         # throwaway tmpfs HOME, so this dir is ro-bound back in explicitly —
         # nothing else from the real home follows it.
@@ -697,6 +704,11 @@ class TermHost:
             home_dir=home,
             deny_bin=deny_bin,
         )
+        if employee_home is not None:
+            env.update(employee_home_env(employee_home))
+            env["TMPDIR"] = str(Path(operator.home_dir or Path(operator.personal_root) / "home") / "tmp")
+            if deny_bin is not None:
+                env["PATH"] = f'{deny_bin}{os.pathsep}{env["PATH"]}'
 
         master_fd, slave_fd = pty.openpty()
         # master 非阻塞：写满 PTY 时 os.write 返回 EAGAIN，TermSession.write 用
@@ -738,8 +750,11 @@ class TermHost:
                 include_agent_tools=False,
                 hide_paths=hide,
                 writable_root=root,
+                shared_employee_home=employee_home,
                 **({"workspace_git_views": git_views} if git_views else {}),
-                extra_ro_binds=term_ro_binds(home, helper_dir),
+                extra_ro_binds=(
+                    [str(helper_dir)] if helper_dir is not None else []
+                ) if employee_home is not None else term_ro_binds(home, helper_dir),
                 # We setsid()+TIOCSCTTY ourselves (see pty_ctty_preexec_fn) so the
                 # shell gets a real controlling terminal and job control works
                 # (Ctrl-C/Ctrl-Z/fg/bg, pagers). bwrap's own --new-session would
@@ -833,10 +848,11 @@ class TermHost:
         workspace: str,
         cols: int = 80,
         rows: int = 24,
+        shared_home: bool = False,
     ) -> None:
         # open_session 会查库、spawn 进程，放到线程里，别卡住全节点共用的事件循环。
         session = await asyncio.to_thread(
-            self.open_session, operator, workspace=workspace, cols=cols, rows=rows
+            self.open_session, operator, workspace=workspace, cols=cols, rows=rows, shared_home=shared_home
         )
         await websocket.accept()
         try:

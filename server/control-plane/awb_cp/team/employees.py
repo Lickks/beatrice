@@ -1708,9 +1708,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             blocked, ssh_denied = _workspace_visibility(session, row, user["id"])
             if ssh_denied:
                 hosts = []
-            entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []),
+            workspaces = list((listed or {}).get("workspaces") or [])
+            entries, focus = workspace_entries(session, row, workspaces,
                                                {h["id"] for h in hosts}, run_id,
                                                _workspace_principals(session, row, user["id"]), blocked)
+            if (not any(entry["scratch"] for entry in entries)
+                    and has_full_employee_workspace_access(session, row, user["id"])
+                    and DEFAULT_WORKSPACE not in blocked
+                    and any(w.get("name") == DEFAULT_WORKSPACE and w.get("exists") for w in workspaces)):
+                entries.insert(0, _entry(DEFAULT_WORKSPACE, title="HOME"))
             access = issue_workspace_access(ctx, employee_id, user["id"])
             record_workspace_open(session, row, user["id"])
         return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
@@ -1729,7 +1735,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             except (TeamNotFound, TeamForbidden):
                 return ok({"allowed": False})
             blocked, ssh_denied = _workspace_visibility(session, row, actor)
-            return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied})
+            return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied,
+                       "shared_home": has_full_employee_workspace_access(session, row, actor)})
 
     @router.post("/v1/employees/{employee_id}/workspace-events")
     def workspace_event(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),

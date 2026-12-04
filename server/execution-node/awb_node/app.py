@@ -665,23 +665,26 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         if not isinstance(result, dict) or result.get("allowed") is not True:
             raise HTTPException(status_code=403, detail={"code": "auth_workspace_access_revoked"})
         blocked, ssh_denied = result.get("blocked_workspaces"), result.get("ssh_denied")
-        if not isinstance(blocked, list) or not all(isinstance(name, str) for name in blocked) or type(ssh_denied) is not bool:
+        shared_home = result.get("shared_home")
+        if (not isinstance(blocked, list) or not all(isinstance(name, str) for name in blocked)
+                or type(ssh_denied) is not bool or type(shared_home) is not bool):
             raise HTTPException(status_code=503, detail={"code": "auth_workspace_check_unavailable"})
         auth.workspace_denied = frozenset(blocked)
         auth.workspace_ssh_denied = ssh_denied
+        auth.workspace_shared_home = shared_home
 
     async def _workspace_stream(websocket: WebSocket, auth: AuthContext, bridge: Any) -> None:
         if not auth.actor_id:
             await bridge
             return
         stream = asyncio.create_task(bridge)
-        original_scope = (auth.workspace_denied, auth.workspace_ssh_denied)
+        original_scope = (auth.workspace_denied, auth.workspace_ssh_denied, auth.workspace_shared_home)
         try:
             while not stream.done():
                 done, _pending = await asyncio.wait({stream}, timeout=2)
                 if not done:
                     await asyncio.to_thread(_check_workspace_permission, auth)
-                    if original_scope != (auth.workspace_denied, auth.workspace_ssh_denied):
+                    if original_scope != (auth.workspace_denied, auth.workspace_ssh_denied, auth.workspace_shared_home):
                         raise HTTPException(status_code=403)
             await stream
         except HTTPException:
@@ -1763,6 +1766,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 workspace=workspace,
                 cols=int(websocket.query_params.get("cols") or 80),
                 rows=int(websocket.query_params.get("rows") or 24),
+                shared_home=ctx.workspace_shared_home,
             ))
         except (TermError, WebSocketDisconnect):
             try:

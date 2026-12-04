@@ -483,6 +483,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'issue_rerun_task {run_id, fresh?}: 失败或已取消的那次运行按原来的员工和上下文再跑一次(任务换了负责人也一样), 默认续接原会话, fresh 为真时新会话; 同一次运行的重跑还没结束时再调回 coalesced。',
       'Team 任务详情 → 执行日志 → 运行次数可打开运行记录，默认看 Token，可切换费用和工作时长。支持包含子任务，按日看小计，展开一行看触发摘要、模型、分支、缓存命中和用量拆分。issue_runs / goal_runs 返回四类 Token 和估算费用，未定价时 cost_breakdown 为 null。issue_runs 也可看到因 Beatrice 额度暂停后已排好的重试。管理员提高额度或重置用量后，控制面每分钟检查一次，额度恢复就放行这条重试。',
       '同名任务: 在同一项目、同一父任务下已有标题相同(不分大小写、多余空格不算)且没完成 / 没取消的任务时, 新建任务弹窗、从评论建子任务、issue_create 都会被拒(409 active_duplicate_issue, 带那条任务); 弹窗右下角提示"已有同名任务"和「查看」按钮。确实要再建一条时 issue_create 传 allow_duplicate: true。自动化建的任务不受影响。',
+      '数字员工共享 HOME: 员工所有者和获完整工位权限的管理员从「工位 → 打开终端」维护员工工具。JDK 放 ~/opt/jdk, Maven 放 ~/opt/maven, 通用命令放 ~/bin。两种引擎和该员工的不同任务共用这套工具。旧运行同一范围的文件从 BEATRICE_LEGACY_HOME 查看; 私聊和凭证各自隔离。',
       '数字员工工位完整权限: 员工所有者默认拥有。空间所有者可以在成员设置授予指定管理员, 对方只对原本有权调用的员工生效。可查看员工工位, 运行时在 ~/workspaces 读取该员工的工作目录并使用已授权资源。其他人的私聊历史、私聊工作副本和凭证明文隔离, 工具开关仍按员工配置。Solo 用 space_member_list 查看 employee_full_access，空间所有者用 space_member_employee_full_access_set {user_id, enabled} 授权或收回。',
       'Amadeus 的小队与自动化工具按本次运行发起人的权限执行。项目内运行创建自动化时默认挂当前项目，规则改挂也受运行项目限制。独立运行和历史投递按派发时的项目范围授权。',
       '内置助手 Amadeus: space_create 只建空间、不带 Amadeus; 用户要团队助手时接着调 employee_assistant_enable {engine, language(zh / en), model?, thinking_level?}(模型和思考强度一起给或都不给, 不给取所有者目录里该引擎的默认), 一个空间只有一个, 已有就原样返回 created=false; 数字员工要开了"允许管理员工"才看得到这个工具。',
