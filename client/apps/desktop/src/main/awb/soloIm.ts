@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { app, ipcMain } from 'electron';
 import type { SoloImConnectInput, SoloImConnection, SoloImEngine, SoloImPlatform, SoloImSettings } from '../../shared/soloIm.js';
 import { createLogger } from '../logger.js';
+import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { captureAwbAccount, createAwbPersonalControlClient } from './controlPlane.js';
 import { AwbHttpError } from './httpClient.js';
@@ -29,6 +30,8 @@ export type SoloImTurn = Omit<Delivery, 'media'> & {
   sendFile(file: { index: number; name: string; mime: string; data: string }): Promise<void>;
   attachments: (Media & { base64: string })[];
 };
+
+export class SoloImSessionBusy extends Error {}
 
 interface TurnHandler {
   busy(sessionId: string): boolean;
@@ -61,19 +64,29 @@ function clientForAccount() {
     account();
     return result.result;
   };
-  return { request };
+  return { request, assertCurrent: account };
 }
 
 export function registerSoloImIpc(): void {
   ipcMain.handle('solo-im:settings', async event => {
     assertTrustedAppRendererEvent(event);
     if (scopedEmployeeTicket()) return { platforms: [], connections: [] } satisfies SoloImSettings;
-    const { request } = clientForAccount();
+    const { request, assertCurrent } = clientForAccount();
     const [config, connections] = await Promise.all([
       request<{ types: SoloImSettings['platforms'] }>('GET', '/team/v1/channels/config'),
       request<SoloImConnection[]>('GET', PREFIX, undefined, true),
     ]);
-    return { platforms: config.types, connections } satisfies SoloImSettings;
+    const visibleConnections = await Promise.all(connections.map(async connection => {
+      const session = connection.this_device && connection.recent_session_id
+        ? await getSessionRowSnapshot(connection.recent_session_id)
+        : null;
+      return {
+        ...connection,
+        recent_session_id: session?.status === 'active' ? connection.recent_session_id : null,
+      };
+    }));
+    assertCurrent();
+    return { platforms: config.types, connections: visibleConnections } satisfies SoloImSettings;
   });
   ipcMain.handle('solo-im:connect', (event, input: SoloImConnectInput) => {
     assertTrustedAppRendererEvent(event);
@@ -137,6 +150,10 @@ export function startSoloImWorker(): void {
       }, signal);
       success = true;
     } catch (error) {
+      if (error instanceof SoloImSessionBusy && !signal.aborted) {
+        await client.request('POST', `${path}/defer`, { claim_id: claimId });
+        return;
+      }
       log.warn('Solo IM turn failed', { deliveryId: offer.id, error: String(error) });
       text = '这条消息处理失败。请在 Beatrice 查看会话状态，再发一条消息重试。';
     }

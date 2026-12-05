@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
@@ -69,7 +70,7 @@ function ConnectionForm({ platform, onConnected }: {
         </FormField>
       ))}
       <FormField label={t('solo.project')}>
-        {control => (
+        {({ error: _error, ...control }) => (
           <select {...control} className="h-8 w-full rounded-md border bg-transparent px-2" value={workingDir}
             onChange={event => setWorkingDir(event.target.value)}>
             <option value="" disabled>{t('solo.chooseProject')}</option>
@@ -78,7 +79,7 @@ function ConnectionForm({ platform, onConnected }: {
         )}
       </FormField>
       <FormField label={t('solo.engine')}>
-        {control => (
+        {({ error: _error, ...control }) => (
           <select {...control} className="h-8 w-full rounded-md border bg-transparent px-2" value={engine}
             onChange={event => setEngine(event.target.value === 'codex' ? 'codex' : 'claude-code')}>
             <option value="claude-code">Claude Code</option>
@@ -95,6 +96,7 @@ function ConnectionForm({ platform, onConnected }: {
 export function SoloImSection() {
   const { t } = useTranslation('teamChannels');
   const { confirm } = useConfirmDialog();
+  const navigate = useNavigate();
   const projects = useProjectPickerOptions();
   const [settings, setSettings] = useState<SoloImSettings>();
   const [error, setError] = useState(false);
@@ -168,7 +170,14 @@ export function SoloImSection() {
                   <dt className="text-muted-foreground">{t('solo.device')}</dt>
                   <dd>{t(connection.this_device ? 'solo.thisDevice' : 'solo.otherDevice')} · {t(connection.device_online ? 'solo.online' : 'solo.offline')}</dd>
                 </dl>
-                <div><Button variant="secondary" onClick={() => void disconnect(connection)}>{t('disconnect')}</Button></div>
+                <div className="flex flex-wrap gap-2">
+                  {connection.recent_session_id && (
+                    <Button variant="secondary" onClick={() => navigate(`/cc-agent/${connection.recent_session_id}`)}>
+                      {t('solo.openConversation')}
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={() => void disconnect(connection)}>{t('disconnect')}</Button>
+                </div>
               </>
             ) : platform && (
               <ConnectionForm platform={platform} onConnected={instance => {

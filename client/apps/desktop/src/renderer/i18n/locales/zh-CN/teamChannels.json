@@ -67,6 +67,7 @@
     "groupForgetFailed": "无法移除该群"
   },
   "solo": {
+    "openConversation": "打开最近对话",
     "project": "默认项目",
     "chooseProject": "选择项目",
     "engine": "引擎",
