@@ -65,5 +65,25 @@
     "groupForgetConfirm": "忘记群",
     "groupForgetSuccess": "已从群列表移除",
     "groupForgetFailed": "无法移除该群"
+  },
+  "solo": {
+    "project": "默认项目",
+    "chooseProject": "选择项目",
+    "engine": "引擎",
+    "device": "接收设备",
+    "thisDevice": "当前电脑",
+    "otherDevice": "其他电脑",
+    "online": "在线",
+    "offline": "离线，消息将在上线后处理",
+    "account": "账号",
+    "bound": "已关联，仅本人可触发",
+    "bindHint": "私聊机器人，打开关联链接完成绑定",
+    "copyCallback": "复制回调地址",
+    "copied": "已复制",
+    "copyFailed": "无法复制回调地址，请选中地址手动复制。",
+    "loadFailed": "无法读取 IM 机器人设置，请重试。",
+    "retry": "重试",
+    "disabled": "管理员尚未启用此消息渠道",
+    "disconnectDesc": "断开后，待处理的消息会取消，已有对话会保留。"
   }
 }

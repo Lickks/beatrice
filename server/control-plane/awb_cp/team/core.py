@@ -535,6 +535,7 @@ USER_TOOLS = GUEST_TOOLS | frozenset({
     "issue_pull_request_link", "issue_pull_request_unlink", "issue_set_pr_auto_complete",
     "project_set_archived", "autopilot_run_stop",
     "node_usage_get",
+    "solo_im_list",
     "workflow_list", "workflow_get", "workflow_create", "workflow_update", "workflow_delete", "workflow_handoff_set",
     "issue_status_list", "issue_status_get", "issue_status_create", "issue_status_update", "issue_status_archive",
     "workflow_status_set_icon", "project_workflow_get", "project_workflow_set",

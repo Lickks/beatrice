@@ -10,7 +10,7 @@
 
 | 位置 | 隐藏内容 | 门禁 |
 |---|---|---|
-| 设置 tab | IM 机器人 | `awbHiddenSettingsTabs` 含 `im-bot` |
+| 设置 → IM 机器人 | Cindy 云和其他个人机器人 | 产品模式由 `SoloImSection` 提供钉钉、泛微 E10 |
 | 设置 tab | 语音输入 | `awbHiddenSettingsTabs` 含 `voice-input` |
 | 设置 tab | 用量和计费（云计费面） | `awbHiddenSettingsTabs` 含 `billing`；`?tab=billing` 落到「用量历史」。「用量历史」反过来只在产品模式露出，数据源是 Server `operator_usage` |
 | 通用 | Agent 资源占用（本机并发/优先级/限核） | `SettingsView` 不渲染 `AgentResourceSection` |

@@ -114,7 +114,7 @@ describe('settings search catalog', () => {
   });
 
   it('indexes always-visible personal IM channels', () => {
-    const documents = buildSettingsSearchDocuments(t, ['im-bot']);
+    const documents = buildSettingsSearchDocuments(t, ['im-bot'], { mode: 'local', region: 'global', membershipKind: null, platform: 'win32' });
 
     expect(searchSettings(documents, '个人微信').map(({ entry }) => entry.id)).toContain(
       'imBot.wechat',

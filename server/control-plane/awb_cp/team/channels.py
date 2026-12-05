@@ -19,8 +19,10 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from awb_cp import models as cm
 from awb_cp.service import (
     CHANNEL_PLATFORMS,
+    CHANNEL_SETTINGS_KEY,
     AccountNotProvisionedError,
     ControlPlaneError,
     LdapUnavailableError,
@@ -100,16 +102,23 @@ def _publish_changed(session: Session, inst: tm.TeamChannelInstallation, actor_i
 
 def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_id: str,
             channel_type: str, values: Any) -> tm.TeamChannelInstallation:
-    spec = ce.SPECS.get(channel_type)
-    if spec is None:
-        raise TeamError(f"unsupported channel type {channel_type!r}", "team_channel_type_invalid")
-    if channel_type not in ce.active_types(ctx):
-        raise TeamError(f"{channel_type} is not enabled by the administrator", "team_channel_type_disabled")
     if not can_manage_employee(session, employee, user_id):
         raise TeamForbidden("only the employee owner or a team space owner / admin can connect it",
                             "team_channel_manage_forbidden")
     if employee.archived_at:
         raise TeamConflict("this digital employee is archived", "team_employee_archived")
+    inst = create_installation(session, ctx, user_id, channel_type, values, employee.space_id, employee.user_id)
+    _publish_changed(session, inst, user_id)
+    return inst
+
+
+def create_installation(session: Session, ctx: TeamContext, user_id: str, channel_type: str,
+                        values: Any, space_id: str, employee_id: str) -> tm.TeamChannelInstallation:
+    spec = ce.SPECS.get(channel_type)
+    if spec is None:
+        raise TeamError(f"unsupported channel type {channel_type!r}", "team_channel_type_invalid")
+    if channel_type not in ce.active_types(ctx):
+        raise TeamError(f"{channel_type} is not enabled by the administrator", "team_channel_type_disabled")
     if not isinstance(values, dict):
         raise TeamError("config must be an object", "team_invalid")
     public, secrets = {}, {}
@@ -118,7 +127,8 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
         if len(value) < f.min_len:
             raise TeamError(f"{f.key} is required (at least {f.min_len} characters)", "team_channel_field_invalid",
                             data={"field": f.key})
-        (secrets if f.secret else public)[f.key] = check_len(value, f.key, 1024, "team_channel_field_invalid")
+        maximum = 128 if f.key == "app_key" else 1024
+        (secrets if f.secret else public)[f.key] = check_len(value, f.key, maximum, "team_channel_field_invalid")
     validate = ce.VALIDATORS.get(channel_type)
     if validate is not None:
         try:
@@ -127,11 +137,20 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
             raise TeamError(str(error), "team_channel_credentials_invalid") from error
     route = str(values[spec.route_field]).strip()
     app_id = spec.route(route)
+    # Serialize credential ownership across Solo and Team, including separate CP workers.
+    # A configured real channel always has this platform settings row.
+    if channel_type in CHANNEL_PLATFORMS:
+        settings = session.get(cm.PlatformSetting, CHANNEL_SETTINGS_KEY, with_for_update=True)
+        if settings is None or json.loads(settings.value_json).get(channel_type) is not True:
+            raise TeamError(f"{channel_type} is not enabled by the administrator", "team_channel_type_disabled")
     active = select(tm.TeamChannelInstallation).where(tm.TeamChannelInstallation.status == "active",
-                                                      tm.TeamChannelInstallation.channel_type == channel_type)
-    if session.scalar(active.where(tm.TeamChannelInstallation.employee_id == employee.user_id)) is not None:
-        raise TeamConflict("this digital employee is already connected; disconnect it first",
-                           "team_channel_already_connected")
+                                                      tm.TeamChannelInstallation.channel_type == channel_type).with_for_update()
+    target = active.where(tm.TeamChannelInstallation.employee_id == employee_id)
+    if not employee_id:
+        target = target.where(tm.TeamChannelInstallation.installer_id == user_id)
+    if session.scalar(target) is not None:
+        message = "此账号已连接这个平台，请先断开。" if not employee_id else "this digital employee is already connected; disconnect it first"
+        raise TeamConflict(message, "team_channel_already_connected")
     if session.scalar(active.where(tm.TeamChannelInstallation.app_id == app_id)) is not None:
         raise TeamConflict(f"another digital employee already uses this {spec.route_field}",
                            "team_channel_app_in_use", data={"field": spec.route_field})
@@ -143,12 +162,11 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
                                data={"field": key})
     now = iso()
     inst = tm.TeamChannelInstallation(
-        id=new_id("tchi"), space_id=employee.space_id, employee_id=employee.user_id, channel_type=channel_type,
+        id=new_id("tchi"), space_id=space_id, employee_id=employee_id, channel_type=channel_type,
         app_id=app_id, config_json=public, secrets_json=secrets, bot_name="", installer_id=user_id,
         status="active", created_at=now, updated_at=now)
     session.add(inst)
     session.flush()
-    _publish_changed(session, inst, user_id)
     return inst
 
 
@@ -212,9 +230,20 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
     except ControlPlaneError as error:
         raise TeamError(str(error), "team_channel_login_failed", status=401) from error
     with ctx.session() as session:
-        row = session.get(tm.TeamChannelBindingToken, sha256_hex(token))
+        row = session.get(tm.TeamChannelBindingToken, sha256_hex(token), with_for_update=True)
         if row is None or row.used_at:
             raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
+        inst = session.get(tm.TeamChannelInstallation, row.installation_id, with_for_update=True)
+        if inst is None or inst.status != "active":
+            raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
+        solo = not inst.employee_id
+        if solo and inst.installer_id != user["id"]:
+            raise TeamForbidden("请用连接此机器人的 Beatrice 账号关联。", "solo_im_owner_required")
+        if solo and session.scalar(select(tm.TeamChannelUserBinding).where(
+            tm.TeamChannelUserBinding.installation_id == inst.id,
+            tm.TeamChannelUserBinding.external_user_id != row.external_user_id,
+        )) is not None:
+            raise TeamConflict("此机器人已关联其他聊天账号，请先断开连接。", "solo_im_account_bound")
         row.used_at = iso()
         binding = session.get(tm.TeamChannelUserBinding, (row.installation_id, row.external_user_id))
         if binding is None:
@@ -224,7 +253,7 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
         else:
             binding.user_id = user["id"]
         name = user.get("display_name") or user.get("username")
-        joined = member_role(session, row.space_id, user["id"]) is not None
+        joined = solo or member_role(session, row.space_id, user["id"]) is not None
     message = f"已关联为 {name}，回到聊天里直接发消息即可。"
     if not joined:
         message = f"已关联为 {name}。不过你还不是这个团队空间的成员，请先请管理员把你加进去。"
@@ -362,6 +391,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     supervisor = ce.Supervisor(ctx)
     engine = ce.Router(ctx, supervisor)
+    from awb_cp import solo_im
+
+    solo_im.register(router, ctx, engine)
     supervisor.handler = engine.handle
     ctx.services["channels"] = engine
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)

@@ -108,7 +108,7 @@ export function getAwbProductMode(): AwbProductMode {
     preferLocalMode: true,
     hiddenVendors: [],
     defaultAgentKind: 'cc',
-    hideSettingsTabs: ['im-bot', 'voice-input', 'billing'],
+    hideSettingsTabs: ['voice-input', 'billing'],
     requireRemoteWorkspace: true,
     hideDialogueEntry: false,
     hideDeviceLinkEntry: true,

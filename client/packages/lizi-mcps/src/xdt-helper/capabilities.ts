@@ -348,6 +348,17 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'solo-im',
+    title: '个人会话接钉钉 / 泛微 E10（Solo 模式）',
+    oneLiner: '把个人 Solo 会话连到钉钉或泛微 E10，在私聊机器人或群里 @ 机器人时继续处理。',
+    detail: [
+      '入口是 Solo → 设置 → IM 机器人。管理员先开启聊天工具渠道。钉钉使用 Stream 企业机器人，泛微使用组织级机器人与 E10 桥接插件。',
+      '选默认项目和引擎后，在聊天里打开机器人发的账号关联链接。只有已关联的本人能触发，群里会公开回复。/new、/clear 开新上下文，/stop 停止当前回复。',
+      '连接所在桌面登录时接手消息，桌面离线时由控制面暂存。会话和审批都在 Solo 桌面，支持 Claude Code 和 Codex。',
+      '泛微回复可用 [文件名](xdt-file:///项目内绝对路径) 发送项目文件，单个不超过 5 MiB，每轮最多四个。凭证在桌面设置中填写。用 beatrice_team 的 solo_im_list 查询本人的连接状态。',
+    ].join('\n'),
+  },
+  {
     key: 'team-chat-channels',
     title: '数字员工接钉钉 / 泛微 E10(Team 模式)',
     oneLiner: '把数字员工连到钉钉或泛微 E10 的机器人上, 成员在聊天工具里私聊它、在群里 @ 它干活, 或用 /issue 建任务。',

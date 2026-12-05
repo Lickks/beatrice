@@ -1176,6 +1176,11 @@ interface ElectronAPI {
       callback: (snap: import('../shared/awbProfile').AwbPublicSnapshot) => void,
     ) => () => void;
   };
+  soloIm: {
+    settings: () => Promise<import('../shared/soloIm').SoloImSettings>;
+    connect: (input: import('../shared/soloIm').SoloImConnectInput) => Promise<import('../shared/soloIm').SoloImConnection>;
+    disconnect: (id: string) => Promise<void>;
+  };
   /** Team 模式：控制面 /team/v1/... 通道与实时事件（见 main/team/ipc.ts）。 */
   team: {
     readConversationFile: (input: import('../shared/teamConversation').TeamConversationFileInput) => Promise<import('../shared/teamConversation').TeamConversationFileResult>;
