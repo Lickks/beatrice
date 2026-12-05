@@ -224,6 +224,39 @@ def test_management_workspace_excludes_private_chat_locations() -> None:
     assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False, "shared_home": False}
 
 
+def test_workspace_permission_follows_project_changes_after_a_run() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    _member(h, alice, space, bob, "admin")
+    employee = _employee(h, alice, space, access="space")
+    project = h.client.post(
+        f"/team/v1/spaces/{space}/projects",
+        json={"title": "Private project", "visibility": "private"},
+        headers=alice["headers"],
+    )
+    assert project.status_code == 200, project.text
+    issue = h.client.post(f"/team/v1/spaces/{space}/issues", json={"title": "Moved task"}, headers=alice["headers"])
+    assert issue.status_code == 200, issue.text
+    issue_id = issue.json()["result"]["id"]
+    _run(h, space, employee, work_dir=f"{ROOT}/team-acme-1", issue_id=issue_id)
+
+    check = f"/team/node/v1/employees/{employee}/workspace-permission"
+
+    def permission() -> dict:
+        result = h.client.post(check, json={"actor_id": bob["id"]}, headers=h.default_node["headers"])
+        assert result.status_code == 200, result.text
+        return result.json()["result"]
+
+    assert permission()["allowed"] is True
+    with h.ctx.session() as session:
+        session.get(tm.TeamIssue, issue_id).project_id = project.json()["result"]["id"]
+    assert permission() == {"allowed": False}
+    with h.ctx.session() as session:
+        session.get(tm.TeamIssue, issue_id).project_id = None
+    assert permission()["allowed"] is True
+
+
 def test_workspace_grant_uses_employee_resources_without_granting_invocation() -> None:
     h = _harness()
     alice, bob = h.add_user("alice"), h.add_user("bob")
