@@ -2575,6 +2575,7 @@ describe('AWB-backed lead in product mode', () => {
     const { service, deps } = createDeps({
       getLeadSessionRow: awbLead(leadDir),
       getAwbCatalogModelIds: vi.fn(async () => ['gpt-6-sol']),
+      ensureRemoteReadyForSessionStart: vi.fn(),
     });
 
     const result = await service.createWorker({
@@ -2584,6 +2585,7 @@ describe('AWB-backed lead in product mode', () => {
     expect(result).toMatchObject({ ok: true, workingDir });
     expect(deps.validateWorkerProject).toHaveBeenCalledWith(workingDir, expect.objectContaining({ workingDir: leadDir }));
     expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({ workingDir, remoteHostId }));
+    expect(deps.ensureRemoteReadyForSessionStart).toHaveBeenCalledWith({ createOpts: expect.objectContaining({ workingDir, remoteHostId }) });
   });
 
   it.each([

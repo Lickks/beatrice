@@ -1209,10 +1209,9 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
 
       let workerSession: { id: string; agentKind: AgentKind };
       try {
-        // 远端 worker:创建前确保 SSH / agent / codex daemon MCP 注入就绪
-        // (本地 lead 时 remoteHostId 为空, ensure 内部直接返回)。
+        // 依据 Worker 的最终目标准备运行环境。
         await assertCurrent();
-        if (lead.remoteHostId && deps.ensureRemoteReadyForSessionStart) {
+        if (workerOpts.remoteHostId && deps.ensureRemoteReadyForSessionStart) {
           await deps.ensureRemoteReadyForSessionStart({ createOpts: workerOpts });
         }
         await assertCurrent();
