@@ -686,6 +686,12 @@ export async function packLocalFolderToZip(
 
     for (const item of out.files) {
       const source = fsSync.createReadStream(item.localPath);
+      // Piping the input into archiver doesn't forward ReadStream errors.
+      source.once('error', (err) => {
+        zip.emit('error', err);
+        zip.abort();
+        output.destroy();
+      });
       zip.append(source, { name: item.zipPath });
       // One entry in flight: wait until archiver finished this entry so at
       // most one file stream is buffered at a time (fixed memory bound).

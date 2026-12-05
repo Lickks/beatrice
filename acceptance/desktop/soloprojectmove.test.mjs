@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import {
   WEEKLY, SSH_BASE, SSH_HOST, USER_DATA, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
-  openNewDraftForProject, presetOpenDialog, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
+  openNewDraftForProject, presetOpenDialog, press, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
   test, waitProjectInSidebar, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -92,7 +92,8 @@ for (const engine of ['Claude Code', 'Codex']) {
               mkdirSync(folder);
               writeFileSync(join(folder, 'imported.txt'), 'Selected from the move menu');
               presetOpenDialog([folder]);
-              await page.getByRole('menuitem', { name: '选择项目文件夹', exact: true }).click();
+              await press(page.getByRole('menuitem', { name: '选择项目文件夹', exact: true }));
+              await page.getByText('已移动到项目', { exact: true }).first().waitFor({ timeout: 60_000 });
             } else {
               await page.getByRole('menuitem', { name: target, exact: true }).last().click();
             }
@@ -125,6 +126,9 @@ for (const engine of ['Claude Code', 'Codex']) {
               path: join(dirname(process.env.ACC_REPORT_PATH), `D-2318-${engine.replaceAll(' ', '-')}-${targetKind}.png`),
             });
           }
+        } catch (error) {
+          console.error(`D-2318 ${engine} → ${targetKind}:`, error);
+          throw error;
         } finally {
           if (targetKind === '本机文件夹') rmSync(join(USER_DATA, 'acc-dialog-response.json'), { force: true });
           if (localFixture) rmSync(localFixture, { recursive: true, force: true });
