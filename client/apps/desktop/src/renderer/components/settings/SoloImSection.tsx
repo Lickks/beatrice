@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import dingtalkIcon from '@/assets/dingtalk.png';
 import { ChannelMark, ConnectionChip } from '@/features/team/channels/ChannelParts';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
@@ -15,6 +16,13 @@ type Platform = SoloImSettings['platforms'][number];
 type Page = 'home' | 'routing' | SoloImPlatform;
 const PANEL = 'min-w-0 rounded-xl border border-[var(--settings-theme-card-border)]';
 const SELECT = 'h-9 w-full min-w-0 rounded-lg border bg-transparent px-3 text-13';
+
+function SoloChannelMark({ type }: { type: SoloImPlatform }) {
+  // DingTalk's official site uses this mark as its favicon.
+  return type === 'dingtalk'
+    ? <img src={dingtalkIcon} alt="" className="h-9 w-9 shrink-0" />
+    : <ChannelMark type={type} />;
+}
 
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -301,7 +309,7 @@ export function SoloImSection() {
                   return (
                     <button key={type} type="button" className="flex w-full min-w-0 items-center gap-3 py-4 text-left"
                       onClick={() => setPage(type)}>
-                      <ChannelMark type={type} />
+                      <SoloChannelMark type={type} />
                       <span className="min-w-0 flex-1">
                         <span className="block text-14 font-medium">{t(`platform.${type}`)}</span>
                         <span className="block truncate text-12 text-muted-foreground">
@@ -330,7 +338,7 @@ export function SoloImSection() {
         connection ? (
           <section className={`${PANEL} flex flex-col gap-4 p-4`}>
             <div className="flex min-w-0 flex-wrap items-center gap-3">
-              <ChannelMark type={page} />
+              <SoloChannelMark type={page} />
               <h3 className="min-w-0 flex-1 truncate text-14 font-medium" title={connection.bot_name}>
                 {connection.bot_name || t(`platform.${page}`)}
               </h3>
