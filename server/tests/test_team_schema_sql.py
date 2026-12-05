@@ -209,3 +209,36 @@ def test_workspace_facts_follow_live_automation_and_project_links() -> None:
         assert not has_hidden_run(session, "e", {"current", "recorded"})
         session.delete(run)
         assert not has_hidden_run(session, "e", {"from-dispatch"})
+
+
+def test_workspace_facts_track_context_replaced_from_an_older_session() -> None:
+    from sqlalchemy import create_engine
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team.models import TeamRun
+    from awb_cp.team.workspace_facts import has_hidden_run
+
+    store = ControlStore(engine=create_engine("sqlite://"))
+    with store._session() as session:
+        session.add(TeamRun(id="run", employee_id="e", space_id="s", engine="codex", created_at="time",
+                            status="completed", context_json={"access_project_ids": ["private"]}))
+    with store._session() as stale:
+        older = stale.get(TeamRun, "run")
+        with store._session() as concurrent:
+            concurrent.get(TeamRun, "run").context_json = {}
+        older.context_json = {**older.context_json, "native_turns": ["response"]}
+        assert has_hidden_run(stale, "e", {"private"})
+
+
+def test_v15_startup_refuses_missing_workspace_facts_table() -> None:
+    import pytest
+    from sqlalchemy import create_engine, text
+
+    from awb_cp.control_store import ControlStore, ControlStoreError
+
+    engine = create_engine("sqlite://")
+    ControlStore(engine=engine)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE team_run_workspace_facts"))
+    with pytest.raises(ControlStoreError, match="missing team_run_workspace_facts"):
+        ControlStore(engine=engine)

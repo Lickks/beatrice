@@ -287,6 +287,8 @@ class ControlStore:
                 )
         if version is not None and version > SCHEMA_VERSION:
             raise ControlStoreError(f"unsupported control schema version: {version}")
+        if version is not None and version >= 15 and "team_run_workspace_facts" not in existing_tables:
+            raise ControlStoreError("missing team_run_workspace_facts for control schema v15")
 
         m.ControlBase.metadata.create_all(self.engine)
         needs_override_import = False

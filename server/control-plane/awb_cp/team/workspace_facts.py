@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from sqlalchemy import String, cast, delete, event, func, inspect, or_, select, union_all
 
@@ -14,8 +15,6 @@ Fact = tm.TeamRunWorkspaceFact
 _RUN_FIELDS = (Run.id, Run.employee_id, Run.chat_id, Run.kind, Run.context_json,
                Run.work_dir, Run.lock_key, Run.issue_id, Run.autopilot_run_id)
 _MUTABLE_FIELDS = {field.key for field in _RUN_FIELDS} - {"id", "context_json"}
-_CONTEXT_KEYS = ("access_project_ids", "chat_dispatch", "project_id", "parent_issue_id",
-                 "goal_role", "merge_request_id", "runtime_workspace", "svn")
 
 
 def _rows(run):
@@ -46,11 +45,22 @@ def _rows(run):
     return rows
 
 
-def _replace_run(connection, run_id):
+def _replace_run(connection, run, context_changed):
     table = Fact.__table__
-    connection.execute(delete(table).where(table.c.run_id == run_id))
-    row = connection.execute(select(*_RUN_FIELDS).where(Run.id == run_id)).one()
-    values = _rows(row)
+    fields = [field for field in _RUN_FIELDS if not context_changed or field is not Run.context_json]
+    # The ORM UPDATE has already locked this row. Load the other persisted
+    # fields with a current read, since another transaction can have changed
+    # them after this Session read the run.
+    row = connection.execute(select(*fields).where(Run.id == run.id).with_for_update()).mappings().one()
+    source = dict(row)
+    if context_changed:
+        source["context_json"] = run.context_json
+    values = _rows(SimpleNamespace(**source))
+    current = set(connection.execute(select(table.c.employee_id, table.c.kind, table.c.value)
+                                     .where(table.c.run_id == run.id).with_for_update()))
+    if current == {(value["employee_id"], value["kind"], value["value"]) for value in values}:
+        return
+    connection.execute(delete(table).where(table.c.run_id == run.id))
     if values:
         connection.execute(table.insert(), values)
 
@@ -65,14 +75,9 @@ def _insert_facts(_mapper, connection, run):
 @event.listens_for(Run, "after_update")
 def _update_facts(_mapper, connection, run):
     attrs = inspect(run).attrs
-    context = attrs.context_json.history
-    context_affects_facts = False
-    if context.has_changes():
-        current = run.context_json or {}
-        previous = (context.deleted[0] or {}) if context.deleted else None
-        context_affects_facts = previous is None or any(current.get(key) != previous.get(key) for key in _CONTEXT_KEYS)
-    if context_affects_facts or any(attrs[name].history.has_changes() for name in _MUTABLE_FIELDS):
-        _replace_run(connection, run.id)
+    context_changed = attrs.context_json.history.has_changes()
+    if context_changed or any(attrs[name].history.has_changes() for name in _MUTABLE_FIELDS):
+        _replace_run(connection, run, context_changed)
 
 
 @event.listens_for(Run, "before_delete")
