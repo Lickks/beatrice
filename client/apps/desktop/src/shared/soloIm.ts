@@ -7,6 +7,14 @@ export interface SoloImRouting {
   model: string | null;
 }
 
+export type SoloImPermission = 'ask' | 'acceptEdits' | 'auto' | 'bypassPermissions';
+export type SoloImEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+
+export interface SoloImProjectPreference extends SoloImRouting {
+  permission_mode: SoloImPermission;
+  effort: SoloImEffort | null;
+}
+
 export interface SoloImConnection extends SoloImRouting {
   id: string;
   channel_type: SoloImPlatform;
@@ -21,6 +29,7 @@ export interface SoloImConnection extends SoloImRouting {
 export interface SoloImSettings {
   platforms: { type: SoloImPlatform; callback_url: string; fields: { key: string; secret: boolean; min_len: number }[] }[];
   connections: SoloImConnection[];
+  projects: SoloImProjectPreference[];
 }
 
 export interface SoloImConnectInput extends SoloImRouting {

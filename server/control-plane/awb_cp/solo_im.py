@@ -42,6 +42,11 @@ class Routing(BaseModel):
     model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)] | None = None
 
 
+class ProjectPreference(Routing):
+    permission_mode: Literal["ask", "acceptEdits", "auto", "bypassPermissions"]
+    effort: Literal["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] | None
+
+
 class Connect(Routing):
     device_id: DeviceId
     channel_type: Platform
@@ -259,6 +264,47 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
         ).where(cm.SoloImConnection.owner_id == owner_id, tm.TeamChannelInstallation.status == "active"))
         return [view(session, inst, connection, device_id) for inst, connection in rows]
 
+    def project_preferences(session, owner_id):
+        rows = session.scalars(select(cm.SoloImProjectPreference).where(
+            cm.SoloImProjectPreference.owner_id == owner_id,
+        ))
+        stored = {row.working_dir: row.preference_json for row in rows}
+        # Seed the editor from existing installations. Keep their original
+        # routing until their owner saves an explicit shared preference.
+        legacy = session.execute(select(
+            cm.SoloImConnection.working_dir, cm.SoloImConnection.engine, tm.TeamChannelInstallation.config_json,
+        ).join(
+            tm.TeamChannelInstallation, tm.TeamChannelInstallation.id == cm.SoloImConnection.installation_id,
+        ).where(
+            cm.SoloImConnection.owner_id == owner_id, tm.TeamChannelInstallation.status == "active",
+        ).order_by(tm.TeamChannelInstallation.created_at, tm.TeamChannelInstallation.id))
+        for working_dir, engine_id, config in legacy:
+            stored.setdefault(working_dir, {
+                "working_dir": working_dir, "engine": engine_id, "model": (config or {}).get("solo_model"),
+                "permission_mode": "ask", "effort": None,
+            })
+        return list(stored.values())
+
+    @router.get(PREFIX + "/projects")
+    def list_projects(user: dict = Depends(user_dependency_fn)):
+        with ctx.session() as session:
+            return ok(project_preferences(session, owner(user)))
+
+    @router.put(PREFIX + "/projects")
+    def save_project(body: ProjectPreference, user: dict = Depends(user_dependency_fn)):
+        if body.engine == "codex" and body.permission_mode == "acceptEdits":
+            raise TeamError("Codex 不支持此权限模式。", "solo_im_permission_invalid")
+        user_id = owner(user)
+        with ctx.session() as session:
+            session.get(cm.User, user_id, with_for_update=True)
+            key = sha256_hex(body.working_dir)
+            row = session.get(cm.SoloImProjectPreference, (user_id, key))
+            if row is None:
+                row = cm.SoloImProjectPreference(owner_id=user_id, project_key=key, working_dir=body.working_dir)
+                session.add(row)
+            row.preference_json = body.model_dump()
+        return ok(body.model_dump())
+
     @router.get(PREFIX)
     def list_connections(device_id: DeviceId, user: dict = Depends(user_dependency_fn)):
         with ctx.session() as session:
@@ -280,7 +326,8 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
         rows = connections(session, ident.employee_id, None)
         for row in rows:
             row.pop("this_device")
-        return {"channels": rows, "available_types": sorted(ctx.service.channel_enabled_types())}
+        return {"channels": rows, "projects": project_preferences(session, ident.employee_id),
+                "available_types": sorted(ctx.service.channel_enabled_types())}
 
     @router.post(PREFIX)
     def connect(body: Connect, user: dict = Depends(user_dependency_fn)):
@@ -364,9 +411,12 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                 row.state, row.claim_id, row.claim_until = "claimed", claim_id, now + CLAIM_LEASE
             if row.state != "claimed" or row.claim_id != claim_id:
                 raise TeamConflict("消息已被接收或取消。", "solo_im_already_claimed")
-            return ok({"session_id": row.session_id, "channel_type": inst.channel_type,
-                       "working_dir": connection.working_dir, "engine": connection.engine,
-                       "model": (inst.config_json or {}).get("solo_model"), **row.input_json})
+            preference = session.get(cm.SoloImProjectPreference, (connection.owner_id, sha256_hex(connection.working_dir)))
+            routing = preference.preference_json if preference else {
+                "working_dir": connection.working_dir, "engine": connection.engine,
+                "model": (inst.config_json or {}).get("solo_model"), "permission_mode": "ask", "effort": None,
+            }
+            return ok({"session_id": row.session_id, "channel_type": inst.channel_type, **routing, **row.input_json})
 
     @router.post(PREFIX + "/deliveries/{delivery_id}/defer")
     def defer(delivery_id: UUID, body: Claim, user: dict = Depends(user_dependency_fn)):

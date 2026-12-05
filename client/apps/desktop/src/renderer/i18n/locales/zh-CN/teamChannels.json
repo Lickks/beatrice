@@ -67,16 +67,22 @@
     "groupForgetFailed": "无法移除该群"
   },
   "solo": {
+    "ownRobot": "用你自己的机器人",
+    "connectionHint": "连接后，复制绑定消息发给机器人私聊。",
+    "routingDescription": "消息应用在项目里开新对话时，使用这里设置的模型和权限。",
+    "dialogue": "对话",
+    "dialogueDescription": "未指定项目的消息应用使用这里的模型和权限。",
+    "addProject": "添加项目",
+    "permission": "权限",
+    "fullAccessTitle": "启用完全访问",
+    "fullAccessDescription": "通过消息应用在此项目新开的会话，将以完全访问权限运行。",
     "openConversation": "打开最近对话",
     "project": "默认项目",
-    "chooseProject": "选择项目",
-    "engine": "引擎",
     "device": "接收设备",
     "thisDevice": "当前电脑",
     "otherDevice": "其他电脑",
     "online": "在线",
     "offline": "离线，消息将在上线后处理",
-    "account": "账号",
     "bound": "已关联，仅本人可触发",
     "bindHint": "复制绑定消息，发到你与机器人的私聊。15 分钟内有效。",
     "copyCallback": "复制回调地址",
@@ -97,11 +103,6 @@
     "bindingCopied": "已复制。请把消息完整发给机器人。",
     "pairingFailed": "无法复制绑定消息，请重试。",
     "model": "模型",
-    "defaultModel": "跟随引擎默认模型",
-    "applyRouting": "应用",
-    "routingApplied": "已应用到本次连接",
-    "save": "保存",
-    "saved": "已保存",
     "saveFailed": "保存项目与模型失败，请重试。"
   }
 }

@@ -57,3 +57,11 @@ CREATE TABLE IF NOT EXISTS solo_im_deliveries (
     KEY ix_solo_im_delivery_queue (installation_id, state, received_at),
     KEY ix_solo_im_delivery_retention (received_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_im_project_preferences (
+    owner_id VARCHAR(64) NOT NULL,
+    project_key VARCHAR(64) NOT NULL,
+    working_dir VARCHAR(1024) NOT NULL,
+    preference_json JSON NOT NULL,
+    PRIMARY KEY (owner_id, project_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

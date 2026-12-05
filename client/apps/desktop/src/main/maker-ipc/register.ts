@@ -12920,13 +12920,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           : models.find(item => item.id === preferred.model) ?? models[0];
         const remoteHostId = deriveRemoteHostIdForWorkingDir(input.working_dir, undefined);
         if (!model || !remoteHostId) throw new Error('此项目或引擎当前不可用。');
+        if (input.working_dir === 'awb://default') {
+          const { awbEnsureWorkspaceNamed } = await import('../awb/fsBridge.js');
+          signal.throwIfAborted();
+          await awbEnsureWorkspaceNamed('default', { createIfMissing: true });
+        }
+        const permissionMode = permissionModeOrAsk(input.permission_mode);
+        const effort = input.effort && model.efforts?.includes(input.effort) ? input.effort : undefined;
         createOpts = {
           id: sessionId,
           agentKind: input.engine,
           workingDir: input.working_dir,
           remoteHostId,
           model: model.id,
-          permissionMode: 'ask',
+          permissionMode,
+          effort,
           source: input.channel_type,
           title: input.text.trim().split('\n')[0]?.slice(0, 60) || (input.channel_type === 'weaver' ? '泛微会话' : '钉钉会话'),
         };
@@ -12938,7 +12946,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             source: input.channel_type,
             agentKind: makerToDbAgentKind(input.engine),
             model: model.id,
-            permissionMode: 'ask',
+            permissionMode,
+            effort,
           }, Date.now()),
           title: createOpts.title,
         });

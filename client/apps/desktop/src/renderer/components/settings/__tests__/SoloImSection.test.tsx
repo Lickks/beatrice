@@ -3,15 +3,26 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SoloImSection } from '../SoloImSection';
-import type { SoloImConnection, SoloImSettings } from '../../../../shared/soloIm';
+import type { SoloImConnection, SoloImProjectPreference, SoloImSettings } from '../../../../shared/soloIm';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useProjectPickerOptions', () => ({
   useProjectPickerOptions: () => [{ name: '产品文档', path: 'awb://docs' }],
 }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
-  useAwbRemoteCatalog: () => ({ capabilities: { availableModels: [{ id: 'codex-model', displayName: 'Codex model' }] } }),
+  useAwbRemoteCatalog: () => ({ providers: [], capabilities: { availableModels: [{ id: 'codex-model', displayName: 'Codex model' }] } }),
 }));
+vi.mock('@/components/new-chat/ModelSelector', () => ({
+  ModelSelector: ({ ariaContext, onUnifiedSelect }: {
+    ariaContext: string; onUnifiedSelect(value: { engine: string; modelId: string; effort: string }): void;
+  }) => <button aria-label={ariaContext} onClick={() => onUnifiedSelect({ engine: 'codex', modelId: 'codex-model', effort: 'high' })}>Model</button>,
+}));
+vi.mock('@/components/new-chat/PermissionSelector', () => ({
+  PermissionSelector: ({ ariaContext, onPermissionModeChange }: {
+    ariaContext: string; onPermissionModeChange(value: string): void;
+  }) => <button aria-label={ariaContext} onClick={() => onPermissionModeChange('bypassPermissions')}>Permission</button>,
+}));
+vi.mock('@/components/awb/AwbCreateProjectDialog', () => ({ AwbCreateProjectDialog: () => null }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: async () => true }),
 }));
@@ -21,7 +32,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('connects with a selected project and opens a locally available recent conversation', async () => {
+it('configures project rows and connects from the credentials-only page', async () => {
   const connection: SoloImConnection = {
     id: 'tchi_test',
     channel_type: 'dingtalk',
@@ -48,8 +59,9 @@ it('connects with a selected project and opens a locally available recent conver
     connected = true;
     return connection;
   });
+  const saveProject = vi.fn(async (value: SoloImProjectPreference) => value);
   vi.stubGlobal('electronAPI', {
-    soloIm: { settings: async () => ({ platforms, connections: connected ? [connection] : [] }), connect },
+    soloIm: { settings: async () => ({ platforms, connections: connected ? [connection] : [], projects: [] }), connect, saveProject },
   });
   render(
     <MemoryRouter initialEntries={['/settings']}>
@@ -62,11 +74,15 @@ it('connects with a selected project and opens a locally available recent conver
   expect(await screen.findByRole('button', { name: /platform.dingtalk/ })).toBeTruthy();
   expect(screen.queryByLabelText('Client ID')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'solo.routing' }));
-  fireEvent.change(screen.getByLabelText('solo.project'), { target: { value: 'awb://docs' } });
-  fireEvent.change(screen.getByLabelText('solo.engine'), { target: { value: 'codex' } });
-  fireEvent.change(screen.getByLabelText('solo.model'), { target: { value: 'codex-model' } });
-  fireEvent.click(screen.getByRole('button', { name: 'solo.applyRouting' }));
-  await screen.findByText('solo.routingApplied');
+  expect(screen.getByText('solo.dialogue')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'solo.model · 产品文档' }));
+  await waitFor(() => expect(saveProject).toHaveBeenCalledWith({
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: 'high', permission_mode: 'ask',
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'solo.permission · 产品文档' }));
+  await waitFor(() => expect(saveProject).toHaveBeenLastCalledWith({
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: 'high', permission_mode: 'bypassPermissions',
+  }));
   fireEvent.click(screen.getByRole('button', { name: 'solo.back' }));
   fireEvent.click(screen.getByRole('button', { name: /platform.dingtalk/ }));
   const submit = screen.getByRole('button', { name: 'connect' });
@@ -77,7 +93,7 @@ it('connects with a selected project and opens a locally available recent conver
   fireEvent.click(submit);
   await waitFor(() => expect(connect).toHaveBeenCalledWith({
     channel_type: 'dingtalk', config: { app_key: 'app', app_secret: 'secret' },
-    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model',
+    working_dir: 'awb://default', engine: 'claude-code', model: null,
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'solo.openConversation' }));
   expect(screen.getByText('最近会话')).toBeTruthy();
@@ -91,7 +107,7 @@ it('copies the one-time message only when requested from the connected platform 
     soloIm: {
       pairing,
       settings: async () => ({
-        platforms: [{ type: 'weaver', fields: [], callback_url: '' }],
+        platforms: [{ type: 'weaver', fields: [], callback_url: '' }], projects: [],
         connections: [{ id: 'tchi_test', channel_type: 'weaver', bound: false, this_device: true,
           device_online: true, connection: { state: 'connected', error: '' } }],
       }),
