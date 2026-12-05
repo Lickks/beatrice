@@ -253,7 +253,6 @@ function ProjectRow({ name, description, value, save, catalogs }: {
           triggerVariant="field"
           popoverSide="bottom"
           dense
-          fastModeConfigurable={false}
           unifiedPanel
           unifiedAgents={IM_AGENTS}
           onUnifiedSelect={({ engine, modelId: model, effort }) => {
