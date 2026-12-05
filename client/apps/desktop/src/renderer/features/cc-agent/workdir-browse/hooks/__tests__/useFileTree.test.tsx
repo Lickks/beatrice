@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => {
     isDeviceTooOldError: vi.fn(() => false),
     listDir: vi.fn(),
     readFile: vi.fn(),
-    loadExpandedSet: vi.fn(() => new Set<string>()),
+    loadExpandedSet: vi.fn((_key: string) => new Set<string>()),
     onFileTreeEventFor: vi.fn(
       (_deviceId: string | null | undefined, cb: (event: FileTreeEvent) => void) => {
         eventCallbacks.push(cb);
@@ -70,6 +70,42 @@ describe('useFileTree refresh scheduling', () => {
     mocks.fileBrowserApiFor.mockReturnValue({ listDir: mocks.listDir, readFile: mocks.readFile });
     // clearAllMocks 不重置实现：用例自设的 loadExpandedSet 行为要在每个用例前复位。
     mocks.loadExpandedSet.mockImplementation(() => new Set<string>());
+  });
+
+  it('shows the AWB root before restoring this employee’s existing directories', async () => {
+    const workdir = 'awb://shared-project';
+    const expandedStorageKey = 'viewer-and-employee';
+    const root = deferred<DirEntry[]>();
+    const child = deferred<DirEntry[]>();
+    const directory = (relPath: string): DirEntry => ({
+      name: relPath.split('/').at(-1)!, relPath, type: 'directory', size: 0, mtimeMs: 1,
+    });
+    mocks.loadExpandedSet.mockImplementation(key =>
+      new Set(key === expandedStorageKey ? ['docs', 'docs/guide', 'deleted', 'deleted/subdir'] : []));
+    mocks.listDir.mockImplementation(({ relPath }) => {
+      if (!relPath) return root.promise;
+      return relPath === 'docs' ? child.promise : Promise.resolve([]);
+    });
+    const view = renderHook(({ scope }) => useFileTree({
+      workdir, expandedStorageKey: scope, remoteHostId: 'awb-employee:owner',
+    }), { initialProps: { scope: expandedStorageKey } });
+    const requested = () => mocks.listDir.mock.calls.map(([args]) => args.relPath);
+    expect(requested()).toEqual(['']);
+    act(() => { void view.result.current.refresh(); });
+    expect(requested()).toEqual(['']);
+    await act(async () => root.resolve([directory('docs')]));
+    expect(view.result.current.initialLoading).toBe(false);
+    expect(view.result.current.entries.get('')?.map(entry => entry.name)).toEqual(['docs']);
+    expect(requested()).toEqual(['', 'docs']);
+    await act(async () => child.resolve([directory('docs/guide')]));
+    expect(requested()).toEqual(['', 'docs', 'docs/guide']);
+    expect(mocks.saveExpandedSet).toHaveBeenCalledWith(expandedStorageKey, new Set(['', 'docs', 'docs/guide']));
+
+    mocks.listDir.mockClear();
+    view.rerender({ scope: 'viewer-and-other-employee' });
+    await waitFor(() => expect(view.result.current.initialLoading).toBe(false));
+    expect(requested()).toEqual(['']);
+    expect([...view.result.current.expanded]).toEqual(['']);
   });
 
   // PR #11392: two tabs can browse the same tree. Collapse must keep their listings

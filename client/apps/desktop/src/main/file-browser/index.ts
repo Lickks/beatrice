@@ -915,7 +915,6 @@ export function registerFileBrowserIpc(): void {
     }
     if (isAwbRemoteHostId(args.remoteHostId)) {
       try {
-        await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
         return await awbListDir(args.workdir, args.relPath ?? '');
       } catch (err) {
         // 目录不存在是预期状态（展开过的目录被删了），renderer 会自行收起它。
