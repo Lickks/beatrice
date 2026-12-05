@@ -449,3 +449,46 @@ class FeedbackUpdate(ControlBase):
     note_id: Mapped[int | None] = mapped_column(BigInteger)
     occurred_at: Mapped[str] = mapped_column(String(40), nullable=False)
     read_at: Mapped[str | None] = mapped_column(String(40))
+
+
+class SoloImConnection(ControlBase):
+    __tablename__ = "solo_im_connections"
+    __table_args__ = (Index("ix_solo_im_owner_device", "owner_id", "device_id"), {**_TABLE_ARGS})
+
+    installation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    engine: Mapped[str] = mapped_column(String(16), nullable=False)
+    working_dir: Mapped[str] = mapped_column(String(1024), nullable=False)
+    last_seen_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+
+class SoloImDelivery(ControlBase):
+    __tablename__ = "solo_im_deliveries"
+    __table_args__ = (
+        UniqueConstraint("installation_id", "external_id", name="uq_solo_im_external"),
+        Index("ix_solo_im_delivery_queue", "installation_id", "state", "received_at"),
+        Index("ix_solo_im_delivery_retention", "received_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    installation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    received_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    session_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    route_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    input_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    claim_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    claim_until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class SoloImProjectPreference(ControlBase):
+    __tablename__ = "solo_im_project_preferences"
+    __table_args__ = {**_TABLE_ARGS}
+
+    owner_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    working_dir: Mapped[str] = mapped_column(String(1024), nullable=False)
+    preference_json: Mapped[Any] = mapped_column(JSON, nullable=False)

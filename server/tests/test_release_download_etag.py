@@ -348,33 +348,57 @@ def test_manifest_etag_changes_on_publish_and_withdraw_drops_release(
     assert withdrawn.status_code == 404, withdrawn.text
     assert withdrawn.json()["code"] == "not_found"
 
-def test_shared_install_subnets_preserve_notices_and_block_package_transfers(release_app, tmp_path):
+def test_shared_update_routes_preserve_notices_and_block_http_package_transfers(release_app, tmp_path):
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
     app, store = release_app
     _publish_release(app, store, tmp_path, b"installer")
-    # Use the same trusted-proxy middleware as the deployment.
     wrapped = ProxyHeadersMiddleware(app, trusted_hosts=["172.19.0.1"])
     client = TestClient(wrapped, client=("172.19.0.1", 12345))
     headers = {"Authorization": "Bearer admin-test"}
-    set_subnets = "admin_client_release_set_shared_install_networks"
-    get_subnets = "admin_client_release_get_shared_install_networks"
+    set_rules = "admin_client_release_set_shared_update_rules"
+    get_rules = "admin_client_release_get_shared_update_rules"
     manifest_path = "/client-updates/manifest-win32-x64.json"
     package = "win32-x64/1.0.0/Beatrice.zip"
+    primary = r"\\fileserver\share"
+    specific = r"\\fileserver\branch\AI"
+    rules = [
+        {"network": "10.20.30.0/24", "platform": "win32-x64", "directory": primary},
+        {"network": "10.20.30.0/26", "platform": "win32-x64", "directory": specific},
+        {"network": "2001:db8:7::/64", "platform": "win32-x64", "directory": primary},
+        {"network": "10.20.31.0/24", "platform": "darwin-arm64", "directory": "/Volumes/share/AI"},
+    ]
 
-    def save(networks):
-        return client.post("/rpc", headers=headers, json={"method": set_subnets, "params": {"networks": networks}})
+    def save(value):
+        return client.post("/rpc", headers=headers, json={"method": set_rules, "params": {"rules": value}})
 
-    assert client.post("/rpc", headers=headers, json={"method": get_subnets}).json()["result"] == []
-    assert client.post("/rpc", json={"method": set_subnets, "params": {"networks": ""}}).status_code == 401
-    assert save("10.20.30.0/24\n2001:db8:7::/64").json()["result"] == ["10.20.30.0/24", "2001:db8:7::/64"]
-    for value in (None, "10.20.30.1/24", "10.20.30.0", "a" * 4097):
+    assert client.post("/rpc", headers=headers, json={"method": get_rules}).json()["result"] == []
+    assert client.post("/rpc", json={"method": set_rules, "params": {"rules": []}}).status_code == 401
+    assert save(rules).json()["result"] == rules
+    for value in (
+        None,
+        [rules[0]] * 257,
+        [rules[0], rules[0]],
+        [{**rules[0], "network": "10.20.30.1/24"}],
+        [{**rules[0], "directory": "C:\\local"}],
+        [{**rules[0], "directory": r"\\fileserver\share\..\other"}],
+        [{**rules[0], "directory": None}],
+        [{**rules[-1], "directory": "/Volumes/../etc"}],
+    ):
         assert save(value).status_code == 400
 
     regular = client.get(manifest_path, headers={"X-Forwarded-For": "10.20.31.8"})
-    assert regular.json()["app"]["hotfix"]["file"] == f"files/{package}"
+    regular_app = regular.json()["app"]
+    assert regular_app["hotfix"]["file"] == f"files/{package}"
+    assert "sharedDirectory" not in regular_app["hotfix"]
+    assert _download(client, package, {"X-Forwarded-For": "10.20.31.8"}).status_code == 200
 
-    for ip in ("10.20.30.8", "::ffff:10.20.30.8", "2001:db8:7::8"):
+    for ip, directory in (
+        ("10.20.30.8", specific),
+        ("::ffff:10.20.30.8", specific),
+        ("10.20.30.100", primary),
+        ("2001:db8:7::8", primary),
+    ):
         matched = {"X-Forwarded-For": ip}
         response = client.get(manifest_path, headers={**matched, "If-None-Match": regular.headers["etag"]})
         assert response.status_code == 200
@@ -382,15 +406,42 @@ def test_shared_install_subnets_preserve_notices_and_block_package_transfers(rel
         assert response.json()["app"] == {
             "version": "1.0.0",
             "releaseNotes": "notice/win32-x64/1.0.0.json",
-            "sharedInstallPath": "公共软件\\AI\\beatrice\\",
+            "hotfix": {**regular_app["hotfix"], "sharedDirectory": directory},
         }
-        assert client.get(f"/client-updates/{response.json()['app']['releaseNotes']}", headers=matched).status_code == 200
+        assert client.get(f"/client-updates/{regular_app['releaseNotes']}", headers=matched).status_code == 200
         for extra in ({}, {"Range": "bytes=0-1"}):
             blocked = _download(client, package, {**matched, **extra})
             assert blocked.status_code == 403
-            assert blocked.json()["code"] == "shared_install_required"
+            assert blocked.json()["code"] == "shared_update_required"
 
     direct = TestClient(wrapped, client=("10.20.30.8", 12345))
-    assert "hotfix" not in direct.get(manifest_path, headers={"X-Forwarded-For": "10.20.31.8"}).json()["app"]
-    assert save("").json()["result"] == []
+    hotfix = direct.get(manifest_path, headers={"X-Forwarded-For": "10.20.31.8"}).json()["app"]["hotfix"]
+    assert hotfix["sharedDirectory"] == specific
+    assert save([]).json()["result"] == []
     assert _download(client, package, {"X-Forwarded-For": "10.20.30.8"}).status_code == 200
+
+
+def test_existing_shared_install_rules_keep_bandwidth_block_until_path_is_configured(release_app, tmp_path):
+    from awb_cp.client_release import SETTINGS_KEY
+
+    app, store = release_app
+    _publish_release(app, store, tmp_path, b"installer")
+    state = store.get_platform_setting(SETTINGS_KEY)
+    del state["shared_update_rules"]
+    state["shared_install_networks"] = ["10.20.30.0/24"]
+    store.set_platform_setting(SETTINGS_KEY, state, updated_by="admin")
+
+    releases = app.state.client_releases
+    rules = releases.shared_update_rules()
+    assert len(rules) == 4
+    assert all(rule["directory"] is None for rule in rules)
+    manifest = releases.manifest("win32-x64", "10.20.30.8")["app"]
+    assert manifest["sharedInstallPath"] == "公共软件\\AI\\beatrice\\"
+    assert "hotfix" not in manifest
+    direct = TestClient(app, client=("10.20.30.8", 12345))
+    assert _download(direct, "win32-x64/1.0.0/Beatrice.zip").status_code == 403
+
+    windows = next(rule for rule in rules if rule["platform"] == "win32-x64")
+    windows["directory"] = r"\\fileserver\share"
+    releases.set_shared_update_rules(rules)
+    assert releases.manifest("win32-x64", "10.20.30.8")["app"]["hotfix"]["sharedDirectory"] == windows["directory"]

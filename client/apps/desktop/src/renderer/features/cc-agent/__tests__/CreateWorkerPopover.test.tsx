@@ -157,6 +157,10 @@ vi.mock('@/hooks/useDeviceProviders', () => ({
   }),
 }));
 
+vi.mock('@/lib/awbImportLocalProject', () => ({
+  importLocalProjectToAwb: async () => ({ ok: true, imported: { workingDir: 'awb://imported' } }),
+}));
+
 vi.mock('@/lib/sidebarWindow', () => ({
   isSidebarWindow: () => mocks.sidebarWindow,
 }));
@@ -294,6 +298,7 @@ describe('CreateWorkerPopover', () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     window.localStorage.clear();
     resetProviderModelMemoryForTest();
   });
@@ -350,6 +355,57 @@ describe('CreateWorkerPopover', () => {
       expect(last?.agent).toBe('claude-code');
       expect(last?.providers.map((provider) => provider.id)).toEqual(['awb-server']);
       expect(last?.capabilities?.availableModels.map((item) => item.id)).toEqual(['claude-sonnet-5-5']);
+    });
+
+    it('offers the Solo project actions and selects the imported folder for the Worker', async () => {
+      mocks.awbProductMode = true;
+      mocks.awbCatalog['claude-code'] = serverClaudeCatalog();
+      mocks.modelsByAgent['claude-code'] = [model('claude-sonnet-5-5')];
+      const onCreate = vi.fn();
+      render(<MemoryRouter><CreateWorkerPopover open workingDir="awb://project" onClose={vi.fn()} onCreate={onCreate} /></MemoryRouter>);
+
+      fireEvent.click(screen.getByRole('button', { name: 'awb://project' }));
+      const actions = screen.getAllByRole('button', {
+        name: /^ccAgent.sidebar.(blankProject.title|addProjectLocal|addProjectRemote)$/,
+      });
+      expect(actions.map(action => action.textContent)).toEqual([
+        'ccAgent.sidebar.blankProject.title', 'ccAgent.sidebar.addProjectLocal', 'ccAgent.sidebar.addProjectRemote',
+      ]);
+      fireEvent.click(actions[1]!);
+      await screen.findByRole('button', { name: 'awb://imported' });
+      expect(onCreate).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
+      await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ workingDir: 'awb://imported' })));
+    });
+
+    it('sets the newly registered SSH project on the Worker and omits worktree creation', async () => {
+      mocks.awbProductMode = true;
+      mocks.awbCatalog['claude-code'] = serverClaudeCatalog();
+      mocks.modelsByAgent['claude-code'] = [model('claude-sonnet-5-5')];
+      const onCreate = vi.fn();
+      const responses: Record<string, unknown> = {
+        ssh_host_list: { hosts: [{ id: 'ssh-host' }] },
+        ssh_fs_list: { path: '/srv/new', entries: [] },
+        ssh_fs_stat: { type: 'dir', path: '/srv/new' },
+        ssh_project_add: {},
+      };
+      const rpc = vi.fn(async (method: string) => ({ result: responses[method] }));
+      vi.stubGlobal('electronAPI', { awb: { rpc } });
+      render(<MemoryRouter><CreateWorkerPopover open workingDir="awb://project" onClose={vi.fn()} onCreate={onCreate} /></MemoryRouter>);
+
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'awb://project' }));
+      fireEvent.click(screen.getByRole('button', { name: 'ccAgent.sidebar.addProjectRemote' }));
+      await screen.findByDisplayValue('/srv/new');
+      fireEvent.click(screen.getByRole('button', { name: 'settings.remoteControl.awbHosts.browseDialog.add' }));
+      await screen.findByRole('button', { name: 'ssh://ssh-host/srv/new' });
+      expect(rpc).toHaveBeenCalledWith('ssh_project_add', { host: 'ssh-host', dir: '/srv/new' });
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(onCreate).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
+      await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ workingDir: 'ssh://ssh-host/srv/new' })));
+      expect(onCreate.mock.calls[0]?.[0]).not.toHaveProperty('worktree');
     });
 
     it('keeps device-link worker forms on the controlled device list in AWB product mode', () => {

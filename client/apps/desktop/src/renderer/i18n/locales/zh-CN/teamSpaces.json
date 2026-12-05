@@ -116,6 +116,11 @@
     "autoArchiveDays": "{{count}} 天后"
   },
   "members": {
+    "employeeFullAccess": "数字员工工位完整权限",
+    "grantEmployeeAccess": "授予数字员工工位完整权限",
+    "revokeEmployeeAccess": "收回数字员工工位完整权限",
+    "grantEmployeeAccessDesc": "{{name}} 对本来就能调用的数字员工，可以查看其完整工位。运行可访问员工的工作资料和已授权资源。",
+    "revokeEmployeeAccessDesc": "{{name}} 将恢复使用普通管理员权限。依赖这项授权的未结束运行会停止。",
     "tab": "成员",
     "addTitle": "添加成员",
     "done": "完成",

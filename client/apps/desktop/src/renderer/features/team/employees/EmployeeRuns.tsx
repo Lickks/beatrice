@@ -78,7 +78,10 @@ function useRunFormat(live: boolean) {
         ? ''
         : d.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     },
-    trigger: (run: EmployeeRun) => tr(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source }),
+    trigger: (run: EmployeeRun) => {
+      const source = tr(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source });
+      return run.employee_full_access ? `${source} · ${tr('employeeFullAccess')}` : source;
+    },
   };
 }
 

@@ -912,6 +912,10 @@ class CodexHost:
         else:
             scope.user_settings.apply_codex(scope.home, op, scope.disabled_paths)
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
+            if scope.shared_home is not None:
+                from awb_common.team_runtime import employee_home_env
+
+                child_env.update(employee_home_env(scope.shared_home, private_home=scope.home))
 
         # 订阅模式：daemon 起来后经 JSON-RPC 拿平台 token（托管模式，见 codex_auth），
         # 不落 operator 能碰的盘、不进 env。先取到手再 spawn——没有身份就不起（fail closed）。
@@ -956,7 +960,9 @@ class CodexHost:
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=daemon_dir,
                                  scoped_memory_bind=scope.memory_bind,
                                  scoped_chat_dir=scope.chat_dir,
-                                 scoped_team_git_objects=scope.git_objects)
+                                 scoped_team_git_objects=scope.git_objects,
+                                 shared_employee_home=scope.shared_home,
+                                 scoped_workspace_reads=scope.workspace_reads)
 
         try:
             proc = spawn_as_operator(

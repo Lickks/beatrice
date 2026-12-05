@@ -80,6 +80,7 @@ export interface AwbJsonRequestOptions {
   authenticated?: boolean;
   body?: Record<string, unknown>;
   timeoutMs?: number;
+  maxResponseBytes?: number;
 }
 
 // ── E2d: per-origin keep-alive agent pool ─────────────────────────────────────
@@ -377,6 +378,7 @@ export class AwbHttpClient {
           method: options.method ?? 'GET', headers,
           body: options.body === undefined ? null : JSON.stringify(options.body),
           signal: controller.signal,
+          maxResponseBytes: options.maxResponseBytes,
         });
         if (r.status < 200 || r.status >= 300 || !r.json) {
           throw new AwbHttpError(r.json?.error || `request failed (${r.status})`,

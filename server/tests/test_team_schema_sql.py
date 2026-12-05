@@ -150,3 +150,95 @@ def test_startup_enables_host_tools_for_existing_employees():
     with harness.store.engine.connect() as conn:
         assert conn.execute(text("SELECT host_enabled FROM team_employees WHERE user_id = :id"),
                             {"id": employee}).scalar_one() == 1
+
+
+def test_workspace_facts_rebuilds_legacy_private_scope_and_tracks_run_updates() -> None:
+    from sqlalchemy import create_engine, text
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team.models import TeamRun
+    from awb_cp.team.project_access import private_workspace_scope
+
+    engine = create_engine("sqlite://", future=True)
+    store = ControlStore(engine=engine)
+    with store._session() as session:
+        session.add(TeamRun(
+            id="old", employee_id="e", space_id="s", engine="codex", created_at="time", status="completed",
+            kind="chat", chat_id="removed-chat", work_dir="/data/e/workspaces/LegacyDir/nested",
+            context_json={"chat_dispatch": {"workspace": {"workspace": "legacydir", "type": "svn"}}},
+        ))
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM team_run_workspace_facts"))
+        connection.execute(text("UPDATE schema_meta SET version=14 WHERE component='control-plane'"))
+
+    for _ in range(2):
+        store = ControlStore(engine=engine)
+        with store._session() as session:
+            assert private_workspace_scope(session, "e") == (frozenset({"legacydir", "LegacyDir"}), True)
+    with store._session() as session:
+        run = session.get(TeamRun, "old")
+        run.work_dir = "/data/e/workspaces/team-chat-new"
+        run.context_json = {}
+        assert private_workspace_scope(session, "e") == (frozenset(), False)
+
+
+def test_workspace_facts_follow_live_automation_and_project_links() -> None:
+    from sqlalchemy import create_engine
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team import models as tm
+    from awb_cp.team.workspace_facts import has_hidden_run, project_scope
+
+    store = ControlStore(engine=create_engine("sqlite://"))
+    with store._session() as session:
+        automation = tm.TeamAutopilot(id="automation", space_id="s", title="Run", assignee_id="e",
+                                      project_id="current", created_by="person", created_at="time", updated_at="time")
+        run_record = tm.TeamAutopilotRun(id="trigger", autopilot_id=automation.id, project_scope_json=["recorded"],
+                                        source="manual", status="completed", triggered_at="time", created_at="time")
+        run = tm.TeamRun(id="run", employee_id="e", space_id="s", engine="codex", created_at="time",
+                         status="completed", kind="autopilot", autopilot_run_id=run_record.id,
+                         work_dir="/data/e/workspaces/repo/subdir", lock_key="svn:e:repo",
+                         context_json={"access_project_ids": ["from-dispatch"], "runtime_workspace": "other"})
+        session.add_all([automation, run_record, run])
+        for project in ("current", "recorded", "from-dispatch"):
+            assert has_hidden_run(session, "e", {project})
+            assert project_scope(session, "e", {project}) == ({"repo", "other"}, True)
+            assert project_scope(session, "e", {project}, "repo") == ({"repo"}, False)
+        automation.project_id = None
+        run_record.project_scope_json = []
+        assert not has_hidden_run(session, "e", {"current", "recorded"})
+        session.delete(run)
+        assert not has_hidden_run(session, "e", {"from-dispatch"})
+
+
+def test_workspace_facts_track_context_replaced_from_an_older_session() -> None:
+    from sqlalchemy import create_engine
+
+    from awb_cp.control_store import ControlStore
+    from awb_cp.team.models import TeamRun
+    from awb_cp.team.workspace_facts import has_hidden_run
+
+    store = ControlStore(engine=create_engine("sqlite://"))
+    with store._session() as session:
+        session.add(TeamRun(id="run", employee_id="e", space_id="s", engine="codex", created_at="time",
+                            status="completed", context_json={"access_project_ids": ["private"]}))
+    with store._session() as stale:
+        older = stale.get(TeamRun, "run")
+        with store._session() as concurrent:
+            concurrent.get(TeamRun, "run").context_json = {}
+        older.context_json = {**older.context_json, "native_turns": ["response"]}
+        assert has_hidden_run(stale, "e", {"private"})
+
+
+def test_v15_startup_refuses_missing_workspace_facts_table() -> None:
+    import pytest
+    from sqlalchemy import create_engine, text
+
+    from awb_cp.control_store import ControlStore, ControlStoreError
+
+    engine = create_engine("sqlite://")
+    ControlStore(engine=engine)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE team_run_workspace_facts"))
+    with pytest.raises(ControlStoreError, match="missing team_run_workspace_facts"):
+        ControlStore(engine=engine)

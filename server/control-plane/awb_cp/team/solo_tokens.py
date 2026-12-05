@@ -43,7 +43,7 @@ SOLO_TOKEN_PREFIX = "tst_"  # 令牌形如 tst_<随机串>，工具入口据此�
 SOLO_TOKEN_TTL_SEC = 7 * 24 * 3600
 #: 不针对某个团队空间的工具：不要 ``space`` 参数，也不用先选空间
 SPACELESS_TOOLS = frozenset({"space_list", "space_create", "node_usage_get", "user_profile_get", "user_profile_update", "template_list",
-                             "template_get"})
+                             "template_get", "solo_im_list"})
 
 
 def solo_enabled(session: Session, user_id: str) -> bool:

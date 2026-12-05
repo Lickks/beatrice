@@ -2319,6 +2319,16 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         } & {source for _flag, source, _dest in binds}
         assert ["--tmpfs", "/tmp"] == command[command.index("/tmp") - 1:command.index("/tmp") + 1]
 
+        command = build_bwrap_command(op, [engine], **options, scoped_workspace_reads=(private_workspace,))
+        mount = command.index(str(private_workspace))
+        assert command[mount - 1:mount + 2] == [
+            "--ro-bind", str(private_workspace), str(scoped_root / "home" / "workspaces" / private_workspace.name),
+        ]
+        private_chat_workspace = workspace.with_name("team-chat-denied")
+        private_chat_workspace.mkdir(exist_ok=True)
+        with pytest.raises(IsolationError, match="invalid Team workspace read mount"):
+            build_bwrap_command(op, [engine], **options, scoped_workspace_reads=(private_chat_workspace,))
+
     alias = chat.with_name("alias")
     alias.symlink_to(chat, target_is_directory=True)
     for invalid in (chat.parent, chat.parent.parent, alias, chat.parent / ".." / "chats" / chat.name):
@@ -2335,6 +2345,47 @@ def test_team_runtime_bwrap_binds_only_selected_paths(tmp_path: Path) -> None:
         build_bwrap_command(op, ["codex"], **(options | {
             "extra_tmp_bind_pairs": [(str(socket_dir.parent), "/tmp/other")],
         }))
+
+
+def test_team_shared_home_permits_writes_and_respects_readonly_mounts(tmp_path: Path) -> None:
+    from awb_common.team_runtime import employee_shared_home
+
+    personal = tmp_path / "operators" / "alice"
+    home = personal / "home"
+    work = personal / "workspaces" / "current"
+    scope = tmp_path / "team-runtime" / "alice" / "scope"
+    shared_home = employee_shared_home(personal)
+    for directory in (home, work, scope / "home", shared_home):
+        directory.mkdir(parents=True)
+    for name in (".agents", ".claude", ".codex", ".m2", ".xdt-server"):
+        (scope / "home" / name).mkdir()
+        (shared_home / name).mkdir()
+    (shared_home / "opt").mkdir()
+    op = make_operator(personal_root=str(personal), home_dir=str(home))
+    options = {"cwd": work, "uid": 30001, "gid": 30001, "shared_employee_home": shared_home}
+
+    runtime = {**options, "scoped_root": scope, "scoped_base": scope.parent.parent}
+    for engine in ("claude", "codex"):
+        argv = build_bwrap_command(op, [engine], **runtime)
+        idx = argv.index(str(shared_home))
+        assert argv[idx - 1:idx + 2] == ["--bind", str(shared_home), str(shared_home)]
+    readonly = build_bwrap_command(op, ["claude"], **runtime, readonly_personal=True)
+    idx = readonly.index(str(shared_home))
+    assert readonly[idx - 1:idx + 2] == ["--ro-bind", str(shared_home), str(shared_home)]
+    for name in (".m2", ".xdt-server"):
+        idx = argv.index(str(scope / "home" / name))
+        assert argv[idx - 1:idx + 2] == ["--bind", str(scope / "home" / name), str(shared_home / name)]
+    legacy_tool = argv.index(str(home / "opt"))
+    assert argv[legacy_tool - 2:legacy_tool + 1] == ["--ro-bind", str(shared_home / "opt"), str(home / "opt")]
+    assert str(home / ".ssh") not in argv
+    assert ("--bind", str(home), str(home)) not in list(zip(argv, argv[1:], argv[2:]))
+
+    terminal = build_bwrap_command(op, ["bash"], **options, include_agent_tools=False, writable_root=work)
+    idx = terminal.index(str(shared_home))
+    assert terminal[idx - 1:idx + 2] == ["--bind", str(shared_home), str(shared_home)]
+    with pytest.raises(IsolationError, match="invalid Team shared HOME"):
+        build_bwrap_command(op, ["bash"], **{**options, "shared_employee_home": home},
+                            include_agent_tools=False, writable_root=work)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="需要 POSIX 路径")

@@ -38,6 +38,7 @@ test('草稿和发布只上传一次，发布后核对双平台清单、公告�
   let publishes = 0;
   let ranges = 0;
   let notices = 0;
+  let sharedDirectory;
   const server = createServer(async (req, res) => {
     const info = new URL(req.url, 'http://localhost');
     const reply = json => res.end(JSON.stringify(json));
@@ -83,7 +84,8 @@ test('草稿和发布只上传一次，发布后核对双平台清单、公告�
         return reply({ version });
       }
       const platform = info.pathname.match(/manifest-(.+)\.json$/)[1];
-      return reply({ app: { version, hotfix: release.assets[platform], releaseNotes: `notice/${platform}/${version}.json` } });
+      const hotfix = { ...release.assets[platform], sharedDirectory };
+      return reply({ app: { version, hotfix, releaseNotes: `notice/${platform}/${version}.json` } });
     } catch (error) {
       res.statusCode = 500;
       return reply({ error: error.message });
@@ -107,9 +109,12 @@ test('草稿和发布只上传一次，发布后核对双平台清单、公告�
   assert.equal(release.status, 'draft');
   assert.equal(uploads, 2);
   await updateRelease({ ...config, target: 'publish' }, out);
+  sharedDirectory = '/Volumes/client-updates';
   await updateRelease({ ...config, target: 'publish' }, out);
   assert.equal(uploads, 2);
   assert.equal(publishes, 1);
-  assert.equal(ranges, 4);
+  assert.equal(ranges, 2);
+  const report = JSON.parse(await fs.readFile(path.join(out, 'publish-report.json'), 'utf8'));
+  assert.equal(report.verification['darwin-arm64'].sharedDirectory, sharedDirectory);
   assert.equal(notices, 4);
 });

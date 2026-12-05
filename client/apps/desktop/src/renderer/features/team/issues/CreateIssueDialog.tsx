@@ -836,6 +836,7 @@ export function CreateIssueDialog({
         {hiddenFields.map((f) => (
           <DropdownMenuItem
             key={f}
+            className="gap-2"
             onSelect={() => fieldMenu.queueSelection(f)}
           >
             {menuIcon[f]}

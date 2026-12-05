@@ -3,7 +3,7 @@
  * ===========================================================================
  * 角标点规范(UI rule — 新增/调整带"提醒/状态点"的 UI 时统一遵循):
  *
- *   颜色:由 `tone` 选语义色(三态,均走主题 token,小圆点 hue 豁免)。
+ *   颜色:由 `tone` 选语义色(走主题 token,小圆点 hue 豁免)。
  *   全端统一色表 —— 侧栏列表行 / 置顶卡片 / rail 瓷砖 / 自动化入口 / 灵动岛
  *   同一套语义:
  *     • done(默认)→ 绿 `--card-status-done`:任务完成有未读结果(普通与定时任务
@@ -11,6 +11,7 @@
  *     • awaiting   → TapTap 蓝 `--card-status-awaiting`:等待用户回复/选择(Claude
  *       权限 / AskUserQuestion / 计划审阅;Codex 无此态)。与灵动岛 needs-interaction 同色。
  *     • error      → 红 `--card-status-error`:任务出错(终止错误)。红专职表示出错。
+ *     • muted     → 灰色:免打扰会话仍有未读，使用静态小点。
  *   running 不走本组件:橙(Thinking Orange)专职表达"正在跑"(vendor mark 呼吸 /
  *   spinner),不再用于任何"完成"语义。不用黑/前景色。
  *
@@ -35,14 +36,15 @@
 import { cn } from '@/lib/utils';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
 
-/** 展示用 tone == store 的 AttentionKind(done/awaiting/error),不再有派生档。 */
-export type DotTone = AttentionKind;
+/** 免打扰只改变显示色，保留实际的未读类型。 */
+export type DotTone = AttentionKind | 'muted';
 
 /** tone → 背景色 token。 */
 const TONE_BG: Record<DotTone, string> = {
   done: 'bg-[var(--card-status-done)]',
   awaiting: 'bg-[var(--card-status-awaiting)]',
   error: 'bg-[var(--card-status-error)]',
+  muted: 'bg-[var(--text-secondary)]',
 };
 
 export interface AttentionDotProps {
@@ -60,11 +62,12 @@ export function AttentionDot({ breathing = false, size = 6, tone = 'done', class
   return (
     <span
       aria-hidden
+      data-attention-tone={tone}
       style={{ width: size, height: size }}
       className={cn(
         'shrink-0 rounded-full',
         TONE_BG[tone],
-        breathing && 'session-card-dot',
+        breathing && tone !== 'muted' && 'session-card-dot',
         className,
       )}
     />

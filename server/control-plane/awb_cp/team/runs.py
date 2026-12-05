@@ -48,6 +48,8 @@ from awb_cp.team.core import (
     TeamNotFound,
     authenticate_node,
     can_invoke_employee,
+    has_full_employee_workspace_access,
+    run_has_full_employee_workspace_access,
     can_view_employee,
     display_name,
     deadline_delay,
@@ -362,6 +364,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "autopilot_run_id": run.autopilot_run_id,
         "status": run.status,
         "trigger_source": run.trigger_source,
+        "employee_full_access": run_has_full_employee_workspace_access(run),
         "trigger_comment_id": run.trigger_comment_id,
         "coalesced_comment_ids": list(run.coalesced_comment_ids_json or []),
         "trigger_summary": run.trigger_summary,
@@ -535,12 +538,18 @@ class RunService:
         continuation_of: tm.TeamRun | None = None,
         inherit_host: bool = True,
         issue_host_handoff: bool = False,
+        directly_requested: bool = False,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
             return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
         context = dict(context or {})
         context.pop("usage_squad_id", None)
+        context.pop("employee_full_access", None)
+        context.pop("full_employee_workspace", None)
+        full_access = directly_requested and has_full_employee_workspace_access(session, employee, originator_user_id)
+        if full_access:
+            context["full_employee_workspace"] = True
         source = continuation_of
         host_source = None
         if desktop_host.same_continuation(
@@ -620,6 +629,8 @@ class RunService:
                 query = query.where(tm.TeamRun.context_json["workflow_handoff_revision"].as_integer() == handoff_revision)
             pending = session.scalars(query.order_by(tm.TeamRun.created_at.desc()).limit(1).with_for_update()).first()
             if pending is not None and (str((pending.context_json or {}).get("head_sha") or "") != head_sha
+                                        or run_has_full_employee_workspace_access(pending) != full_access
+                                        or (full_access and pending.originator_user_id != originator_user_id)
                                         or desktop_host.bound_device(pending) != device
                                         or (device is not None and pending.originator_user_id != originator_user_id)
                                         or (workflow_step is not None and pending.workflow_step != workflow_step)):
@@ -838,7 +849,7 @@ class RunService:
             originator_user_id=originator_user_id, rerun_of_run_id=run.id, workflow_step=run.workflow_step,
             autopilot_run_id=run.autopilot_run_id, goal_id=run.goal_id,
             delegated_from_run_id=run.delegated_from_run_id, handoff_source_run_id=run.handoff_source_run_id,
-            force_fresh_session=fresh,
+            force_fresh_session=fresh, directly_requested=actor_type == ACTOR_MEMBER,
         )
 
     def rerun_issue(self, session: Session, issue: tm.TeamIssue, *, actor_type: str, actor_id: str,
@@ -864,7 +875,8 @@ class RunService:
                              cancelled_by_type=actor_type, cancelled_by_id=actor_id or None)
         result = self.enqueue(session, employee_id=employee.user_id, trigger_source="rerun", issue_id=issue.id,
                               is_leader=squad is not None, squad_id=squad.id if squad else None,
-                              originator_user_id=originator_user_id, force_fresh_session=True)
+                              originator_user_id=originator_user_id, force_fresh_session=True,
+                              directly_requested=actor_type == ACTOR_MEMBER)
         from awb_cp.team.inbox import archive_on_agent_trigger
         archive_on_agent_trigger(session, issue, actor_type, actor_id, result)
         return result
@@ -872,6 +884,10 @@ class RunService:
     def steer(self, session: Session, run: tm.TeamRun, comment: tm.TeamComment, author_id: str) -> tm.TeamRunSupplement | None:
         """把评论绑成运行中这一轮的插话（人在评论框里选的，或数字员工 @ 它）；运行不在跑就返回 None（调用方走普通触发）。"""
         if run.status != "running":
+            return None
+        employee = session.get(tm.TeamEmployee, run.employee_id)
+        full_access = employee is not None and has_full_employee_workspace_access(session, employee, author_id)
+        if run_has_full_employee_workspace_access(run) != full_access or (full_access and author_id != run.originator_user_id):
             return None
         employee = session.get(tm.TeamEmployee, author_id)
         row = tm.TeamRunSupplement(
@@ -1140,11 +1156,20 @@ class RunService:
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         from awb_cp.team.vcs import space_gitlab_hosts
 
+        full_access = run_has_full_employee_workspace_access(run)
+        if full_access:
+            blocked, ssh_denied = access.employee_workspace_scope(session, employee)
+            run.context_json = {**(run.context_json or {}), "workspace_read_scope": {
+                "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied,
+            }}
         machines = self._project_machines(session, run, employee)
         run.context_json = {
             **(run.context_json or {}),
             "ssh_resource_ids": {m["resource_id"]: self._ssh_target_identity(m) for m in machines},
         }
+        memory_scope = spec.get("memory_scope", "")
+        if full_access and memory_scope:
+            memory_scope = f"{memory_scope}-employee-workspace-{run.originator_user_id}"
         payload = {
             # 团队空间连过的 GitLab：节点检出 Git 项目时把员工的 GITLAB_TOKEN 发给这些主机
             "gitlab_hosts": space_gitlab_hosts(session, run.space_id),
@@ -1166,17 +1191,18 @@ class RunService:
             "fresh_prompt": fresh_built.get("prompt", ""),
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
+            "employee_access_user_id": run.originator_user_id if full_access else None,
             "skills": skill_payload,
             "selected_skill_ids": [s for s in built.get("selected_skill_ids", []) if s in skill_names],
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）
             "coauthor": co_author_trailer(session, run),
-            "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
-            # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
+            "memory": {"enabled": bool(employee.memory_enabled), "scope_key": memory_scope},
             "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled),
                               "host": bool(employee.host_enabled) and desktop_host.bound_device(run) is not None,
                               "browser": desktop_host.bound_device(run) is not None},
+            "workspace_read_scope": (run.context_json or {}).get("workspace_read_scope") if full_access else None,
             "ssh_machines": [
                 {k: v for k, v in m.items() if k in ("host_id", "label", "dir")}
                 for m in machines if m["kind"] == "ssh"
@@ -1199,6 +1225,11 @@ class RunService:
         principals = access.for_run(session, run)
 
         def from_run(source: tm.TeamRun, resume: dict[str, Any]) -> dict[str, Any] | None:
+            if (source.context_json or {}).get("employee_full_access") is True:
+                return None
+            elevated = run_has_full_employee_workspace_access(source)
+            if elevated != run_has_full_employee_workspace_access(run) or (elevated and source.originator_user_id != run.originator_user_id):
+                return None
             previous = source.context_json or {}
             if workspace:
                 recorded = previous.get("runtime_workspace")
@@ -1467,12 +1498,26 @@ class RunService:
         elif run.autopilot_run_id:
             project_id = self._autopilot_project(session, run)
         projects = self.ctx.services.get("projects")
-        if not project_id or projects is None or not access.allows(
-            session, run.space_id, project_id, access.for_run(session, run)
-        ):
+        if projects is None:
             return []
+        project_ids = []
+        if project_id and access.allows(session, run.space_id, project_id, access.for_run(session, run)):
+            project_ids.append(project_id)
+        scope = (run.context_json or {}).get("workspace_read_scope")
+        if run_has_full_employee_workspace_access(run) and scope is not None and not scope["ssh_denied"]:
+            # 拓展至员工用过且仍有权访问的项目；当前任务项目的默认主机仍排在第一位。
+            principals = access.member(employee.owner_id)
+            prior_projects = set()
+            for prior in session.scalars(select(tm.TeamRun).where(
+                tm.TeamRun.employee_id == employee.user_id, tm.TeamRun.chat_id.is_(None),
+                tm.TeamRun.started_at.is_not(None),
+            )):
+                prior_projects.update(access.run_projects(session, prior))
+            project_ids.extend(pid for pid in sorted(prior_projects - set(project_ids))
+                               if access.allows(session, run.space_id, pid, principals))
         out = []
-        for r in projects.project_resources(session, project_id):
+        seen_hosts: set[str] = set()
+        for r in (resource for pid in project_ids for resource in projects.project_resources(session, pid)):
             if r.kind not in {"ssh", "svn"}:
                 continue
             ref = dict(r.ref_json or {})
@@ -1481,7 +1526,8 @@ class RunService:
                 item["secret"] = r.secret
                 if ref.get("ssh_fingerprint"):
                     item["fingerprint"] = ref["ssh_fingerprint"]
-            if item.get("host_id"):
+            if item.get("host_id") and item["host_id"] not in seen_hosts:
+                seen_hosts.add(item["host_id"])
                 out.append({**item, "resource_id": r.id, "kind": r.kind,
                             "label": r.label or ref.get("host_label") or ""})
         return out
@@ -2074,6 +2120,17 @@ class RunService:
 
     @staticmethod
     def access_failure(session: Session, run: tm.TeamRun) -> tuple[str, str] | None:
+        context = run.context_json or {}
+        if context.get("employee_full_access") is True:
+            return "invocation_not_allowed", "the previous employee grant is no longer supported"
+        if run_has_full_employee_workspace_access(run):
+            employee = session.get(tm.TeamEmployee, run.employee_id)
+            if employee is None or not has_full_employee_workspace_access(session, employee, run.originator_user_id):
+                return "invocation_not_allowed", "full employee workspace access was withdrawn"
+            if captured := context.get("workspace_read_scope"):
+                blocked, ssh_denied = access.employee_workspace_scope(session, employee)
+                if set(blocked) - set(captured["blocked_workspaces"]) or (ssh_denied and not captured["ssh_denied"]):
+                    return "project_access_blocked", "employee workspace access changed"
         principals = access.for_run(session, run)
         if not principals:
             return "invocation_not_allowed", "the digital employee is no longer available"

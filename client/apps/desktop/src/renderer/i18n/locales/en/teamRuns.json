@@ -1,4 +1,5 @@
 {
+  "employeeFullAccess": "Full employee workspace access",
   "contextReceipt": {
     "available": "Available to the runtime",
     "source": {

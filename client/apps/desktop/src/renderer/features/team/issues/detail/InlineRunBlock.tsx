@@ -10,7 +10,7 @@
  * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
  * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 行（合并行算一行），「显示更早」每次多 12 行。
  */
-import { AlertCircle, Brain, CheckCircle2, ChevronRight, Clock, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
+import { AlertCircle, Ban, Brain, CheckCircle2, ChevronRight, Clock, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -62,9 +62,15 @@ function stepSummary(items: TranscriptItem[], t: (key: string) => string): strin
 /**
  * 这个任务上该在评论串里画运行块的运行：进行中的（已延后的不算，它还没开始）；
  * 失败的只在时间线里没有对应「运行报错」系统评论、且是该数字员工最近一次运行时才画（要给重试）。
+ * 已开始且被成员停止的运行保留在已加载的原评论串里。
  * 完成后没有发出评论、仍有最终输出的运行也出现在时间线。
  */
-export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>, unreadRunId?: string | null): TeamRun[] {
+export function inlineRunsOf(
+  runs: TeamRun[],
+  sourceRunIds: ReadonlySet<string>,
+  unreadRunId?: string | null,
+  commentRoots?: ReadonlyMap<string, string>,
+): TeamRun[] {
   const newest = new Map<string, string>();
   for (const r of runs) {
     const cur = newest.get(r.employee_id);
@@ -75,6 +81,12 @@ export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>,
       if (r.id === unreadRunId) return true;
       if (r.status === 'completed') return Boolean(r.timeline_output) && !sourceRunIds.has(r.id);
       if (r.status === 'failed') return !sourceRunIds.has(r.id) && newest.get(r.employee_id) === r.created_at;
+      if (r.status === 'cancelled') {
+        // 与服务端对已启动运行的人工停止判定一致（RunService.delivery_allowed）。
+        return r.cancelled_by_type === 'member' && r.failure_reason === 'cancelled' && Boolean(
+          r.started_at && r.trigger_comment_id && commentRoots?.has(r.trigger_comment_id),
+        );
+      }
       return r.status !== 'deferred' && isActiveRun(r);
     })
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -111,7 +123,7 @@ export const InlineRunBlock = memo(function InlineRunBlock({ run, onChanged, tag
         ? t('inline.starting')
         : run.status === 'waiting_local_directory'
           ? t('inline.waitingDirectory')
-          : run.status === 'completed' ? t('status.completed')
+          : run.status === 'completed' || run.status === 'cancelled' ? t(`status.${run.status}`)
             : (stepSummary(items, t as (key: string) => string) ?? t('inline.waitingResponse'));
   const stepLabel = items.length > 0 ? t('inline.steps', { count: items.length }) : '';
   const rows = useMemo(() => groupInlineSteps(items), [items]);
@@ -140,6 +152,8 @@ export const InlineRunBlock = memo(function InlineRunBlock({ run, onChanged, tag
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           ) : run.status === 'completed' ? (
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          ) : run.status === 'cancelled' ? (
+            <Ban className="h-3.5 w-3.5 shrink-0" aria-hidden />
           ) : run.status === 'running' || run.status === 'dispatched' ? (
             <Spinner size={14} />
           ) : (

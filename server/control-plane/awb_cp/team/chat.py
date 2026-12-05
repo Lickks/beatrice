@@ -73,6 +73,8 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    has_full_employee_workspace_access,
+    run_has_full_employee_workspace_access,
     can_view_employee,
     check_len,
     deadline_delay,
@@ -663,6 +665,7 @@ class ChatService:
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
              attachment_ids: Any = None, *, force_fresh: bool = False, member_input: bool = False,
+             directly_requested: bool = False,
              steer: bool = False, max_attachment_bytes: int | None = None) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         check_len(content, "content", MAX_CONTENT)  # 重新编辑后发送、IM 转进来的消息也走这里
@@ -673,6 +676,7 @@ class ChatService:
         current = chat_runs(session, chat.id, PENDING + ACTIVE)
         guidance_run = current[0] if (
             steer and member_input and current and not attachment_ids and "](slash://skill/" not in content
+            and run_has_full_employee_workspace_access(current[0]) == has_full_employee_workspace_access(session, employee, user_id)
             and _can_supplement(session, chat, current[0])
         ) else None
         queued = guidance_run is None and (bool(current) or has_open_guidance(session, chat.id))
@@ -697,6 +701,7 @@ class ChatService:
         else:
             result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
                                   trigger_source="chat", originator_user_id=user_id, force_fresh_session=force_fresh,
+                                  directly_requested=directly_requested or member_input,
                                   context={"member_chat_message_id": message.id} if member_input else None)
             if not result.get("run_id"):
                 raise TeamConflict("this digital employee cannot take the message right now",
@@ -846,6 +851,7 @@ class ChatService:
                     result = self.ctx.services["runs"].enqueue(
                         session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
                         trigger_source="chat", originator_user_id=row.author_id, priority=GUIDANCE_REQUEUE_PRIORITY,
+                        directly_requested=True,
                         context={"member_chat_message_id": message.id},
                     )
             except TeamConflict as error:

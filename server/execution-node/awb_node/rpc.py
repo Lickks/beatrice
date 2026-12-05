@@ -991,6 +991,7 @@ class RpcRouter:
         root = Path(ctx.operator.personal_root).resolve() / "workspaces"
         path = Path(workspace.path).resolve()
         return (path.parent == root and path.name == workspace.name
+                and (ctx.workspace_target is None or workspace.name == ctx.workspace_target)
                 and workspace.name not in ctx.workspace_denied and not is_team_chat_workspace(workspace.name))
 
     def _workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:
@@ -1347,7 +1348,7 @@ class RpcRouter:
         observe_only = params.get("observe_only")
         if not isinstance(observe_only, bool):
             raise RpcError("observe_only must be a boolean", "bad_params")
-        if source == target or target == "default":
+        if source == target:
             raise RpcError("select another project", "bad_params")
 
         with self._session_move_locks[hash((operator.id, sid)) % len(self._session_move_locks)]:

@@ -72,6 +72,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    has_full_employee_workspace_access,
     can_manage_employee,
     can_view_employee,
     ROLE_ADMIN,
@@ -665,18 +666,34 @@ def record_workspace_event(session: Session, row: tm.TeamEmployee, actor_id: str
                        action=action, field="workspace", old=None, new=new)
 
 
+def _workspace_principals(session: Session, employee: tm.TeamEmployee, actor_id: str) -> project_access.Principals:
+    viewer = employee.owner_id if has_full_employee_workspace_access(session, employee, actor_id) else actor_id
+    return project_access.member(viewer)
+
+
 def _managed_workspace(session: Session, employee_id: str, actor_id: str) -> tm.TeamEmployee:
     """工位票有整个数字员工目录的权限，按工位里已有和即将写入的项目判断。"""
     employee = _managed(session, employee_id, actor_id)
     actor = session.get(cm.User, actor_id)
     if actor is None or not actor.active:
         raise TeamForbidden("workspace access was withdrawn", "team_employee_workspace_forbidden")
+    if has_full_employee_workspace_access(session, employee, actor_id):
+        return employee
     hidden = project_access.hidden_projects(session, employee.space_id, project_access.member(actor_id))
     if hidden:
-        runs = session.scalars(select(tm.TeamRun).where(tm.TeamRun.employee_id == employee_id))
-        if any(not hidden.isdisjoint(project_access.run_projects(session, run)) for run in runs):
+        from awb_cp.team.workspace_facts import has_hidden_run
+
+        if has_hidden_run(session, employee_id, hidden):
             raise TeamForbidden("you do not have access to this workspace", "team_employee_workspace_forbidden")
     return employee
+
+
+def _workspace_visibility(
+    session: Session, employee: tm.TeamEmployee, actor_id: str, *, workspace: str | None = None,
+) -> tuple[frozenset[str], bool]:
+    if has_full_employee_workspace_access(session, employee, actor_id):
+        return project_access.employee_workspace_scope(session, employee, workspace=workspace)
+    return project_access.private_workspace_scope(session, employee.user_id)
 
 
 def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) -> dict[str, Any]:
@@ -695,6 +712,35 @@ def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) ->
     )
     return {"node": {"id": node["id"], "url": node["public_url"]}, "token": token,
             "expires_at": ctx.service._timestamp(expires_at)}  # noqa: SLF001
+
+
+def employee_workspace_snapshot(ctx: TeamContext, employee_id: str, actor_id: str,
+                                run_id: str | None = None, *, issue_ticket: bool = False) -> dict[str, Any]:
+    """The desktop and Solo see the same authorized workspace inventory."""
+    with ctx.session() as session:
+        _managed_workspace(session, employee_id, actor_id)
+    listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
+    hosts = [{"id": str(h["id"]), "user": str(h.get("user") or ""), "host": str(h.get("host") or "")}
+             for h in (_node(ctx, employee_id, "team_ssh_host_list", {}, timeout=15) or {}).get("hosts") or []
+             if h.get("id")]
+    with ctx.session() as session:
+        row = _managed_workspace(session, employee_id, actor_id)
+        blocked, ssh_denied = _workspace_visibility(session, row, actor_id)
+        if ssh_denied:
+            hosts = []
+        workspaces = list((listed or {}).get("workspaces") or [])
+        entries, focus = workspace_entries(session, row, workspaces,
+                                           {h["id"] for h in hosts}, run_id,
+                                           _workspace_principals(session, row, actor_id), blocked)
+        if (not any(entry["scratch"] for entry in entries)
+                and has_full_employee_workspace_access(session, row, actor_id)
+                and DEFAULT_WORKSPACE not in blocked
+                and any(w.get("name") == DEFAULT_WORKSPACE and w.get("exists") for w in workspaces)):
+            entries.insert(0, _entry(DEFAULT_WORKSPACE, title="HOME"))
+        access = issue_workspace_access(ctx, employee_id, actor_id) if issue_ticket else {}
+        shared_home = has_full_employee_workspace_access(session, row, actor_id)
+        record_workspace_open(session, row, actor_id)
+    return {**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus, "shared_home": shared_home}
 
 
 # ---------------------------------------------------------------------------
@@ -1683,28 +1729,16 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         run_id = body.get("run_id")
         if run_id is not None and not isinstance(run_id, str):
             raise TeamError("run_id must be a string", "team_invalid")
-        with ctx.session() as session:
-            _managed_workspace(session, employee_id, user["id"])
-        listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
-        hosts = [{"id": str(h["id"]), "user": str(h.get("user") or ""), "host": str(h.get("host") or "")}
-                 for h in (_node(ctx, employee_id, "team_ssh_host_list", {}, timeout=15) or {}).get("hosts") or []
-                 if h.get("id")]
-        with ctx.session() as session:
-            row = _managed_workspace(session, employee_id, user["id"])
-            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
-            if ssh_denied:
-                hosts = []
-            entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []),
-                                               {h["id"] for h in hosts}, run_id, project_access.member(user["id"]), blocked)
-            access = issue_workspace_access(ctx, employee_id, user["id"])
-            record_workspace_open(session, row, user["id"])
-        return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
+        return ok(employee_workspace_snapshot(ctx, employee_id, user["id"], run_id, issue_ticket=True))
 
     @router.post("/node/v1/employees/{employee_id}/workspace-permission")
     def workspace_permission(employee_id: str, request: Request, body: dict = Body(...),
                              authorization: str | None = Header(default=None)):
         node_id = authenticate_node(ctx, request, authorization)
         actor = body.get("actor_id")
+        workspace = body.get("workspace")
+        if "workspace" in body and (not isinstance(workspace, str) or not workspace):
+            return ok({"allowed": False})
         with ctx.session() as session:
             assigned = session.get(cm.UserNodeAssignment, employee_id)
             if not isinstance(actor, str) or assigned is None or assigned.node_id != node_id:
@@ -1713,15 +1747,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 row = _managed_workspace(session, employee_id, actor)
             except (TeamNotFound, TeamForbidden):
                 return ok({"allowed": False})
-            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
-            return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied})
+            blocked, ssh_denied = _workspace_visibility(session, row, actor, workspace=workspace)
+            if workspace is not None:
+                blocked = blocked & {workspace}
+            return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied,
+                       "shared_home": has_full_employee_workspace_access(session, row, actor)})
 
     @router.post("/v1/employees/{employee_id}/workspace-events")
     def workspace_event(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed_workspace(session, employee_id, user["id"])
-            blocked, ssh_denied = project_access.private_workspace_scope(session, row.user_id)
+            blocked, ssh_denied = _workspace_visibility(session, row, user["id"])
             workspace = body.get("workspace")
             if (isinstance(workspace, str) and (is_team_chat_workspace(workspace) or workspace in blocked)
                     or body.get("ssh") is not None and ssh_denied):

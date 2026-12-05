@@ -17,6 +17,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+from urllib.parse import urlencode, urlsplit
 import uuid
 from collections import deque
 from dataclasses import replace
@@ -198,6 +200,48 @@ class CPClient:
             raise CPError(f"HTTP {error.code}", "", error.code) from error
         except (urllib.error.URLError, OSError) as error:
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
+
+
+class _NoFileRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # The workspace ticket is issued to a single execution node.
+        return None
+
+
+_EMPLOYEE_FILE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoFileRedirect())
+
+
+def open_employee_file_request(cp: CPClient, body: dict[str, Any], *, operation: str,
+                               source: Any = None, size: int = 0):
+    from awb_common.team_employee_files import EMPLOYEE_FILE_ENDPOINT
+
+    grant = cp.post("/node/v1/tool", body)
+    base = urlsplit(grant["url"])
+    if base.scheme not in ("http", "https") or not base.hostname or base.username or base.password:
+        raise CPError("employee node returned an invalid address", "employee_node_unreachable", 502)
+    query = urlencode({**grant["scope"], "operation": operation})
+    headers = {"Authorization": f"Bearer {grant['token']}"}
+    method = "GET"
+    if operation == "upload":
+        method = "POST"
+        headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(size)})
+    request = urllib.request.Request(f"{grant['url'].rstrip('/')}{EMPLOYEE_FILE_ENDPOINT}?{query}",
+                                     data=source, headers=headers, method=method)
+    try:
+        return _EMPLOYEE_FILE_OPENER.open(request, timeout=300)
+    except urllib.error.HTTPError as error:
+        with error:
+            try:
+                payload = json_codec.loads(error.read(65536))
+            except ValueError:
+                payload = {}
+        detail = (payload.get("detail") or payload) if isinstance(payload, dict) else {}
+        if not isinstance(detail, dict):
+            detail = {}
+        raise CPError(str(detail.get("error") or f"employee file request failed (HTTP {error.code})"),
+                      str(detail.get("code") or "employee_file_failed"), error.code) from None
+    except OSError:
+        raise CPError("employee execution node unavailable", "employee_node_unreachable", 502) from None
 
 
 class _CPBody:
@@ -2121,6 +2165,12 @@ class TeamRunner:
         engine = payload["engine"]
         env = filter_custom_env(payload.get("env") or {})
         env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        if runtime_scope is not None and runtime_scope.shared_home is not None:
+            from awb_common.team_runtime import employee_home_env
+
+            home_env = employee_home_env(runtime_scope.shared_home, private_home=runtime_scope.home)
+            java_options = " ".join(filter(None, (env.get("JAVA_TOOL_OPTIONS"), home_env["JAVA_TOOL_OPTIONS"])))
+            env = {**home_env, **env, "PATH": home_env["PATH"], "JAVA_TOOL_OPTIONS": java_options}
         # 两个引擎都走 req.env（Claude 进程环境 / Codex shell_environment_policy.set）；自定义环境变量里的同名键不算
         from awb_node.team.repos import COAUTHOR_ENV, agent_git_config, with_git_config
 
@@ -2162,6 +2212,11 @@ class TeamRunner:
             mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
                                                                 "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
+        if runtime_scope is not None and runtime_scope.workspace_reads:
+            brief_parts.append(
+                "Other workspaces belonging to this digital employee are available read-only under "
+                "~/workspaces. Use your current working directory for changes."
+            )
         if builtin["host"]:
             brief_parts.append(
                 "## Local computer tools\n"
@@ -2461,13 +2516,21 @@ class TeamRunner:
                   name: Any, args: Any, *, internal_exec: dict[str, Any] | None = None,
                   admit: Callable[[], bool] | None = None) -> dict[str, Any]:
         from awb_node.tools.sshhelper import SshHelperError
-        from awb_node.workspace.fs import FsError, get_ssh_host_secret, read_operator_file, ssh_dir_fd
+        from awb_node.workspace.fs import FsError, get_ssh_host_secret, list_ssh_hosts, read_operator_file, ssh_dir_fd
 
         targets = self.cp.post(f"/node/v1/runs/{payload['run_id']}/ssh-targets",
                                {"token": payload["run_token"]})
         hosts = {}
         directories = {}
         ssh_dir = Path(op.home_dir) / ".ssh"
+        read_scope = payload.get("workspace_read_scope")
+        if payload.get("employee_access_user_id") and read_scope is not None and not read_scope["ssh_denied"]:
+            from awb_common.fs_identity import as_operator
+
+            with as_operator(op.unix_uid, op.unix_gid):
+                registered = list_ssh_hosts(ssh_dir)
+            project_hosts = {target["host_id"] for target in targets}
+            targets += [{"host_id": host["id"]} for host in registered if host["id"] not in project_hosts]
         fingerprints = None
         for target in targets:
             host_id = target["host_id"]

@@ -43,7 +43,7 @@ def open_chat_file(root: Path, path: str, *, owner_uid: int):
     target = chat_file_target(root, path)
     if os.name != "posix":
         raise ValueError("chat file streaming requires POSIX no-follow support")
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
     directory = os.open(root.anchor, flags)
     try:
         for part in target.parts[1:-1]:

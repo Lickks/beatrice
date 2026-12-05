@@ -393,7 +393,7 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="max-h-72 w-64 max-w-[calc(100vw-32px)] overflow-y-auto">
-                <DropdownMenuItem disabled={!!pendingId} onSelect={toggleManualAdd}>
+                <DropdownMenuItem className="gap-2" disabled={!!pendingId} onSelect={toggleManualAdd}>
                   <Plus size={14} aria-hidden /> {t('common:teamSoloSsh.manualAdd')}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -431,6 +431,7 @@ function SoloSshMenuItems({ existingIds, loading, pendingId, onCopy }: {
   return available.map((host) => (
     <DropdownMenuItem
       key={host.id}
+      className="gap-2"
       textValue={host.id}
       disabled={!!pendingId}
       onSelect={(event) => {

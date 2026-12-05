@@ -1,7 +1,8 @@
 // Modified by the Beatrice project.
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { Button } from '@/components/ui/button';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { COMPOSER_MENU_ROW } from '@/components/ui/menu-row';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Cloud,
@@ -9,15 +10,16 @@ import {
   Loader2,
   MessageCircle,
   RefreshCw,
-  Search,
   X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { PROJECT_PICKER_ROW_CLASS, ProjectPickerLabel, ProjectPickerList } from './ProjectPickerList';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import { AwbDeleteProjectDialog } from '@/components/awb/AwbDeleteProjectDialog';
+import { SoloProjectActionLabel } from '@/components/awb/SoloProjectActionLabel';
 import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import {
   awbWorkspaceNameFromWorkingDir,
@@ -31,6 +33,13 @@ const log = createLogger('FolderPickerPopover');
 
 const RECENT_FOLDERS_KEY = 'cc-agent-recent-folders';
 const MAX_RECENT = 5;
+const FOLDER_ACTION_CLASS = 'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left outline-none transition-colors hover:bg-[var(--folder-item-hover)]';
+const SOLO_PROJECT_ACTION_CLASS = cn(
+  COMPOSER_MENU_ROW,
+  'flex h-8 w-full items-center gap-2 px-2 text-left',
+  'hover:bg-sidebar-item-hover hover:font-medium focus-visible:bg-sidebar-item-hover focus-visible:font-medium',
+);
+const PROJECT_ACTION_ICON_CLASS = 'text-[var(--folder-item-icon)]';
 
 export interface RecentFolder {
   path: string;
@@ -73,28 +82,6 @@ export interface FolderPickerDeviceScope {
 export type FolderPickerSelectSource = 'project' | 'recent' | 'browse' | 'dialogue';
 
 const WHEEL_LINE_HEIGHT = 16;
-
-/** 带路径的项目行高 56px,可视区约放 4 行;超过这个数才有必要搜索。 */
-const PROJECT_SEARCH_MIN_COUNT = 5;
-
-/**
- * 项目列表的可视高度刻意不取行高(56px)整数倍:4.5 行让第 5 行露出半截,
- * 用户一眼看出下面还有内容。224px(恰好 4 行)时第 5 行正卡在边界外,看不出能滚动。
- */
-const PROJECT_LIST_MAX_HEIGHT_CLASS = 'max-h-[252px]';
-
-export function filterFolderPickerOptions(
-  options: readonly FolderPickerOption[],
-  query: string,
-): readonly FolderPickerOption[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return options;
-  return options.filter((option) =>
-    [option.name, option.description, option.path].some((field) =>
-      field?.toLowerCase().includes(needle),
-    ),
-  );
-}
 
 /**
  * Read recent folders from localStorage.
@@ -141,7 +128,7 @@ function handleFolderPickerWheel(e: WheelEvent) {
   // Its overscroll-contain prevents scrolling the page at either boundary.
   if (target?.closest('[data-folder-picker-scroll="true"]')) return;
 
-  // Heading, search and footer forward to the list. Cancel first so the browser
+  // Heading and footer forward to the list. Cancel first so the browser
   // cannot also scroll an ancestor; a non-cancelable event must not be forwarded.
   if (!e.cancelable || e.defaultPrevented) return;
   e.preventDefault();
@@ -162,6 +149,7 @@ interface FolderPickerPopoverProps {
   projectOptions?: readonly FolderPickerOption[];
   /** 列出「对话」那一行（选 Worker 项目目录时关掉） */
   allowDialogue?: boolean;
+  emptyChoiceLabel?: string;
   /** 项目行带删除按钮（选 Worker 项目目录时关掉） */
   allowRemove?: boolean;
   /**
@@ -182,11 +170,12 @@ interface FolderPickerPopoverProps {
    */
   hideLocalWorkspaceActions?: boolean;
   /**
-   * AWB 产品模式下「选择其他项目文件夹」的替代动作:上传本机目录成 Server 工作区,
+   * Solo「打开文件夹」:上传本机目录成 Server 工作区,
    * 再把草稿绑到新工作区。传入时即便 hideLocalWorkspaceActions 也显示该入口,
    * 点击走本回调而不是原生本机目录对话框(那会把本机路径配到远程会话上)。
    */
   onImportLocalFolder?: () => void | Promise<void>;
+  onCreateEmptyProject?: () => void;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
@@ -200,12 +189,14 @@ export function FolderPickerPopover({
   onSelect,
   projectOptions,
   allowDialogue = true,
+  emptyChoiceLabel,
   allowRemove = true,
   deviceScope,
   onRemoveRemoteProject,
   onAddRemoteProject,
   hideLocalWorkspaceActions = false,
   onImportLocalFolder,
+  onCreateEmptyProject,
   side,
   align = 'end',
   sideOffset = 4,
@@ -218,13 +209,12 @@ export function FolderPickerPopover({
   // 待删除的 AWB 工作区名；非空即弹确认框（要求手输项目名）。
   const [awbDeleteName, setAwbDeleteName] = useState<string | null>(null);
   const isProjectPicker = projectOptions !== undefined;
+  const createEmptyProject = isProjectPicker && !deviceScope ? onCreateEmptyProject : undefined;
   const effectiveProjectOptions = projectOptions ?? [];
   const recentFolders =
     open && !isProjectPicker && !hideLocalWorkspaceActions ? getRecentFolders() : [];
   const selectionPendingRef = useRef(false);
   const [selectionPending, setSelectionPending] = useState(false);
-  const [projectQuery, setProjectQuery] = useState('');
-  const projectSearchRef = useRef<HTMLInputElement>(null);
   const [popoverEl, setPopoverEl] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!popoverEl) return;
@@ -237,36 +227,6 @@ export function FolderPickerPopover({
   // 普通 ref 配依赖数组的 effect 会在元素出现前测量一次,之后列表不变就再也不测。
   const [projectScrollEl, setProjectScrollEl] = useState<HTMLDivElement | null>(null);
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
-  const showProjectSearch =
-    isProjectPicker && effectiveProjectOptions.length >= PROJECT_SEARCH_MIN_COUNT;
-  const activeProjectQuery = showProjectSearch ? projectQuery.trim() : '';
-  const visibleProjectOptions = useMemo(
-    () => filterFolderPickerOptions(effectiveProjectOptions, activeProjectQuery),
-    [effectiveProjectOptions, activeProjectQuery],
-  );
-
-  // 每次打开都从完整列表开始,不残留上次的搜索词。
-  useEffect(() => {
-    if (!open) setProjectQuery('');
-  }, [open]);
-
-  // 项目异步到达(远程设备首读、本机首次加载)时搜索框晚于弹层出现,onOpenAutoFocus 已错过。
-  // 本次打开内搜索框首次出现时补一次聚焦;只接管仍停在弹层内的焦点,不抢用户已移走的焦点。
-  const searchAutoFocusedRef = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      searchAutoFocusedRef.current = false;
-      return;
-    }
-    const input = projectSearchRef.current;
-    if (!showProjectSearch || !input || searchAutoFocusedRef.current) return;
-    searchAutoFocusedRef.current = true;
-    const active = document.activeElement;
-    if (active === input) return;
-    const content = input.closest('[role="dialog"]');
-    if (!active || active === document.body || content?.contains(active)) input.focus();
-  }, [open, showProjectSearch]);
-
   const updateScrollFade = useCallback(() => {
     const el = projectScrollEl;
     const next = el
@@ -280,7 +240,7 @@ export function FolderPickerPopover({
 
   useLayoutEffect(() => {
     updateScrollFade();
-  }, [visibleProjectOptions, deviceScope?.status, updateScrollFade]);
+  }, [projectOptions, deviceScope?.status, updateScrollFade]);
 
   const handleSelectPath = async (
     folderPath: string,
@@ -319,14 +279,12 @@ export function FolderPickerPopover({
     void recentWorkdirsStore.remove(project.path);
   };
 
-  const renderProject = (project: FolderPickerOption, index: number) => {
+  const renderProject = (project: FolderPickerOption) => {
     const canRemove = allowRemove && (project.awbWorkspace
       ? isAwbWorkspaceDeletable(awbWorkspaceNameFromWorkingDir(project.path))
       : project.sshProject
         ? false
         : !project.remoteDevice || onRemoveRemoteProject !== undefined);
-    // 有搜索词时首个结果常亮:回车选中的就是它。
-    const isEnterTarget = activeProjectQuery !== '' && index === 0;
     return (
       /* 行容器**不可交互**(Codex review P1):选择与删除是**兄弟**控件。
          之前为了避开 <button> 里嵌 <button> 的非法 HTML,把外层改成 div[role="button"] ——
@@ -337,10 +295,10 @@ export function FolderPickerPopover({
       <div
         key={project.key ?? project.path}
         className={cn(
-          'group flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px]',
+          PROJECT_PICKER_ROW_CLASS,
+          'group flex w-full items-center gap-3 rounded-[8px] px-3',
           'transition-colors',
           'hover:bg-[var(--folder-item-hover)]',
-          isEnterTarget && 'bg-[var(--folder-item-hover)]',
         )}
       >
         <button
@@ -352,50 +310,7 @@ export function FolderPickerPopover({
             'outline-none',
           )}
         >
-          {/* 项目类型只有两种符号:SSH 项目是云,AWB / 本机项目是文件夹(与侧栏一致)。 */}
-          {project.sshProject ? (
-            <Cloud
-              size={20}
-              className={cn(
-                'shrink-0 text-[var(--folder-item-icon)]',
-                project.missing && 'opacity-50',
-              )}
-            />
-          ) : (
-            <Folder
-              size={20}
-              className={cn(
-                'shrink-0 text-[var(--folder-item-icon)]',
-                project.missing && 'opacity-50',
-              )}
-            />
-          )}
-          <div className="flex min-w-0 flex-1 flex-col items-start">
-            <span
-              className={cn(
-                'w-full truncate text-sm font-medium text-[var(--folder-item-name)]',
-                project.missing && 'opacity-50',
-              )}
-            >
-              {project.name}
-            </span>
-            {(project.description || project.missing) && (
-              <span
-                className={cn(
-                  'w-full truncate text-xs text-[var(--folder-item-path)]',
-                  project.missing && 'opacity-50',
-                )}
-              >
-                {project.missing && (
-                  <span className="text-[var(--error-fg)]">
-                    {t('newChat.folderPicker.missingDir')}
-                    {project.description ? ' · ' : ''}
-                  </span>
-                )}
-                {project.description}
-              </span>
-            )}
-          </div>
+          <ProjectPickerLabel project={project} />
         </button>
         {canRemove && (
           <button
@@ -506,35 +421,19 @@ export function FolderPickerPopover({
           'bg-[var(--folder-picker-bg)]',
           'border border-[var(--folder-picker-border)]',
         )}
-        onOpenAutoFocus={(e) => {
-          // 项目多到需要搜索时,打开后的下一个动作多半是输入:直接聚焦搜索框。
-          const input = projectSearchRef.current;
-          if (!input) return;
-          e.preventDefault();
-          input.focus();
-        }}
-        onEscapeKeyDown={(e) => {
-          // 输入法组合中的 Esc 属于取消候选词,不关闭也不清空。
-          if (e.isComposing) {
-            e.preventDefault();
-            return;
-          }
-          // 有搜索词时 Esc 先清空搜索,再按一次才关闭。
-          if (!projectQuery) return;
-          e.preventDefault();
-          setProjectQuery('');
-        }}
         aria-busy={selectionPending}
       >
         {isProjectPicker && (
           <>
             {allowDialogue && (
               <>
-                <div className="px-3 py-2">
-                  <span className="text-xs font-normal text-[var(--folder-label)]">
-                    {t('newChat.folderPicker.dialogueOrSelectProject')}
-                  </span>
-                </div>
+                {!emptyChoiceLabel && (
+                  <div className="px-3 py-2">
+                    <span className="text-xs font-normal text-[var(--folder-label)]">
+                      {t('newChat.folderPicker.dialogueOrSelectProject')}
+                    </span>
+                  </div>
+                )}
                 <button
                   type="button"
                   disabled={selectionPending}
@@ -547,7 +446,7 @@ export function FolderPickerPopover({
                 >
                   <MessageCircle size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
                   <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
-                    {t('newChat.folderPicker.dialogue')}
+                    {emptyChoiceLabel ?? t('newChat.folderPicker.dialogue')}
                   </span>
                 </button>
               </>
@@ -557,53 +456,13 @@ export function FolderPickerPopover({
                 {t('newChat.folderPicker.projects')}
               </span>
             </div>
-            {showProjectSearch && (
-              <div className="px-1 pb-1">
-                <div className="relative">
-                  <Search
-                    size={12}
-                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--folder-item-path)]"
-                  />
-                  <input
-                    ref={projectSearchRef}
-                    type="text"
-                    value={projectQuery}
-                    onChange={(e) => {
-                      setProjectQuery(e.target.value);
-                      if (projectScrollEl) projectScrollEl.scrollTop = 0;
-                    }}
-                    onKeyDown={(e) => {
-                      // 弹层经 portal 渲染,React 事件仍会冒泡到所在的输入区;搜索框的按键只归它自己。
-                      e.stopPropagation();
-                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
-                      const first = activeProjectQuery ? visibleProjectOptions[0] : undefined;
-                      if (!first) return;
-                      e.preventDefault();
-                      void handleSelectPath(first.path, 'project', first);
-                    }}
-                    placeholder={t('newChat.folderPicker.searchProjects')}
-                    aria-label={t('newChat.folderPicker.searchProjects')}
-                    className={cn(
-                      'h-8 w-full rounded-full border border-[var(--folder-picker-border)] bg-transparent',
-                      'pl-7 pr-2 text-13 text-[var(--folder-item-name)] outline-none',
-                      // DESIGN.md §4 Inputs & Forms:单行 input 一律 pill;placeholder 与 focus
-                      // 对齐分支选择器的搜索框。
-                      'placeholder:text-[var(--text-placeholder)]',
-                      'focus:border-[var(--focus-ring)] focus:ring-1 focus:ring-[var(--focus-ring-soft)]',
-                    )}
-                  />
-                </div>
-              </div>
-            )}
-            <div
+            <ProjectPickerList
               ref={setProjectScrollEl}
-              data-folder-picker-scroll="true"
               onScroll={updateScrollFade}
               className={cn(
-                'pending-queue-scroll -mr-2 overflow-x-hidden overflow-y-auto overscroll-contain pr-2',
+                '-mr-2 pr-2',
                 scrollFade.top && 'folder-picker-fade-top',
                 scrollFade.bottom && 'folder-picker-fade-bottom',
-                PROJECT_LIST_MAX_HEIGHT_CLASS,
               )}
             >
               {deviceScope?.status === 'loading' ? (
@@ -635,17 +494,10 @@ export function FolderPickerPopover({
                       )
                     }
                   />
-                  {visibleProjectOptions.map(renderProject)}
+                  {effectiveProjectOptions.map(renderProject)}
                 </>
-              ) : visibleProjectOptions.length > 0 ? (
-                visibleProjectOptions.map(renderProject)
-              ) : activeProjectQuery ? (
-                <div
-                  role="status"
-                  className="px-3 py-[10px] text-sm text-[var(--folder-item-path)]"
-                >
-                  {t('newChat.folderPicker.noMatchingProjects')}
-                </div>
+              ) : effectiveProjectOptions.length > 0 ? (
+                effectiveProjectOptions.map(renderProject)
               ) : deviceScope && onAddRemoteProject ? (
                 /* 对端设备上一个项目都没有:空态里直接给「浏览文件夹」,并带着设备身份进弹窗 ——
                    否则用户得自己退出去找入口,而这台机器恰恰是最可能需要新建目录的。 */
@@ -670,7 +522,7 @@ export function FolderPickerPopover({
                   {t('newChat.folderPicker.noProjects')}
                 </div>
               )}
-            </div>
+            </ProjectPickerList>
             <div className="mx-2 my-1 h-px bg-[var(--folder-picker-border)]" />
           </>
         )}
@@ -688,7 +540,7 @@ export function FolderPickerPopover({
               data-folder-picker-scroll="true"
               className={cn(
                 'pending-queue-scroll -mr-2 overflow-x-hidden overflow-y-auto overscroll-contain pr-2',
-                PROJECT_LIST_MAX_HEIGHT_CLASS,
+                'max-h-[252px]',
               )}
             >
               {recentFolders.map((folder) => (
@@ -719,44 +571,43 @@ export function FolderPickerPopover({
           </>
         )}
 
-        {/* Choose a different folder — hidden in product mode (local workspace disabled),
-            unless the caller hooks onImportLocalFolder (AWB upload-and-bind). */}
+        {createEmptyProject && (
+          <button
+            type="button"
+            disabled={selectionPending}
+            onClick={() => {
+              onOpenChange(false);
+              createEmptyProject();
+            }}
+            className={SOLO_PROJECT_ACTION_CLASS}
+          >
+            <SoloProjectActionLabel action="create" />
+          </button>
+        )}
+
         {(!hideLocalWorkspaceActions || deviceScope || onImportLocalFolder) && (
           <button
             type="button"
             disabled={selectionPending}
             onClick={handleChooseDifferent}
-            className={cn(
-              'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
-              'transition-colors outline-none',
-              'hover:bg-[var(--folder-item-hover)]',
-            )}
+            className={createEmptyProject ? SOLO_PROJECT_ACTION_CLASS : FOLDER_ACTION_CLASS}
           >
-            {/* AWB / 本机工作区图标与侧边栏一致(文件夹)。 */}
-            <Folder size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
-            {/* CJK label 视觉重心比 icon 偏高,nudge 1px 居中。与 chip 上 "对话" 同样处理。 */}
-            <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
-              {isProjectPicker
-                ? t('newChat.folderPicker.browseProjectFolder')
-                : t('newChat.folderPicker.browseFolder')}
-            </span>
+            {createEmptyProject ? (
+              <SoloProjectActionLabel action="open" />
+            ) : (
+              <>
+                <Folder size={20} className={cn('shrink-0', PROJECT_ACTION_ICON_CLASS)} />
+                <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
+                  {isProjectPicker
+                    ? t('newChat.folderPicker.browseProjectFolder')
+                    : t('newChat.folderPicker.browseFolder')}
+                </span>
+              </>
+            )}
           </button>
         )}
 
-        {/* Phase D: 添加远程项目入口。仅 isProjectPicker 且上层传了
-            onAddRemoteProject (即至少一台 host 勾了 autoConnect) 时显示,
-            位置紧贴「选择其他项目文件夹」下方 — 跟用户要求一致。
-
-            **已选定远程设备时不出现**(2026-07-30 用户裁决)。三条理由:
-              · 职责已被上面那项承担 —— deviceScope 存在时「选择其他项目文件夹」点下去就是浏览
-                这台设备的文件夹(见 handleBrowse),两个入口并列只是让人以为它们是两件事;
-              · 它**不带 deviceId**,弹窗会让用户从头重选目标 —— 于是可以从设备 A 的语境里点一个
-                叫「添加远程项目」的入口、选到设备 B,等于绕过设备 pill 改掉了设备这一级维度。
-                #807 方案 B 的前提就是「设备是一级维度、由设备 pill 独占」,这条路径与之冲突;
-              · SSH 与 device-link 本就互斥(remoteHostId / deviceLinkDeviceId 二者只能有一个),
-                所以「在对端设备的语境里添加 SSH 项目」本身是语境错位;要用 SSH 先把设备切回本机,
-                与设备 pill 的语义一致。
-            对端一个项目都没有时的空态入口不受影响 —— 那条走 tabBrowse 且**带**设备身份。 */}
+        {/* In a paired-device scope the folder action already browses that device. */}
         {isProjectPicker && onAddRemoteProject && !deviceScope && (
           <button
             type="button"
@@ -765,17 +616,18 @@ export function FolderPickerPopover({
               onAddRemoteProject();
               onOpenChange(false);
             }}
-            className={cn(
-              'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
-              'transition-colors outline-none',
-              'hover:bg-[var(--folder-item-hover)]',
-            )}
+            className={createEmptyProject ? SOLO_PROJECT_ACTION_CLASS : FOLDER_ACTION_CLASS}
           >
-            {/* SSH 主机项目图标与侧边栏 ssh-host 行一致(Cloud);AWB 工作区是文件夹。 */}
-            <Cloud size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
-            <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
-              {t('newChat.projectPicker.addRemoteProject')}
-            </span>
+            {createEmptyProject ? (
+              <SoloProjectActionLabel action="remote" />
+            ) : (
+              <>
+                <Cloud size={20} className={cn('shrink-0', PROJECT_ACTION_ICON_CLASS)} />
+                <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
+                  {t('newChat.projectPicker.addRemoteProject')}
+                </span>
+              </>
+            )}
           </button>
         )}
       </PopoverContent>

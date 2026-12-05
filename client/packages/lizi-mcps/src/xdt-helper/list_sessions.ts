@@ -32,12 +32,13 @@ const DESCRIPTION = [
   '我用 codex 的所有 session 列一下"等场景。',
   '',
   '【过滤参数】所有参数可任意组合, 不传 = 不过滤:',
-  '  - workdir: 精确匹配当前 sessions.workingDir。Solo 用户移动会话后，原 session id 和链接可直接复用，按项目过滤时使用新项目路径。',
+  '  - workdir: 精确匹配当前 sessions.workingDir。Solo 用户移动会话后，原 session id 和链接可直接复用，过滤时使用新的工作目录，移到对话后使用 awb://default。',
   '  - from / to: ISO 8601 时间窗 (from 含, to 不含), 过滤 sessions.createdAt',
   '  - agent_kind: cc(Claude Code) | codex',
   '  - include_deleted: 默认 false (排除 status=deleted)',
   '',
   '【输出】messageCount 已过滤被 rewind 软删的消息, 是用户可见的真实条数。',
+  'notificationsMuted 表示当前桌面已为此会话开启免打扰，仅免打扰开启时返回。在 Solo 会话右键菜单或标题栏菜单选择「消息免打扰」或「允许消息通知」。',
   'queuedCount 是当前尚未消费的输入队列条数，可用 list_session_queue 查看明细。',
   '时间戳均为 ISO 8601 字符串(对应 DB 里的 unix ms 转换)。',
   'orcaRole / parentSessionId / userSendAt 仅在非 null 时出现(默认场景几乎全为 null, 已 omit)。',
@@ -153,6 +154,7 @@ export function registerListSessionsTool(
             updatedAt: new Date(s.updatedAt).toISOString(),
             messageCount: s.messageCount,
           };
+          if (s.notificationsMuted) out.notificationsMuted = true;
           if (queuedCounts !== null) out.queuedCount = queuedCounts[s.id] ?? 0;
           if (s.orcaRole !== null) out.orcaRole = s.orcaRole;
           if (s.parentSessionId !== null) out.parentSessionId = s.parentSessionId;

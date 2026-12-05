@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 import { SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
 import {
@@ -395,6 +396,8 @@ function WorkspaceBody({
   const { t } = useTranslation('teamEmployees');
   const [terminalOpen, setTerminalOpen] = useState(false);
   const { workdir, location } = target;
+  const accountId = useAuth().user?.id;
+  const expandedStorageKey = JSON.stringify([accountId, remoteHostId, workdir]);
   const ctx = useMemo<TabKindHostContext>(
     () => ({
       tabId: `employee-workspace:${remoteHostId}:${workdir}`,
@@ -434,7 +437,7 @@ function WorkspaceBody({
         <p className="border-b border-[var(--border-default)] px-3 py-1.5 text-12 text-[var(--warning-fg)]">{t('workspace.runningWarning')}</p>
       )}
       <div className="flex min-h-0 flex-1 flex-col">
-        <FileBrowserBody state={browser} ctx={ctx} active treeSide="left" />
+        <FileBrowserBody state={browser} ctx={ctx} active treeSide="left" expandedStorageKey={expandedStorageKey} />
       </div>
       <div className="border-t border-[var(--border-default)]">
         <div className="flex items-center justify-between px-3 py-1">

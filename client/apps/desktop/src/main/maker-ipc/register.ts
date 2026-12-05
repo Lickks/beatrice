@@ -676,6 +676,12 @@ import { readLatestWorkerTurnError } from './orcaTurnErrorQuery.js';
 import { startOrcaTeamWithPermissionGate } from './orcaStartTeamPermissionGate.js';
 import { createWorkerCreationPrefsSyncHandler } from './workerCreationPrefsSyncHandler.js';
 import { createMakerSendTransaction } from './makerSendTransaction.js';
+import { setSoloImTurnHandler, SoloImSessionBusy } from '../awb/soloIm.js';
+import { deliverSoloImFiles } from '../awb/soloImFiles.js';
+import { buildPersistedUserContent } from '../im/messagePersistence.js';
+import { integrationCacheKey, integrationCachePut, supportedMime } from '../cindy-media/integrationCache.js';
+import { observeHookTurn } from '../hook-control/turnObserver.js';
+import { sessionCreateToRow } from '../localDb/mapper.js';
 import { findLatestAssistantTranscriptUuid } from './latestAssistantTranscriptUuid.js';
 import {
   installDesktopInteractionHandler,
@@ -697,6 +703,7 @@ import {
 } from './normalizeAttachments.js';
 import {
   claudeResumeSessionId,
+  deriveRemoteHostIdForWorkingDir,
   awbServerWorkdir,
   isAwbBackedSession,
   isAwbRemoteHostId,
@@ -12876,6 +12883,159 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await assertReviewExternalInputAllowed(sessionId);
     return await withSendToSessionLock(sessionId, () => sendToAgentAcceptedUnlocked(...args));
   };
+  setSoloImTurnHandler({
+    busy: isSessionInTurn,
+    async run(input, signal) {
+      const sessionId = input.session_id;
+      const row = await getSessionRowSnapshotStrict(sessionId);
+      signal.throwIfAborted();
+      if (row && (row.source !== input.channel_type || row.status !== 'active')) {
+        throw new Error('这段 IM 会话已关闭，请发 /new 开始新对话。');
+      }
+      if (input.stop) {
+        await input.start();
+        const active = maker.getSession(sessionId);
+        if (!active?.isTurnRunning()) return '当前没有正在运行的消息。';
+        await active.abort();
+        return '已停止当前回复。';
+      }
+      const meta = row ? await maker.getSessionMeta(sessionId) : null;
+      if (row && !meta) throw new Error('找不到 IM 会话，请发 /new 开始新对话。');
+      let createOpts: CreateOpts;
+      if (meta) {
+        const queued = await buildCreateOptsForQueuedSession(sessionId, meta);
+        createOpts = {
+          ...queued,
+          id: sessionId,
+          effort: queued.effort as CreateOpts['effort'],
+          permissionMode: permissionModeOrAsk(queued.permissionMode),
+        };
+      } else {
+        const catalogAgent = toAwbCatalogAgent(input.engine);
+        if (!catalogAgent) throw new Error('不支持此会话引擎。');
+        const models = await fetchAwbAgentModels(catalogAgent);
+        const preferred = getWorkerDefaultsFromNewMaker(input.engine);
+        const model = input.model
+          ? models.find(item => item.id === input.model)
+          : models.find(item => item.id === preferred.model) ?? models[0];
+        const remoteHostId = deriveRemoteHostIdForWorkingDir(input.working_dir, undefined);
+        if (!model || !remoteHostId) throw new Error('此项目或引擎当前不可用。');
+        if (input.working_dir === 'awb://default') {
+          const { awbEnsureWorkspaceNamed } = await import('../awb/fsBridge.js');
+          signal.throwIfAborted();
+          await awbEnsureWorkspaceNamed('default', { createIfMissing: true });
+        }
+        const permissionMode = permissionModeOrAsk(input.permission_mode);
+        const effort = input.effort && model.efforts?.includes(input.effort) ? input.effort : undefined;
+        createOpts = {
+          id: sessionId,
+          agentKind: input.engine,
+          workingDir: input.working_dir,
+          remoteHostId,
+          model: model.id,
+          permissionMode,
+          effort,
+          source: input.channel_type,
+          title: input.text.trim().split('\n')[0]?.slice(0, 60) || (input.channel_type === 'weaver' ? '泛微会话' : '钉钉会话'),
+        };
+        signal.throwIfAborted();
+        await getDbClient().drizzle.insert(sessions).values({
+          ...sessionCreateToRow(sessionId, {
+            workingDir: input.working_dir,
+            remoteHostId,
+            source: input.channel_type,
+            agentKind: makerToDbAgentKind(input.engine),
+            model: model.id,
+            permissionMode,
+            effort,
+          }, Date.now()),
+          title: createOpts.title,
+        });
+      }
+
+      const fileInstructions = input.channel_type === 'weaver'
+        ? '[渠道说明] 如需给用户发送项目里的文件，请在答复中用 [文件名](xdt-file:///文件绝对路径) 引用它。此说明由 Beatrice 添加。'
+        : '';
+      const prompt = [input.context, input.text, fileInstructions].filter(Boolean).join('\n\n');
+      const content = [
+        ...(prompt ? [{ type: 'text', text: prompt }] : []),
+        ...input.attachments.map(file => ({
+          type: file.mime.startsWith('image/') ? 'image' : 'file',
+          name: file.name,
+          mimeType: file.mime,
+          base64: file.base64,
+        })),
+      ];
+      const db = getDbClient().drizzle;
+      const displayedAttachments: Parameters<typeof buildPersistedUserContent>[1][number][] = [];
+      const unavailableAttachments: string[] = [];
+      for (const file of input.attachments) {
+        signal.throwIfAborted();
+        if (!supportedMime(file.mime)) {
+          unavailableAttachments.push(file.name);
+          continue;
+        }
+        try {
+          const cached = await integrationCachePut({
+            integration: input.channel_type,
+            cacheKey: integrationCacheKey(input.channel_type, `${input.deliveryId}:${file.index}`),
+            buffer: Buffer.from(file.base64, 'base64'),
+            mimeType: file.mime,
+          }, db);
+          displayedAttachments.push({
+            kind: file.mime.startsWith('image/') ? 'image' : 'file',
+            originalName: file.name,
+            mimeType: cached.mimeType,
+            url: cached.url,
+            absPath: cached.absPath,
+          });
+        } catch {
+          unavailableAttachments.push(file.name);
+        }
+      }
+      const visibleText = [input.text, ...unavailableAttachments.map(name => `[附件] ${name}`)].filter(Boolean).join('\n');
+      const history = buildPersistedUserContent(visibleText || (displayedAttachments.length ? '' : input.context), displayedAttachments);
+      let observer: ReturnType<typeof observeHookTurn> | undefined;
+      let started = false;
+      let rejectOnAbort: (reason: unknown) => void = () => {};
+      const aborted = new Promise<never>((_, reject) => { rejectOnAbort = reject; });
+      void aborted.catch(() => {});
+      const abort = () => rejectOnAbort(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      try {
+        const outcome = await sendToAgentAccepted(sessionId, { type: 'user', content }, createOpts, {
+          signal,
+          persistUserMessage: {
+            clientId: input.deliveryId,
+            content: history,
+            shouldBroadcast: () => !signal.aborted,
+            async onPersisted() {
+              await input.start();
+              started = true;
+              const active = maker.getSession(sessionId);
+              if (!active) throw new Error('IM 会话尚未启动。');
+              observer?.stop();
+              observer = observeHookTurn(active, { onSilentStopSettled, log });
+              void observer.finished.catch(() => {});
+            },
+          },
+        });
+        if (!outcome.accepted || !observer) throw new Error('消息未能发送到 Solo 会话。');
+        signal.throwIfAborted();
+        await Promise.race([observer.finished, aborted]);
+        const text = observer.finalText();
+        return input.channel_type === 'weaver'
+          ? await deliverSoloImFiles(createOpts.workingDir, text, observer.text(), input.sendFile, signal)
+          : text;
+      } catch (error) {
+        if (!started && isSessionRunningError(error)) throw new SoloImSessionBusy();
+        throw error;
+      } finally {
+        signal.removeEventListener('abort', abort);
+        observer?.stop();
+      }
+    },
+  });
   /** Steer contract: resolved means the provider accepted the message into the in-flight turn. */
   const steerToAgentAccepted = async (
     sessionId: unknown,

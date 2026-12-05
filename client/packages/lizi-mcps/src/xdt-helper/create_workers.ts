@@ -39,7 +39,7 @@ const workersSchema = z
   });
 
 const DESCRIPTION = [
-  '在当前 workflow 内批量创建 2-32 个 Orca worker session。',
+  '用户明确要求批量创建协同 worker 时，在当前会话的 workflow 内创建 2-32 个 Orca worker。给团队空间里已有的数字员工指派任务使用 beatrice_team。',
   '用户一次要求创建多个 Worker 时必须使用本工具，不要并行或连续多次调用 create_worker。',
   '本工具按 workers 顺序创建并返回真实逐项终态；首次命中 WORKER_LIMIT_HARD_EXCEEDED 后立即停止，剩余项标记 skipped，不再调用 host。',
   '结果包含 request_count / attempted_count / success_count / failure_count / skipped_count / not_created_count、hard limit 快照、确定生成的 user_report，以及每个 label 对应的 worker/session 或失败原因。success/failure/skipped 是互斥分区。',

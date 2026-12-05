@@ -3,7 +3,7 @@
 // D-1870 不派任务直接浏览它登记的 SSH 主机，改动记录写清进了哪、在哪开了终端；
 // 团队空间、数字员工、它的工作区和里面的文件都经控制面 / 节点对外接口准备；收尾删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, fake, fileRow, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, fake, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -74,6 +74,9 @@ after(async () => {
 });
 
 const workspaceTab = () => page.getByTestId('employee-workspace');
+const worksiteFile = (name) => workspaceTab().locator('button[data-file-index]').filter({
+  has: page.getByText(name, { exact: true }),
+}).first();
 const workspaceItem = (name) => workspaceTab().locator(`[data-workspace="${name}"]`);
 
 /** 在工位终端里跑一条命令，等输出里出现 pattern，返回第一个分组。 */
@@ -112,7 +115,7 @@ test(acc.case('D-1817', '数字员工详情「工位」页签：看它的工作�
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
   await press(page.getByRole('tab', { name: '工位', exact: true }));
   await press(workspaceItem(ws));
-  await press(fileRow(page, 'acc-note.txt'));
+  await press(worksiteFile('acc-note.txt'));
   await page.getByText('acc-由测试写入').first().waitFor({ timeout: 15_000 });
 
   await press(page.getByTestId('employee-workspace-terminal-toggle'));
@@ -158,10 +161,10 @@ test(acc.case('D-1818', 'SSH 项目：从执行记录「打开工位」看靶机
   await workspaceTab().waitFor({ timeout: 20_000 });
   const selected = workspaceTab().locator('[role="option"][aria-selected="true"]');
   await until(async () => (await selected.innerText()).includes(`${hostId}:${dir}`), '没有选中这次运行所在的 SSH 项目');
-  await fileRow(page, `${secret}.txt`).waitFor({ timeout: 30_000 });
+  await worksiteFile(`${secret}.txt`).waitFor({ timeout: 30_000 });
 
   await press(workspaceTab().getByRole('radio', { name: 'Server 侧临时目录', exact: true }));
-  await until(async () => (await fileRow(page, `${secret}.txt`).count()) === 0, '切到 Server 侧临时目录后还显示靶机上的文件');
+  await until(async () => (await worksiteFile(`${secret}.txt`).count()) === 0, '切到 Server 侧临时目录后还显示靶机上的文件');
 });
 
 /** 先在靶机上登记，返回主机名和清理函数 */
@@ -197,7 +200,7 @@ test(acc.case('D-1870', '「工位」里直接浏览它登记的 SSH 主机，�
   const group = workspaceTab().locator('[data-workspace-group="host"]');
   await group.getByText('SSH 主机', { exact: true }).waitFor({ timeout: 20_000 });
   await press(group.locator(`[data-ssh-host="${hostId}"]`));
-  await press(fileRow(page, note));
+  await press(worksiteFile(note));
   await page.getByText('acc-靶机家目录').first().waitFor({ timeout: 30_000 });
   // 文件树在正文左边
   const tree = await workspaceTab().locator('.rsb-fbody-tree-pane').boundingBox();

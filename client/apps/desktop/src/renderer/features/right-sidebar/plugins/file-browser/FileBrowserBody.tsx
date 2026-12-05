@@ -141,6 +141,7 @@ interface FileBrowserBodyProps {
   active?: boolean;
   shellVisible?: boolean;
   treeSide?: 'left' | 'right';
+  expandedStorageKey?: string;
 }
 
 export function FileBrowserBody(props: FileBrowserBodyProps) {
@@ -166,6 +167,7 @@ function FileBrowserBodyWithWorkdir({
   active,
   shellVisible,
   treeSide = 'right',
+  expandedStorageKey = workdir,
 }: FileBrowserBodyProps & { workdir: string }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog } = useConfirmDialog();
@@ -189,7 +191,7 @@ function FileBrowserBodyWithWorkdir({
   // 目录列表立即重新拉取(不需要用户手动刷新)。
   const directory = state.currentDirectory ?? dirname(state.selectedFilePath ?? '');
   const tree = useFileTree({
-    workdir, hideMetaFiles: true, remoteHostId, deviceId,
+    workdir, expandedStorageKey, hideMetaFiles: true, remoteHostId, deviceId,
     displayedDirectory: state.selectedFilePath ? undefined : directory, enabled: visible,
   });
   const renderingHtml = !!state.selectedFilePath && state.previewHtmlPath === state.selectedFilePath
@@ -524,15 +526,16 @@ function FileBrowserBodyWithWorkdir({
         });
       }
       if (entry.type === 'directory') {
-        const persisted = loadExpandedSet(workdir);
+        const persisted = loadExpandedSet(expandedStorageKey);
         const { next, dirty } = migrateExpandedPaths(persisted, oldRel, newRel);
-        if (dirty) saveExpandedSet(workdir, next);
+        if (dirty) saveExpandedSet(expandedStorageKey, next);
       }
       await tree.refresh();
       projectFiles.refresh();
       await tree.expandToPath(newRel);
     },
     [
+      expandedStorageKey,
       confirmSwitchAway,
       ctx,
       deviceId,

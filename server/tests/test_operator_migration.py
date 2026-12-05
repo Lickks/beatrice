@@ -367,7 +367,7 @@ def test_v8_database_gains_migration_table_and_restamps() -> None:
             text("SELECT version FROM schema_meta WHERE component='control-plane'")
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
-    assert version == SCHEMA_VERSION == 14
+    assert version == SCHEMA_VERSION == 15
     assert "operator_migrations" in tables
     assert "node_registrations" in tables
 
@@ -438,7 +438,7 @@ def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> N
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
         user_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(users)"))}
         last_login_at = conn.scalar(text("SELECT last_login_at FROM users WHERE id='u1'"))
-    assert version == SCHEMA_VERSION == 14
+    assert version == SCHEMA_VERSION == 15
     assert "control_sessions" not in tables, "v10 必须把会话表删掉"
     assert {"session_epoch", "last_login_at"} <= user_cols
     assert last_login_at == "2026-01-04T00:00:00+00:00"

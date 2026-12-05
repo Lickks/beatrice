@@ -32,7 +32,7 @@ export interface StartTeamDeps {
 }
 
 const DESCRIPTION =
-  '为当前 session 创建 orca team, 进入多 worker 协同模式。' +
+  '用户明确要求开启当前会话的多 worker 协同时使用。团队空间里的任务创建和指派使用 beatrice_team。' +
   '失败码: LEAD_NOT_SUPPORTED / WORKER_CANNOT_NEST / ALREADY_ENABLED / USER_CANCELLED / CONFIRM_TIMEOUT。' +
   'worker_permission_mode 可选:auto(Auto-review)或 bypassPermissions(Full access);省略时沿用上次 Worker 创建偏好。没有保存过偏好时默认 bypassPermissions,但这只是可选初始值,可以显式选择 auto;手动选择后继续沿用该选择。当前 session 已是 Lead 时,必须显式指定模式才能更新默认值。' +
   '显式指定后,它会成为 UI 与 agent tool 后续创建 Worker 的共同默认权限;不改变 Lead 自己的权限。从 auto 升级到 bypassPermissions 时,主机会等待用户确认;取消或超时不会更新偏好、也不会开启 team。' +

@@ -67,6 +67,12 @@ CALL_TOOL_DESC = (
 # Solo 会话：回复里提到的任务 / 项目 / 目标写成引用链接，桌面渲染成可点的卡片（数字员工照 Multica 只在任务运行的提示词里学这个写法）
 SOLO = "--session" in sys.argv[:-1]
 if SOLO:
+    LIST_TOOLS_DESC += (
+        " Use this for Beatrice team-space requests from Solo conversations. To assign a new task to an existing "
+        " digital employee, use the space category for space_list, employee for employee_list, and issue for issue_create."
+        " A team space owner can grant or revoke standing full employee workspace access for an administrator "
+        "with the space category's space_member_employee_full_access_set tool."
+    )
     CALL_TOOL_DESC += (
         " When your reply to the user names a team issue, project or goal, write it as a link so it shows as a clickable "
         "card: [DEMO-5](mention://issue/<issue id>), [Project name](mention://project/<project id>) or "
@@ -77,7 +83,10 @@ if SOLO:
 else:
     LIST_TOOLS_DESC += (
         ' A project-bound run can access its assigned project. In a team conversation, category "chat" includes chat_wakeup_create and related tools. '
-        "Use them to return to the same conversation after a deadline, an observed condition, or a check."
+        "Use them to return to the same conversation after a deadline, an observed condition, or a check. "
+        "The employee's shared HOME is writable in every run. Files written there, including tools in ~/bin, "
+        "are available to later runs of the same employee. Keep private chat material and credentials in their "
+        "isolated locations."
     )
 
 TOOLS = [
@@ -212,6 +221,29 @@ def upload_project_file(args: dict):
     metadata = {k: v for k, v in args.items() if k != "local_path"}
     return upload_file(args["local_path"], "project-files", "PUT", MAX_PROJECT_FILE_BYTES,
                        "application/octet-stream", "X-Team-Project-File", metadata)
+
+
+def solo_workspace_path(value: str) -> str:
+    if not isinstance(value, str) or not value or "\0" in value:
+        raise ToolError("provide a path within the current Solo workspace", "INVALID_ARGS")
+    root = os.path.realpath(os.getcwd())
+    path = os.path.realpath(value)
+    try:
+        inside = os.path.commonpath((root, path)) == root
+    except ValueError:
+        inside = False
+    if not inside:
+        raise ToolError("path must stay within the current Solo workspace", "INVALID_ARGS")
+    return path
+
+
+def upload_employee_file(args: dict):
+    path = solo_workspace_path(args.get("local_path"))
+    metadata = {**args, "local_path": os.path.basename(path)}
+    if len(json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))) > 8192:
+        raise ToolError("employee upload metadata is too long", "INVALID_ARGS")
+    return upload_file(path, "employee-files", "PUT", MAX_PROJECT_FILE_BYTES,
+                       "application/octet-stream", "X-Team-Employee-File", metadata)
 
 
 def upload_skill_archive(args: dict):
@@ -475,6 +507,13 @@ def list_tools(arguments: dict) -> dict:
                 "Use ![label](attachment://<blob_id>) for images and [label](attachment://<blob_id>) for other files."
                 " Task description saves reject unavailable attachments and image syntax on non-images."
             )
+        if "employee_workspace_list" in names:
+            result.setdefault("rules", {})["employee-files"] = (
+                "In Solo, use employee_workspace_list to find the employee's workspaces and registered SSH hosts. "
+                "Select area=home for shared HOME when shared_home=true, area=workspace with a workspace name, "
+                "or area=ssh with a registered host ID and an absolute remote path. "
+                "Transfers use files inside your current Solo workspace. Your own existing worksite permissions apply."
+            )
         if "issue_status_list" in names:
             result.setdefault("rules", {})["issue-status-catalog"] = (
                 "Use issue_status_list and issue_status_get to read the team space's catalog. "
@@ -499,6 +538,12 @@ def call_tool(arguments: dict):
         args = {}
     if not isinstance(args, dict):
         raise ToolError("args must be a JSON object", "INVALID_ARGS")
+    if name == "employee_file_upload":
+        return upload_employee_file(args)
+    if name == "employee_file_download":
+        local = {**args, "output_dir": solo_workspace_path(args.get("output_dir", "."))}
+        return post("tool", {"name": name, "args": args}, timeout=300,
+                    receive=lambda response: save_file_stream(local, response, "X-Team-Employee-File"))
     if name == "project_file_upload" and args.get("local_path"):
         return upload_project_file(args)
     if name == "attachment_upload" and args.get("path"):

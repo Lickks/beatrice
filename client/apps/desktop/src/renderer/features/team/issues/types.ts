@@ -343,6 +343,7 @@ export interface TeamRun {
   source_issue?: { id: string; title: string; identifier: string };
   status: RunStatus;
   trigger_source: string;
+  employee_full_access?: boolean;
   trigger_comment_id: string | null;
   coalesced_comment_ids?: string[];
   trigger_summary: string | null;

@@ -2049,13 +2049,24 @@ def space_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 
 
 @_tool("space_member_list", "space", "Human members of this team space with their roles (multica workspace member "
-       "list). Mention a member as [@Name](mention://member/<user_id>).")
+       "list), including employee_full_access. Mention a member as [@Name](mention://member/<user_id>).")
 def space_member_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.spaces import member_view
 
     rows = session.execute(select(tm.TeamMember, cm.User).outerjoin(cm.User, cm.User.id == tm.TeamMember.user_id)
                            .where(tm.TeamMember.space_id == ident.space_id).order_by(tm.TeamMember.created_at))
     return {"members": [member_view(m, u) for m, u in rows]}
+
+
+@_tool("space_member_employee_full_access_set", "space", "Grant or revoke an administrator's standing full employee workspace "
+       "access for employees they are allowed to run in this team space. Only a team space owner acting as themselves. Use the member user_id.",
+       {"user_id": _p("string", "Administrator user id"), "enabled": _p("boolean", "Whether to grant access")},
+       required=("user_id", "enabled"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_member_employee_full_access_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.spaces import set_employee_full_access
+
+    _person_only(ident, "grant full employee access")
+    return set_employee_full_access(session, ident.space_id, ident.employee_id, args["user_id"], args["enabled"])
 
 
 _SPACE_PROPS = {
@@ -2240,7 +2251,7 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "model": _p("string", "Model id"),
            "thinking_level": _p("string", "Reasoning effort"),
            "max_concurrent_tasks": _p("integer", "Max concurrent runs for this employee; the node may still queue runs while its memory is busy", minimum=1),
-           "access": _p("string", "Who may invoke it: private (owner only) / members / space"),
+           "access": _p("string", "Who may invoke it: private / members / space. Only its owner can change this."),
            "access_members": _p("array", "User ids allowed when access is members", items={"type": "string"}),
            "engine": _p("string", "Switch the engine; give model (from the new engine's catalog) in the same call, "
                                   "thinking_level is reset unless given", enum=["claude", "codex"]),
@@ -2257,7 +2268,7 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
     from awb_cp.team.employees import employee_view
 
     target = _employee(session, ident, args["employee_id"])
-    owner, _ = _owner_role(session, ident)
+    owner = _owner_role(session, ident)[0]
     if not owner or not can_manage_employee(session, target, owner):
         raise TeamForbidden("only the employee's owner or a team-space owner / admin can manage it",
                             "team_employee_manage_forbidden")
@@ -2320,7 +2331,7 @@ def _person_only(ident: RunIdentity, what: str) -> None:
 def _manageable(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> tuple[tm.TeamEmployee, str]:
     """归档、恢复、改头像：照 Multica canManageAgent，令牌背后的人（员工的所有者）得能管目标员工。"""
     target = _employee(session, ident, ref)
-    owner, _ = _owner_role(session, ident)
+    owner = _owner_role(session, ident)[0]
     if target.deleted_at:
         raise TeamNotFound(f"employee not found: {ref}", "team_employee_not_found")
     if not owner or not can_manage_employee(session, target, owner):
@@ -2428,9 +2439,7 @@ def _creator(session: Session, ident: RunIdentity) -> str:
     return owner
 
 
-_CREATE_NOTE = (" It takes disk and quota on the execution node, so it only exists for employees whose "
-                "\"allow managing employees\" switch a team-space owner / admin turned on. The new employee is "
-                "owned by your owner, private, and cannot manage employees itself.")
+_CREATE_NOTE = (" Employees can use this tool when their allow-managing-employees switch is on. The new employee starts private with its own management switch off.")
 
 
 @_tool("employee_create", "employee", "Create a new digital employee in this team space (multica agent create)."
@@ -2630,6 +2639,82 @@ def employee_subscription_usage(session: Session, ctx: TeamContext, ident: RunId
     employee_id = target.user_id
     session.commit()
     return subscription_usage_for_employee(ctx, employee_id, viewer_id, session_epoch=epoch)
+
+
+@_tool("employee_workspace_list", "employee", "List the workspaces and registered SSH hosts you may open for a "
+       "digital employee. shared_home indicates whether you may use its public HOME. Only available in Solo.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",),
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_workspace_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_workspace_snapshot
+
+    _person_only(ident, "open an employee workspace from Solo")
+    employee_id = _employee(session, ident, args["employee_id"]).user_id
+    session.commit()
+    return employee_workspace_snapshot(ctx, employee_id, ident.employee_id)
+
+
+_EMPLOYEE_FILE_FIELDS = {
+    "employee_id": _EMPLOYEE_REF,
+    "area": _p("string", "File area (default workspace)", enum=["workspace", "home", "ssh"]),
+    "workspace": _p("string", "Workspace name from employee_workspace_list for area=workspace"),
+    "ssh_host": _p("string", "Registered host id from employee_workspace_list for area=ssh"),
+    "path": _p("string", "Path relative to the selected local directory, or absolute on an SSH host"),
+}
+
+
+def _employee_file_access(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any],
+                          *, listing: bool = False) -> dict[str, Any]:
+    from awb_common.team_employee_files import file_scope
+    from awb_cp.team.employees import _managed_workspace, issue_workspace_access
+
+    _person_only(ident, "operate on employee files from Solo")
+    try:
+        scope = file_scope(args, listing=listing)
+    except ValueError as error:
+        raise _bad(str(error)) from error
+    employee = _employee(session, ident, args["employee_id"])
+    _managed_workspace(session, employee.user_id, ident.employee_id)
+    if scope["area"] == "home":
+        from awb_cp.team.core import has_full_employee_workspace_access
+
+        if not has_full_employee_workspace_access(session, employee, ident.employee_id):
+            raise TeamForbidden("full employee workspace access required to open shared HOME",
+                                "team_employee_workspace_forbidden")
+    access = issue_workspace_access(ctx, employee.user_id, ident.employee_id)
+    node = ctx.store.get_node(access["node"]["id"])
+    url = ((node or {}).get("metadata") or {}).get("management_url") or access["node"]["url"]
+    return {"url": url, "token": access["token"], "scope": scope}
+
+
+@_tool("employee_file_list", "employee", "List files in an authorized digital employee directory from Solo. "
+       "For a local root, omit path. Use employee_workspace_list to discover accessible roots.",
+       _EMPLOYEE_FILE_FIELDS, required=("employee_id",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args, listing=True)
+
+
+@_tool("employee_file_read", "employee", "Read a small UTF-8 file from an authorized digital employee directory. "
+       "For binary or large files, use employee_file_download.", _EMPLOYEE_FILE_FIELDS,
+       required=("employee_id", "path"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_read(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args)
+
+
+@_tool("employee_file_download", "employee", "Copy an employee file into your current Solo workspace, preserving "
+       "the filename. Choose output_dir within your workspace (default current directory).",
+       {**_EMPLOYEE_FILE_FIELDS, "output_dir": _p("string", "Directory inside your current workspace")},
+       required=("employee_id", "path"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args)
+
+
+@_tool("employee_file_upload", "employee", "Copy a file from your current Solo workspace into an authorized "
+       "employee directory. Writes the target path and replaces an existing file at that path.",
+       {**_EMPLOYEE_FILE_FIELDS, "local_path": _p("string", "File inside your current Solo workspace")},
+       required=("employee_id", "path", "local_path"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def employee_file_upload(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _employee_file_access(session, ctx, ident, args)
 
 
 @_tool("employee_disk_usage", "employee", "How much disk a digital employee's workspace and home take on its node "

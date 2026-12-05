@@ -1,12 +1,13 @@
 /**
  * awbImportLocalProject —— 把本机目录上传成全新 AWB Server 工作区。
  *
- * 侧栏「新建项目」与新会话下拉「选择其他项目文件夹」共用这条链路:选目录 →
+ * Solo 侧栏、新建对话和快捷询问里的「打开文件夹」共用这条链路:选目录 →
  * 鉴权检查 → 进度 toast → testConnection → importLocalFolderAsWorkspace。
  * 上传成功后只回 imported 结果,**是否建会话 / 绑草稿由调用方决定**(侧栏建
  * session 跳会话页;新会话把草稿绑到新建工作区留在创建页)。
  */
 
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { createLogger } from '@/lib/logger';
 import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { toast } from '@/lib/toast';
@@ -34,7 +35,9 @@ export type AwbImportLocalResult =
 export async function importLocalProjectToAwb(
   t: (key: string, opts?: { defaultValue?: string; [k: string]: unknown }) => string,
   localPath?: string,
+  { announceSuccess = true }: { announceSuccess?: boolean } = {},
 ): Promise<AwbImportLocalResult> {
+  const owner = getDataOwnerGeneration();
   const awbApi = window.electronAPI?.awb;
   if (!awbApi) {
     return {
@@ -52,6 +55,7 @@ export async function importLocalProjectToAwb(
   } catch {
     snap = null;
   }
+  if (!isDataOwnerGenerationCurrent(owner)) return { ok: false, reason: 'canceled' };
   if (!snap?.configured) {
     return {
       ok: false,
@@ -63,7 +67,7 @@ export async function importLocalProjectToAwb(
   }
 
   const result = localPath ? { canceled: false, path: localPath } : await window.electronAPI.showOpenDirectoryDialog();
-  if (result.canceled || !result.path) {
+  if (result.canceled || !result.path || !isDataOwnerGenerationCurrent(owner)) {
     return { ok: false, reason: 'canceled' };
   }
 
@@ -112,6 +116,10 @@ export async function importLocalProjectToAwb(
 
   try {
     const test = await awbApi.testConnection();
+    if (!isDataOwnerGenerationCurrent(owner)) {
+      toast.dismiss(loadingToastId);
+      return { ok: false, reason: 'canceled' };
+    }
     if (!test.ok) {
       throw new Error(
         test.error || t('settings.awb.testFailed', { defaultValue: '连接失败' }),
@@ -123,6 +131,7 @@ export async function importLocalProjectToAwb(
     });
 
     toast.dismiss(loadingToastId);
+    if (!isDataOwnerGenerationCurrent(owner)) return { ok: false, reason: 'canceled' };
     const skipped = imported.errors?.length ?? 0;
     if (skipped > 0) {
       toast.warning(
@@ -133,7 +142,7 @@ export async function importLocalProjectToAwb(
           skipped,
         }),
       );
-    } else {
+    } else if (announceSuccess) {
       toast.success(
         t('ccAgent.sidebar.awbImportDone', {
           defaultValue: '文件已上传，项目会话已创建',

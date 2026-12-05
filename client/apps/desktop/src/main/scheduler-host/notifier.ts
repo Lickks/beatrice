@@ -19,8 +19,10 @@ import type { FeishuIM } from '@cindy/im';
 import type { Logger } from '@cindy/maker-scheduler';
 
 import { stripTrailingPathSeparators } from '../../shared/pathText';
+import { markSessionNeedsAttention } from '../appBadgeService';
 import { showDesktopSessionEvent } from '../notificationService';
-import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
+import { getCurrentDbClientSnapshot } from '../localDb/client/current';
+import { ensureSessionFlagRegistryLoaded, isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from '../device-link';
 import type { WecomGroupNotificationPublisher } from '../wecomGroupNotification';
 
@@ -42,10 +44,17 @@ export class DesktopNotifier implements Notifier {
     const generation = getMobileNotifyGeneration();
     // 「消息免打扰」任务不再发个人提醒。wecomGroup 是共享群通知,不跟个人静音走;
     // 手机通道在 sendMobileSessionNotify 内另有同一道门,覆盖不走这里的调用方。
+    const owner = getCurrentDbClientSnapshot();
+    if (run.sessionId) await ensureSessionFlagRegistryLoaded();
+    if (owner !== getCurrentDbClientSnapshot()) return;
     const muted = run.sessionId ? isSessionNotificationsMutedSync(run.sessionId) : false;
-    if (schedule.notify.desktop && !muted && this.deps.shouldNotifyDesktop()) {
+    if (schedule.notify.desktop && this.deps.shouldNotifyDesktop()) {
       try {
-        this.notifyDesktop(schedule, run);
+        if (muted && run.sessionId) {
+          markSessionNeedsAttention(run.sessionId);
+        } else {
+          this.notifyDesktop(schedule, run);
+        }
       } catch (err) {
         this.deps.logger.warn?.('desktop notify failed', err);
       }
@@ -66,7 +75,7 @@ export class DesktopNotifier implements Notifier {
     }
     // 手机推送只跟随个人通知通道:desktop / feishu 全关表示用户不想被这个调度
     // 单独打扰。wecomGroup 是共享群通知,不能隐式开启个人移动推送。
-    if (run.sessionId && (schedule.notify.desktop || schedule.notify.feishu)) {
+    if (run.sessionId && !muted && (schedule.notify.desktop || schedule.notify.feishu)) {
       try {
         // 正文带运行结果摘要(与飞书卡片同源素材):成功给 resultText,失败给
         // errorMsg;缺省回退终态短文案。截断由 mobileNotify 按协议上限统一处理。

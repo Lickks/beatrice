@@ -1,7 +1,7 @@
 /**
  * 任务详情评论区的两样外部输入，经 context 交给时间线里的线程和评论卡片（不逐层传 props）：
  * - 要定位的评论（照 Multica highlightCommentId）：收件箱打开评论通知、来源快照「跳转到来源评论」。
- *   线程据 `target` 展开收起的回复，长评论据它展开全文；落地后在滚动容器里居中、高亮 2.5 秒
+ *   线程据 `target` 展开收起的回复。通知和深链落地后在滚动容器里居中、高亮 2.5 秒，查找命中临时展开全文
  * - 评论菜单「从这条评论创建子任务」（照 Multica onCreateSubIssue）
  */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
@@ -9,8 +9,10 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { scrollParent } from '../../components/scrollFollow';
 
 export interface CommentFocus {
-  /** 要定位的评论，落地后仍保留（展开过的不再收回） */
+  /** 从通知或深链定位的评论 */
   target: string | null;
+  /** 查找结果只在命中期间展开全文 */
+  searchTarget?: string | null;
   /** 正在高亮的评论（落地后 2.5 秒淡出） */
   highlighted: string | null;
   onCreateSubIssue?: (commentId: string) => void;

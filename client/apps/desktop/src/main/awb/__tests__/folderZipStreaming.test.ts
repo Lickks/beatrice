@@ -10,11 +10,12 @@
  *   - Server 零部分落地: 校验失败 / 超限时 archivePath 指向的临时文件已被清掉,
  *     调用者拿不到一个「看起来能用」的坏包。
  */
+import fsSync from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 
 import {
@@ -96,6 +97,23 @@ describe('packLocalFolderToZip (streaming)', () => {
     expect(packed.totalUncompressedBytes).toBe(4096 + 100);
     // 校验通过 = archiveValidated 标记,调用者据此才会继续建工作区/上传。
     expect(packed.archiveValidated).toBe(true);
+  });
+
+  it('rejects and cleans up when a file disappears between the walk and the stream open', async () => {
+    const root = await makeTempDir();
+    const file = path.join(root, 'vanished.txt');
+    await writeFile(file, 'present when the folder is walked');
+    const openStream = fsSync.createReadStream;
+    const spy = vi.spyOn(fsSync, 'createReadStream').mockImplementationOnce((...args) => {
+      fsSync.unlinkSync(file);
+      return openStream(...args);
+    });
+    try {
+      await expect(packLocalFolderToZip(root)).rejects.toMatchObject({ code: 'ENOENT', path: file });
+      expect((await readdir(os.tmpdir())).some(dir => dir.startsWith(`awb-folder-zip-${process.pid}-`))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('aborts and cleans the temp file when the packed zip would exceed maxZipBytes', async () => {

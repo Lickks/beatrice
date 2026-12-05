@@ -77,7 +77,8 @@ function TeamModeSwitcher(props: ModeSwitcherProps) {
   const { sessions } = useCCSessions();
   const attention = useSessionAttentionKinds();
   const soloUnread = sessions.filter((session) => (
-    attention.get(session.id) === 'done'
+    !session.notificationsMuted
+    && attention.get(session.id) === 'done'
     && session.status === 'active'
     && session.source !== 'side-chat'
     && session.source !== 'orca-side-chat'

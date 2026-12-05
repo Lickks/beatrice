@@ -1,6 +1,7 @@
 // Modified by the Beatrice project.
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
+import { useSessionMoveMenu } from './useSessionMoveMenu';
 import { projectIdentityKeyForSession } from '../lib/projectGrouping';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
@@ -83,6 +84,7 @@ import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionAc
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
+import { SessionNotificationMuteIcon, SessionNotificationMuteMenuItem } from './SessionNotificationMuteControls';
 import { shouldPrefetchSessionOnPointerDown } from './sessionSwitchPrefetch';
 import {
   finishSessionDrag,
@@ -183,6 +185,10 @@ export const SessionCard = memo(function SessionCard({
     ? session.workingDir : null;
   const activityIso = session.updatedAt;
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
+  const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
+    workingDir => onMoveSession?.(session.id, { kind: 'project', workingDir }),
+    { sessionId: session.id, running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
+  );
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   const boundSchedules = useSessionBoundSchedules(session.id);
   const showScheduleBindingBadge = boundSchedules.length > 0;
@@ -704,6 +710,7 @@ export const SessionCard = memo(function SessionCard({
                         })
                       : displayTitle}
                   </SidebarTitleMarquee>
+                  {session.notificationsMuted && <SessionNotificationMuteIcon isActive={isActive} />}
                 </div>
               )}
             </div>
@@ -774,6 +781,7 @@ export const SessionCard = memo(function SessionCard({
               kind={rightStatusKind}
               isActive={isActive}
               sessionId={session.id}
+              muted={session.notificationsMuted}
               className="absolute right-2.5 bottom-2"
             />
           )}
@@ -856,7 +864,7 @@ export const SessionCard = memo(function SessionCard({
           >
             <div
               data-session-card-title=""
-              className={cn('min-w-0 flex-1', cardTitleClass, isEditing && 'invisible')}
+              className={cn('flex min-w-0 flex-1 items-center gap-1', cardTitleClass, isEditing && 'invisible')}
               style={{ textIndent: 0, paddingLeft: 0 }}
             >
               {isEditing ? (
@@ -875,6 +883,7 @@ export const SessionCard = memo(function SessionCard({
                     : displayTitle}
                 </SidebarTitleMarquee>
               )}
+              {!isEditing && session.notificationsMuted && <SessionNotificationMuteIcon isActive={isActive} />}
             </div>
             {canQuickArchive && archivePending && !isEditing && (
               <span aria-hidden className="invisible h-0 min-w-14 shrink-0 overflow-hidden whitespace-nowrap px-[9px] text-11 font-semibold">
@@ -1016,6 +1025,7 @@ export const SessionCard = memo(function SessionCard({
                 >
                   {t('ccAgent.sidebar.sessionMenu.unarchive')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} />
                 {exportShareMenuItem}
                 {copySessionIdSubmenu}
                 <DropdownMenuSeparator />
@@ -1048,12 +1058,6 @@ export const SessionCard = memo(function SessionCard({
               </>
             ) : (
               <>
-                <TaskTagMenuSection
-                  sessionId={session.id}
-                  sessionTags={session.tags}
-                  onOpenEditor={() => setTagEditorPos(menuPos)}
-                />
-                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
@@ -1070,15 +1074,22 @@ export const SessionCard = memo(function SessionCard({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} disabled={remoteWritesBlocked} />
+                <DropdownMenuSeparator />
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => setTagEditorPos(menuPos)}
+                />
+                <DropdownMenuSeparator />
+                {copySessionIdSubmenu}
                 {onMoveSession && canMoveSessionWorkspace(session) && (
                   <SessionProjectMoveSubmenu
                     currentWorkingDir={session.workingDir}
                     projectOptions={projectOptions}
-                    onMove={workingDir => onMoveSession(session.id, { kind: 'project', workingDir })}
+                    {...moveMenu}
                   />
                 )}
-                <DropdownMenuSeparator />
-                {copySessionIdSubmenu}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleOpenInNewWindowSelect}
@@ -1107,6 +1118,8 @@ export const SessionCard = memo(function SessionCard({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
+      {moveProjectDialog}
 
       {tagEditorPos && (
         <TaskTagEditorPopover

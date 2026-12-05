@@ -535,6 +535,7 @@ USER_TOOLS = GUEST_TOOLS | frozenset({
     "issue_pull_request_link", "issue_pull_request_unlink", "issue_set_pr_auto_complete",
     "project_set_archived", "autopilot_run_stop",
     "node_usage_get",
+    "solo_im_list",
     "workflow_list", "workflow_get", "workflow_create", "workflow_update", "workflow_delete", "workflow_handoff_set",
     "issue_status_list", "issue_status_get", "issue_status_create", "issue_status_update", "issue_status_archive",
     "workflow_status_set_icon", "project_workflow_get", "project_workflow_set",
@@ -571,6 +572,7 @@ USER_TOOLS = GUEST_TOOLS | frozenset({
     "employee_skills_add", "employee_skills_list", "employee_skills_set", "employee_update",
     "employee_ssh_host_add", "employee_ssh_host_list", "employee_ssh_host_remove", "employee_ssh_host_test",
     "employee_ssh_host_update", "employee_transfer", "employee_delete", "employee_disk_usage", "employee_cancel_runs",
+    "employee_workspace_list", "employee_file_list", "employee_file_read", "employee_file_upload", "employee_file_download",
     "employee_subscription_usage",
     "employee_usage", "employee_revisions", "employee_skill_enable", "employee_skill_disable",
     "employee_local_skill_list", "employee_local_skill_enable", "employee_local_skill_disable",
@@ -1003,6 +1005,23 @@ def display_name(session: Session, user_id: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def has_full_employee_workspace_access(session: Session, employee: tm.TeamEmployee, user_id: str | None) -> bool:
+    if not user_id:
+        return False
+    member = get_kept(session, tm.TeamMember, (employee.space_id, user_id))
+    user = get_kept(session, cm.User, user_id)
+    if member is None or user is None or not user.active or user.kind != USER_KIND_HUMAN:
+        return False
+    if employee.owner_id == user_id:
+        return True
+    return (member.role == ROLE_ADMIN and bool(member.employee_full_access)
+            and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id))
+
+
+def run_has_full_employee_workspace_access(run: tm.TeamRun) -> bool:
+    return (run.context_json or {}).get("full_employee_workspace") is True
+
+
 def can_invoke_employee(
     session: Session,
     employee: tm.TeamEmployee,
@@ -1015,7 +1034,7 @@ def can_invoke_employee(
     """谁能让它干活（分配、@、对话、放进小队、插话、重跑）。照 Multica invokeAgentDecision：
 
     - 人来调用就按这个人；数字员工 / 系统来调用，只认整条链最上游的那个人
-    - 所有者永远可以；``private`` 只有所有者，团队空间 owner/admin 也不能绕过
+    - 员工所有者可调用；其他成员按该员工设定的 Access 判断
     - ``space``：团队空间成员；没有上游人的系统 / 数字员工调用也放行（Multica workspaceBroad）
     - ``members``：所有者 + 名单
     - 所有者账号停用（未转交）的数字员工不接受唤醒（ADR-0006 不变量）

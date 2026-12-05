@@ -78,6 +78,52 @@ def test_queued_work_requires_current_initiator_membership() -> None:
         assert (row.status, row.failure_reason) == ("failed", "invocation_not_allowed")
 
 
+def test_employee_full_access_is_bound_to_the_request_and_revocable() -> None:
+    import pytest
+    from awb_cp.team.core import TeamForbidden
+
+    h = TeamHarness()
+    x = setup(h)
+    admin = h.add_user("admin")
+    with h.ctx.session() as session:
+        session.add(tm.TeamMember(space_id="tsp", user_id=admin["id"], role="admin",
+                                  employee_full_access=True, created_at=iso()))
+        emp = session.get(tm.TeamEmployee, x.emp)
+        emp.ssh_enabled = emp.docs_enabled = emp.memory_enabled = False
+        emp.mcp_config_json = {"mcpServers": {"local": {"command": "x", "disabled": True}}}
+        session.add(tm.TeamMcpServer(id="mcp", space_id="tsp", name="shared", config_json={"command": "y"},
+                                     created_by=x.alice["id"], created_at=iso(), updated_at=iso()))
+    admin_comment = add_comment(h, admin["id"])
+    member_comment = add_comment(h, x.bob["id"], root=admin_comment)
+    elevated = enqueue(h, x, trigger_source="mention", trigger_comment_id=admin_comment,
+                       originator_user_id=admin["id"], directly_requested=True)
+    ordinary = enqueue(h, x, trigger_source="mention", trigger_comment_id=member_comment,
+                       originator_user_id=x.bob["id"], directly_requested=True)
+    assert elevated["run_id"] != ordinary["run_id"]
+    dispatch = poll(h)[0]["run"]
+    assert dispatch["run_id"] == elevated["run_id"]
+    assert dispatch["workspace_read_scope"] == {"blocked_workspaces": [], "ssh_denied": False}
+    assert dispatch["employee_access_user_id"] == admin["id"]
+    assert not dispatch["builtin_tools"]["ssh"] and not dispatch["builtin_tools"]["docs"]
+    assert not dispatch["memory"]["enabled"] and dispatch["mcp_servers"] == {}
+    h.start_dispatch(dispatch, {})
+    with h.ctx.session() as session:
+        run = session.get(tm.TeamRun, elevated["run_id"])
+        comment = session.get(tm.TeamComment, member_comment)
+        assert x.runs.steer(session, run, comment, x.bob["id"]) is None
+    url = f"/team/v1/spaces/tsp/members/{admin['id']}/employee-full-access"
+    assert h.client.put(url, json={"enabled": False}, headers=x.alice["headers"]).status_code == 200
+    with h.ctx.session() as session, pytest.raises(TeamForbidden) as error:
+        x.runs.resolve_token(session, dispatch["run_token"])
+    assert error.value.code == "invocation_not_allowed"
+    h.run_jobs()
+    dispatch = poll(h)[0]["run"]
+    assert dispatch["run_id"] == ordinary["run_id"]
+    assert dispatch["workspace_read_scope"] is None
+    assert not dispatch["builtin_tools"]["ssh"] and not dispatch["builtin_tools"]["docs"]
+    assert not dispatch["memory"]["enabled"] and dispatch["mcp_servers"] == {}
+
+
 def test_running_work_loses_tool_access_when_employee_access_changes() -> None:
     from awb_cp.team.core import TeamForbidden
     import pytest
@@ -561,14 +607,14 @@ def test_retry_fresh_flag_and_fresh_retry_drops_the_session() -> None:
     node(h, f"runs/{first}/start", {"work_dir": "/w"})
     node(h, f"runs/{first}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-1"})
     path = f"/team/v1/runs/{first}/retry"
-    assert h.client.post(path, json={"fresh": "yes"}, headers=x.alice["headers"]).status_code == 400
-    kept = h.client.post(path, json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
+    assert h.client.post(path, json={"fresh": "yes"}, headers=x.bob["headers"]).status_code == 400
+    kept = h.client.post(path, json={"fresh": False}, headers=x.bob["headers"]).json()["result"]
     cmd = poll(h)[0]["run"]
     assert cmd["run_id"] == kept["run_id"] and cmd["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
     node(h, f"runs/{kept['run_id']}/start", {"work_dir": "/w"})
     node(h, f"runs/{kept['run_id']}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-2"})
     fresh = h.client.post(f"/team/v1/runs/{kept['run_id']}/retry", json={"fresh": True},
-                          headers=x.alice["headers"]).json()["result"]
+                          headers=x.bob["headers"]).json()["result"]
     cmd = poll(h)[0]["run"]
     assert cmd["run_id"] == fresh["run_id"] and cmd["resume"] is None
     with h.ctx.session() as s:
@@ -625,7 +671,7 @@ def test_retrying_a_failed_run_does_not_resume_another_engines_session() -> None
     node(h, f"runs/{first}/start", {"work_dir": "/w"})
     node(h, f"runs/{first}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-claude"})
     switch_engine(h, x, "codex")
-    again = h.client.post(f"/team/v1/runs/{first}/retry", json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
+    again = h.client.post(f"/team/v1/runs/{first}/retry", json={"fresh": False}, headers=x.bob["headers"]).json()["result"]
     cmd = poll(h)[0]["run"]
     assert cmd["run_id"] == again["run_id"] and cmd["engine"] == "codex"
     assert cmd["resume"] == {"session_id": None, "work_dir": "/w"}
@@ -702,7 +748,7 @@ def test_runtime_recovery_resumes_once_then_retires_a_session_that_breaks_again(
     enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
     resume = poll(h)[0]["run"]["resume"]
     assert not resume or resume.get("session_id") is None
-    retry = h.client.post(f"/team/v1/runs/{retry_id}/retry", json={"fresh": False}, headers=x.alice["headers"])
+    retry = h.client.post(f"/team/v1/runs/{retry_id}/retry", json={"fresh": False}, headers=x.bob["headers"])
     with h.ctx.session() as s:
         manual = s.get(tm.TeamRun, retry.json()["result"]["run_id"])
         assert x.runs._prior_session(s, manual)["session_id"] is None

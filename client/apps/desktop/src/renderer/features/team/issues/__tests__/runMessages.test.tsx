@@ -72,6 +72,25 @@ describe('useRunMessages', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it('loads the final saved steps on the first expansion after a collapsed run stops', async () => {
+    get.mockResolvedValue([msg(1)]);
+    const { result, rerender } = renderHook(({ live, enabled }) => useRunMessages('r1', enabled, live), {
+      initialProps: { live: true, enabled: true },
+    });
+    await waitFor(() => expect(result.current.load).toBe('done'));
+    get.mockResolvedValue([msg(1), msg(2), msg(3)]);
+    rerender({ live: false, enabled: false });
+    expect(get).toHaveBeenCalledTimes(1);
+    push(msg(3));
+    await waitFor(() => expect(seqs(result.current.messages)).toEqual([1, 3]));
+
+    rerender({ live: false, enabled: true });
+    await waitFor(() => expect(seqs(result.current.messages)).toEqual([1, 2, 3]));
+    rerender({ live: false, enabled: false });
+    rerender({ live: false, enabled: true });
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the truncation flag the server sent and never asks for the full text', async () => {
     get.mockResolvedValue([msg(1, { type: 'tool_result', output: 'head', output_truncated: true })]);
     const { result } = renderHook(() => useRunMessages('r1'));

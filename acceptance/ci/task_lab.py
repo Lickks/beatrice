@@ -81,6 +81,24 @@ def reserve(locks, task_id, desktop, capacity_fd=None):
         raise Busy("独立 lab 名额已满")
 
 
+@contextlib.contextmanager
+def reserve_when_ready(locks, task_id, desktop, capacity_fd, wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    with contextlib.ExitStack() as leases:
+        while True:
+            try:
+                capacity = leases.enter_context(reserve(locks, task_id, desktop, capacity_fd))
+            except Busy as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                print(f"工位等待：{error}", flush=True)
+                time.sleep(min(30, remaining))
+            else:
+                break
+        yield capacity
+
+
 def checkout(source, dest, sha):
     command("git", "clone", "--quiet", "--local", "--shared", "--no-checkout", str(source), str(dest))
     if command("git", "-C", str(dest), "cat-file", "-e", sha + "^{commit}", check=False, capture=True).returncode:
@@ -610,11 +628,14 @@ def main(argv=None):
     modes.add_argument("--window", action="store_true")
     modes.add_argument("--desktop-session", action="store_true")
     parser.add_argument("--peer-window", action="store_true")
+    parser.add_argument("--wait-capacity", type=int, default=0, metavar="SECONDS")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", args.task_id) or not re.fullmatch(r"[a-f0-9]{40}", args.sha):
         parser.error("请提供任务 ID 和已推送的完整提交号")
     if args.peer_window and not args.desktop:
         parser.error("对照窗口仅用于桌面用例")
+    if not 0 <= args.wait_capacity <= 10800:
+        parser.error("容量等待时间须在 0 至 10800 秒之间")
     desktop = args.window or args.desktop_session or bool(args.desktop)
     locks = Path.home() / ".beatrice-locks"
     locks.mkdir(exist_ok=True)
@@ -633,7 +654,8 @@ def main(argv=None):
         stdin_script = sys.stdin.read() if args.web == "-" else None
         if stdin_script is not None and not stdin_script.strip():
             raise RuntimeError("未收到网页用例")
-        with reserve(locks, args.task_id, desktop, capacity_fd) as capacity, tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
+        with reserve_when_ready(locks, args.task_id, desktop, capacity_fd, args.wait_capacity) as capacity, \
+                tempfile.TemporaryDirectory(prefix="beatrice-task-lab.") as temp:
             recover_abandoned_labs(locks)
             model_config = shared_model_config(source)
             root = Path(temp)

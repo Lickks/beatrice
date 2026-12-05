@@ -23,6 +23,8 @@ import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
 import { moveSessionToProject } from './sidebar/moveSessionToProject';
 import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
+import { SessionNotificationMuteMenuItem } from './sidebar/SessionNotificationMuteControls';
+import { useSessionMoveMenu } from './sidebar/useSessionMoveMenu';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Ellipsis, Pin } from 'lucide-react';
@@ -151,6 +153,10 @@ export function SessionContentHeader({
   // Draft 判定与 SessionItem 同口径:标题仍是默认哨兵且无消息。
   const isEmpty = isEmptyDraftSession(session);
   const remoteWritesBlocked = remoteSessionUnavailable || isRemoteSessionWriteBlocked(session);
+  const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
+    workingDir => { void moveSessionToProject(session, workingDir, runningSessionIds.has(session.id), t); },
+    { sessionId: session.id, running: runningSessionIds.has(session.id), disabled: remoteWritesBlocked },
+  );
   const canExportShare =
     !isEmpty &&
     !session.remoteHostId &&
@@ -596,11 +602,6 @@ export function SessionContentHeader({
             sideOffset={4}
             className="min-w-32 overflow-hidden"
           >
-            {/* 菜单变体、条目与分组顺序对齐 SessionItem 右键菜单：
-                - Archived：Rename / Unarchive / [导出会话] / Copy ‖ Delete
-                - Draft：Rename / Copy ‖ Delete
-                - 标准：Pin↔Unpin / Rename ‖ Copy / 新窗口打开 /
-                  [导出会话] ‖ Archive / Delete */}
             {isArchived ? (
               <>
                 <DropdownMenuItem
@@ -690,15 +691,7 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                {canMoveSessionWorkspace(session) && (
-                  <SessionProjectMoveSubmenu
-                    currentWorkingDir={session.workingDir}
-                    projectOptions={projectOptions}
-                    onMove={workingDir => {
-                      void moveSessionToProject(session, workingDir, runningSessionIds.has(session.id), t);
-                    }}
-                  />
-                )}
+                <SessionNotificationMuteMenuItem session={session} disabled={remoteWritesBlocked} />
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => void handleCopyDeepLink()}
@@ -706,6 +699,13 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.copySessionLink')}
                 </DropdownMenuItem>
+                {canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    {...moveMenu}
+                  />
+                )}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleOpenInNewWindow}
@@ -786,6 +786,7 @@ export function SessionContentHeader({
           onOpenChange={setShareExportOpen}
         />
       )}
+      {moveProjectDialog}
       {branchTreeOpen && (
         <SessionBranchTreeDialog
           open={branchTreeOpen}

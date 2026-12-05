@@ -170,6 +170,7 @@ export interface ListSessionsParams {
 }
 
 export interface SessionSummary {
+  notificationsMuted: boolean;
   id: string;
   title: string;
   workingDir: string | null;
@@ -233,6 +234,7 @@ export async function listSessionsForHistory(
       agentKind: sessions.agentKind,
       model: sessions.model,
       status: sessions.status,
+      notificationsMuted: sessions.notificationsMuted,
       source: sessions.source,
       orcaRole: sessions.orcaRole,
       parentSessionId: sessions.parentSessionId,
@@ -269,6 +271,7 @@ export async function listSessionsForHistory(
     agentKind: r.agentKind,
     model: r.model,
     status: r.status,
+    notificationsMuted: r.notificationsMuted,
     source: r.source,
     orcaRole: r.orcaRole,
     parentSessionId: r.parentSessionId,

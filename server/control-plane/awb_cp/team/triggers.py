@@ -362,6 +362,7 @@ class TriggerService:
             squad_id=decision.squad_id, workflow_step=workflow_step,
             issue_host_handoff=bool(trusted_transition),
             originator_user_id=self.originator(session, change.actor_type, change.actor_id, change.run_id),
+            directly_requested=change.actor_type == ACTOR_MEMBER,
             # 第 27 项：数字员工在运行里分配 / 移出 backlog 出来的运行，最终失败时回传给这次运行
             delegated_from_run_id=change.run_id if change.actor_type == ACTOR_EMPLOYEE else None,
             context=context,
@@ -763,7 +764,7 @@ class TriggerService:
                 result = runs.enqueue(
                     session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,
                     trigger_comment_id=comment.id, is_leader=target.squad_id is not None, squad_id=target.squad_id,
-                    originator_user_id=originator,
+                    originator_user_id=originator, directly_requested=actor_type == ACTOR_MEMBER,
                     context={"handoff_squad_id": target.handoff_squad_id} if target.handoff_reason == "direct" else None,
                     handoff_note=("Review this squad handoff: " + target.handoff_reason
                                   if target.source == "squad_handoff_return" and target.handoff_reason else ""),

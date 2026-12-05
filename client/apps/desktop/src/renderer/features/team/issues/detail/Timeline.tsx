@@ -72,7 +72,7 @@ import { revealThread } from './reveal';
 import { landOnRun, registerTimelineNav } from './timelineNav';
 import { TimelineSkeleton } from './IssueDetailSkeleton';
 import { useCommentFocus } from './commentFocus';
-import { useFindHit } from './IssueFind';
+import { useFindHit, useFindRevealsThread } from './IssueFind';
 import { ResolvedThreadBar } from './ResolvedThreadBar';
 import { retryPath, RunTranscriptDialog, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
@@ -594,12 +594,12 @@ const CommentCard = memo(function CommentCard({
   const [logShown, setShowLog] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const sourceRun = kind !== 'system' && comment.source_run_id ? runs.find((r) => r.id === comment.source_run_id) : undefined;
+  const focus = useCommentFocus();
   // 查找词在收起的正文 / 报错原文里时跟着展开
   const found = useFindHit(() => [displayMentions(text)]);
-  const open = expanded || found;
+  const open = expanded || found || focus.searchTarget === comment.id;
   const showLog = logShown || found;
   const ctx = useContextMenu();
-  const focus = useCommentFocus();
   useEffect(() => {
     if (focus.target === comment.id) setOpen(true);
   }, [focus.target, comment.id]);
@@ -997,10 +997,12 @@ const Thread = memo(function Thread({
   const catalog = useIssueCatalog();
   const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
   const [expanded, setExpanded] = useResolvedExpanded(issue.id, root.id);
+  const findRevealsThread = useFindRevealsThread(root.id);
   const edits = useContext(TimelineEditsContext);
   const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
   const [jumpOpened, setJumpOpened] = useState(false);
-  const { target } = useCommentFocus();
+  const { target: landingTarget, searchTarget } = useCommentFocus();
+  const target = searchTarget ?? landingTarget;
   // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
   const focusReply = useCallback(() => setFocusToken((n) => n + 1), []);
@@ -1029,7 +1031,7 @@ const Thread = memo(function Thread({
       setJumpOpened(true);
     }
   }, [jumpToReply, replyTarget, threadFolded, visibilityBeforeJump.onlyReplyId, visibilityBeforeJump.summaryOnly]);
-  const thread = resolveThreadVisibility(resolved, expanded || jumpOpened, root.conclusion_comment_id, Boolean(root.quick_action_id));
+  const thread = resolveThreadVisibility(resolved, expanded || jumpOpened || findRevealsThread, root.conclusion_comment_id, Boolean(root.quick_action_id));
   // A deep link or find controls temporary expansion through CommentFocus.
   const targeted = runTargeted || Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
   const targetHidden = targeted && (thread.summaryOnly
@@ -1281,21 +1283,21 @@ export const Timeline = memo(function Timeline({
   }, [issue.id, blocks]);
   useEffect(() => () => forgetResolvedExpanded(issue.id), [issue.id]);
   const byThreadCache = useRef(new Map<string, TeamRun[]>());
-  // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
+  // 运行块按触发评论归位。已停止的评论运行等原串加载；其他无锚点的运行块放末尾。
   const { byThread, loose } = useMemo(() => {
     const roots = new Set(blocks.flatMap((b) => (b.kind === 'thread' ? [b.root.id] : [])));
     const rootOf = new Map<string, string>();
     const sourceRunIds = new Set<string>();
     for (const e of entries) {
       if (e.type !== 'comment') continue;
-      rootOf.set(e.id, e.thread_root_id);
+      if (roots.has(e.thread_root_id)) rootOf.set(e.id, e.thread_root_id);
       if (e.source_run_id) sourceRunIds.add(e.source_run_id);
     }
     const byThread = new Map<string, TeamRun[]>();
     const loose: TeamRun[] = [];
-    for (const r of inlineRunsOf(runs, sourceRunIds, unreadRunId)) {
+    for (const r of inlineRunsOf(runs, sourceRunIds, unreadRunId, rootOf)) {
       const root = r.trigger_comment_id ? rootOf.get(r.trigger_comment_id) : undefined;
-      if (root && roots.has(root)) {
+      if (root) {
         const list = byThread.get(root);
         if (list) list.push(r);
         else byThread.set(root, [r]);

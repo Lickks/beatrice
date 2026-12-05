@@ -55,6 +55,12 @@ vi.mock('../logger', () => ({
   }),
 }));
 
+const notificationsMuted = vi.fn(() => false);
+vi.mock('../localDb/sessionFlagRegistry', () => ({
+  ensureSessionFlagRegistryLoaded: vi.fn(async () => {}),
+  isSessionNotificationsMutedSync: () => notificationsMuted(),
+}));
+
 const markSessionNeedsAttention = vi.fn();
 vi.mock('../appBadgeService', () => ({
   markSessionNeedsAttention,
@@ -117,6 +123,7 @@ async function freshService() {
   registeredHandlers.clear();
   warn.mockClear();
   markSessionNeedsAttention.mockClear();
+  notificationsMuted.mockReset().mockReturnValue(false);
   sendMobileSessionNotify.mockClear();
   getMobileNotifyGeneration.mockClear();
   latestMessageText.mockClear();
@@ -183,6 +190,26 @@ describe('notificationService — channels 分发', () => {
     expect(() => chibiHandler?.({}, false)).toThrow(
       'notification chibi mode must be always, unfocused, or off',
     );
+  });
+
+  it('会话免打扰保留未读，同时关闭所有个人通知渠道', async () => {
+    const { initNotificationService } = await freshService();
+    const feishuIm = makeFeishuIm('ou_owner');
+    initNotificationService(baseDeps(feishuIm));
+    notificationsMuted.mockReturnValue(true);
+
+    await invokeHandler({
+      sessionId: 'quiet',
+      title: 'Background task',
+      kind: 'done',
+      channels: { desktop: true, feishu: true, mobile: true },
+    });
+    await flushAsync();
+
+    expect(markSessionNeedsAttention).toHaveBeenCalledWith('quiet');
+    expect(showSessionChibiToast).not.toHaveBeenCalled();
+    expect(feishuIm.sendMarkdownText).not.toHaveBeenCalled();
+    expect(sendMobileSessionNotify).not.toHaveBeenCalled();
   });
 
   it('始终弹出模式下前台也出角落角色', async () => {

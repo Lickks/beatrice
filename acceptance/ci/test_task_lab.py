@@ -12,6 +12,22 @@ import task_lab
 
 
 class TaskLabTest(unittest.TestCase):
+    def test_wait_for_real_capacity_retries_before_entering_the_job(self):
+        events = []
+
+        @contextlib.contextmanager
+        def reserve(*_args):
+            events.append("try")
+            if len(events) == 1:
+                raise task_lab.Busy("capacity")
+            yield "held"
+
+        with patch.object(task_lab, "reserve", side_effect=reserve), patch.object(task_lab.time, "sleep"):
+            with task_lab.reserve_when_ready(Path("."), "T-1", False, None, 60) as lock:
+                self.assertEqual(lock, "held")
+                events.append("job")
+        self.assertEqual(events, ["try", "try", "job"])
+
     def test_peer_window_uses_the_same_lease_and_only_exposes_task_network(self):
         with tempfile.TemporaryDirectory() as directory:
             lab = task_lab.Lab(Path(directory), "task-7", "a" * 40)

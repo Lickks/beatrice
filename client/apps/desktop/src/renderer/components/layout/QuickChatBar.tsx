@@ -3,11 +3,12 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { AttentionDot, type DotTone } from '@/components/sidebar/AttentionDot';
+import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { Spinner } from '@/components/ui/spinner';
 import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
 import { formatChatTime } from '@/features/team/chat/model';
 import { LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TIME, LIST_ROW_TITLE, listRowState, listRowTitleWeight } from '@/features/team/components/listRow';
+import type { AttentionKind } from '@/lib/sessionAttentionStore';
 import type { AgentKind } from '@/lib/ccAgent.types';
 import { cn } from '@/lib/utils';
 
@@ -16,7 +17,7 @@ export interface QuickChatItem {
   title: string;
   running?: boolean;
   unread?: boolean;
-  attention?: Exclude<DotTone, 'done'>;
+  attention?: Exclude<AttentionKind, 'done'>;
   agentKind?: AgentKind;
   activityAt?: string;
 }
@@ -68,7 +69,7 @@ export function useQuickChatRecents(scope: string, limit = 12) {
   return { ids, remember, forget };
 }
 
-function getChatActivity(chat: QuickChatItem): DotTone | 'running' | undefined {
+function getChatActivity(chat: QuickChatItem): AttentionKind | 'running' | undefined {
   return chat.attention ?? (chat.running ? 'running' : chat.unread ? 'done' : undefined);
 }
 
@@ -84,7 +85,7 @@ function useQuickChatLabels() {
   return { t, i18n, tChat, labels };
 }
 
-function ChatActivity({ activity, dotSize }: { activity: DotTone | 'running'; dotSize: number }) {
+function ChatActivity({ activity, dotSize }: { activity: AttentionKind | 'running'; dotSize: number }) {
   return activity === 'running'
     ? <Spinner aria-hidden size={12} className="text-[var(--status-bar-accent)]" />
     : <AttentionDot tone={activity} size={dotSize} />;

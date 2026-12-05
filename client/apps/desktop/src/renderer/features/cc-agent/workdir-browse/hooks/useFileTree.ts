@@ -69,6 +69,7 @@ export interface DirEntry {
 
 interface UseFileTreeOptions {
   workdir: string;
+  expandedStorageKey?: string | null;
   /** Hidden consumers release their share of the directory reader and its watcher. */
   enabled?: boolean;
   /** Directory displayed by this subscriber independently of the tree's expanded rows. */
@@ -168,6 +169,7 @@ function entriesStructurallyEqual(
 interface FileTreeStore {
   readonly key: string;
   readonly workdir: string;
+  readonly expandedStorageKey: string;
   readonly remoteHostId: string | null;
   readonly deviceId: string | null;
   readonly hideMetaFiles: boolean;
@@ -276,7 +278,7 @@ function directoryAliasEventPath(entry: DirEntry, eventRelPath: string): string 
 function storeKey(opts: FileTreeStoreOptions): string {
   const remote = opts.remoteHostId ? `::remote=${opts.remoteHostId}` : '';
   const device = opts.deviceId ? `::device=${opts.deviceId}` : '';
-  return `${opts.workdir}::doc=${opts.docMode}::hideMeta=${opts.hideMetaFiles}${remote}${device}`;
+  return `${opts.expandedStorageKey ?? opts.workdir}::doc=${opts.docMode}::hideMeta=${opts.hideMetaFiles}${remote}${device}`;
 }
 
 function treeIdentityKey(
@@ -300,6 +302,7 @@ function getOrCreateStore(opts: FileTreeStoreOptions): FileTreeStore {
   const store: FileTreeStore = {
     key,
     workdir: opts.workdir,
+    expandedStorageKey: opts.expandedStorageKey ?? opts.workdir,
     remoteHostId: opts.remoteHostId,
     deviceId: opts.deviceId,
     hideMetaFiles: opts.hideMetaFiles,
@@ -396,7 +399,7 @@ async function fetchDirOnce(store: FileTreeStore, relPath: string): Promise<void
       dropMissingDirectories(store, entries, new Set([relPath]));
       const expanded = new Set([...store.snapshot.expanded].filter(path =>
         path !== relPath && !path.startsWith(relPath + '/')));
-      if (expanded.size !== store.snapshot.expanded.size) saveExpandedSet(store.workdir, expanded);
+      if (expanded.size !== store.snapshot.expanded.size) saveExpandedSet(store.expandedStorageKey, expanded);
       store.snapshot = { ...store.snapshot, entries, expanded };
       emit(store);
     }
@@ -524,9 +527,11 @@ function queueEventRefresh(store: FileTreeStore, eventRelPath: string): void {
 /** The first subscription starts the watcher and restores the shared directory tree. */
 async function initStore(store: FileTreeStore): Promise<void> {
   const generation = ++store.restoreGeneration;
-  const restored = loadExpandedSet(store.workdir);
+  const restored = loadExpandedSet(store.expandedStorageKey);
+  const rootFirst = store.workdir.startsWith('awb://') && !store.deviceId;
   const nextExpanded = new Set<string>([ROOT_KEY, ...restored, ...store.snapshot.expanded]);
   store.snapshot = { ...store.snapshot, expanded: nextExpanded };
+  const firstRead = rootFirst ? fetchDir(store, ROOT_KEY) : null;
   emit(store);
 
   // watcher 监听:per workdir 启停。共享 store 后只挂一次,所有订阅者共享。
@@ -546,7 +551,20 @@ async function initStore(store: FileTreeStore): Promise<void> {
     });
   }
 
-  const paths = [...new Set([ROOT_KEY, ...nextExpanded])];
+  if (firstRead) {
+    await firstRead;
+    if (store.restoreGeneration !== generation) return;
+    store.snapshot = { ...store.snapshot, initialLoading: false };
+    emit(store);
+    if (store.snapshot.loadError) return;
+  }
+
+  const paths = [...nextExpanded];
+  if (rootFirst) {
+    paths.shift(); // The root already returned.
+    paths.sort((a, b) => a.split('/').length - b.split('/').length);
+  }
+  const missing = new Set<string>();
   const queue: DirectoryRestoreQueue = { priority: [], pending: new Set(paths), promise: Promise.resolve() };
   store.restoreQueue = queue;
   // Publish queued loading paths together. Otherwise every newly freed slot
@@ -556,21 +574,42 @@ async function initStore(store: FileTreeStore): Promise<void> {
     loadingPaths: new Set([...store.snapshot.loadingPaths, ...paths]),
   };
   emit(store);
+  const restoring = new Map<string, Promise<void>>();
+  async function restorePath(path: string): Promise<void> {
+    if (rootFirst && path && nextExpanded.has(path)) {
+      const parent = parentPath(path);
+      await restoring.get(parent);
+      if (store.restoreGeneration !== generation) return;
+      if (!store.snapshot.entries.get(parent)?.some(entry => entry.relPath === path && entry.type === 'directory')) {
+        if (missing.has(parent) || store.snapshot.entries.has(parent)) missing.add(path);
+        setDirectoryLoading(store, path, false);
+        return;
+      }
+    }
+    await fetchDir(store, path);
+    if (path === ROOT_KEY && store.restoreGeneration === generation && store.snapshot.initialLoading) {
+      store.snapshot = { ...store.snapshot, initialLoading: false };
+      emit(store);
+    }
+  }
   let next = 0;
   queue.promise = Promise.all(Array.from({ length: Math.min(RESTORE_EXPANDED_CONCURRENCY, paths.length) }, async () => {
     while ((queue.priority.length > 0 || next < paths.length) && store.restoreGeneration === generation) {
       const path = queue.priority.shift() ?? paths[next++];
+      const read = restorePath(path);
+      restoring.set(path, read);
+      await read;
       queue.pending.delete(path);
-      await fetchDir(store, path);
-      if (path === ROOT_KEY && store.restoreGeneration === generation && store.snapshot.initialLoading) {
-        store.snapshot = { ...store.snapshot, initialLoading: false };
-        emit(store);
-      }
     }
   })).then(() => undefined);
   await queue.promise;
   if (store.restoreGeneration !== generation) return;
   store.restoreQueue = null;
+  if (missing.size) {
+    const expanded = new Set([...store.snapshot.expanded].filter(path => !missing.has(path)));
+    saveExpandedSet(store.expandedStorageKey, expanded);
+    store.snapshot = { ...store.snapshot, expanded };
+  }
   store.snapshot = { ...store.snapshot, initialLoading: false };
   emit(store);
 }
@@ -603,6 +642,20 @@ function disposeStore(store: FileTreeStore): void {
 
 // ── Public actions (store-level,跟 UseFileTreeReturn 的同名方法对应) ────────
 
+async function restoreReopenedFolder(store: FileTreeStore, path: string): Promise<void> {
+  const generation = store.restoreGeneration;
+  if (!store.snapshot.entries.has(path)) {
+    await (store.inFlight.get(path)?.promise ?? fetchDir(store, path));
+  }
+  if (store.restoreGeneration !== generation || !store.snapshot.expanded.has(path)) return;
+  for (const entry of store.snapshot.entries.get(path) ?? []) {
+    if (entry.type === 'directory' && store.snapshot.expanded.has(entry.relPath)) {
+      await restoreReopenedFolder(store, entry.relPath);
+      if (store.restoreGeneration !== generation || !store.snapshot.expanded.has(path)) return;
+    }
+  }
+}
+
 function toggleFolder(store: FileTreeStore, relPath: string): void {
   if (relPath === ROOT_KEY) return;
   const prev = store.snapshot.expanded;
@@ -611,13 +664,17 @@ function toggleFolder(store: FileTreeStore, relPath: string): void {
     next.delete(relPath);
   } else {
     next.add(relPath);
-    if (!store.snapshot.entries.has(relPath)) {
-      void fetchDir(store, relPath);
-    }
+
   }
-  saveExpandedSet(store.workdir, next);
+  saveExpandedSet(store.expandedStorageKey, next);
   store.snapshot = { ...store.snapshot, expanded: next };
   emit(store);
+  if (!next.has(relPath)) return;
+  if (store.workdir.startsWith('awb://') && !store.deviceId) {
+    void restoreReopenedFolder(store, relPath);
+  } else if (!store.snapshot.entries.has(relPath)) {
+    void fetchDir(store, relPath);
+  }
 }
 
 /** Keep each open pane's directory and its ancestors (including any directory aliases). */
@@ -638,7 +695,7 @@ function collapseAll(store: FileTreeStore): void {
     const entries = store.snapshot.entries.get(dir);
     if (entries) nextEntries.set(dir, entries);
   }
-  saveExpandedSet(store.workdir, new Set());
+  saveExpandedSet(store.expandedStorageKey, new Set());
   store.snapshot = {
     ...store.snapshot,
     expanded: new Set([ROOT_KEY]),
@@ -648,6 +705,10 @@ function collapseAll(store: FileTreeStore): void {
 }
 
 async function refresh(store: FileTreeStore, requested?: ReadonlySet<string>): Promise<void> {
+  if (store.workdir.startsWith('awb://') && !store.deviceId && store.snapshot.initialLoading) {
+    const rootRead = store.inFlight.get(ROOT_KEY);
+    if (rootRead) return rootRead.promise;
+  }
   // 手动刷新要重读根目录、正文和已展开的目录，即使上次读取失败、还没有缓存。
   // 标签页恢复则只传缺失的目录，避免重新扫描其它页签。
   const targets = requested ?? new Set<string>([
@@ -662,10 +723,9 @@ async function refresh(store: FileTreeStore, requested?: ReadonlySet<string>): P
     for (const path of targets) {
       // A queued read has not observed the filesystem yet; it already covers
       // this refresh. In-flight reads still need the normal trailing scan.
-      if (queue.pending.has(path)) continue;
       if (store.inFlight.has(path)) {
         running.push(fetchDir(store, path));
-      } else {
+      } else if (!queue.pending.has(path)) {
         // targets starts with root: retry it at the next free slot rather than
         // leaving a stale/error root behind many remote restoration round trips.
         queue.priority.push(path);
@@ -687,6 +747,11 @@ async function refresh(store: FileTreeStore, requested?: ReadonlySet<string>): P
 }
 
 async function expandToPath(store: FileTreeStore, relPath: string, kind: 'file' | 'directory' = 'file', refreshTarget = false): Promise<void> {
+  if (store.workdir.startsWith('awb://') && !store.deviceId && store.snapshot.initialLoading) {
+    const generation = store.restoreGeneration;
+    await store.inFlight.get(ROOT_KEY)?.promise;
+    if (store.restoreGeneration !== generation || store.snapshot.loadError) return;
+  }
   if (!relPath) {
     if (refreshTarget && kind === 'directory') await fetchDir(store, ROOT_KEY);
     return;
@@ -701,7 +766,7 @@ async function expandToPath(store: FileTreeStore, relPath: string, kind: 'file' 
   // 一次性写 expanded set
   const nextExpanded = new Set(store.snapshot.expanded);
   for (const a of ancestors) nextExpanded.add(a);
-  saveExpandedSet(store.workdir, nextExpanded);
+  saveExpandedSet(store.expandedStorageKey, nextExpanded);
   store.snapshot = { ...store.snapshot, expanded: nextExpanded };
   emit(store);
   // 未 cache 的祖先并行 fetch
@@ -714,6 +779,7 @@ async function expandToPath(store: FileTreeStore, relPath: string, kind: 'file' 
 export function useFileTree({
   workdir,
   displayedDirectory = ROOT_KEY,
+  expandedStorageKey = null,
   enabled = true,
   remoteHostId = null,
   deviceId = null,
@@ -723,8 +789,8 @@ export function useFileTree({
   // store 实例按 (workdir + options) 共享 —— 多个 hook 实例订阅同一份。
   // memo 用 dep 化 options,确保 workdir 切换会换 store。
   const options = useMemo(() => ({
-    workdir, remoteHostId, deviceId, hideMetaFiles, docMode,
-  }), [workdir, remoteHostId, deviceId, hideMetaFiles, docMode]);
+    workdir, expandedStorageKey, remoteHostId, deviceId, hideMetaFiles, docMode,
+  }), [workdir, expandedStorageKey, remoteHostId, deviceId, hideMetaFiles, docMode]);
   const reader = useMemo(() => ({
     store: null as FileTreeStore | null,
     getSnapshot: () => enabled ? getOrCreateStore(options).snapshot : EMPTY_TREE,
@@ -767,13 +833,13 @@ export function useFileTree({
   // the bounded restore workers, and leave the user's expanded rows untouched.
   useEffect(() => {
     const store = reader.store;
-    if (!store || !displayedDirectory) return;
+    if (!store || !displayedDirectory || (store.workdir.startsWith('awb://') && snapshot.initialLoading)) return;
     const missing = displayedDirectoryPaths(store);
     for (const path of missing) {
       if (store.snapshot.entries.has(path) || store.snapshot.loadingPaths.has(path)) missing.delete(path);
     }
     if (missing.size) void refresh(store, missing);
-  }, [reader, displayedDirectory]);
+  }, [reader, displayedDirectory, snapshot.initialLoading]);
 
   // 把 store-level actions wrap 成跟 store 绑死的稳定引用。
   const toggleFolderCb = useCallback((relPath: string) => {

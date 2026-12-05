@@ -217,3 +217,132 @@ def ssh_term_whoami(n: Node, host_id: str, cwd: str) -> str:
             return ""
 
     return asyncio.run(run())
+
+
+@pytest.mark.case("W-1198")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_full_workspace_grant_keeps_private_chat_isolated(cp: Cp, me: Node, engine: str, tmp_account) -> None:
+    from lab import HAND_IN, TEAM_FAKE_PRELUDE
+    from test_team_chat import new_chat, send
+    from test_team_tools import new_issue, wait_run
+
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    acct = tmp_account()
+    admin = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id, "admin")
+        emp = new_employee(me, sid, made, engine=engine, access="private", instructions=TEAM_FAKE_PRELUDE)
+        wait_owner(node_id, f"/data/operators/{emp['username']}/home")
+        emp_path = f"/employees/{emp['id']}"
+        grant = f"/spaces/{sid}/members/{acct.user_id}/employee-full-access"
+        must(team("PUT", grant, me, {"enabled": True}), "授予工位完整权限")
+        assert must(team("GET", emp_path, admin), "读员工")["can_invoke"] is False
+        assert team("PATCH", emp_path, admin, {"access": "space"}).status == 403
+        must(team("PATCH", emp_path, me, {"access": "space"}), "允许空间成员调用")
+
+        work = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
+                        description=fake({"bash": "printf marker > work-marker.txt"}, HAND_IN, {"text": "done"}))
+        run = wait_run(me, work["id"])
+        assert run["status"] == "completed" and run["employee_full_access"], run
+        workspace = open_workspace(me, emp, run_id=run["id"])["focus"]["workspace"]
+
+        chat = new_chat(me, sid, emp)
+        private_run = send(me, chat["id"], fake({"bash": "printf private > private-marker.txt"}, {"text": "done"}))
+        private_run_id = private_run["run_id"]
+
+        def chat_finished():
+            result = team("GET", f"/runs/{private_run_id}", me)
+            return result.ok and result.result["status"] in ("completed", "failed", "cancelled") and result.result
+
+        assert until(chat_finished, "私聊运行结束")["status"] == "completed"
+        assert open_workspace(admin, emp, run_id=private_run_id)["focus"] is None
+        command = (f'test -r "$HOME/workspaces/{workspace}/work-marker.txt"'
+                   ' && ! find "$HOME/workspaces" -name private-marker.txt -print | grep -q .'
+                   ' && printf verified > workspace-verified.txt')
+        issue = new_issue(admin, sid, assignee_type="employee", assignee_id=emp["id"],
+                         description=fake({"bash": command}, HAND_IN, {"text": "done"}))
+        run = wait_run(admin, issue["id"])
+        assert run["status"] == "completed" and run["employee_full_access"], run
+        access = open_workspace(admin, emp, run_id=run["id"])
+        content = ticket(access).must("fs_read", {
+            "workspace": access["focus"]["workspace"], "path": "workspace-verified.txt",
+        })
+        assert content["content"] == "verified"
+
+
+@pytest.mark.case("W-1199")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_employee_shared_home_reuses_migrated_tools_across_projects(cp: Cp, me: Node, engine: str, tmp_account) -> None:
+    from lab import HAND_IN, TEAM_FAKE_PRELUDE
+    from test_team_tools import new_issue, wait_run
+
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        employee = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        legacy = f"/data/operators/{employee['username']}/home"
+        linux_user = wait_owner(node_id, legacy)
+        out = on_node(node_id, f"""
+            set -e
+            mkdir -p {legacy}/opt/jdk/bin {legacy}/opt/maven/bin {legacy}/.ssh
+            printf '#!/bin/sh\necho java-from-legacy\n' > {legacy}/opt/jdk/bin/java
+            printf '#!/bin/sh\necho maven-from-legacy\n' > {legacy}/opt/maven/bin/mvn
+            chmod +x {legacy}/opt/jdk/bin/java {legacy}/opt/maven/bin/mvn
+            printf protected > {legacy}/.ssh/acc-home-private
+            echo fixture-ready
+        """, user=linux_user)
+        assert "fixture-ready" in out, out
+
+        home = open_workspace(me, employee)
+        assert any(ws["name"] == "default" and ws["title"] == "HOME" for ws in home["workspaces"])
+        terminal, _ready = _open_term(ticket(home), "default")
+        try:
+            out = _run_shell(terminal, (
+                'mkdir -p "$HOME/.m2/repository"'
+                ' && printf public > "$HOME/.m2/repository/acc-public.jar"'
+                ' && printf reused > "$HOME/acc-shared.txt"'
+                ' && echo "home-$((1+1))-ready"'
+            ), wait_s=3)
+            assert "home-2-ready" in out, out
+        finally:
+            terminal.close()
+
+        for index in (1, 2):
+            project = must(team("POST", f"/spaces/{sid}/projects", me,
+                                {"title": acc_name(f"home-{index}")}), "创建项目")
+            if index == 1:
+                shared_action = (
+                    "printf '#!/bin/sh\necho shared-tool\n' > \"$HOME/bin/acc-shared-tool\""
+                    ' && chmod +x "$HOME/bin/acc-shared-tool"'
+                    ' && printf first-project > "$HOME/acc-run-shared.txt"'
+                )
+            else:
+                shared_action = (
+                    'test "$(acc-shared-tool)" = shared-tool'
+                    ' && test "$(cat "$HOME/acc-run-shared.txt")" = first-project'
+                )
+            script = (
+                'test "$(java -version)" = java-from-legacy'
+                ' && test "$(mvn -version)" = maven-from-legacy'
+                ' && test "$(cat "$HOME/acc-shared.txt")" = reused'
+                ' && test -r "$HOME/.m2/repository/acc-public.jar"'
+                f' && test ! -r {legacy}/.ssh/acc-home-private'
+                ' && test ! -r "$HOME/.ssh/acc-home-private"'
+                f' && {shared_action}'
+                ' && printf verified > acc-home-check.txt'
+            )
+            issue = new_issue(member, sid, project_id=project["id"], assignee_type="employee",
+                              assignee_id=employee["id"],
+                              description=fake({"bash": script}, HAND_IN, {"text": "done"}))
+            run = wait_run(member, issue["id"])
+            assert run["status"] == "completed", run
+            access = open_workspace(me, employee, run_id=run["id"])
+            focus = access["focus"]["workspace"]
+            result = ticket(access).must("fs_read", {"workspace": focus, "path": "acc-home-check.txt"})
+            assert result["content"] == "verified"
+
+        assert on_node(node_id, f"{legacy}/opt/jdk/bin/java", user=linux_user) == "java-from-legacy"

@@ -17,6 +17,7 @@ import {
 } from '@cindy/model-providers';
 
 import { FastModeToggle } from '@/components/new-chat/FastModeToggle';
+import { useSoloProjectActions } from '@/components/awb/useSoloProjectActions';
 import { FolderPickerPopover } from '@/components/new-chat/FolderPickerPopover';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { FullAccessConfirmContent } from '@/components/new-chat/FullAccessConfirmContent';
@@ -55,6 +56,7 @@ import {
   type OrcaWorkerPermissionMode,
 } from '../../../shared/orca-worker-permission-mode';
 import { selectWorkerModels } from './workerModelAvailability';
+import { isAwbBackedWorkdir, parseSshProjectWorkingDir } from '../../../shared/awbProfile';
 import { awbHiddenVendors, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const PREDEFINED_ROLES = ['developer', 'designer', 'reviewer', 'tester', 'merger'] as const;
@@ -138,6 +140,17 @@ export function CreateWorkerPopover({
     }
   }, [open, workingDir]);
   useEffect(() => { setWorktreeSourceBranch(''); }, [projectDir]);
+  const soloProjectPicker = isAwbProductModeEnabled() && !deviceId && isAwbBackedWorkdir(workingDir);
+  const projectActions = useSoloProjectActions({
+    onProjectReady: setProjectDir,
+    scope: open && soloProjectPicker && (workingDir ?? false),
+    nested: true,
+  });
+  const visibleProjectOptions = soloProjectPicker
+    ? projectOptions.filter(({ path, remoteDevice }) => !remoteDevice && isAwbBackedWorkdir(path))
+    : projectOptions;
+  const canUseWorktree = !sshRemote && !(soloProjectPicker && parseSshProjectWorkingDir(projectDir));
+
   const [selectedWorkerPermissionMode, setSelectedWorkerPermissionMode] =
     useState<OrcaWorkerPermissionMode>(DEFAULT_ORCA_WORKER_PERMISSION_MODE);
   const [prefs, setPrefs] = useState<WorkerCreationPrefs>(DEFAULT_WORKER_CREATION_PREFS);
@@ -620,7 +633,7 @@ export function CreateWorkerPopover({
       ? t('orca.createWorker.customRolePredefinedError')
       : null;
   // 与 handleCreate 的派发条件一致:只有会真正下发 worktree 时才校验名字(空名由主进程生成)。
-  const worktreeNameSent = useWorktree && !sshRemote && !!projectDir && worktreeName.trim().length > 0;
+  const worktreeNameSent = useWorktree && canUseWorktree && !!projectDir && worktreeName.trim().length > 0;
   const worktreeNameError = worktreeNameSent && validateWorktreeName(worktreeName.trim()) !== null;
   const canCreate =
     !isSubmitting &&
@@ -704,7 +717,7 @@ export function CreateWorkerPopover({
         providerId: submitProviderId,
         initialTask,
         ...(workingDir && projectDir !== workingDir ? { workingDir: projectDir } : {}),
-        ...(useWorktree && !sshRemote && projectDir
+        ...(useWorktree && canUseWorktree && projectDir
           ? { worktree: { name: worktreeName.trim(), ...(worktreeSourceBranch.trim() ? { sourceBranch: worktreeSourceBranch.trim() } : {}) } }
           : {}),
         ...(supportsWorkerPermissionModeSelection
@@ -730,7 +743,7 @@ export function CreateWorkerPopover({
     currentModelSupportsFast,
     initialTask,
     onCreate,
-    sshRemote,
+    canUseWorktree,
     useWorktree,
     worktreeName,
     worktreeSourceBranch,
@@ -989,7 +1002,11 @@ export function CreateWorkerPopover({
               onOpenChange={setProjectPickerOpen}
               allowDialogue={false}
               allowRemove={false}
-              projectOptions={projectOptions}
+              projectOptions={visibleProjectOptions}
+              hideLocalWorkspaceActions={soloProjectPicker}
+              onCreateEmptyProject={soloProjectPicker ? projectActions.onCreateEmptyProject : undefined}
+              onImportLocalFolder={soloProjectPicker ? projectActions.onImportLocalFolder : undefined}
+              onAddRemoteProject={soloProjectPicker ? projectActions.onAddRemoteProject : undefined}
               onSelect={(value) => { setProjectDir(value); setProjectPickerOpen(false); }}
               align="start"
             >
@@ -997,11 +1014,15 @@ export function CreateWorkerPopover({
                 <span className="truncate">{projectDir || workingDir}</span>
               </button>
             </FolderPickerPopover>
-            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={projectDir || workingDir}>{t('orca.inheritLeadProject', { path: workingDir })}</div>
+            {projectDir === workingDir && (
+              <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={workingDir}>
+                {t('orca.inheritLeadProject', { path: workingDir })}
+              </div>
+            )}
           </div>
         )}
 
-        {workingDir && !sshRemote && (
+        {workingDir && canUseWorktree && (
           <div className="mb-4 rounded-xl border border-[var(--border-default)] px-3.5 py-3">
             <label className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
               <input type="checkbox" checked={useWorktree} onChange={(event) => setUseWorktree(event.target.checked)} />
@@ -1049,6 +1070,7 @@ export function CreateWorkerPopover({
         >
           {resolvedSubmitLabel}
         </button>
+        {projectActions.dialog}
       </Dialog.Content>
       </Dialog.Overlay>
       </Dialog.Portal>

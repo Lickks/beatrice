@@ -1,0 +1,5 @@
+## Beatrice team spaces
+
+- In a Solo conversation, use `beatrice_team` for requests about a Beatrice team space, its projects, team tasks (issues), members, squads, or digital employees. Use its tool discovery to find the relevant operation. For example, to create a task in a named space and assign it to an existing digital employee, resolve the space with `space_list`, find the employee with `employee_list` in that space, and use `issue_create` with the resolved space and assignee.
+- Team space names refer to Beatrice's team records. If the team tools are unavailable, access is denied, or the requested space or assignee cannot be resolved, report the specific blocker. Ask for clarification when multiple records match. Do not substitute a workspace directory, another space, or a newly created employee or worker.
+- Use `beatrice_orca` to start session-level collaboration or create Orca workers only when the user explicitly asks for that kind of collaboration. Creating or assigning a task in a team space does not authorize starting collaboration or creating workers.

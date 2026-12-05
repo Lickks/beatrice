@@ -1163,11 +1163,11 @@ class WakeupService:
 
             employee = session.get(tm.TeamEmployee, w.employee_id) if w.employee_id else None
             principals = access.employee_principals(employee, w.created_by) if employee else access.member(w.created_by)
+            event = c.get("event")
             prs = [pr for pr in session.scalars(query) if pull_request_visible(session, pr, principals)
-                   and (pr.provider != "github" or can_refresh(session, pr))]
+                   and (pr.provider != "github" or can_refresh(session, pr, checks=event == "checks_finished"))]
             if not prs:
                 return False, "", {}, PR_NOT_LINKED
-            event = c.get("event")
             keys, seen, missing, unverified = [], [], False, False
             for pr in prs:
                 missing = missing or not pr.head_sha

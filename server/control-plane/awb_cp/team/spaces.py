@@ -240,6 +240,7 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
         "space_id": member.space_id,
         "user_id": member.user_id,
         "role": member.role,
+        "employee_full_access": member.role == ROLE_ADMIN and bool(member.employee_full_access),
         "username": user.username if user else "",
         "display_name": (user.display_name or user.username) if user else "",
         "avatar": (user.avatar or "") if user else "",
@@ -572,6 +573,9 @@ def set_member_role(session: Session, space_id: str, target: tm.TeamMember, role
         _keep_an_owner(session, target)
     previous = target.role
     target.role = role
+    if previous != role:
+        target.employee_full_access = False
+        wake_job(session, "team-runs-access", key=space_id)
     if previous == ROLE_GUEST and role != ROLE_GUEST:
         target.guest_project_ids = None
         publish(session, "guest:promoted", {"space_id": space_id}, space_id=space_id, user_id=target.user_id,
@@ -584,6 +588,35 @@ def set_member_role(session: Session, space_id: str, target: tm.TeamMember, role
                         action="member_role_changed",
                         details={"user_id": target.user_id, "from_role": previous, "to_role": role})
     return view
+
+
+def set_employee_full_access(session: Session, space_id: str, actor_id: str, user_id: str, enabled: Any) -> dict[str, Any]:
+    space = session.get(tm.TeamSpace, space_id, with_for_update=True, populate_existing=True)
+    actor = session.get(tm.TeamMember, (space_id, actor_id), with_for_update=True, populate_existing=True)
+    if space is None or actor is None or actor.role == ROLE_GUEST:
+        raise TeamNotFound("team space not found", "team_space_not_found")
+    if actor.role != ROLE_OWNER:
+        raise TeamForbidden("only the team space owner can grant full employee access", "team_owner_required")
+    if type(enabled) is not bool:
+        raise TeamError("enabled must be a boolean", "team_employee_full_access_invalid")
+    if not isinstance(user_id, str) or not user_id or len(user_id) > 64:
+        raise TeamError("user_id must be a member id", "team_member_not_found")
+    target = session.get(tm.TeamMember, (space_id, user_id), with_for_update=True, populate_existing=True)
+    if target is None:
+        raise TeamNotFound("member not found", "team_member_not_found")
+    if target.role != ROLE_ADMIN:
+        raise TeamError("full employee access is granted to space administrators", "team_employee_full_access_role")
+    user = session.get(cm.User, user_id)
+    if enabled and (user is None or not user.active or user.kind != USER_KIND_HUMAN):
+        raise TeamNotFound("user not found", "team_user_not_found")
+    if target.employee_full_access != enabled:
+        target.employee_full_access = enabled
+        publish(session, "member:updated", {"member": member_view(target, user)}, space_id=space_id,
+                actor_type=ACTOR_MEMBER, actor_id=actor_id)
+        record_activity(session, space_id=space_id, issue_id=None, actor_type=ACTOR_MEMBER, actor_id=actor_id,
+                        action="member_employee_full_access_changed", details={"user_id": user_id, "enabled": enabled})
+        wake_job(session, "team-runs-access", key=space_id)
+    return member_view(target, user)
 
 
 def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor_id: str) -> None:
@@ -729,6 +762,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamNotFound("user not found", "team_user_not_found")
             return ok(set_member_role(session, space_id, target, role, actor_type=ACTOR_MEMBER,
                                       actor_id=user["id"]))
+
+    @router.put("/v1/spaces/{space_id}/members/{user_id}/employee-full-access")
+    def update_employee_full_access(space_id: str, user_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                                    user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(set_employee_full_access(session, space_id, user["id"], user_id, body.get("enabled")))
 
     @router.delete("/v1/spaces/{space_id}/members/{user_id}")
     def remove_member(space_id: str, user_id: str, user: dict = Depends(current_user)):

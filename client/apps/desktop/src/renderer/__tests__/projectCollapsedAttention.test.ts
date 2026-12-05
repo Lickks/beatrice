@@ -97,6 +97,24 @@ describe('collapsed project attention tone', () => {
     expect(resolve({ remotePhases: [['session-1', 'error']] })).toBe('error');
   });
 
+  it('keeps muted unread results gray and lets unmuted results take priority', () => {
+    const input = inputFor({
+      ids: ['quiet', 'normal'],
+      urgent: ['quiet'],
+      notifications: ['quiet'],
+    });
+    const rows = [{ id: 'quiet', notificationsMuted: true }, { id: 'normal' }];
+    expect(resolveCollapsedAttention({ ...input, sessions: rows })).toEqual({
+      tone: 'muted',
+      errorSessionIds: [],
+    });
+    input.notifications.add('normal');
+    expect(resolveCollapsedAttention({ ...input, sessions: rows })).toEqual({
+      tone: 'done',
+      errorSessionIds: [],
+    });
+  });
+
   it('gives red priority when red and green children coexist', () => {
     expect(
       resolve({

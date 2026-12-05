@@ -54,6 +54,7 @@ function createLocalDb(): Database.Database {
       plan_mode_enabled INTEGER NOT NULL DEFAULT 0,
       cleared_at INTEGER,
       pinned_at INTEGER,
+      notifications_muted INTEGER NOT NULL DEFAULT 0,
       summary TEXT,
       provider_id TEXT,
       forked_at_message_id TEXT,
@@ -202,6 +203,8 @@ describe('listSessionsForHistory workdir filter', () => {
     insertSession(db, 's1', 'D:/Project-001', 1_000);
     insertSession(db, 's2', 'D:\\Project-001\\', 2_000);
 
+    db.prepare("UPDATE sessions SET notifications_muted = 1 WHERE id = 's2'").run();
+
     const page = await listSessionsForHistory({
       workdir: 'D:/Project-001',
       fromMs: null,
@@ -213,7 +216,10 @@ describe('listSessionsForHistory workdir filter', () => {
       order: 'desc',
     });
 
-    expect(page.items.map((s) => s.id).sort()).toEqual(['s1', 's2']);
+    expect(page.items).toMatchObject([
+      { id: 's2', notificationsMuted: true },
+      { id: 's1', notificationsMuted: false },
+    ]);
   });
 });
 

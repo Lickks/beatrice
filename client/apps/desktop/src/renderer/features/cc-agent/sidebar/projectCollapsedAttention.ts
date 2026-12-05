@@ -2,12 +2,12 @@ import type { AttentionKind } from '@/lib/sessionAttentionStore';
 import type { RemoteSessionActivityPhase } from '@/features/device-link/remoteSessionActivityStore';
 import type { SidebarRightStatusKind } from './sidebarRightStatus';
 
-export type CollapsedAttentionTone = 'error' | 'done';
+export type CollapsedAttentionTone = 'error' | 'done' | 'muted';
 /** @deprecated 保留旧名给既有调用点;新代码用 CollapsedAttentionTone。 */
 export type CollapsedProjectAttentionTone = CollapsedAttentionTone;
 
 interface CollapsedAttentionInput {
-  sessions: readonly { id: string }[];
+  sessions: readonly { id: string; notificationsMuted?: boolean }[];
   runningSessionIds: ReadonlySet<string>;
   notifications: ReadonlySet<string>;
   attentionKinds: ReadonlyMap<string, AttentionKind>;
@@ -47,35 +47,29 @@ export function resolveCollapsedAttention({
   remotePhaseOf,
 }: CollapsedAttentionInput): CollapsedAttentionSummary {
   let hasDone = false;
+  let hasMutedUnread = false;
   const errorSessionIds: string[] = [];
 
   for (const session of sessions) {
     const remotePhase = remotePhaseOf(session.id);
-    if (remotePhase) {
-      if (remotePhase === 'error') errorSessionIds.push(session.id);
-      else if (remotePhase === 'completed') hasDone = true;
-      // 远程活动镜像是远程行右侧状态的权威来源；running / needs-interaction
-      // 分别显示 spinner / 蓝点，不能再被本地残留状态误汇总成红绿点。
-      continue;
-    }
-
-    if (urgentSessionIds.has(session.id)) {
-      errorSessionIds.push(session.id);
-      continue;
-    }
-    if (!notifications.has(session.id)) continue;
-
     const attentionKind = attentionKinds.get(session.id);
-    if (attentionKind === 'error') {
+    const isError = remotePhase
+      ? remotePhase === 'error'
+      : urgentSessionIds.has(session.id) || (notifications.has(session.id) && attentionKind === 'error');
+    const isDone = remotePhase
+      ? remotePhase === 'completed'
+      : notifications.has(session.id) && attentionKind !== 'awaiting' && !runningSessionIds.has(session.id);
+    if (session.notificationsMuted) {
+      hasMutedUnread ||= isError || isDone;
+    } else if (isError) {
       errorSessionIds.push(session.id);
-      continue;
+    } else if (isDone) {
+      hasDone = true;
     }
-    if (attentionKind === 'awaiting' || runningSessionIds.has(session.id)) continue;
-    hasDone = true;
   }
 
   return {
-    tone: errorSessionIds.length > 0 ? 'error' : hasDone ? 'done' : null,
+    tone: errorSessionIds.length > 0 ? 'error' : hasDone ? 'done' : hasMutedUnread ? 'muted' : null,
     errorSessionIds,
   };
 }

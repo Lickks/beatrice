@@ -13,7 +13,7 @@
  */
 import type { TFunction } from 'i18next';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Copy, FolderGit2, FolderPlus, GitBranch, Github, MoreHorizontal, RefreshCw, Unplug } from 'lucide-react';
+import { Copy, FolderPlus, Github, MoreHorizontal, RefreshCw, Unplug } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -44,7 +44,7 @@ import { githubHostingOptions, vcsConnectionsOptions, vcsKeys } from '../../quer
 import { statusListOptions } from '../../query/queries';
 import { useSpace } from '../../spaces/useSpace';
 import { STATE } from '../../stateColors';
-import type { GitHubHosting, VcsConnection } from '../../vcs/types';
+import type { GitHubHosting, GitHubRepositoryConnection, VcsConnection } from '../../vcs/types';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
 import { SelectField } from '@/components/ui/select';
 import { Collapse } from '@/components/ui/collapse';
@@ -118,6 +118,7 @@ export function CodeSettings() {
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
   const connections = useQuery(vcsConnectionsOptions(spaceId), teamQueryClient).data ?? NO_CONNECTIONS;
   const github = useQuery(githubHostingOptions(spaceId), teamQueryClient).data;
+  const githubConnected = !!github?.connections?.length || !!github?.repositories?.some((row) => row.status === 'connected');
   const statuses = useQuery(statusListOptions(spaceId), teamQueryClient).data ?? NO_STATUSES;
   const [revealed, setRevealed] = useState<VcsConnection | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -193,7 +194,7 @@ export function CodeSettings() {
           <GitHubRows key={spaceId} spaceId={spaceId} canManage={canManage} data={github} />
           {connections.map((conn) => (
             <li key={conn.id} className={ROW_CLASS} data-testid="vcs-connection">
-              <HostMark><GitBranch size={16} /></HostMark>
+              <HostMark><GitLabMark /></HostMark>
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="truncate text-13 font-medium">GitLab · {conn.instance_url}</span>
@@ -221,20 +222,20 @@ export function CodeSettings() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => setGroupOf(conn)}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => setGroupOf(conn)}>
                       <FolderPlus size={14} />
                       {t('code.repoGroupMenu')}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
                       <Copy size={14} />
                       {t('code.copyUrl')}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void rotate(conn)}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => void rotate(conn)}>
                       <RefreshCw size={14} />
                       {t('code.rotate')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="danger" onSelect={() => void disconnect(conn)}>
+                    <DropdownMenuItem className="gap-2" variant="danger" onSelect={() => void disconnect(conn)}>
                       <Unplug size={14} />
                       {t('code.disconnect')}
                     </DropdownMenuItem>
@@ -245,7 +246,7 @@ export function CodeSettings() {
           ))}
           {(canManage || connections.length === 0) && (
             <li className={ROW_CLASS}>
-              <HostMark><FolderGit2 size={16} /></HostMark>
+              <HostMark><GitLabMark /></HostMark>
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="text-13 font-medium">{t('code.selfHosted')}</span>
@@ -263,25 +264,25 @@ export function CodeSettings() {
         </ul>
       </SettingsSection>
 
-      <SettingsSection title={t(github?.connections?.length ? 'github.linkingTitle' : 'code.linkingTitle')}>
+      <SettingsSection title={t(githubConnected ? 'github.linkingTitle' : 'code.linkingTitle')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
-          <SettingRow label={t(github?.connections?.length ? 'github.prSidebar' : 'code.prSidebar')}>
+          <SettingRow label={t(githubConnected ? 'github.prSidebar' : 'code.prSidebar')}>
             <Switch
               checked={settings.vcs_pr_sidebar !== false}
               disabled={!canManage || saving}
-              aria-label={t(github?.connections?.length ? 'github.prSidebar' : 'code.prSidebar')}
+              aria-label={t(githubConnected ? 'github.prSidebar' : 'code.prSidebar')}
               onCheckedChange={(checked) => void saveSettings({ vcs_pr_sidebar: checked })}
             />
           </SettingRow>
           <SettingRow
-            label={t(github?.connections?.length ? 'github.autoLink' : 'code.autoLink')}
-            badge={connections.length === 0 && !github?.connections?.length ? <Chip className={STATE.gray.tint}>{t('code.notConnected')}</Chip> : null}
-            desc={t(github?.connections?.length ? 'github.autoLinkDesc' : 'code.autoLinkDesc', { example })}
+            label={t(githubConnected ? 'github.autoLink' : 'code.autoLink')}
+            badge={connections.length === 0 && !githubConnected ? <Chip className={STATE.gray.tint}>{t('code.notConnected')}</Chip> : null}
+            desc={t(githubConnected ? 'github.autoLinkDesc' : 'code.autoLinkDesc', { example })}
           >
             <Switch
               checked={settings.vcs_auto_link !== false}
               disabled={!canManage || saving}
-              aria-label={t(github?.connections?.length ? 'github.autoLink' : 'code.autoLink')}
+              aria-label={t(githubConnected ? 'github.autoLink' : 'code.autoLink')}
               onCheckedChange={(checked) => void saveSettings({ vcs_auto_link: checked })}
             />
           </SettingRow>
@@ -296,10 +297,10 @@ export function CodeSettings() {
               onCheckedChange={(checked) => void saveSettings({ vcs_co_author: checked })}
             />
           </SettingRow>
-          <SettingRow label={t(github?.connections?.length ? 'github.mergeStatus' : 'code.mergeStatus')} desc={t(github?.connections?.length ? 'github.mergeStatusDesc' : 'code.mergeStatusDesc')}>
+          <SettingRow label={t(githubConnected ? 'github.mergeStatus' : 'code.mergeStatus')} desc={t(githubConnected ? 'github.mergeStatusDesc' : 'code.mergeStatusDesc')}>
             <SelectField
               className="w-44"
-              ariaLabel={t(github?.connections?.length ? 'github.mergeStatus' : 'code.mergeStatus')}
+              ariaLabel={t(githubConnected ? 'github.mergeStatus' : 'code.mergeStatus')}
               value={mergeValue}
               disabled={!canManage || saving}
               onValueChange={(v) => v !== mergeValue && void saveSettings({ pr_merge_status: v })}
@@ -333,6 +334,10 @@ function GitHubRows({ spaceId, canManage, data }: { spaceId: string; canManage: 
   const { confirm } = useConfirmDialog();
   const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/github`;
   const [setupId, setSetupId] = useState<string>();
+  const [addingRepository, setAddingRepository] = useState(false);
+  const [editToken, setEditToken] = useState<GitHubRepositoryConnection>();
+  const [hook, setHook] = useState<GitHubRepositoryHook>();
+  const [repositoryBusy, setRepositoryBusy] = useState(false);
   const [working, setWorking] = useState(false);
   const { data: setup, isError: setupError } = useQuery({
     queryKey: [...vcsKeys.github(spaceId), 'setup', setupId],
@@ -390,6 +395,31 @@ function GitHubRows({ spaceId, canManage, data }: { spaceId: string; canManage: 
       toast.error(t('code.disconnectFailed'));
     }
   };
+  const repositoryPath = path + '/repositories';
+  const rotateRepositoryHook = async (id: string) => {
+    if (!await confirm({ title: t('code.rotateTitle'), description: t('github.repositoryRotateDescription'),
+      confirmText: t('code.rotate') })) return;
+    setRepositoryBusy(true);
+    try {
+      setHook(await teamApi.post<GitHubRepositoryHook>(`${repositoryPath}/${encodeURIComponent(id)}/webhook`));
+      refresh();
+    } catch {
+      toast.error(t('code.rotateFailed'));
+    } finally {
+      setRepositoryBusy(false);
+    }
+  };
+  const disconnectRepository = async (id: string) => {
+    if (!await confirm({ title: t('github.disconnectTitle'), description: t('github.disconnectDesc'),
+      confirmText: t('code.disconnect'), confirmVariant: 'destructive' })) return;
+    try {
+      await teamApi.del(`${repositoryPath}/${encodeURIComponent(id)}`);
+      if (hook?.id === id) setHook(undefined);
+      refresh();
+    } catch {
+      toast.error(t('code.disconnectFailed'));
+    }
+  };
   return <>
     {data.connections.map((row) => (
       <li key={row.id} className={ROW_CLASS} data-testid="github-connection">
@@ -417,21 +447,187 @@ function GitHubRows({ spaceId, canManage, data }: { spaceId: string; canManage: 
         )}
       </li>
     ))}
+    {data.repositories?.map((row) => (
+      <li key={row.id} className={ROW_CLASS} data-testid="github-repository-connection">
+        <HostMark><Github size={16} /></HostMark>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-13 font-medium" title={row.repository}>{row.repository}</span>
+            <Chip className={row.status === 'connected' && !data.paused ? STATE.green.tint : STATE.gray.tint}>
+              {t(row.status === 'connected' ? data.paused ? 'github.paused' : 'code.connected'
+                : row.status === 'pending' ? 'github.repositoryPending' : 'github.repositoryTokenInvalid')}
+            </Chip>
+          </div>
+        </div>
+        {canManage && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="xs" variant="secondary" compact disabled={repositoryBusy}
+                aria-label={t('code.actions', { url: row.repository })}>
+                <MoreHorizontal size={14} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setEditToken(row)}>{t('github.repositoryReplaceToken')}</DropdownMenuItem>
+              {row.status !== 'token_invalid' && (
+                <DropdownMenuItem onSelect={() => void rotateRepositoryHook(row.id)}>{t('code.rotate')}</DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={() => void pause()}>{t(data.paused ? 'github.resume' : 'github.pause')}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="danger" onSelect={() => void disconnectRepository(row.id)}>{t('code.disconnect')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </li>
+    ))}
     <li className={ROW_CLASS} data-testid="github-hosting">
       <HostMark><Github size={16} /></HostMark>
       <div className="min-w-0 flex-1">
         <span className="text-13 font-medium">GitHub</span>
-        {!data.configured && <div className={DESC_CLASS}>{t('github.unconfigured')}</div>}
         {setupId && <div className={DESC_CLASS} role="status">{t('github.pending')}</div>}
       </div>
-      {canManage && <Button size="sm" variant="secondary" compact disabled={!data.configured || working || !!setupId}
-        onClick={() => void connect()}>{t(data.connections.length ? 'github.connectAnother' : 'github.connect')}</Button>}
+      {canManage && data.configured && (
+        <Button size="sm" variant="secondary" compact disabled={working || !!setupId}
+          onClick={() => void connect()}>{t('github.connectApp')}</Button>
+      )}
+      {canManage && (
+        <Button size="sm" variant="secondary" compact disabled={addingRepository || !!hook}
+          onClick={() => setAddingRepository(true)}>{t('github.connect')}</Button>
+      )}
     </li>
+    {(addingRepository || editToken) && (
+      <GitHubRepositoryForm key={editToken?.id ?? 'new'} path={repositoryPath} existing={editToken}
+        onClose={() => { setAddingRepository(false); setEditToken(undefined); }}
+        onSaved={(created) => { setAddingRepository(false); setEditToken(undefined); setHook(created); refresh(); }} />
+    )}
+    {hook && (
+      <GitHubRepositoryWebhook hook={hook} connected={data.repositories?.find((row) => row.id === hook.id)?.status === 'connected'}
+        onClose={() => setHook(undefined)} />
+    )}
   </>;
+}
+
+interface GitHubRepositoryHook {
+  id: string;
+  repository: string;
+  webhook_url: string;
+  webhook_secret: string;
+}
+
+function GitHubRepositoryForm({ path, existing, onClose, onSaved }: {
+  path: string;
+  existing?: GitHubRepositoryConnection;
+  onClose: () => void;
+  onSaved: (hook?: GitHubRepositoryHook) => void;
+}) {
+  const { t } = useTranslation('teamVcs');
+  const [repository, setRepository] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const canSubmit = !!token.trim() && (!!existing || !!repository.trim()) && !busy;
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (existing) {
+        await teamApi.put(`${path}/${encodeURIComponent(existing.id)}/token`, { access_token: token.trim() });
+        onSaved();
+      } else {
+        onSaved(await teamApi.post<GitHubRepositoryHook>(path, { repository_url: repository.trim(), access_token: token.trim() }));
+      }
+    } catch (e) {
+      const code = e instanceof TeamApiError ? e.code : '';
+      const messages: Record<string, string> = {
+        team_github_repository_url: 'github.repositoryUrlError',
+        team_github_repository_token: 'github.repositoryTokenError',
+        team_github_repository_https: 'github.repositoryHttpsError',
+        team_github_repository_duplicate: 'github.repositoryDuplicate',
+      };
+      setError(t(messages[code] ?? 'github.failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="px-4 py-3">
+      <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
+        <div className="text-13 font-medium">
+          {t(existing ? 'github.repositoryReplaceToken' : 'github.repositoryStepOne')}
+        </div>
+        {existing ? <div className={DESC_CLASS}>{existing.repository}</div> : (
+          <FormField label={t('github.repositoryURL')}>
+            {(control) => <Input {...control} autoFocus value={repository} onChange={setRepository}
+              maxLength={540} placeholder="https://github.com/acme/platform" />}
+          </FormField>
+        )}
+        <FormField label={t('github.repositoryToken')} hint={t('github.repositoryTokenHint')}>
+          {(control) => <Input {...control} autoFocus={!!existing} secret mono value={token} onChange={setToken} maxLength={511} />}
+        </FormField>
+        {error && <p className="text-12 text-destructive" role="alert">{error}</p>}
+        <div className="ml-auto flex gap-2">
+          <Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>{t('code.cancel')}</Button>
+          <Button size="sm" variant="cta" type="submit" loading={busy} disabled={!canSubmit}>
+            {t(existing ? 'github.repositoryReplaceToken' : 'github.repositoryVerify')}
+          </Button>
+        </div>
+      </form>
+    </li>
+  );
+}
+
+function GitHubRepositoryWebhook({ hook, connected, onClose }: {
+  hook: GitHubRepositoryHook;
+  connected: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('teamVcs');
+  return (
+    <li className="flex flex-col gap-3 px-4 py-3">
+      <div>
+        <div className="text-13 font-medium">{t('github.repositoryStepTwo')}</div>
+        <div className={DESC_CLASS} role="status">
+          {hook.repository} · {t(connected ? 'code.connected' : 'github.repositoryPending')}
+        </div>
+      </div>
+      {([['webhookUrl', hook.webhook_url], ['webhookSecret', hook.webhook_secret]] as const).map(([key, value]) => (
+        <div key={key} className="flex items-end gap-2">
+          <div className="min-w-0 flex-1">
+            <FormField label={t(`code.${key}`)}>
+              {(control) => <Input {...control} readOnly mono onChange={() => undefined}
+                value={key === 'webhookSecret' ? '••••••••••••••••' : value} />}
+            </FormField>
+          </div>
+          <Button size="sm" variant="secondary" aria-label={t(`code.${key}`) + ' · ' + t('code.copy')}
+            onClick={() => void copy(value, t('code.copied'), t('code.copyFailed'))}>{t('code.copy')}</Button>
+        </div>
+      ))}
+      <p className={DESC_CLASS}>{t('github.repositoryHookHint')}</p>
+      <div className="ml-auto flex gap-2">
+        <Button size="sm" variant="secondary" onClick={() => void window.electronAPI.openExternal(
+          'https://github.com/' + hook.repository.split('/').map(encodeURIComponent).join('/') + '/settings/hooks',
+        )}>{t('github.repositoryOpenHooks')}</Button>
+        <Button size="sm" variant="cta" onClick={onClose}>{t('code.webhookDone')}</Button>
+      </div>
+    </li>
+  );
 }
 
 const ROW_CLASS = 'flex items-center gap-3 px-4 py-3';
 const DESC_CLASS = 'mt-0.5 text-12 text-muted-foreground';
+
+function GitLabMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 50 48" fill="none" aria-hidden="true">
+      <path fill="#E24329" d="m49.014 19-.067-.18-6.784-17.696a1.792 1.792 0 0 0-3.389.182l-4.579 14.02H15.651l-4.58-14.02a1.795 1.795 0 0 0-3.388-.182l-6.78 17.7-.071.175A12.595 12.595 0 0 0 5.01 33.556l.026.02.057.044 10.32 7.734 5.12 3.87 3.11 2.351a2.102 2.102 0 0 0 2.535 0l3.11-2.352 5.12-3.869 10.394-7.779.029-.022a12.595 12.595 0 0 0 4.182-14.554Z" />
+      <path fill="#FC6D26" d="m49.014 19-.067-.18a22.88 22.88 0 0 0-9.12 4.103L24.931 34.187l9.485 7.167 10.393-7.779.03-.022a12.595 12.595 0 0 0 4.175-14.554Z" />
+      <path fill="#FCA326" d="m15.414 41.354 5.12 3.87 3.11 2.351a2.102 2.102 0 0 0 2.535 0l3.11-2.352 5.12-3.869-9.484-7.167-9.51 7.167Z" />
+      <path fill="#FC6D26" d="M10.019 22.923a22.86 22.86 0 0 0-9.117-4.1L.832 19A12.595 12.595 0 0 0 5.01 33.556l.026.02.057.044 10.32 7.734 9.491-7.167L10.02 22.923Z" />
+    </svg>
+  );
+}
 
 /** 托管平台图标的方框（照 Multica HostMark） */
 function HostMark({ children }: { children: ReactNode }) {

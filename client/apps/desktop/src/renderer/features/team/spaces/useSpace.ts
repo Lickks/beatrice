@@ -26,6 +26,7 @@ export interface SpaceMember {
   space_id: string;
   user_id: string;
   role: SpaceRole;
+  employee_full_access?: boolean;
   username: string;
   display_name: string;
   avatar?: string;

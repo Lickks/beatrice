@@ -25,6 +25,7 @@ function historyWithSessions(): XdtHelperHistoryDeps {
           {
             id: "session-1",
             title: "Busy",
+            notificationsMuted: true,
             workingDir: "/repo",
             agentKind: "codex",
             model: "gpt-5.6",
@@ -82,7 +83,7 @@ describe("list_sessions queuedCount", () => {
     expect(payload).toMatchObject({
       ok: true,
       sessions: [
-        { id: "session-1", messageCount: 3, queuedCount: 2 },
+        { id: "session-1", messageCount: 3, queuedCount: 2, notificationsMuted: true },
         { id: "session-2", messageCount: 1, queuedCount: 0 },
       ],
     });

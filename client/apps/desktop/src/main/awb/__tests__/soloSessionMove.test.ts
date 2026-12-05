@@ -61,6 +61,20 @@ describe('pending Solo project move', () => {
     });
   });
 
+  it('ensures the default workspace and resumes the same binding when moving into Chat', async () => {
+    const { row, scope } = fixture('awb://default');
+    h.rpc.mockResolvedValueOnce({ id: 'sess_1', workspace_name: 'source' })
+      .mockResolvedValueOnce({ id: 'sess_1', workspace_name: 'default' });
+
+    await expect(finishPendingSoloSessionMove(row, scope)).resolves.toEqual({
+      workingDir: 'awb://default', remoteHostId: 'awb',
+    });
+    expect(h.ensureWorkspace).toHaveBeenCalledWith('default', { createIfMissing: true });
+    expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
+      session_id: 'sess_1', source: 'source', target: 'default', observe_only: false,
+    });
+  });
+
   it('clears the intent when the SSH project was removed while still in the source project', async () => {
     const { row, scope, written } = fixture('ssh://host/');
     h.rpc.mockResolvedValueOnce({ id: 'sess_1', workspace_name: 'source' })

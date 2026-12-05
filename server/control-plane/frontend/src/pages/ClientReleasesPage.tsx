@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { listClientLogs, rpc, type ClientLogUpload } from "../api";
 import { useAuth } from "../auth";
@@ -63,33 +63,45 @@ function CurrentRelease({ release, onOpen, uploads }: { release: Release | null;
   );
 }
 
-const SHARED_INSTALL_NETWORKS_MAX = 4096;
+const SHARED_UPDATE_RULES_MAX = 256;
+const SHARED_UPDATE_DIRECTORY_MAX = 512;
+const RELEASE_PLATFORM_LABELS: Record<(typeof PLATFORMS)[number], string> = {
+  "win32-x64": "Windows x64",
+  "win32-arm64": "Windows arm64",
+  "darwin-x64": "macOS x64",
+  "darwin-arm64": "macOS arm64",
+};
 
-function SharedInstallNetworks({ token }: { token: string }) {
+type SharedUpdateRule = { network: string; platform: (typeof PLATFORMS)[number]; directory: string | null };
+type SharedUpdateRuleRow = SharedUpdateRule & { id: number };
+
+function SharedUpdateRules({ token }: { token: string }) {
   const [saved, setSaved] = useState<string | null>(null);
-  const [value, setValue] = useState("");
+  const [rows, setRows] = useState<SharedUpdateRuleRow[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const nextId = useRef(0);
+  const accept = useCallback((rules: SharedUpdateRule[]) => {
+    setSaved(JSON.stringify(rules));
+    setRows(rules.map(rule => ({ ...rule, id: nextId.current++ })));
+  }, []);
 
   const load = useCallback(async () => {
     setError("");
     try {
-      const networks = (await rpc<string[]>(token, "admin_client_release_get_shared_install_networks")).join("\n");
-      setSaved(networks);
-      setValue(networks);
+      accept(await rpc<SharedUpdateRule[]>(token, "admin_client_release_get_shared_update_rules"));
     } catch (e) {
       setError(errText(e));
     }
-  }, [token]);
+  }, [accept, token]);
   useEffect(() => { void load(); }, [load]);
 
+  const rules = rows.map(({ network, platform, directory }) => ({ network, platform, directory }));
   const save = async () => {
     setSaving(true);
     setError("");
     try {
-      const networks = (await rpc<string[]>(token, "admin_client_release_set_shared_install_networks", { networks: value })).join("\n");
-      setSaved(networks);
-      setValue(networks);
+      accept(await rpc<SharedUpdateRule[]>(token, "admin_client_release_set_shared_update_rules", { rules }));
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -97,30 +109,55 @@ function SharedInstallNetworks({ token }: { token: string }) {
     }
   };
 
+  const edit = (id: number, change: Partial<SharedUpdateRule>) => {
+    setRows(current => current.map(rule => rule.id === id ? { ...rule, ...change } : rule));
+  };
+
   return (
     <Card>
-      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <label className="field" htmlFor="shared-install-networks">
-          <strong>共享盘安装网段</strong>
-        </label>
-        <p id="shared-install-networks-help" className="muted">
-          每行一个 IPv4 或 IPv6 CIDR。命中的客户端收到新版提醒后，通过云桌面共享盘覆盖安装。留空时沿用热更新。
-        </p>
-        <textarea
-          id="shared-install-networks"
-          aria-describedby="shared-install-networks-help"
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder="10.0.9.0/24"
-          maxLength={SHARED_INSTALL_NETWORKS_MAX}
-          rows={3}
-          style={{ display: "block", width: "100%", resize: "vertical", marginBottom: 10 }}
-          disabled={saved === null || saving}
-        />
+      <form className="shared-update-rules" aria-label="共享盘热更新规则" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <h3>共享盘热更新规则</h3>
+        {rows.some(rule => rule.directory === null) && (
+          <p className="muted">待配置的网段沿用共享盘覆盖安装。填写目录并保存后启用热更新。</p>
+        )}
+        {rows.map((rule, index) => (
+          <fieldset key={rule.id} className="shared-update-rule" aria-label={`规则 ${index + 1}`} disabled={saving}>
+            <label className="field">
+              网段
+              <input value={rule.network} onChange={event => edit(rule.id, { network: event.target.value })}
+                placeholder="10.0.9.0/24" maxLength={64} required />
+            </label>
+            <label className="field">
+              平台
+              <select value={rule.platform} onChange={event => edit(rule.id, {
+                platform: event.target.value as SharedUpdateRule["platform"], directory: "",
+              })}>
+                {PLATFORMS.map(platform => <option key={platform} value={platform}>{RELEASE_PLATFORM_LABELS[platform]}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              共享盘目录
+              <input value={rule.directory ?? ""} onChange={event => edit(rule.id, {
+                directory: event.target.value || (rule.directory === null ? null : ""),
+              })} maxLength={SHARED_UPDATE_DIRECTORY_MAX} required={rule.directory !== null}
+                placeholder={rule.directory === null ? "待配置" : rule.platform.startsWith("win32-")
+                  ? "\\\\fileserver\\公共软件\\AI\\beatrice" : "/Volumes/公共软件/AI/beatrice"} />
+            </label>
+            <button type="button" className="secondary" aria-label={`删除规则 ${index + 1}`}
+              onClick={() => setRows(current => current.filter(row => row.id !== rule.id))}>删除</button>
+          </fieldset>
+        ))}
         {error && <ErrorBar onRetry={saved === null ? () => void load() : undefined}>{error}</ErrorBar>}
-        <button type="submit" disabled={saved === null || value === saved || saving}>
-          {saving ? "保存中…" : "保存网段"}
-        </button>
+        <div className="shared-update-actions">
+          <button type="button" className="secondary" disabled={saved === null || saving || rows.length >= SHARED_UPDATE_RULES_MAX}
+            onClick={() => {
+              const id = nextId.current++;
+              setRows(current => [...current, { id, network: "", platform: "win32-x64", directory: "" }]);
+            }}><IconPlus />添加规则</button>
+          <button type="submit" disabled={saved === null || JSON.stringify(rules) === saved || saving}>
+            {saving ? "保存中…" : "保存规则"}
+          </button>
+        </div>
       </form>
     </Card>
   );
@@ -241,7 +278,7 @@ export default function ClientReleasesPage() {
               <Stat icon={<IconX />} label="已撤回" value={count("withdrawn")} />
               <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />
             </Stats>
-            {token && <SharedInstallNetworks key={token} token={token} />}
+            {token && <SharedUpdateRules key={token} token={token} />}
             {rows.length ? (
               <div className="rel-split">
               <div className="rel-split-main">

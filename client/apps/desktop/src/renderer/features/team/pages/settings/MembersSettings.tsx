@@ -325,12 +325,14 @@ function MemberRow({
   canManage,
   isOwner,
   onChange,
+  onEmployeeAccessChange,
 }: {
   member: SpaceMember;
   isSelf: boolean;
   canManage: boolean;
   isOwner: boolean;
   onChange: (member: SpaceMember, role: SpaceRole | null) => void;
+  onEmployeeAccessChange: (member: SpaceMember) => void;
 }) {
   const { t, i18n } = useTranslation('teamSpaces');
   // members-roles：涉及 owner 的提升、降级、移除只有 owner；自己的角色不在这里改（离开在「通用」）
@@ -349,6 +351,10 @@ function MemberRow({
           </span>
         )}
       </div>
+      {member.role === 'admin' && member.employee_full_access && (
+        <span className="hidden min-w-0 truncate rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 text-[var(--text-secondary)] sm:block"
+          title={t('members.employeeFullAccess')}>{t('members.employeeFullAccess')}</span>
+      )}
       <span className="hidden w-32 shrink-0 text-12 tabular-nums text-[var(--text-tertiary)] md:block">
         {member.created_at ? t('members.joined', { date: new Date(member.created_at).toLocaleDateString(i18n.language) }) : ''}
       </span>
@@ -383,6 +389,16 @@ function MemberRow({
                   </DropdownMenuItem>
                 );
               })}
+              {isOwner && member.role === 'admin' && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => onEmployeeAccessChange(member)}>
+                    <span className="min-w-0 whitespace-normal break-words">
+                      {t(member.employee_full_access ? 'members.revokeEmployeeAccess' : 'members.grantEmployeeAccess')}
+                    </span>
+                  </DropdownMenuItem>
+                </>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => onChange(member, null)}>
                 {t('members.remove')}
@@ -452,6 +468,23 @@ export function MembersSettings() {
     }
   };
 
+  const changeEmployeeAccess = async (member: SpaceMember) => {
+    const enabled = !member.employee_full_access;
+    const title = t(enabled ? 'members.grantEmployeeAccess' : 'members.revokeEmployeeAccess');
+    if (!(await confirm({
+      title,
+      description: t(enabled ? 'members.grantEmployeeAccessDesc' : 'members.revokeEmployeeAccessDesc',
+        { name: member.display_name }),
+      confirmText: title,
+    }))) return;
+    try {
+      await teamApi.put(`${base}/${encodeURIComponent(member.user_id)}/employee-full-access`, { enabled });
+      refresh();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    }
+  };
+
   return (
     <SettingsTab
       actions={canManage && (
@@ -490,7 +523,8 @@ export function MembersSettings() {
           <div role="tabpanel" className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {visible.map((m) => (
               <MemberRow key={m.user_id} member={m} isSelf={m.user_id === myId} canManage={canManage}
-                isOwner={isOwner} onChange={(member, role) => void change(member, role)} />
+                isOwner={isOwner} onChange={(member, role) => void change(member, role)}
+                onEmployeeAccessChange={(member) => void changeEmployeeAccess(member)} />
             ))}
             {visible.length === 0 && <p className="px-4 py-6 text-center text-13 text-[var(--text-tertiary)]">{t('members.noMatches')}</p>}
           </div>

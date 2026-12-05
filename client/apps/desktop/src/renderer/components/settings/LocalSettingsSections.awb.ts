@@ -4,4 +4,4 @@ export const VoiceInputSection: ComponentType<ComponentProps<typeof import('./Vo
 export const AgentResourceSection: ComponentType<ComponentProps<typeof import('./AgentResourceSection').AgentResourceSection>> = () => null;
 export const GitSafetySection: ComponentType<ComponentProps<typeof import('./GitSafetySection').GitSafetySection>> = () => null;
 export const ContactsSection: ComponentType<ComponentProps<typeof import('./contacts/ContactsSection').ContactsSection>> = () => null;
-export const ImBotSection: ComponentType<ComponentProps<typeof import('./ImBotSection').ImBotSection>> = () => null;
+export { SoloImSection as ImBotSection } from './SoloImSection';

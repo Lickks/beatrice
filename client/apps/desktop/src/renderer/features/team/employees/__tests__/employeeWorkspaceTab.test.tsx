@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'viewer' } }) }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (k: string, o?: Record<string, string>) => (o ? `${k}:${Object.values(o).join('|')}` : k),
@@ -11,8 +12,8 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('../../../right-sidebar/plugins/file-browser/FileBrowserBody', () => ({
-  FileBrowserBody: ({ ctx, state, treeSide }: { ctx: { workdir: string; remoteHostId: string }; state: { revealDirPath?: string }; treeSide?: string }) => (
-    <div data-testid="browser" data-workdir={ctx.workdir} data-host={ctx.remoteHostId} data-reveal={state.revealDirPath ?? ''} data-tree={treeSide} />
+  FileBrowserBody: ({ ctx, state, treeSide, expandedStorageKey }: { ctx: { workdir: string; remoteHostId: string }; state: { revealDirPath?: string }; treeSide?: string; expandedStorageKey?: string }) => (
+    <div data-testid="browser" data-workdir={ctx.workdir} data-host={ctx.remoteHostId} data-reveal={state.revealDirPath ?? ''} data-tree={treeSide} data-expanded-key={expandedStorageKey} />
   ),
 }));
 vi.mock('../../../workspace-terminal/TerminalTabBody', () => ({
@@ -68,6 +69,7 @@ describe('EmployeeWorkspaceTab', () => {
   it('groups projects, hosts, tasks and the rest, and starts on what the employee is doing', async () => {
     render(<EmployeeWorkspaceTab employee={employee} runId={null} />);
     expect(await screen.findByText('workspace.groups.project')).toBeTruthy();
+    expect(screen.getByTestId('browser').getAttribute('data-expanded-key')).toBe(JSON.stringify(['viewer', HOST, 'awb://team-acme-1']));
     const groups = [...document.querySelectorAll('[data-workspace-group]')].map((g) => g.getAttribute('data-workspace-group'));
     expect(groups).toEqual(['project', 'host', 'task', 'other']);
     const names = (group: string) =>

@@ -116,6 +116,11 @@
     "autoArchiveDays": "{{count}} 日後"
   },
   "members": {
+    "employeeFullAccess": "デジタル従業員の作業領域への完全アクセス",
+    "grantEmployeeAccess": "デジタル従業員の作業領域への完全アクセスを付与",
+    "revokeEmployeeAccess": "デジタル従業員の作業領域への完全アクセスを取り消す",
+    "grantEmployeeAccessDesc": "{{name}} は実行権限のあるデジタル従業員の作業領域を閲覧できます。実行時は従業員の作業ファイルと許可済みリソースにアクセスできます。",
+    "revokeEmployeeAccessDesc": "{{name}} には通常の管理者権限が適用されます。この権限に依存する未完了の実行は停止します。",
     "tab": "メンバー",
     "addTitle": "メンバーを追加",
     "done": "完了",

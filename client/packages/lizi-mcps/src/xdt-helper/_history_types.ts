@@ -58,6 +58,7 @@ export interface HistoryWorkdir {
 }
 
 export interface HistorySession {
+  notificationsMuted?: boolean;
   id: string;
   title: string;
   workingDir: string | null;

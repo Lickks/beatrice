@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.chat import TERMINAL, _channel_binding, _publish_chat, _str, _user_messages_of, own_chat, require_chat_writable
 from awb_cp.team.core import (
+    run_has_full_employee_workspace_access,
     RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee,
     deadline_delay, iso, new_id, now_dt, ok, parse_iso, require_member, sha256_hex, user_dependency, wake_job,
 )
@@ -123,6 +124,11 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
                 raise _invalid("choose a unique synced pull request using pull_request_id")
             pr = matches[0]
         require_pull_request(session, pr, chat.space_id, principals)
+        if pr.provider == "github" and event == "checks_finished":
+            from awb_cp.team.github_vcs import can_refresh
+
+            if not can_refresh(session, pr, checks=True):
+                raise _invalid("GitHub check conditions require an active GitHub App connection")
         baseline = _pr_check(pr) if event == "checks_finished" else ""
         return {"type": kind, "pull_request_id": pr.id, "event": event, "baseline": baseline}
     if kind not in ("issue", "children_done", "issue_reply"):
@@ -189,9 +195,9 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
             return False, {}
         from awb_cp.team.github_vcs import can_refresh
 
-        if pr.provider == "github" and not can_refresh(session, pr):
-            return False, {}
         event = c["event"]
+        if pr.provider == "github" and not can_refresh(session, pr, checks=event == "checks_finished"):
+            return False, {}
         checks = _pr_check(pr)
         met = ((pr.state == "merged" if event == "merged" else pr.state in ("merged", "closed")) if
                event != "checks_finished" else bool(checks and checks != c["baseline"]))
@@ -407,6 +413,8 @@ class ChatWakeups:
         result = self.ctx.services["runs"].enqueue(
             session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
             trigger_source="chat_wakeup", originator_user_id=row.requester_id,
+            directly_requested=(source is not None and source.originator_user_id == row.requester_id
+                                and run_has_full_employee_workspace_access(source)),
             continuation_of=source,
             inherit_host=row.kind != "check" and reason != "expired"
             and desktop_host.has_wakeup_grant(source, row.id, _instruction_digest(row)),

@@ -40,7 +40,7 @@ export interface AppManifest {
   /** Shared drive directory for releases delivered by full installer. */
   sharedInstallPath?: string;
   /** Hotfix ZIP for auto-update */
-  hotfix?: PlatformAsset;
+  hotfix?: PlatformAsset & { sharedDirectory?: string };
   /** Full installer for fresh install / manual download */
   installer?: PlatformAsset;
   /**

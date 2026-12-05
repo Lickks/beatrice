@@ -38,6 +38,8 @@ import {
 } from './manifestService';
 import type { Manifest } from './manifestService';
 import { download, DownloadError } from './downloader/index';
+import type { DownloadOptions, ProgressEvent } from './downloader/types';
+import { downloadSharedUpdate, resolveSharedUpdateFile } from './sharedUpdateDownload';
 import { ProgressNormalizer } from './updateProgressNormalizer';
 
 import { createLogger, maskPath } from './logger';
@@ -153,6 +155,7 @@ let readyVersion: string | undefined;
 let sharedInstall: { version: string; sharedInstallPath: string } | undefined;
 let activeHotfixDownload: AbortController | undefined;
 let sharedInstallRevision = 0;
+let activeSharedDirectory: string | undefined;
 let readyFilePath: string | undefined;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let firstCheckTimer: ReturnType<typeof setTimeout> | undefined;
@@ -863,12 +866,12 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
 
   log.info('Update available: %s → %s (wasReady=%s)', currentVersion, latestVersion, wasReady);
 
-  if (!releaseBaseUrl) {
+  if (!releaseBaseUrl && asset.sharedDirectory === undefined) {
     if (!wasReady) currentStatus = 'idle';
     return 'manifest_failed';
   }
   const downloadUrl = `${releaseBaseUrl}/${asset.file}`;
-  const fileName = path.basename(asset.file);
+  const fileName = path.posix.basename(asset.file);
   const destPath = path.join(getUpdatesDir(), fileName);
 
   // wasReady 路径下,旧的 a.zip 必须保留到 b 通过 SHA 校验之后才能删,否则 b 下载失败
@@ -928,23 +931,25 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     },
   });
 
+  const onProgress = (event: ProgressEvent) => {
+    if (controller.signal.aborted) return;
+    lastReceived = event.loaded;
+    if (event.total !== null) lastTotal = event.total;
+    lastSpeed = event.speedBps > 0 ? `${formatBytes(event.speedBps)}/s` : undefined;
+    normalizer.handle(event);
+  };
   const controller = new AbortController();
   activeHotfixDownload = controller;
+  activeSharedDirectory = asset.sharedDirectory;
   try {
-    const result = await download({
+    const options: DownloadOptions = {
       url: downloadUrl,
       signal: controller.signal,
       targetPath: destPath,
       sha256: asset.sha256.toLowerCase(),
       expectedSize: typeof asset.size === 'number' ? asset.size : undefined,
       reconnectOnSlow: true,
-      onProgress: (e) => {
-        if (controller.signal.aborted) return;
-        lastReceived = e.loaded;
-        if (e.total !== null) lastTotal = e.total;
-        lastSpeed = e.speedBps > 0 ? `${formatBytes(e.speedBps)}/s` : undefined;
-        normalizer.handle(e);
-      },
+      onProgress,
       onRetry: (e) => {
         log.warn(
           'downloader retry attempt %d in %dms (%s)',
@@ -963,7 +968,13 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
         warn: (m, meta) => log.warn(m, meta ?? ''),
         error: (m, meta) => log.error(m, meta ?? ''),
       },
-    });
+    };
+    const result = asset.sharedDirectory === undefined
+      ? await download(options)
+      : await downloadSharedUpdate(
+          resolveSharedUpdateFile(asset.sharedDirectory, fileName), destPath,
+          options.sha256, asset.size, controller.signal, onProgress,
+        );
 
     if (controller.signal.aborted) return currentSharedInstallResult();
 
@@ -1001,7 +1012,13 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     setStatus('ready', { version: latestVersion });
     return 'ready';
   } catch (err) {
-    if (controller.signal.aborted) return currentSharedInstallResult();
+    if (controller.signal.aborted) {
+      if (currentStatus !== 'shared_install') {
+        if (wasReady) setStatus('ready', { version: previousReadyVersion });
+        else setStatus('idle');
+      }
+      return currentSharedInstallResult();
+    }
     if (err instanceof DownloadError) {
       log.warn(
         'download failed: code=%s message=%s',
@@ -1037,6 +1054,7 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     return 'download_failed';
   } finally {
     activeHotfixDownload = undefined;
+    activeSharedDirectory = undefined;
   }
 }
 
@@ -1531,10 +1549,10 @@ export function initUpdateService(): void {
             const downloadAtEvent = activeHotfixDownload;
             const baseUrl = resolveDesktopReleaseBaseUrl();
             void fetchManifest(STARTUP_MANIFEST_TIMEOUT_MS, undefined, baseUrl).then((manifest) => {
-              if (manifest?.app.sharedInstallPath && downloadAtEvent === activeHotfixDownload &&
-                  baseUrl === resolveDesktopReleaseBaseUrl()) {
-                applySharedInstallManifest(manifest);
-              }
+              if (!manifest || downloadAtEvent !== activeHotfixDownload ||
+                  baseUrl !== resolveDesktopReleaseBaseUrl()) return;
+              if (manifest.app.sharedInstallPath) applySharedInstallManifest(manifest);
+              else if (manifest.app.hotfix?.sharedDirectory !== activeSharedDirectory) downloadAtEvent.abort();
             }).catch((err) => log.error('Update policy check failed:', err));
           }
           void inProgress.then(checkInBackground, checkInBackground);

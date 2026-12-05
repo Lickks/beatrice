@@ -99,10 +99,10 @@ afterEach(() => {
 });
 
 describe('AWB 产品模式的设置页隐藏清单', () => {
-  it('tab 列表里没有 IM 机器人、语音输入、用量和计费（云计费面）', () => {
+  it('tab 列表显示 Solo IM，隐藏语音输入、用量和计费（云计费面）', () => {
     renderSettings('/settings?tab=general');
     expect(probe.tabIds.length).toBeGreaterThan(0);
-    expect(probe.tabIds).not.toContain('im-bot');
+    expect(probe.tabIds).toContain('im-bot');
     expect(probe.tabIds).not.toContain('voice-input');
     expect(probe.tabIds).not.toContain('billing');
     // 正向对照：可见的 tab 还在
@@ -125,10 +125,9 @@ describe('AWB 产品模式的设置页隐藏清单', () => {
     expect(screen.queryByTestId('terminal-shell')).toBeNull();
   });
 
-  it('旧深链 ?tab=im-bot 落到远程控制，?tab=billing 落到用量历史', () => {
+  it('IM 机器人深链打开 Solo 设置，?tab=billing 落到用量历史', () => {
     const first = renderSettings('/settings?tab=im-bot');
-    expect(document.getElementById('settings-panel-im-bot')).toBeNull();
-    expect(document.getElementById('settings-panel-remote-control')).not.toBeNull();
+    expect(document.getElementById('settings-panel-im-bot')).not.toBeNull();
     first.unmount();
 
     renderSettings('/settings?tab=billing');

@@ -665,10 +665,16 @@ class CcMgrHost:
             socket_dir = scope.socket_dir(self._settings, op, "ccmgr")
             scope.user_settings.apply_claude(scope.home, op)
             child_env = self._build_daemon_env(op, op.id, home=scope.home)
+            if scope.shared_home is not None:
+                from awb_common.team_runtime import employee_home_env
+
+                child_env.update(employee_home_env(scope.shared_home, private_home=scope.home))
             spawn_options = dict(scoped_root=scope.root, scoped_socket_root=socket_dir,
                                  scoped_memory_bind=scope.memory_bind,
                                  scoped_chat_dir=scope.chat_dir,
                                  scoped_team_git_objects=scope.git_objects,
+                                 shared_employee_home=scope.shared_home,
+                                 scoped_workspace_reads=scope.workspace_reads,
                                  extra_ro_bind_pairs=list(scope.user_assets),
                                  extra_tmp_bind_pairs=[(str(socket_dir), str(sock.parent))])
 

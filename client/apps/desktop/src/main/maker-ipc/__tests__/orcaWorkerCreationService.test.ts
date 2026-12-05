@@ -2568,6 +2568,27 @@ describe('AWB-backed lead in product mode', () => {
   });
 
   it.each([
+    ['awb://demo', 'ssh://web-2/srv/new', 'web-2'],
+    ['ssh://web-1/srv/app', 'awb://new', 'awb'],
+  ])('uses the selected Solo project host when the Lead is in %s', async (leadDir, workingDir, remoteHostId) => {
+    productMode.on = true;
+    const { service, deps } = createDeps({
+      getLeadSessionRow: awbLead(leadDir),
+      getAwbCatalogModelIds: vi.fn(async () => ['gpt-6-sol']),
+      ensureRemoteReadyForSessionStart: vi.fn(),
+    });
+
+    const result = await service.createWorker({
+      leadSessionId: 'lead-1', role: 'developer', label: 'targeted', agent: 'codex', workingDir,
+    });
+
+    expect(result).toMatchObject({ ok: true, workingDir });
+    expect(deps.validateWorkerProject).toHaveBeenCalledWith(workingDir, expect.objectContaining({ workingDir: leadDir }));
+    expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({ workingDir, remoteHostId }));
+    expect(deps.ensureRemoteReadyForSessionStart).toHaveBeenCalledWith({ createOpts: expect.objectContaining({ workingDir, remoteHostId }) });
+  });
+
+  it.each([
     ['awb://demo', 'claude-code'], ['awb://demo', 'codex'],
     ['ssh://web-1/srv/app', 'claude-code'], ['ssh://web-1/srv/app', 'codex'],
   ] as const)('%s / %s: restores a submitted Server selection despite remoteHostId', async (workingDir, agent) => {

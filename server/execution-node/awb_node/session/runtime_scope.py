@@ -13,8 +13,12 @@ from typing import Any
 
 from awb_common.fs_identity import as_operator, root_only
 from awb_common.isolation import claude_home_link_target, codex_home_links, platform_socket_root
-from awb_common.team_runtime import chat_temp_path, employee_runtime_root, prepare_chat_temp_path
+from awb_common.team_runtime import (
+    chat_temp_path, employee_runtime_root, employee_shared_home, prepare_chat_temp_path, prepare_employee_shared_home,
+    seed_employee_maven_cache,
+)
 from awb_common.ownership import open_operator_dir
+from awb_common.store.types import is_team_chat_workspace
 from awb_node.session.runtime_assets import UserRuntimeSettings
 
 IDLE_SECONDS = 300
@@ -104,6 +108,8 @@ class TeamRuntimeScope:
     user_settings: UserRuntimeSettings = UserRuntimeSettings()
     disabled_paths: tuple[str, ...] = ()
     chat_dir: Path | None = None
+    workspace_reads: tuple[Path, ...] = ()
+    shared_home: Path | None = None
 
     @property
     def home(self) -> Path:
@@ -133,7 +139,10 @@ class TeamRuntimeScope:
         project = spec.get("project_id")
         owner = (payload.get("employee") or {}).get("user_id") or operator.name
         workspace = cwd.relative_to(Path(operator.personal_root))
-        digest = _digest(owner, project, field, str(payload[field]), workspace.as_posix())
+        scope = (owner, project, field, str(payload[field]), workspace.as_posix())
+        if administrator := payload.get("employee_access_user_id"):
+            scope += (administrator,)
+        digest = _digest(*scope)
         root = cls.employee_root(settings, operator) / digest
         chat_dir = None
         if field == "chat_id" and not (payload.get("issue_id") or payload.get("goal_id")):
@@ -152,6 +161,18 @@ class TeamRuntimeScope:
             git_objects = published_view_path(settings, operator, cwd)
         home = root / "home"
         assets = _user_asset_mounts(operator, home)
+        workspace_reads = ()
+        if payload.get("employee_access_user_id") and (read_scope := payload.get("workspace_read_scope")) is not None:
+            blocked = frozenset(read_scope["blocked_workspaces"])
+            root_workspaces = Path(operator.personal_root) / "workspaces"
+            with as_operator(getattr(operator, "unix_uid", None), getattr(operator, "unix_gid", None)):
+                if root_workspaces.is_dir() and root_workspaces.resolve() == root_workspaces:
+                    workspace_reads = tuple(
+                        directory for directory in sorted(root_workspaces.iterdir())
+                        if not directory.name.startswith(".") and directory.name not in blocked
+                        and not is_team_chat_workspace(directory.name)
+                        and directory.is_dir() and directory.resolve() == directory
+                    )
         disabled = set(payload.get("disabled_skills") or [])
         disabled_paths = tuple(
             str(Path(target) / name)
@@ -163,7 +184,8 @@ class TeamRuntimeScope:
         return cls(root=root, cwd=cwd, key=scope_key(digest), memory_bind=memory_bind,
                    git_objects=git_objects, user_assets=assets,
                    user_settings=UserRuntimeSettings.read(operator, home), disabled_paths=disabled_paths,
-                   chat_dir=chat_dir)
+                   chat_dir=chat_dir, workspace_reads=workspace_reads,
+                   shared_home=employee_shared_home(Path(operator.personal_root)))
 
     def claude_local_plugins(self) -> list[dict[str, str]]:
         enabled = dict(self.user_settings.claude_plugins)
@@ -175,7 +197,9 @@ class TeamRuntimeScope:
         ]
 
     def mount_identity(self) -> tuple[tuple[Path, int, int], ...]:
-        paths = [self.root, self.cwd]
+        paths = [self.root, self.cwd, *self.workspace_reads]
+        if self.shared_home is not None:
+            paths.append(self.shared_home)
         if self.memory_bind:
             paths.append(Path(self.memory_bind[0]))
         if self.git_objects is not None:
@@ -203,6 +227,8 @@ class TeamRuntimeScope:
         if operator.unix_uid is None or operator.unix_gid is None:
             raise ValueError("Team runtime requires an operator OS identity")
         uid, gid = operator.unix_uid, operator.unix_gid
+        if self.shared_home is not None:
+            prepare_employee_shared_home(operator)
         if self.chat_dir is not None:
             personal = Path(operator.personal_root)
             if self.chat_dir != chat_temp_path(personal, self.chat_dir.name):
@@ -218,7 +244,9 @@ class TeamRuntimeScope:
             for name in ("home", "state"):
                 opened.append(_directory(base, name, uid, gid, 0o700))
             home, state = opened[-2:]
-            for parts in (("tmp",), (".agents", "skills"), (".claude", "skills"), (".codex", "skills"),
+            if self.workspace_reads:
+                opened.append(_directory(home, "workspaces", uid, gid, 0o700))
+            for parts in (("tmp",), (".cache",), (".m2",), (".agents", "skills"), (".claude", "skills"), (".codex", "skills"),
                           (".claude", "commands"), (".claude", "agents"),
                           (".claude", "plugins"), (".codex", "plugins"),
                           (".xdt-server", "v1", "claude-home"), (".xdt-server", "v1", "codex-home")):
@@ -226,6 +254,8 @@ class TeamRuntimeScope:
                 for name in parts:
                     parent = _directory(parent, name, uid, gid, 0o700)
                     opened.append(parent)
+            if self.shared_home is not None:
+                seed_employee_maven_cache(operator, self.shared_home, self.home)
             links = [
                 (self.home / ".xdt-server" / "v1" / "claude-home" / name, claude_home_link_target(name))
                 for name in ("skills", "commands", "agents", "plugins")

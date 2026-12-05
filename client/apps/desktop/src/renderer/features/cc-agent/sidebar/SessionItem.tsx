@@ -1,6 +1,7 @@
 // Modified by the Beatrice project.
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
+import { useSessionMoveMenu } from './useSessionMoveMenu';
 import { isDialogueSession } from '@/lib/sessionKind';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
@@ -94,6 +95,7 @@ import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
 import { AutomationSessionButton } from './AutomationSessionButton';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
+import { SessionNotificationMuteIcon, SessionNotificationMuteMenuItem } from './SessionNotificationMuteControls';
 import {
   finishSessionDrag,
   isSplitGroupDragSource,
@@ -421,6 +423,10 @@ export const SessionItem = memo(function SessionItem({
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
   const showRightStatus = rightStatusKind !== 'time';
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
+  const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
+    workingDir => onMoveSession?.(session.id, { kind: 'project', workingDir }),
+    { sessionId: session.id, running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
+  );
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   // heartbeat schedule 绑定标识(targetSessionId 指向本会话);schedule 删除/过期后
   // schedulesStore 'changed' 刷新 → 列表为空 → 徽章消失。
@@ -995,6 +1001,7 @@ export const SessionItem = memo(function SessionItem({
           >
             {titleContent}
           </SidebarTitleMarquee>
+          {session.notificationsMuted && <SessionNotificationMuteIcon isActive={isActive} />}
           {/* 任务标签常显、紧跟标题，不属于任务信息复选；标题过长时标题截断让位。 */}
           <TaskTagDots tags={session.tags} />
           {sourceLabel && !inbox ? (
@@ -1044,7 +1051,12 @@ export const SessionItem = memo(function SessionItem({
               )}
             >
               {showRightStatus ? (
-                <SidebarRightStatusIndicator kind={rightStatusKind} isActive={isActive} sessionId={session.id} />
+                <SidebarRightStatusIndicator
+                  kind={rightStatusKind}
+                  isActive={isActive}
+                  sessionId={session.id}
+                  muted={session.notificationsMuted}
+                />
               ) : (
                 // 任务信息复选:按用户勾选拼装 pr / worktree / tokens / cost / time;默认仅
                 // time,与旧时间槽渲染等价。全不选 → SessionInfoMeta 渲染 null,槽宽归零。
@@ -1201,6 +1213,7 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.unarchive')}
                 </DropdownMenuItem>
+                <SessionNotificationMuteMenuItem session={session} />
                 <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}
@@ -1244,7 +1257,6 @@ export const SessionItem = memo(function SessionItem({
               </>
             ) : (
               <>
-                {/* 标准 / Pinned 变体：Pin↔Unpin / Rename / 标签 / [Copy Session ID submenu] / Archived / Delete */}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
@@ -1261,13 +1273,7 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                {onMoveSession && canMoveSessionWorkspace(session) && (
-                  <SessionProjectMoveSubmenu
-                    currentWorkingDir={session.workingDir}
-                    projectOptions={projectOptions}
-                    onMove={workingDir => onMoveSession(session.id, { kind: 'project', workingDir })}
-                  />
-                )}
+                <SessionNotificationMuteMenuItem session={session} disabled={remoteWritesBlocked} />
                 <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}
@@ -1279,6 +1285,13 @@ export const SessionItem = memo(function SessionItem({
                 />
                 <DropdownMenuSeparator />
                 {copySessionIdSubmenu}
+                {onMoveSession && canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    {...moveMenu}
+                  />
+                )}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleOpenInNewWindowSelect}
@@ -1307,6 +1320,8 @@ export const SessionItem = memo(function SessionItem({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
+      {moveProjectDialog}
 
       {tagEditorPos && (
         <TaskTagEditorPopover

@@ -317,10 +317,10 @@ export function ProjectFilesPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void pickFiles()}>
+                <DropdownMenuItem className="gap-2" onSelect={() => void pickFiles()}>
                   <File size={14} /> {t('files.uploadFiles')}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void pickFolder()}>
+                <DropdownMenuItem className="gap-2" onSelect={() => void pickFolder()}>
                   <Folder size={14} /> {t('files.uploadFolder')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -460,19 +460,19 @@ export function ProjectFilesPage() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => download(entry)}>
+                      <DropdownMenuItem className="gap-2" onSelect={() => download(entry)}>
                         <Download size={14} /> {entry.kind === 'dir' ? t('files.downloadZip') : t('files.download')}
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setDialog({ kind: 'rename', entry })}>
+                      <DropdownMenuItem className="gap-2" onSelect={() => setDialog({ kind: 'rename', entry })}>
                         <Pencil size={14} /> {t('files.rename')}
                       </DropdownMenuItem>
                       {entry.kind === 'file' && (
-                        <DropdownMenuItem onSelect={() => setDialog({ kind: 'history', entry })}>
+                        <DropdownMenuItem className="gap-2" onSelect={() => setDialog({ kind: 'history', entry })}>
                           <History size={14} /> {t('files.history')}
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="danger" onSelect={() => void remove(entry)}>
+                      <DropdownMenuItem className="gap-2" variant="danger" onSelect={() => void remove(entry)}>
                         <Trash2 size={14} /> {t('files.delete')}
                       </DropdownMenuItem>
                     </DropdownMenuContent>

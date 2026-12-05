@@ -33,6 +33,7 @@ interface Props {
   hosts?: AwbSshBrowseHost[];
   onOpenChange: (open: boolean) => void;
   onAdded?: () => Promise<void> | void;
+  nested?: boolean;
   /** Directory-only use in a form, with its own connection credentials. */
   picker?: {
     title: string;
@@ -63,6 +64,7 @@ export function AwbSshBrowseDialog({
   hosts,
   onOpenChange,
   onAdded,
+  nested = false,
   onProjectAdded,
   picker,
 }: Props) {
@@ -212,9 +214,9 @@ export function AwbSshBrowseDialog({
   return (
     <Dialog.Root open={open} onOpenChange={busy ? undefined : onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className={cn('modal-scrim fixed inset-0', picker ? 'z-[10001]' : 'z-50')} />
+        <Dialog.Overlay className={cn('modal-scrim fixed inset-0', picker || nested ? 'z-[10001]' : 'z-50')} />
         <Dialog.Content
-          className={cn('modal-panel fixed left-1/2 top-1/2 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col', picker ? 'z-[10001]' : 'z-50')}
+          className={cn('modal-panel fixed left-1/2 top-1/2 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col', picker || nested ? 'z-[10001]' : 'z-50')}
           style={{ maxHeight: '88vh' }}
           onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
           onInteractOutside={(e) => e.preventDefault()}

@@ -255,6 +255,11 @@ export const githubHostingOptions = (spaceId: string) =>
   queryOptions({
     queryKey: vcsKeys.github(spaceId),
     queryFn: () => teamApi.get<GitHubHosting>(`${base(spaceId)}/github`),
+    refetchInterval: (query) => {
+      const repositories = query.state.data?.repositories;
+      if (!repositories?.length) return false;
+      return repositories.some((row) => row.status === 'pending') ? 2500 : 30000;
+    },
     enabled: !!spaceId,
   });
 export const channelKeys = {

@@ -151,12 +151,17 @@ def _resolved_rel_parts(root: Path, target: Path) -> tuple[str, ...]:
     return parts
 
 
-def _open_parent_of(root: Path, parts: tuple[str, ...], *, uid: int | None, gid: int | None, create: bool) -> tuple[int, str]:
+def _open_parent_of(root: Path, parts: tuple[str, ...], *, uid: int | None, gid: int | None,
+                    create: bool, resolve_root: bool = True) -> tuple[int, str]:
     """打开 ``root/parts[:-1]``，返回 ``(父目录 fd, 叶子名)``；软链分量一律打不开。"""
     try:
-        return open_operator_parent(
-            root.resolve(), parts, uid=uid, gid=gid, create=create, mode=0o755
-        )
+        if resolve_root:
+            return open_operator_parent(root.resolve(), parts, uid=uid, gid=gid, create=create, mode=0o755)
+        root_fd = open_operator_dir(Path(root.anchor), root.parts[1:], uid=uid, gid=gid, create=False)
+        try:
+            return open_operator_parent(root_fd, parts, uid=uid, gid=gid, create=create, mode=0o755)
+        finally:
+            os.close(root_fd)
     except OSError as e:
         raise FsError(f"path is not safe to access: {parts[-1]}", "fs_path_escape") from e
 
@@ -4468,6 +4473,7 @@ async def fs_stream_to_file(
     personal_root: Path | str | None = None,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
+    follow_symlinks: bool = True,
 ) -> int:
     """把 async 字节块迭代器流式落盘到 ``root/rel``，原子落位（B2）。
 
@@ -4485,14 +4491,19 @@ async def fs_stream_to_file(
     返回写入字节数。所有磁盘操作都走 ``asyncio.to_thread``：慢盘上的 write/fsync
     留在事件循环上会冻住节点上所有人的会话流。
     """
-    target = resolve_under(root, rel, personal_root=personal_root)
     if not rel or rel in (".", "/"):
         raise FsError("cannot write workspace root", "fs_path_invalid")
-    if target.exists():
-        _reject_special_file(target, op="write")
-    parts = _resolved_rel_parts(root, target)
+    if follow_symlinks:
+        target = resolve_under(root, rel, personal_root=personal_root)
+        if target.exists():
+            _reject_special_file(target, op="write")
+        parts = _resolved_rel_parts(root, target)
+    else:
+        if not _is_relative_safe(rel) or Path(rel).is_absolute() or "\\" in rel:
+            raise FsError("invalid relative file path", "fs_path_invalid")
+        parts = Path(rel).parts
     parent_fd, name = await asyncio.to_thread(
-        _open_parent_of, root, parts, uid=owner_uid, gid=owner_gid, create=True
+        _open_parent_of, root, parts, uid=owner_uid, gid=owner_gid, create=True, resolve_root=follow_symlinks,
     )
     tmp_name = f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
     fd = -1

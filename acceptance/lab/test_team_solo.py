@@ -198,3 +198,67 @@ def test_manage_employee_through_tools(cp: Cp, me: Node) -> None:
         made.remove(emp)  # 节点上已经删了，收尾只删空间
         status, _body = call(node_id, token, "employee_get", space=sid, employee_id=emp["id"])
         assert status == 404
+
+
+@pytest.mark.case("W-1200")
+def test_solo_copies_employee_files_using_the_callers_worksite_permissions(cp: Cp, me: Node, tmp_account) -> None:
+    from test_team_employees import add_member, wait_owner
+
+    need_docker()
+    member_account = tmp_account()
+    member = member_account.login()
+    node_id = str(me.login["node"]["id"])
+    user = wait_owner(node_id, f"/data/operators/{me.login['user']['username']}/home")
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token, solo_token(member) as member_token:
+        add_member(me, sid, member_account.user_id)
+        emp = new_employee(me, sid, made, access="space")
+        wait_owner(node_id, f"/data/operators/{emp['username']}/home")
+        employee = {"employee_id": emp["id"], "space": sid}
+        status, body = call(node_id, token, "employee_workspace_list", **employee)
+        assert status == 200 and body["result"]["shared_home"] is True, body
+        assert "token" not in body["result"]
+        status, body = call(str(member.login["node"]["id"]), member_token, "employee_file_list",
+                            **employee, area="home")
+        assert (status, code_of(body)) == (403, "team_employee_manage_forbidden"), body
+
+        program = """
+import io, json, os, runpy, sys, tempfile
+from pathlib import Path
+cfg=json.load(sys.stdin)
+os.environ["BEATRICE_TEAM_URL"]=cfg["url"]
+os.environ["BEATRICE_TEAM_TOKEN"]=cfg["token"]
+tools=runpy.run_path("/opt/awb/server/shared/awb_common/libexec/awb-team-mcp.py")
+def call(name, **args):
+    return tools["call_tool"]({"name": name, "args": {**cfg["employee"], **args}})
+data=bytes(range(256))*4096
+with tempfile.TemporaryDirectory() as temporary:
+    os.chdir(temporary)
+    Path("package.bin").write_bytes(data)
+    Path("report.txt").write_text("readable employee report")
+    for scope in ({"area": "home"}, {"workspace": "default"}):
+        sent=call("employee_file_upload", **scope, local_path="package.bin", path="reports/package.bin")
+        assert sent["size"] == len(data), sent
+        call("employee_file_upload", **scope, local_path="report.txt", path="reports/report.txt")
+        listing=call("employee_file_list", **scope, path="reports")
+        assert {item["name"] for item in listing["entries"]} == {"package.bin", "report.txt"}, listing
+        assert call("employee_file_read", **scope, path="reports/report.txt")["content"] == "readable employee report"
+        saved=call("employee_file_download", **scope, path="reports/package.bin", output_dir="returned")
+        assert Path(saved["path"]).read_bytes() == data, saved
+        assert "token" not in sent and "token" not in saved
+    for args in ({"area": "home", "path": ".ssh/id_rsa"},
+                 {"area": "home", "path": "../home/.ssh/id_rsa"}):
+        try:
+            call("employee_file_read", **args)
+        except tools["ToolError"] as error:
+            assert error.code == "INVALID_ARGS", error
+        else:
+            raise AssertionError("protected employee path was accepted")
+print("employee file transfer verified")
+"""
+        container = f"beatrice-{node_id.replace('_', '-')}"
+        verified = subprocess.run(["docker", "exec", "-u", user, "-i", container, "python3", "-c", program],
+                                  input=json.dumps({"employee": employee, "token": token,
+                                                    "url": f"http://127.0.0.1:{NODE_PORT}/internal/team"}),
+                                  capture_output=True, text=True, timeout=120)
+        assert verified.returncode == 0, verified.stderr[-2500:]
+        assert "employee file transfer verified" in verified.stdout

@@ -1,4 +1,4 @@
-// Team · 任务页的运行显示（桌面）：D-1220 评论串末尾的实时运行块（没有触发评论的运行）。
+// Team · 任务页的运行显示（桌面）：D-1220 指派运行，D-1221 评论触发的运行。
 // D-2082 点头部徽标跳到运行块。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，运行要跑得够久才能看到进行中的样子，收尾停掉运行并删掉。
 import assert from 'node:assert/strict';
@@ -115,6 +115,61 @@ test(acc.case('D-1220', '数字员工被指派后运行中：时间线末尾出�
     await press(page.getByRole('alertdialog').getByRole('button', { name: '停止', exact: true }));
     await page.locator('[data-inline-run]').waitFor({ state: 'detached', timeout: 60_000 });
     await until(async () => (await runsOf(issue)).every((r) => r.status === 'cancelled'), '运行没有停下', 60_000);
+  } finally {
+    await stopRuns(issue);
+  }
+});
+
+test(acc.case('D-1221', '从评论串手动停止已开始的运行，原串仍可查看已保存步骤和完整记录'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space, '按任务描述做。');
+  const issue = await createIssue(space, { status: 'backlog', description: SLEEP });
+  try {
+    const root = await api('POST', `/team/v1/issues/${issue.id}/comments`, {
+      body: { content: `[@${emp.name}](mention://employee/${emp.id}) 按任务描述做。` },
+    });
+    const run = await until(async () => (await runsOf(issue)).find((r) => r.trigger_comment_id === root.id), '评论 @ 后没有运行', 60_000);
+    await openIssue(space, issue);
+
+    const thread = page.locator(`[data-thread="${root.id}"]`);
+    const card = thread.locator(`[data-inline-run="${run.id}"]`);
+    const steps = card.getByRole('button', { name: /^查看执行过程/ });
+    const firstStep = card.locator('[data-inline-steps] [data-seq]').first();
+    await thread.locator(`[data-inline-run="${run.id}"][data-inline-status="running"]`).waitFor({ timeout: 120_000 });
+    await press(steps);
+    await firstStep.waitFor({ timeout: 120_000 });
+    const seq = await firstStep.getAttribute('data-seq');
+    assert.ok(seq, '运行开始后没有已显示的步骤');
+    await press(steps);
+
+    await press(card.getByRole('button', { name: '停止', exact: true }));
+    await press(page.getByRole('alertdialog').getByRole('button', { name: '停止', exact: true }));
+    await card.getByRole('status').getByText('已停止', { exact: true }).waitFor({ timeout: 60_000 });
+    assert.equal(await page.locator(`[data-inline-run="${run.id}"]`).count(), 1);
+    assert.equal(await card.getByRole('button', { name: '停止', exact: true }).count(), 0);
+    await press(steps);
+    await card.locator(`[data-inline-steps] [data-seq="${seq}"]`).waitFor();
+    const checkTranscript = async () => {
+      await press(card.getByRole('button', { name: '打开完整日志', exact: true }));
+      const transcript = page.getByRole('dialog', { name: `${emp.name} · 执行记录` });
+      await transcript.locator('[data-status="cancelled"]').filter({ hasText: /^已停止$/ }).waitFor();
+      if (await transcript.locator('[data-filter-count]').count()) {
+        await press(transcript.getByRole('button', { name: /^筛选/ }));
+        await press(page.getByRole('menuitem', { name: '全部事件', exact: true }));
+      }
+      await transcript.locator(`[data-seq="${seq}"]`).waitFor();
+      await press(transcript.getByRole('button', { name: '关闭', exact: true }));
+    };
+    await checkTranscript();
+
+    await page.reload();
+    await card.getByRole('status').getByText('已停止', { exact: true }).waitFor();
+    await press(steps);
+    await card.locator(`[data-inline-steps] [data-seq="${seq}"]`).waitFor();
+    await checkTranscript();
+    await page.locator('[data-activity="run_cancelled"]').waitFor();
+    await page.getByRole('region', { name: '执行日志', exact: true })
+      .locator(`[data-run-id="${run.id}"][data-run-status="cancelled"]`).waitFor();
   } finally {
     await stopRuns(issue);
   }

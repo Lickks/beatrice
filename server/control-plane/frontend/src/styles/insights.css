@@ -412,3 +412,24 @@ a.chain-card:hover { border-color: var(--line-strong); }
 .rel-reach .ring-l { font-size: 11px; }
 .rel-reach .rel-none { margin-top: 9px; font-size: 11px; }
 .rel-few { display: block; margin-top: 2px; font-style: normal; font-size: 11px; color: var(--t4); }
+
+.shared-update-rules { display: grid; gap: 12px; }
+.shared-update-rules h3, .shared-update-rules p { margin: 0; }
+.shared-update-rule {
+  display: grid;
+  grid-template-columns: minmax(135px, 1fr) minmax(120px, .85fr) minmax(220px, 2fr) auto;
+  gap: 10px;
+  align-items: end;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.shared-update-rule .field { display: grid; gap: 5px; min-width: 0; margin: 0; }
+.shared-update-rule input, .shared-update-rule select { width: 100%; min-width: 0; }
+.shared-update-actions { display: flex; justify-content: space-between; gap: 10px; }
+@media (max-width: 780px) {
+  .shared-update-rule { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .shared-update-rule .field:nth-child(3) { grid-column: 1 / -1; }
+  .shared-update-rule button { grid-column: 2; justify-self: end; }
+}

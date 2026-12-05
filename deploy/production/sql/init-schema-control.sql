@@ -761,6 +761,19 @@ CREATE TABLE IF NOT EXISTS team_github_installations (
 	KEY idx_team_github_installation (installation_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_github_repository_connections (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	repository_id BIGINT NOT NULL,
+	repository VARCHAR(512) NOT NULL,
+	credentials TEXT NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	checked_at VARCHAR(40),
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_space_repository UNIQUE (space_id, repository_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_github_setups (
 	id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,
@@ -1042,6 +1055,7 @@ CREATE TABLE IF NOT EXISTS team_members (
 	user_id VARCHAR(64) NOT NULL,
 	`role` VARCHAR(16) NOT NULL,
 	created_at VARCHAR(40) NOT NULL,
+	employee_full_access BOOL NOT NULL DEFAULT 0,
 	guest_project_ids JSON,
 	pinned_at VARCHAR(40),
 	PRIMARY KEY (space_id, user_id),
@@ -1688,6 +1702,18 @@ CREATE TABLE IF NOT EXISTS team_workflows (
 	KEY idx_team_workflows_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_run_workspace_facts (
+	id INTEGER NOT NULL AUTO_INCREMENT,
+	run_id VARCHAR(64) NOT NULL,
+	employee_id VARCHAR(64) NOT NULL,
+	kind VARCHAR(24) NOT NULL,
+	value VARBINARY(256) NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES team_runs (id) ON DELETE CASCADE,
+	KEY idx_team_workspace_facts_lookup (employee_id, kind, value, run_id),
+	KEY idx_team_workspace_facts_run (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- END TEAM TABLES
 
 
@@ -1721,6 +1747,7 @@ CREATE TABLE IF NOT EXISTS solo_webhook_deliveries (
     FOREIGN KEY (webhook_id) REFERENCES solo_webhooks(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 控制面首次启动在工位权限索引回填事务内将版本更新为 v15。
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
@@ -1737,4 +1764,51 @@ CREATE TABLE IF NOT EXISTS feedback_updates (
     PRIMARY KEY (id),
     INDEX idx_feedback_updates_unread (user_id, project_key, read_at, occurred_at),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_github_repository_connections (
+    id VARCHAR(64) NOT NULL,
+    space_id VARCHAR(64) NOT NULL,
+    repository_id BIGINT NOT NULL,
+    repository VARCHAR(512) NOT NULL,
+    credentials TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    checked_at VARCHAR(40) NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_team_github_space_repository UNIQUE (space_id, repository_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_im_connections (
+    installation_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    owner_id VARCHAR(64) NOT NULL,
+    device_id VARCHAR(64) NOT NULL,
+    engine VARCHAR(16) NOT NULL,
+    working_dir VARCHAR(1024) NOT NULL,
+    last_seen_at BIGINT NOT NULL,
+    KEY ix_solo_im_owner_device (owner_id, device_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_im_deliveries (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    installation_id VARCHAR(64) NOT NULL,
+    external_id VARCHAR(64) NOT NULL,
+    received_at BIGINT NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    session_id VARCHAR(36) NOT NULL,
+    route_json JSON NOT NULL,
+    input_json JSON NOT NULL,
+    claim_id VARCHAR(36),
+    claim_until BIGINT,
+    UNIQUE KEY uq_solo_im_external (installation_id, external_id),
+    KEY ix_solo_im_delivery_queue (installation_id, state, received_at),
+    KEY ix_solo_im_delivery_retention (received_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_im_project_preferences (
+    owner_id VARCHAR(64) NOT NULL,
+    project_key VARCHAR(64) NOT NULL,
+    working_dir VARCHAR(1024) NOT NULL,
+    preference_json JSON NOT NULL,
+    PRIMARY KEY (owner_id, project_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

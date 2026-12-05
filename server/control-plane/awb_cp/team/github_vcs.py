@@ -49,9 +49,18 @@ def active_grants(session: Session, space_id: str, repo_id: int | None) -> list[
         if str(repo_id) in row.repositories]
 
 
-def can_refresh(session: Session, pr: tm.TeamPullRequest) -> bool:
-    return gh.GitHubApp.configured() is not None and not paused(session.get(tm.TeamSpace, pr.space_id)) and bool(
-        active_grants(session, pr.space_id, pr.github_repo_id))
+def repository_grant(session: Session, space_id: str, repo_id: int | None) -> tm.TeamGitHubRepositoryConnection | None:
+    C = tm.TeamGitHubRepositoryConnection
+    return session.scalar(select(C).where(C.space_id == space_id, C.repository_id == repo_id, C.status == "connected"))
+
+
+def can_refresh(session: Session, pr: tm.TeamPullRequest, *, checks: bool = False) -> bool:
+    if paused(session.get(tm.TeamSpace, pr.space_id)):
+        return False
+    return bool(
+        (gh.GitHubApp.configured() is not None and active_grants(session, pr.space_id, pr.github_repo_id))
+        or (not checks and repository_grant(session, pr.space_id, pr.github_repo_id))
+    )
 
 
 def update_grants(session: Session, binding: tm.TeamGitHubInstallation,
@@ -68,10 +77,15 @@ def update_grants(session: Session, binding: tm.TeamGitHubInstallation,
 
 
 def read_pr(app: gh.GitHubApp, installation: int, repo_id: int, repo: str, number: int) -> tuple[str, str, dict]:
-    token = app.installation_token(installation)
+    return read_pr_with_token(app.installation_token(installation), repo_id, repo, number)
+
+
+def read_pr_with_token(token: str, repo_id: int, repo: str, number: int, *,
+                       repository_token: bool = False) -> tuple[str, str, dict]:
     base = f"/repos/{quote(repo, safe='/')}"
     path = f"{base}/pulls/{number}"
-    pr = gh.request(gh.API, path, token)
+    pr = (gh.request(gh.API, path, token, repository_token=True) if repository_token
+          else gh.request(gh.API, path, token))
     if (not isinstance(pr, dict) or (pr.get("base", {}).get("repo") or {}).get("id") != repo_id
             or pr.get("number") != number or not SHA.fullmatch(str((pr.get("head") or {}).get("sha", "")))):
         raise not_found()
@@ -136,7 +150,7 @@ def _mirror_row(session: Session, space_id: str, repo_id: int, number: int, data
     return pr, True
 
 
-def resolve_url(session: Session, space_id: str, url: str, principals: access.Principals) -> tm.TeamPullRequest:
+def resolve_url(session: Session, ctx: TeamContext, space_id: str, url: str, principals: access.Principals) -> tm.TeamPullRequest:
     """Import a PR by canonical URL, limited to an active repository grant in this space."""
     parsed = urlsplit(url)
     match = re.fullmatch(r"/([^/]+/[^/]+)/pull/([1-9][0-9]{0,9})/?", parsed.path)
@@ -146,8 +160,33 @@ def resolve_url(session: Session, space_id: str, url: str, principals: access.Pr
     number = int(digits)
     if not NAME.fullmatch(repo) or number > 2**31 - 1:
         raise not_found()
+    if paused(session.get(tm.TeamSpace, space_id)):
+        raise not_found()
     app = gh.GitHubApp.configured()
-    if app is None or paused(session.get(tm.TeamSpace, space_id)):
+    C = tm.TeamGitHubRepositoryConnection
+    connection = session.scalar(select(C).where(
+        C.space_id == space_id, C.status == "connected", C.repository == repo,
+    ))
+    if connection is not None and not (app and active_grants(session, space_id, connection.repository_id)):
+        from awb_cp.team.github_repository import credentials
+
+        stamp = iso()
+        token, _ = credentials(ctx, connection)
+        _, _, data = read_pr_with_token(token, connection.repository_id, connection.repository, number,
+                                       repository_token=True)
+        version = connection.updated_at
+        space = session.get(tm.TeamSpace, space_id, with_for_update=True, populate_existing=True)
+        live = session.get(C, connection.id, with_for_update=True, populate_existing=True)
+        if paused(space) or live is None or live.status != "connected" or live.updated_at != version:
+            raise not_found()
+        pr, fresh = _mirror_row(session, space_id, live.repository_id, number, data,
+                                {"name": live.repository, "private": True}, stamp)
+        if fresh:
+            _apply_snapshot(pr, data, "", stamp)
+        session.flush()
+        vcs.require_pull_request(session, pr, space_id, principals)
+        return pr
+    if app is None:
         raise not_found()
     bindings = session.scalars(select(tm.TeamGitHubInstallation).where(tm.TeamGitHubInstallation.space_id == space_id))
     for binding in bindings:
@@ -241,6 +280,11 @@ def refresh_pull(ctx: TeamContext, app: gh.GitHubApp, installation: int, repo_id
         if not isinstance(latest, dict) or revision(latest) != revision(data):
             return
         data = latest
+    apply_pull(ctx, candidates, repo_id, number, data, ci, stamp)
+
+
+def apply_pull(ctx: TeamContext, candidates: list[tuple[str, str, str]], repo_id: int, number: int,
+               data: dict, ci: str | None, stamp: str, *, repository_connection: bool = False) -> None:
     with ctx.session() as session:
         spaces: dict[str, tm.TeamSpace] = {}
         prs: list[tm.TeamPullRequest] = []
@@ -248,15 +292,29 @@ def refresh_pull(ctx: TeamContext, app: gh.GitHubApp, installation: int, repo_id
         merged_ids: set[str] = set()
         for space_id, binding_id, binding_updated in sorted(candidates):
             space = session.get(tm.TeamSpace, space_id, with_for_update=True)
-            binding = session.get(tm.TeamGitHubInstallation, binding_id, with_for_update=True)
-            if paused(space) or binding is None or binding.updated_at != binding_updated or str(repo_id) not in binding.repositories:
+            if paused(space):
                 continue
+            current_ci = ci
+            if repository_connection:
+                conn = session.get(tm.TeamGitHubRepositoryConnection, binding_id, with_for_update=True)
+                if conn is None or conn.updated_at != binding_updated or conn.status != "connected":
+                    continue
+                app_grants = active_grants(session, space_id, repo_id) if gh.GitHubApp.configured() else []
+                grant = app_grants[0].repositories[str(repo_id)] if app_grants else {
+                    "name": conn.repository, "private": True,
+                }
+                current_ci = None if app_grants else ""
+            else:
+                binding = session.get(tm.TeamGitHubInstallation, binding_id, with_for_update=True)
+                if binding is None or binding.updated_at != binding_updated or str(repo_id) not in binding.repositories:
+                    continue
+                grant = binding.repositories[str(repo_id)]
             spaces[space_id] = space
-            pr, fresh = _mirror_row(session, space_id, repo_id, number, data, binding.repositories[str(repo_id)], stamp)
+            pr, fresh = _mirror_row(session, space_id, repo_id, number, data, grant, stamp)
             if not fresh:
                 eligible.append(pr)
                 continue
-            if _apply_snapshot(pr, data, ci, stamp):
+            if _apply_snapshot(pr, data, current_ci, stamp):
                 merged_ids.add(pr.id)
             prs.append(pr)
             eligible.append(pr)
@@ -394,16 +452,19 @@ def delivery_payload(event: str, payload: dict) -> dict | None:
 
 
 def drain_deliveries(ctx: TeamContext) -> None:
+    from awb_cp.team import github_repository
+
     app = gh.GitHubApp.configured()
-    if app is None:
-        return
     row_type = tm.TeamGitHubDelivery
     for _ in range(12):
         now = now_dt()
         with ctx.session() as session:
             session.execute(delete(row_type).where(row_type.expires_at < iso(now)))
-            row = session.scalar(select(row_type).where(row_type.next_attempt_at <= iso(now))
-                                 .order_by(row_type.next_attempt_at, row_type.id).limit(1).with_for_update(skip_locked=True))
+            pending = select(row_type).where(row_type.next_attempt_at <= iso(now))
+            if app is None:
+                pending = pending.where(row_type.event == github_repository.PULL_EVENT)
+            row = session.scalar(pending.order_by(row_type.next_attempt_at, row_type.id)
+                                 .limit(1).with_for_update(skip_locked=True))
             if row is None:
                 return
             row.attempts += 1
@@ -411,7 +472,10 @@ def drain_deliveries(ctx: TeamContext) -> None:
             row.next_attempt_at = iso(now + timedelta(minutes=5))
         retry_at = None
         try:
-            webhook(ctx, app, event, payload)
+            if event == github_repository.PULL_EVENT:
+                github_repository.process_delivery(ctx, payload)
+            elif app is not None:
+                webhook(ctx, app, event, payload)
         except TeamError as error:
             if attempts < 8:
                 retry_at = iso(now_dt() + timedelta(seconds=min(900, 15 * 2 ** (attempts - 1))))
@@ -426,6 +490,8 @@ def _visible_live_diff(ctx: TeamContext, pr_id: str, binding_id: str, stamp: str
     with ctx.session() as session:
         pr = session.get(tm.TeamPullRequest, pr_id, with_for_update=True)
         grant = session.get(tm.TeamGitHubInstallation, binding_id)
+        if grant is None:
+            grant = session.get(tm.TeamGitHubRepositoryConnection, binding_id)
         if pr is None or grant is None or grant.updated_at != stamp or not can_refresh(session, pr):
             return False
         if data["base"]["repo"].get("private") is not False:
@@ -434,18 +500,30 @@ def _visible_live_diff(ctx: TeamContext, pr_id: str, binding_id: str, stamp: str
 
 
 def diff(ctx: TeamContext, pr_id: str, principals: access.Principals) -> dict:
+    from awb_cp.team.github_repository import credentials
+
     app = gh.GitHubApp.configured()
-    if app is None:
-        raise unavailable()
     with ctx.session() as session:
         pr = session.get(tm.TeamPullRequest, pr_id)
         if pr is None or not vcs.pull_request_visible(session, pr, principals) or not can_refresh(session, pr):
             raise not_found()
-        grant = active_grants(session, pr.space_id, pr.github_repo_id)[0]
-        installation, binding_id, stamp = grant.installation_id, grant.id, grant.updated_at
         repo_id, number, web_url = pr.github_repo_id, pr.number, pr.html_url
-        repo = grant.repositories[str(repo_id)]["name"]
-    token, path, data = read_pr(app, installation, repo_id, repo, number)
+        grants = active_grants(session, pr.space_id, repo_id) if app else []
+        if grants:
+            grant = grants[0]
+            installation, binding_id, stamp = grant.installation_id, grant.id, grant.updated_at
+            repo = grant.repositories[str(repo_id)]["name"]
+        else:
+            connection = repository_grant(session, pr.space_id, repo_id)
+            if connection is None:
+                raise not_found()
+            installation, binding_id, stamp = None, connection.id, connection.updated_at
+            repo = connection.repository
+            token, _ = credentials(ctx, connection)
+    if installation is not None and app is not None:
+        token, path, data = read_pr(app, installation, repo_id, repo, number)
+    else:
+        token, path, data = read_pr_with_token(token, repo_id, repo, number, repository_token=True)
     if not _visible_live_diff(ctx, pr_id, binding_id, stamp, data, principals):
         raise not_found()
     files: list[dict] = []
@@ -520,15 +598,22 @@ def sweep_uncertain_snapshots(ctx: TeamContext) -> None:
             log.info("GitHub pull request refresh failed: %s", error.code)
 
 
+def retain_delivery(session: Session, delivery_id: str, event: str, data: dict) -> None:
+    if insert_if_absent(session, tm.TeamGitHubDelivery(
+            id=delivery_id, event=event, payload_json=data,
+            next_attempt_at=iso(), expires_at=iso(now_dt() + timedelta(days=7)))):
+        wake_job(session, _DELIVERY_JOB)
+
+
 def _retain_delivery(ctx: TeamContext, delivery_id: str, event: str, data: dict) -> None:
     with ctx.session() as session:
-        if insert_if_absent(session, tm.TeamGitHubDelivery(
-                id=delivery_id, event=event, payload_json=data,
-                next_attempt_at=iso(), expires_at=iso(now_dt() + timedelta(days=7)))):
-            wake_job(session, _DELIVERY_JOB)
+        retain_delivery(session, delivery_id, event, data)
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
+    from awb_cp.team import github_repository
+
+    github_repository.register(router, ctx)
     current_user = user_dependency(ctx)
     ctx.jobs.add("team-github-snapshots", 120, lambda: sweep_uncertain_snapshots(ctx), threaded=True)
     ctx.jobs.add(_DELIVERY_JOB, 15, lambda: drain_deliveries(ctx), threaded=True)
@@ -561,7 +646,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             rows = session.scalars(select(tm.TeamGitHubInstallation).where(
                 tm.TeamGitHubInstallation.space_id == space_id).order_by(tm.TeamGitHubInstallation.account_login))
+            C = tm.TeamGitHubRepositoryConnection
+            repositories = list(session.scalars(select(C).where(C.space_id == space_id).order_by(C.repository)))
             return ok({"configured": gh.GitHubApp.configured() is not None,
+                       "repositories": [{"id": row.id, "repository": row.repository, "status": row.status}
+                                        for row in repositories],
                        "paused": paused(session.get(tm.TeamSpace, space_id)),
                        "connections": [{"id": row.id, "account_login": row.account_login,
                                         "connected_by": row.connected_by} for row in rows]})
@@ -601,13 +690,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         refreshed = {}
         if not desired:
             app = gh.GitHubApp.configured()
-            if app is None:
-                raise unavailable()
             with ctx.session() as session:
                 require_admin(session, space_id, user["id"])
                 current = [(row.id, row.installation_id, row.updated_at) for row in session.scalars(
                     select(tm.TeamGitHubInstallation).where(tm.TeamGitHubInstallation.space_id == space_id))]
-            refreshed = {row_id: (stamp, app.current_repositories(installation)) for row_id, installation, stamp in current}
+            if app is None and current:
+                raise unavailable()
+            if app is not None:
+                refreshed = {row_id: (stamp, app.current_repositories(installation)) for row_id, installation, stamp in current}
         with ctx.session() as session:
             require_admin(session, space_id, user["id"])
             space = session.get(tm.TeamSpace, space_id, with_for_update=True)

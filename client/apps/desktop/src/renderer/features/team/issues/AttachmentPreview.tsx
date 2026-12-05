@@ -415,7 +415,7 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="z-[10010]">
                 {canShowSource && (
-                  <DropdownMenuItem disabled={source} onSelect={reload}>
+                  <DropdownMenuItem className="gap-2" disabled={source} onSelect={reload}>
                     <RotateCw className="h-3.5 w-3.5" />
                     {t('htmlBlock.reload')}
                   </DropdownMenuItem>
@@ -425,7 +425,7 @@ function PreviewContent({ file: requestedFile, onClose, sequence, portalContaine
                     {t('attachment.viewRaw')}
                   </DropdownMenuCheckboxItem>
                 )}
-                <DropdownMenuItem onSelect={openExternal}>
+                <DropdownMenuItem className="gap-2" onSelect={openExternal}>
                   <ExternalLink className="h-3.5 w-3.5" />
                   {t('attachment.openExternal')}
                 </DropdownMenuItem>

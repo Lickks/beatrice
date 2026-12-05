@@ -363,3 +363,79 @@ def test_legacy_github_feature_preserves_gitlab_wakeup_fingerprint(env: Env):
         _met, fingerprint, _obs, _diagnostic = env.h.ctx.services["wakeups"].evaluate(s, rule)
         assert fingerprint == "pr:42"
         assert not _newly_met("pr:42", fingerprint)
+
+
+def test_space_repository_webhook_without_app(env: Env, monkeypatch: pytest.MonkeyPatch):
+    import hmac
+
+    from awb_cp.team import github_repository
+
+    monkeypatch.setattr(gh.GitHubApp, "configured", lambda: None)
+    root = f"/spaces/{env.space}"
+    project = env.call("POST", root + "/projects", json={"title": "Private", "visibility": "private"})
+    env.call("POST", f"/projects/{project['id']}/resources", json={
+        "kind": "awb", "ref": {"source": "git", "git_url": "https://github.com/acme/private"},
+    })
+    issue = env.issue(project_id=project["id"])
+    manual = env.issue(project_id=project["id"])
+    data = sample_pr(issue["identifier"])
+    request_body = {"repository_url": "https://github.com/acme/private", "access_token": "github_pat_test"}
+    rejected = False
+
+    def github_request(host, path, token, **options):
+        assert host == gh.API and token == request_body["access_token"]
+        if rejected:
+            raise github_repository.token_rejected()
+        if path == "/repos/acme/private":
+            return REPO
+        if path == "/repos/acme/private/pulls?per_page=1":
+            return [data]
+        if path == "/repos/acme/private/pulls/43":
+            return {**data, "number": 43}
+        assert path == "/repos/acme/private/pulls/42"
+        return data
+
+    monkeypatch.setattr(gh, "request", github_request)
+    endpoint = root + "/github/repositories"
+    assert env.raw("POST", endpoint, env.bob, json=request_body).status_code == 403
+    assert env.raw("POST", endpoint, json=request_body).json()["code"] == "team_github_repository_https"
+    response = env.h.client.post("https://cp.example/team/v1" + endpoint, json=request_body, headers=env.alice["headers"])
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    repo_route = endpoint + "/" + result["id"]
+    view = lambda: env.call("GET", root + "/github", env.bob)["repositories"][0]
+    assert view() == {"id": result["id"], "repository": "acme/private", "status": "pending"}
+    with env.h.ctx.session() as session:
+        row = session.get(tm.TeamGitHubRepositoryConnection, result["id"])
+        assert request_body["access_token"] not in row.credentials and result["webhook_secret"] not in row.credentials
+
+    def deliver(event, *, secret=None, repository=REPO):
+        raw = json.dumps({"repository": repository, "number": 42}).encode()
+        signed = "sha256=" + hmac.digest((secret or result["webhook_secret"]).encode(), raw, "sha256").hex()
+        reply = env.h.client.post(urlsplit(result["webhook_url"]).path, content=raw, headers={
+            "X-GitHub-Event": event, "X-GitHub-Delivery": str(uuid4()), "X-Hub-Signature-256": signed,
+        })
+        github_vcs.drain_deliveries(env.h.ctx)
+        return reply.status_code
+
+    assert deliver("ping", secret="wrong") == 401 and view()["status"] == "pending"
+    assert deliver("ping", repository={**REPO, "id": 813}) == 422
+    assert deliver("ping") == 202 and view()["status"] == "connected"
+    env.call("POST", f"/issues/{manual['id']}/pull-requests", json={"url": "https://github.com/acme/private/pull/43"})
+    assert env.prs(manual["id"])["pull_requests"][0]["number"] == 43
+    assert deliver("pull_request") == 202
+    [pr] = env.prs(issue["id"])["pull_requests"]
+    assert (pr["provider"], pr["ci_state"], pr["merge_status"]) == ("github", "", "mergeable")
+    assert env.raw("GET", f"/issues/{issue['id']}/pull-requests", env.bob).status_code == 404
+    data.update(sample_pr(issue["identifier"], merged=True))
+    assert deliver("pull_request") == 202 and env.status(issue["id"]) == "done"
+    rejected = True
+    assert deliver("pull_request") == 202 and view()["status"] == "token_invalid"
+    assert not env.prs(issue["id"])["pull_requests"]
+    rejected = False
+    env.call("PUT", repo_route + "/token", json={"access_token": request_body["access_token"]})
+    assert view()["status"] == "connected"
+    env.call("DELETE", repo_route)
+    assert deliver("pull_request") == 404
+    with env.h.ctx.session() as session:
+        assert session.get(tm.TeamIssuePullRequest, (issue["id"], pr["id"])) is not None

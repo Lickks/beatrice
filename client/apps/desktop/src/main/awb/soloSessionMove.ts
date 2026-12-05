@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import {
+  AWB_DEFAULT_WORKDIR,
   awbAttachmentWorkdir,
   awbServerWorkdir,
   buildSshProjectWorkingDir,
@@ -136,10 +137,13 @@ export async function finishPendingSoloSessionMove(row: MoveRow, scope = capture
 async function ensureRegisteredTarget(target: string, assertCurrent: () => void, prepare = true) {
   const ssh = parseSshProjectWorkingDir(target);
   const workspace = workspaceName(target);
-  if (workspace === 'default') throw new SoloSessionMoveError('unavailable');
   if (!ssh) {
     // AWB URIs must identify the registered root, never a worktree or /rel.
     if (target !== `awb://${workspace}`) throw new SoloSessionMoveError('unavailable');
+    if (prepare && target === AWB_DEFAULT_WORKDIR) {
+      assertCurrent();
+      await awbEnsureWorkspaceNamed(workspace, { createIfMissing: true });
+    }
     return;
   }
 

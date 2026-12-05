@@ -99,6 +99,20 @@ wait_lock() {
 stop() {
   if docker container inspect "$name" >/dev/null 2>&1; then docker rm -f "$name" >/dev/null; fi
 }
+task_network_ready() {
+  local container status
+  for container in "$@"; do
+    printf 'client=%s expected_network=%s\n' "$container" "$network_id"
+    docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.NetworkID $net.IPAddress}}{{end}}' "$container" || return 3
+    docker exec "$container" getent hosts cp || true
+    status=0
+    docker exec "$container" curl -sS --connect-timeout 3 --max-time 5 -o /dev/null \
+      -w 'http=%{http_code} remote=%{remote_ip} dns=%{time_namelookup} connect=%{time_connect} total=%{time_total}\n' \
+      -f "$cp_url/ready" || status=$?
+    printf 'curl_exit=%s\n' "$status"
+    if (( status )); then return 3; fi
+  done
+}
 finish() {
   local rc=$? restore_rc=0
   trap - EXIT
@@ -280,13 +294,30 @@ if (( batch )); then
   end_stage
 fi
 if [[ $check_window == false ]]; then
+  if [[ -n "$task_network" ]]; then
+    start_stage task_network_ready
+    clients=("$name")
+    if [[ -n ${ACC_PEER_CDP_URL:-} ]]; then clients+=("$name-peer"); fi
+    task_network_ready "${clients[@]}" > "$out/task-network-ready.log" 2>&1 || {
+      cat "$out/task-network-ready.log" >&2
+      exit 3
+    }
+    end_stage
+  fi
   start_stage desktop_test
   if [[ -n ${ACC_PEER_CDP_URL:-} ]]; then
     docker exec "$name" curl -fsS --retry 3 --retry-connrefused --max-time 3 "$ACC_PEER_CDP_URL/json/version" >/dev/null
   fi
+  rc=0
   docker exec -e ACC_SELFTEST_READY_HASH -e ACC_SELFTEST_READY_SELECTOR -e ACC_SELFTEST_STAGE_LOG="$inside/stages.tsv" \
     -e ACC_SELFTEST_WINDOW=/opt/selftest-window.mjs -e ACC_SELFTEST_SHA="$sha" -e ACC_CASE -e ACC_WEEKLY -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL -e ACC_RECORD_INPUT -e ACC_PEER_CDP_URL -e ACC_REPORT_PATH="$inside/report.xml" \
-    "$name" bash acceptance/ci/desktop_test.sh "$@"
+    "$name" bash acceptance/ci/desktop_test.sh "$@" || rc=$?
+  if (( rc )); then
+    if [[ -n "$task_network" ]]; then
+      task_network_ready "${clients[@]}" > "$out/task-network-after-failure.log" 2>&1 || true
+    fi
+    exit "$rc"
+  fi
   end_stage
 fi
 probe "$inside/ready.png"

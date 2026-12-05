@@ -5007,9 +5007,8 @@
         "leaveInbox": "切換到任務列表模式"
       },
       "sessionMenu": {
-        "browseProjectFolder": "選擇專案資料夾",
         "compacting": "正在壓縮…",
-        "moveToProjectHeading": "選擇專案",
+        "moveToProjectHeading": "目前帳號的專案",
         "exportHtml": "匯出為 HTML…",
         "archived": "歸檔",
         "moveToProjectRunningBlocked": "任務正在執行，結束後再移動",
@@ -5032,7 +5031,7 @@
         "sessionBranches": "任務分支",
         "openInNewWindow": "在新視窗開啟",
         "compactSuccess": "上下文已壓縮",
-        "moveToProject": "移動到專案",
+        "moveToProject": "移動任務",
         "moveToProjectFailed": "移動到專案失敗",
         "moveToProjectRemoteUnsupported": "暫不支援移動遠端任務",
         "compactSuccessWithTokens": "上下文已壓縮：{{before}}k → {{after}}k tokens",
@@ -5121,6 +5120,7 @@
         "archiveNone": "所選任務沒有可歸檔項"
       },
       "status": {
+        "notificationsMuted": "已開啟免打擾",
         "done": "已完成 — 點選檢視",
         "error": "任務出錯 — 點選檢視",
         "running": "執行中",
@@ -5376,7 +5376,7 @@
       },
       "newDialogue": "新任務",
       "pinFailed": "操作失敗",
-      "muteNotificationsFailed": "設定訊息免打擾失敗",
+      "muteNotificationsFailed": "更新通知設定失敗",
       "filterHeading": "篩選",
       "foldAll": {
         "expandAll": "展開所有分組",
@@ -7865,9 +7865,7 @@
       "dialogueOrSelectProject": "對話或選擇專案",
       "projects": "專案",
       "browseProjectFolder": "選擇其他專案資料夾",
-      "searchProjects": "搜尋專案",
       "removeFromList": "從列表中移除",
-      "noMatchingProjects": "沒有符合的專案",
       "remoteProjectsLoadFailed": "無法讀取 {{device}} 上的專案。請檢查連線後重試。",
       "recent": "最近",
       "retryRemoteProjects": "重新讀取專案",

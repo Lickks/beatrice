@@ -18,7 +18,8 @@ from awb_common.objectstore import ObjectNotFound
 
 SETTINGS_KEY = "client.releases"
 SHARED_INSTALL_PATH = "公共软件\\AI\\beatrice\\"
-SHARED_INSTALL_NETWORKS_MAX = 4096
+SHARED_UPDATE_RULES_MAX = 256
+SHARED_UPDATE_DIRECTORY_MAX = 512
 SUPPORTED_PLATFORMS = frozenset(
     {"win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"}
 )
@@ -181,13 +182,17 @@ class ClientReleaseService:
         if isinstance(raw, dict) and isinstance(raw.get("value"), dict):
             raw = raw["value"]
         if not isinstance(raw, dict):
-            return {"releases": [], "current": None, "shared_install_networks": []}
+            return {"releases": [], "current": None, "shared_update_rules": []}
         return {
             "releases": copy.deepcopy(raw.get("releases"))
             if isinstance(raw.get("releases"), list)
             else [],
             "current": str(raw.get("current") or "").strip() or None,
-            "shared_install_networks": raw.get("shared_install_networks", []),
+            "shared_update_rules": raw["shared_update_rules"] if "shared_update_rules" in raw else [
+                {"network": network, "platform": platform, "directory": None}
+                for network in raw.get("shared_install_networks", [])
+                for platform in sorted(SUPPORTED_PLATFORMS)
+            ],
         }
 
     def _persist(self, state: dict[str, Any]) -> None:
@@ -205,49 +210,92 @@ class ClientReleaseService:
             "current_version": state["current"],
         }
 
-    def shared_install_networks(self) -> list[str]:
+    def shared_update_rules(self) -> list[dict[str, Any]]:
         with self._lock:
-            return self._load()["shared_install_networks"]
+            return self._load()["shared_update_rules"]
 
-    def set_shared_install_networks(self, value: Any) -> list[str]:
-        if not isinstance(value, str) or len(value) > SHARED_INSTALL_NETWORKS_MAX:
-            raise ClientReleaseError("网段配置必须是最多 4096 个字符的文本", "invalid_shared_install_networks")
-        networks: dict[str, None] = {}
-        for line_number, line in enumerate(value.split("\n"), start=1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                _, prefix = line.split("/")
-                if not prefix.isascii() or not prefix.isdecimal() or "%" in line:
-                    raise ValueError("expected a numeric CIDR prefix")
-                network = str(ip_network(line))
-            except ValueError as exc:
-                raise ClientReleaseError(
-                    f"第 {line_number} 行不是有效的 CIDR 网段", "invalid_shared_install_networks"
-                ) from exc
-            networks[network] = None
-        result = list(networks)
+    def set_shared_update_rules(self, value: Any) -> list[dict[str, Any]]:
+        if not isinstance(value, list):
+            raise ClientReleaseError("共享盘热更新规则必须是列表", "invalid_shared_update_rules")
         with self._lock:
             state = self._load()
-            state["shared_install_networks"] = result
+            if len(value) > max(SHARED_UPDATE_RULES_MAX, len(state["shared_update_rules"])):
+                raise ClientReleaseError("最多可配置 256 条共享盘热更新规则", "invalid_shared_update_rules")
+            pending = {
+                (row["network"], row["platform"])
+                for row in state["shared_update_rules"] if row["directory"] is None
+            }
+            result = []
+            seen = set()
+            for index, row in enumerate(value, start=1):
+                if not isinstance(row, dict) or not {"network", "platform", "directory"} <= row.keys():
+                    raise ClientReleaseError(f"第 {index} 条规则缺少字段", "invalid_shared_update_rules")
+                platform = validate_platform(row["platform"])
+                network = str(row["network"]).strip()
+                try:
+                    _, prefix = network.split("/")
+                    if not prefix.isascii() or not prefix.isdecimal() or "%" in network:
+                        raise ValueError("expected a numeric CIDR prefix")
+                    network = str(ip_network(network))
+                except ValueError as exc:
+                    raise ClientReleaseError(
+                        f"第 {index} 条规则的网段必须是有效的 CIDR", "invalid_shared_update_rules"
+                    ) from exc
+                key = (network, platform)
+                if key in seen:
+                    raise ClientReleaseError(f"第 {index} 条规则的网段和平台重复", "invalid_shared_update_rules")
+                directory = row["directory"]
+                if directory is not None or key not in pending:
+                    directory = self._validate_shared_directory(directory, platform, index)
+                result.append({"network": network, "platform": platform, "directory": directory})
+                seen.add(key)
+            state["shared_update_rules"] = result
             self._persist(state)
-        return result
+            return result
 
     @staticmethod
-    def _uses_shared_install(source_ip: str | None, networks: list[str]) -> bool:
-        if not source_ip or not networks:
-            return False
+    def _validate_shared_directory(value: Any, platform: str, index: int) -> str:
+        if isinstance(value, str) and 0 < len(value) <= SHARED_UPDATE_DIRECTORY_MAX:
+            directory = value.strip()
+            if platform.startswith("win32-") and directory.startswith("\\\\"):
+                parts = directory[2:].rstrip("\\").split("\\")
+                if (
+                    len(parts) >= 2
+                    and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", parts[0])
+                    and all(part and not part.endswith((".", " ")) for part in parts[1:])
+                    and not re.search(r'[<>:"/|?*\x00-\x1f]', directory)
+                ):
+                    return directory.rstrip("\\")
+            elif platform.startswith("darwin-") and directory.startswith("/Volumes/"):
+                parts = directory[len("/Volumes/"):].rstrip("/").split("/")
+                if all(part and part not in {".", ".."} for part in parts) and not re.search(r'[\\\x00-\x1f]', directory):
+                    return directory.rstrip("/")
+        raise ClientReleaseError(
+            f"第 {index} 条规则的目录无效。Windows 请填写 UNC 目录，macOS 请填写 /Volumes 下的挂载目录",
+            "invalid_shared_update_rules",
+        )
+
+    @staticmethod
+    def _shared_update_rule(
+        source_ip: str | None, platform: str, rules: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        if not source_ip or not rules:
+            return None
         try:
             address = ip_address(source_ip)
         except ValueError:
-            return False
-        addresses = (address, address.ipv4_mapped) if isinstance(address, IPv6Address) else (address,)
-        for cidr in networks:
-            network = ip_network(cidr)
-            if any(candidate is not None and candidate in network for candidate in addresses):
-                return True
-        return False
+            return None
+        mapped = address.ipv4_mapped if isinstance(address, IPv6Address) else None
+        match = None
+        longest = (-129, False)
+        for rule in rules:
+            if rule["platform"] != platform:
+                continue
+            network = ip_network(rule["network"])
+            specificity = (network.prefixlen - (96 if mapped and network.version == 6 else 0), network.version == 4)
+            if specificity > longest and (address in network or (mapped is not None and mapped in network)):
+                match, longest = rule, specificity
+        return match
 
     def get(self, version: Any) -> dict[str, Any]:
         version = str(version or "").strip()
@@ -425,10 +473,13 @@ class ClientReleaseService:
             "version": release["version"],
             "releaseNotes": f"notice/{platform}/{release['version']}.json",
         }
-        if self._uses_shared_install(source_ip, state["shared_install_networks"]):
+        rule = self._shared_update_rule(source_ip, platform, state["shared_update_rules"])
+        if rule is None:
+            app.update(hotfix=copy.deepcopy(asset), installer=copy.deepcopy(asset))
+        elif rule["directory"] is None:
             app["sharedInstallPath"] = SHARED_INSTALL_PATH
         else:
-            app.update(hotfix=copy.deepcopy(asset), installer=copy.deepcopy(asset))
+            app["hotfix"] = {**asset, "sharedDirectory": rule["directory"]}
         return {"app": app}
 
     def notice(self, platform: Any, version: Any) -> dict[str, Any]:
@@ -484,8 +535,8 @@ class ClientReleaseService:
         with self._lock:
             state = self._load()
             release = self._find(state, version)
-        if self._uses_shared_install(source_ip, state["shared_install_networks"]):
-            raise ClientReleaseError("请通过云桌面共享盘安装客户端", "shared_install_required", 403)
+        if self._shared_update_rule(source_ip, platform, state["shared_update_rules"]):
+            raise ClientReleaseError("请通过共享盘获取更新", "shared_update_required", 403)
         if release is None or release.get("status") != "published":
             raise ClientReleaseError("file not found", "not_found", 404)
         asset = (release.get("assets") or {}).get(platform)

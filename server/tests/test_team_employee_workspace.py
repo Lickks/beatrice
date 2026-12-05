@@ -221,7 +221,128 @@ def test_management_workspace_excludes_private_chat_locations() -> None:
         assert result["focus"] is None
     check = f"/team/node/v1/employees/{employee}/workspace-permission"
     result = h.client.post(check, headers=h.default_node["headers"], json={"actor_id": bob["id"]}).json()["result"]
-    assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False}
+    assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False, "shared_home": False}
+    for workspace, denied in ((legacy, [legacy]), ("team-acme-1", [])):
+        response = h.client.post(check, headers=h.default_node["headers"],
+                                 json={"actor_id": bob["id"], "workspace": workspace})
+        assert response.status_code == 200, response.text
+        assert response.json()["result"]["blocked_workspaces"] == denied
+
+
+def test_workspace_permission_follows_project_changes_after_a_run() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    _member(h, alice, space, bob, "admin")
+    employee = _employee(h, alice, space, access="space")
+    project = h.client.post(
+        f"/team/v1/spaces/{space}/projects",
+        json={"title": "Private project", "visibility": "private"},
+        headers=alice["headers"],
+    )
+    assert project.status_code == 200, project.text
+    issue = h.client.post(f"/team/v1/spaces/{space}/issues", json={"title": "Moved task"}, headers=alice["headers"])
+    assert issue.status_code == 200, issue.text
+    issue_id = issue.json()["result"]["id"]
+    _run(h, space, employee, work_dir=f"{ROOT}/team-acme-1", issue_id=issue_id)
+
+    check = f"/team/node/v1/employees/{employee}/workspace-permission"
+
+    def permission() -> dict:
+        result = h.client.post(check, json={"actor_id": bob["id"]}, headers=h.default_node["headers"])
+        assert result.status_code == 200, result.text
+        return result.json()["result"]
+
+    assert permission()["allowed"] is True
+    with h.ctx.session() as session:
+        session.get(tm.TeamIssue, issue_id).project_id = project.json()["result"]["id"]
+    assert permission() == {"allowed": False}
+    with h.ctx.session() as session:
+        session.get(tm.TeamIssue, issue_id).project_id = None
+    assert permission()["allowed"] is True
+
+
+def test_workspace_grant_uses_employee_resources_without_granting_invocation() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    _member(h, alice, space, bob, "admin")
+    employee = _employee(h, alice, space)
+    project = h.client.post(f"/team/v1/spaces/{space}/projects",
+                            json={"title": "Private project", "visibility": "private"}, headers=alice["headers"])
+    assert project.status_code == 200, project.text
+    issue = h.client.post(f"/team/v1/spaces/{space}/issues", headers=alice["headers"],
+                          json={"title": "Work files", "project_id": project.json()["result"]["id"]})
+    assert issue.status_code == 200, issue.text
+    _run(h, space, employee, work_dir=f"{ROOT}/team-acme-1", issue_id=issue.json()["result"]["id"])
+    chat = "team-chat-another"
+    legacy = "legacy-chat"
+    for name in (chat, legacy):
+        LISTED.append({"name": name, "path": f"{ROOT}/{name}", "exists": True})
+        run_id = _run(h, space, employee, work_dir=f"{ROOT}/{name}")
+        with h.ctx.session() as session:
+            run = session.get(tm.TeamRun, run_id)
+            run.kind = "chat"
+            run.chat_id = "closed-chat"
+
+    employee_url = f"/team/v1/employees/{employee}"
+    access_url = employee_url + "/workspace-access"
+    grant = f"/team/v1/spaces/{space}/members/{bob['id']}/employee-full-access"
+    assert h.client.put(grant, json={"enabled": True}, headers=alice["headers"]).status_code == 200
+    with h.ctx.session() as session:
+        session.get(tm.TeamEmployee, employee).access = "private"
+    assert not h.client.get(employee_url, headers=bob["headers"]).json()["result"]["can_invoke"]
+    assert h.client.post(access_url, headers=bob["headers"]).status_code == 403
+    assert h.client.patch(employee_url, json={"access": "space"}, headers=bob["headers"]).status_code == 403
+    assert h.client.patch(employee_url, json={"access": "space"}, headers=alice["headers"]).status_code == 200
+
+    result = h.client.post(access_url, headers=bob["headers"])
+    assert result.status_code == 200, result.text
+    assert {entry["name"] for entry in result.json()["result"]["workspaces"]} == {"team-acme-1"}
+    check = f"/team/node/v1/employees/{employee}/workspace-permission"
+    kwargs = {"json": {"actor_id": bob["id"]}, "headers": h.default_node["headers"]}
+    permitted = h.client.post(check, **kwargs).json()["result"]
+    assert permitted["allowed"] and permitted["shared_home"] and permitted["blocked_workspaces"] == [legacy]
+    assert h.client.put(grant, json={"enabled": False}, headers=alice["headers"]).status_code == 200
+    assert h.client.post(check, **kwargs).json()["result"] == {"allowed": False}
+
+
+def test_solo_employee_file_grant_uses_existing_management_and_home_permissions() -> None:
+    from awb_cp.team.solo_tokens import issue_token
+
+    h = _harness()
+    owner, admin, member = (h.add_user(name) for name in ("owner", "admin", "member"))
+    space = _space(h, owner)
+    _member(h, owner, space, admin, "admin")
+    _member(h, owner, space, member)
+    employee = _employee(h, owner, space, access="space")
+    with h.ctx.session() as session:
+        tokens = {user["id"]: issue_token(session, user["id"], user["id"]) for user in (owner, admin, member)}
+
+    def command(user, name, **args):
+        return h.client.post("/team/node/v1/tool", headers=h.default_node["headers"], json={
+            "token": tokens[user["id"]], "name": name,
+            "args": {"space": space, "employee_id": employee, **args},
+        })
+
+    roots = command(owner, "employee_workspace_list")
+    assert roots.status_code == 200 and roots.json()["result"]["shared_home"] is True
+    assert "token" not in roots.json()["result"]
+    assert command(member, "employee_file_list", area="home").status_code == 403
+    assert command(admin, "employee_file_list", area="home").status_code == 403
+    assert command(admin, "employee_file_list", workspace="team-acme-1").status_code == 200
+    assert command(owner, "employee_file_read", area="home", path=".claude/history.jsonl").status_code == 400
+
+    path = f"/team/v1/spaces/{space}/members/{admin['id']}/employee-full-access"
+    assert h.client.put(path, json={"enabled": True}, headers=owner["headers"]).status_code == 200
+    result = command(admin, "employee_file_upload", area="home", path="notes/file", local_path="note")
+    assert result.status_code == 200, result.text
+    grant = result.json()["result"]
+    claims = h.signer.verifier.verify_workspace_token(grant["token"], node_id=h.default_node["id"])
+    assert claims["actor"] == admin["id"] and claims["sub"] == employee
+    assert grant["scope"]["path"] == "notes/file"
+    assert h.client.put(path, json={"enabled": False}, headers=owner["headers"]).status_code == 200
+    assert command(admin, "employee_file_download", area="home", path="notes/file").status_code == 403
 
 
 def test_ssh_projects_are_listed_before_any_run_when_the_host_is_registered() -> None:

@@ -90,6 +90,14 @@ async function readingPosition(reply) {
     ? card.y - view.y : null;
 }
 
+async function assertReplyOffscreen(reply) {
+  const anchor = page.locator(`[data-reply-anchor="${reply.id}"]`);
+  await anchor.waitFor({ state: 'attached' });
+  const [view, bounds] = await Promise.all([body().boundingBox(), anchor.boundingBox()]);
+  assert.ok(view && bounds, '点击前需要可测量的回复锚点和视口');
+  assert.ok(bounds.y >= view.y + view.height || bounds.y + bounds.height <= view.y, '点击前目标回复应在视口外');
+}
+
 async function stableReadingPosition(reply) {
   const samples = [];
   await until(async () => {
@@ -190,8 +198,11 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   assert.ok(Object.values(fixtures).every(Boolean), '四处查找夹具须全部保存');
   await openIssue(space, issue);
   const longBody = page.locator(`[data-comment-content="${long.id}"]`);
+  const longPreview = page.locator(`[data-comment-preview="${long.id}"]`);
   const reply = page.locator(`[data-comment-id="${hidden.id}"]`);
-  await page.locator(`[data-comment-preview="${long.id}"]`).waitFor();
+  const resolvedBar = page.locator(`[data-thread="${root.id}"] [data-resolved-bar]`);
+  await longPreview.waitFor();
+  await resolvedBar.waitFor();
   assert.equal(await reply.count(), 0, '已解决讨论的回复一开始就露出来了');
 
   await page.keyboard.press('Control+F');
@@ -231,10 +242,26 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   console.log('[D-840] Enter 后计数', next, '当前命中', JSON.stringify(await findHighlights('team-issue-find-active')));
   if (next !== expectedNext) failures.push('Enter 后预期 ' + expectedNext + '，实际 ' + next);
   await capture('ITKA-39_D-840_02_切换命中');
+  if (initialCount === '1/4' && next === '2/4') {
+    await input.press('Enter');
+    await until(async () => (await counter.textContent()) === '3/4', '长评论命中序号未到 3/4');
+    await input.press('Enter');
+    await until(async () => {
+      const [hit] = await findHighlights('team-issue-find-active');
+      return (await counter.textContent()) === '4/4' && hit?.comment === hidden.id && hit.text === needle && hit.visible;
+    }, '第四处命中未落到已解决回复正文');
+    await capture('ITKA-39_D-840_04_已解决回复落点');
+  }
   await input.press('Escape');
   await bar.waitFor({ state: 'detached' });
   await longBody.waitFor({ state: 'detached' });
+  await longPreview.waitFor();
   await reply.waitFor({ state: 'detached' });
+  await resolvedBar.waitFor();
+  await until(async () => {
+    const [all, active] = await Promise.all([findHighlights('team-issue-find'), findHighlights('team-issue-find-active')]);
+    return !all.length && !active.length;
+  }, '退出查找后仍有命中高亮');
   await capture('ITKA-39_D-840_03_关闭查找');
   assert.deepEqual(failures, []);
 });
@@ -274,6 +301,55 @@ test(acc.case('D-2817', '长讨论快速换词后定位到新的命中文字'), 
   await capture('ITKA-39_D-2817_02_退出恢复');
 });
 
+test(acc.case('D-2818', '长讨论退出查找后恢复目标回复的折叠预览'), async () => {
+  const space = await createSpace();
+  const { issue, replies } = await longDiscussion(space);
+  const id = replies[25].id;
+  const anchor = page.locator(`[data-reply-anchor="${id}"]`);
+  const preview = anchor.locator(`[data-comment-preview="${id}"]`);
+  const content = anchor.locator(`[data-comment-content="${id}"]`);
+  await openIssue(space, issue);
+  await anchor.waitFor({ state: 'attached' });
+  await anchor.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await preview.waitFor();
+  await capture('ITKA-39_D-2818_00_查找前的折叠预览');
+
+  await page.keyboard.press('Control+F');
+  const bar = page.locator('[data-issue-find]');
+  const input = bar.getByPlaceholder('查找…');
+  await input.fill('accitka39second');
+  await until(async () => {
+    const [hit] = await findHighlights('team-issue-find-active');
+    return hit?.comment === id && hit.text === 'accitka39second' && hit.visible;
+  }, '按 Esc 前未看到目标回复自动展开');
+  assert.equal(await content.count(), 1);
+  assert.equal(await preview.count(), 0);
+  console.log('[D-2818] 按 Esc 前：目标回复正文已展开，命中文字可见');
+  await capture('ITKA-39_D-2818_01_Esc前展开');
+
+  const started = Date.now();
+  await input.press('Escape');
+  let stable = 0;
+  let previous;
+  try {
+    await until(async () => {
+      const [barCount, expanded, folded, highlights, active] = await Promise.all([
+        bar.count(), content.count(), preview.count(),
+        findHighlights('team-issue-find'), findHighlights('team-issue-find-active'),
+      ]);
+      const state = JSON.stringify({ barCount, expanded, folded, highlights: highlights.length, active: active.length });
+      if (state !== previous) console.log('[D-2818] Esc 后', Date.now() - started, 'ms', state);
+      previous = state;
+      const restored = barCount === 0 && expanded === 0 && folded === 1 && !highlights.length && !active.length;
+      stable = restored ? stable + 1 : 0;
+      return stable >= 5;
+    }, 'Esc 后未观察到目标回复稳定恢复折叠预览', 8_000);
+    console.log('[D-2818] Esc 后连续五次检查均为折叠预览', Date.now() - started, 'ms');
+  } finally {
+    await capture('ITKA-39_D-2818_02_Esc后最终状态');
+  }
+});
+
 test(acc.case('D-2814', '小地图提纲跳到长讨论里的嵌套回复'), async () => {
   const space = await createSpace();
   const { issue, replies } = await longDiscussion(space);
@@ -281,7 +357,7 @@ test(acc.case('D-2814', '小地图提纲跳到长讨论里的嵌套回复'), asy
   const target = replies[25];
   const ticks = page.locator('[data-thread-minimap] [data-tick="reply"]');
   await ticks.last().waitFor();
-  assert.equal(await readingPosition(target), null, '点击前目标必须在视口外');
+  await assertReplyOffscreen(target);
   await ticks.last().hover();
   const outline = page.getByRole('list', { name: '快捷跳转' });
   await press(outline.getByRole('button', { name: /acc 复测回复 25/ }));
@@ -363,7 +439,7 @@ test(acc.case('D-2816', '长讨论中的未读提示跳到第一条新回复（C
   const jump = page.getByRole('button', { name: '跳到最新 · 2 条新评论', exact: true });
   await jump.waitFor();
   assert.notEqual(await readingPosition(middle), null, '点击前阅读位置应仍在讨论中段');
-  assert.equal(await readingPosition(first), null, '点击前第一条新回复应在视口外');
+  await assertReplyOffscreen(first);
   await capture('ITKA-39_C-001_03_两条新回复');
   await press(jump);
   try {

@@ -57,7 +57,9 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 
 ### GitHub 代码托管
 
-部署 GitHub.com 集成时，创建自己的 GitHub App。关闭安装时请求用户授权的选项。Setup URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Callback URL 填为同一基址加 `/team/hooks/github/authorize`，Webhook URL 填为同一基址加 `/team/hooks/github`。用户可先安装 App，也可用已获 App 授权的仓库找到已有安装。两条路径都进入 GitHub 用户授权。
+空间自助接入使用控制面的「对外访问地址」生成仓库 Webhook。该地址须为 GitHub.com 可访问的 HTTPS 地址，反向代理转发 `/team/hooks/github/repo/`。仓库访问令牌和 Webhook 密钥加密存储，迁移控制面时备份数据库和现有控制面签名私钥。
+
+需要使用 GitHub App 授权和完整 CI 检查时，创建自己的 GitHub App。关闭安装时请求用户授权的选项。Setup URL 填为公开 HTTPS 基址加 `/team/hooks/github/setup`，Callback URL 填为同一基址加 `/team/hooks/github/authorize`，Webhook URL 填为同一基址加 `/team/hooks/github`。用户可先安装 App，也可用已获 App 授权的仓库找到已有安装。两条路径都进入 GitHub 用户授权。
 
 为 App 授予 Metadata、Pull requests、Checks 和 Commit statuses 的读取权限。订阅 Pull request、Check suite、Check run、Status 和 Repository 事件。Repository 事件用于同步仓库可见性变化。首次联调使用独立测试 App 和测试仓库。
 
@@ -84,7 +86,7 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 - 容器端口 `8788` **只绑宿主 `127.0.0.1:8788`**。
 - 重启策略由运维按现场规范配置。
 
-客户端发版的网段规则以控制面收到的来源 IP 为准。宿主 Nginx 经过 Docker 端口映射接入时，若容器看到的直接对端是 Docker 网关，在 CP 容器中将 Uvicorn 的 `FORWARDED_ALLOW_IPS` 设为该可信对端 IP。Nginx 直连回环时可沿用 Uvicorn 的回环默认值。只填写实际转发的可信对端，避免使用 `*`。启用网段规则前，从命中和未命中的实际客户端网络访问 `/client-updates/manifest-win32-x64.json`，分别确认响应包含 `sharedInstallPath` 和 `hotfix`。
+客户端发版的网段规则以控制面收到的来源 IP 为准。宿主 Nginx 经过 Docker 端口映射接入时，若容器看到的直接对端是 Docker 网关，在 CP 容器中将 Uvicorn 的 `FORWARDED_ALLOW_IPS` 设为该可信对端 IP。Nginx 直连回环时可沿用 Uvicorn 的回环默认值。只填写实际转发的可信对端，避免使用 `*`。启用网段规则前，从命中和未命中的实际客户端网络访问 `/client-updates/manifest-win32-x64.json`，确认命中规则时 `hotfix.sharedDirectory` 是该网段的共享盘目录，网段外的 `hotfix` 只提供控制面下载地址。升级带入的待配置规则仍返回覆盖安装目录。
 
 首次启动后，CP 在数据目录生成 `signing/node-token.key`（私钥）和 `signing/node-token.pub`（公钥）。**私钥只留在 CP，永远不要拷出去**；公钥每台 Node 都要用，容器里它是 `/data/signing/node-token.pub`。安装执行器会自动下发公钥，见 [Node 篇](部署手册-生产-Node.md)。
 

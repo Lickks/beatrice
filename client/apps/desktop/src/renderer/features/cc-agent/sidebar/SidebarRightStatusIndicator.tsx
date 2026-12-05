@@ -2,6 +2,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { Spinner } from '@/components/ui/spinner';
 import { makerChatStore } from '@/lib/makerChatStore';
 import { cn } from '@/lib/utils';
@@ -14,11 +15,13 @@ import type { SidebarRightStatusKind } from './sidebarRightStatus';
 export function SidebarRightStatusIndicator({
   kind,
   isActive,
+  muted = false,
   sessionId,
   className,
 }: {
-  kind: Exclude<SidebarRightStatusKind, 'time'>;
+  kind: Exclude<SidebarRightStatusKind, 'time'> | 'muted';
   isActive: boolean;
+  muted?: boolean;
   sessionId?: string;
   className?: string;
 }) {
@@ -60,14 +63,9 @@ export function SidebarRightStatusIndicator({
       ? t('ccAgent.sidebar.status.error', 'Failed — click to view')
       : kind === 'awaiting'
         ? t('ccAgent.sidebar.status.needsAttention', 'Awaiting your input')
-        : t('ccAgent.sidebar.status.done', 'Completed — click to view');
-  const color =
-    kind === 'error'
-      ? 'var(--card-status-error)'
-      : kind === 'awaiting'
-        ? 'var(--card-status-awaiting)'
-        : 'var(--card-status-done)';
-
+        : kind === 'muted'
+          ? t('ccAgent.sidebar.status.notificationsMuted')
+          : t('ccAgent.sidebar.status.done', 'Completed — click to view');
   return (
     <span
       data-sidebar-right-status={kind}
@@ -76,11 +74,7 @@ export function SidebarRightStatusIndicator({
       aria-label={label}
       title={label}
     >
-      <span
-        className="size-2 rounded-full"
-        style={{ backgroundColor: color }}
-        aria-hidden
-      />
+      <AttentionDot size={8} tone={muted ? 'muted' : kind} />
     </span>
   );
 }

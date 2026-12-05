@@ -1245,7 +1245,7 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
         "attachment_ids": picked["attachment_ids"] or None,
         "inline_attachment_ids": picked["inline_attachment_ids"] or None, **(extra_context or {})}.items() if v}
     result = runs.enqueue(session, employee_id=employee.user_id, kind="quick_create", trigger_source="quick_create",
-                          context={**context, "trigger_summary": prompt[:200]}, originator_user_id=user_id,
+                          context={**context, "trigger_summary": prompt[:200]}, originator_user_id=user_id, directly_requested=True,
                           is_leader=squad is not None, squad_id=squad.id if squad else None)
     if not result.get("run_id"):
         raise TeamError("this digital employee cannot take the request right now", "agent_unavailable", status=422,

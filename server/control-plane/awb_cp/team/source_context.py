@@ -280,7 +280,8 @@ def retry(session: Session, ctx: TeamContext, run_id: str, user_id: str) -> str:
         raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
     result = ctx.services["runs"].enqueue(
         session, employee_id=run.employee_id, kind="quick_create", trigger_source="rerun", context=dict(c),
-        is_leader=run.is_leader, squad_id=run.squad_id, originator_user_id=user_id, rerun_of_run_id=run.id)
+        is_leader=run.is_leader, squad_id=run.squad_id, originator_user_id=user_id, rerun_of_run_id=run.id,
+        directly_requested=True)
     if not result.get("run_id"):
         raise TeamError("this digital employee cannot take the request right now", "agent_unavailable", status=422,
                         data={"reason_code": result.get("reason") or "target_unavailable"})

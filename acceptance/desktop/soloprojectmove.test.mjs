@@ -1,36 +1,54 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  WEEKLY, SSH_BASE, SSH_HOST, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
+  WEEKLY, SSH_BASE, SSH_HOST, USER_DATA, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
-  openNewDraftForProject, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
-  test, waitProjectInSidebar, waitSessionIdle,
+  openNewDraftForProject, pickOption, presetOpenDialog, press, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
+  test, waitProjectInSidebar, waitSessionIdle, withSshUploadEnabled,
 } from './desktop.mjs';
 
 after(detach);
 
 for (const engine of ['Claude Code', 'Codex']) {
-  for (const targetKind of ['AWB', 'SSH']) {
-    test(acc.case('D-2318', `${engine} 移动 Solo 会话到 ${targetKind} 项目并续聊`),
+  const destinations = ['AWB', 'SSH', '对话', ...(engine === 'Claude Code' ? ['新建项目'] : ['本机文件夹'])];
+  for (const targetKind of destinations) {
+    test(acc.case('D-2318', `${engine} 移动 Solo 会话到 ${targetKind} 并续聊`),
       { skip: !WEEKLY && '每周档' }, async () => {
         const { page } = await app();
         const api = await node();
         const origin = accName('move-source');
-        const target = targetKind === 'SSH' ? await ensureFixtureSshProject(page) : accName('move-target');
-        const expected = targetKind === 'SSH' ? `ssh://${SSH_HOST}${SSH_BASE}/${target}` : `awb://${target}`;
+        const registersSsh = targetKind === 'SSH' && engine === 'Claude Code';
+        const target = targetKind === 'SSH' && !registersSsh ? await ensureFixtureSshProject(page)
+          : targetKind === '对话' ? 'default' : accName('move-target');
+        const sshDir = `${SSH_BASE}/${target}`;
+        const createsTarget = targetKind === '新建项目' || targetKind === '本机文件夹';
+        const expected = targetKind === 'SSH' ? `ssh://${SSH_HOST}${sshDir}` : `awb://${target}`;
+        const cwdName = targetKind === 'SSH'
+          ? ('ssh-' + expected.slice('ssh://'.length).replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 48))
+          : target;
         const marker = accName('move-history-secret');
         const created = [];
         let id;
         let originalEngine;
         let localFixture;
+        let sshDirectoryCreated = false;
         try {
+          if (registersSsh) {
+            await withSshUploadEnabled(async () => {
+              await api.must('ssh_fs_mkdir', { host: SSH_HOST, path: sshDir });
+              sshDirectoryCreated = true;
+            });
+          }
           for (const project of targetKind === 'AWB' ? [origin, target] : [origin]) {
             await api.must('workspace_create', { name: project });
             created.push(project);
-            await waitProjectInSidebar(page, project);
           }
+          // The fixture API bypasses the desktop workspace-changed event.
+          await go(page, '#/cc-agent/new');
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          for (const project of created) await waitProjectInSidebar(page, project);
           await openNewDraftForProject(page, origin, { worktree: null });
           originalEngine = await currentEngine(page);
           await chooseEngine(page, engine === 'Claude Code' ? 'Claude' : engine);
@@ -60,18 +78,52 @@ for (const engine of ['Claude Code', 'Codex']) {
           await waitSessionIdle(page, id);
 
           const row = sessionRow(page, id).first();
-          const destination = targetKind === 'SSH' ? sshProjectRow(page, target) : sidebarProject(page, target);
-          if (engine === 'Claude Code') {
+          const openMoveMenu = async () => {
             await row.click({ button: 'right' });
-            const move = page.getByRole('menuitem', { name: '移动到项目', exact: true });
+            const move = page.getByRole('menuitem', { name: '移动任务', exact: true });
             await move.focus();
             await page.keyboard.press('ArrowRight');
             const current = page.getByRole('menuitem', { name: origin, exact: true });
             await current.waitFor();
             assert.equal(await current.isDisabled(), true, '当前项目不能再次选中');
-            await page.getByRole('menuitem', { name: target }).last().click();
+            await current.getByText(`awb://${origin}`, { exact: true }).waitFor();
+            const actions = page.getByRole('menuitem', { name: /^(新建空白项目|打开文件夹|远程连接)$/ });
+            assert.deepEqual(await actions.allTextContents(), ['新建空白项目', '打开文件夹', '远程连接']);
+          };
+          if (engine === 'Codex' && (targetKind === 'AWB' || targetKind === 'SSH')) {
+            await row.dragTo(targetKind === 'SSH' ? sshProjectRow(page, target) : sidebarProject(page, target));
           } else {
-            await row.dragTo(destination);
+            await openMoveMenu();
+            if (registersSsh) {
+              await press(page.getByRole('menuitem', { name: '远程连接', exact: true }));
+              const picker = page.getByRole('dialog', { name: /^添加为项目/ });
+              await pickOption(picker.getByRole('combobox').first(), { value: SSH_HOST });
+              const pathInput = picker.locator('input[placeholder^="/home/"]');
+              // 主机首屏目录请求完成时会覆盖输入框，先等它实际填上解析后的路径。
+              await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] input')]
+                .some(input => input.value.startsWith('/')));
+              await pathInput.fill(sshDir);
+              await picker.getByRole('button', { name: '转到', exact: true }).click();
+              await picker.getByText('没有子目录', { exact: true }).waitFor();
+              await picker.getByRole('button', { name: '添加为项目', exact: true }).click();
+              await picker.waitFor({ state: 'hidden' });
+            } else if (targetKind === '对话') {
+              await page.getByRole('menuitem', { name: '移到对话', exact: true }).click();
+            } else if (targetKind === '新建项目') {
+              await page.getByRole('menuitem', { name: '新建空白项目', exact: true }).click();
+              const dialog = page.getByRole('alertdialog');
+              await dialog.getByRole('textbox', { name: '项目名称' }).fill(target);
+              await dialog.getByRole('button', { name: '创建项目', exact: true }).click();
+            } else if (targetKind === '本机文件夹') {
+              const folder = join(localFixture, target);
+              mkdirSync(folder);
+              writeFileSync(join(folder, 'imported.txt'), 'Selected from the move menu');
+              presetOpenDialog([folder]);
+              await press(page.getByRole('menuitem', { name: '打开文件夹', exact: true }));
+              await page.getByText('已移动到项目', { exact: true }).first().waitFor({ timeout: 60_000 });
+            } else {
+              await page.getByRole('menuitem', { name: target, exact: true }).last().click();
+            }
           }
 
           await page.waitForFunction(async ({ id, expected }) => {
@@ -79,6 +131,10 @@ for (const engine of ['Claude Code', 'Codex']) {
             return (response?.data ?? response)?.workingDir === expected;
           }, { id, expected }, { timeout: 30_000 });
           assert.ok(page.url().includes(`/cc-agent/${id}`), '移动后仍在同一会话');
+          if (targetKind === '本机文件夹') {
+            const file = await api.must('fs_read', { workspace: target, path: 'imported.txt' });
+            assert.equal(file.content, 'Selected from the move menu');
+          }
 
           await go(page, '#/cc-agent/new');
           await go(page, `#/cc-agent/${id}`);
@@ -87,9 +143,6 @@ for (const engine of ['Claude Code', 'Codex']) {
           await page.getByText(attachmentText, { exact: true }).first().waitFor();
           await closeMenus(page);
           await sendChatMessage(page, '运行 pwd。用一行回复：上轮记住的暗号，然后一个空格，最后跟 pwd 输出路径的最后一级目录名。');
-          const cwdName = targetKind === 'SSH'
-            ? ('ssh-' + expected.slice('ssh://'.length).replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 48))
-            : target;
           await stream.getByText(`${marker} ${cwdName}`, { exact: true }).waitFor({ timeout: 120_000 });
           await waitSessionIdle(page, id);
           if (process.env.ACC_REPORT_PATH) {
@@ -97,17 +150,40 @@ for (const engine of ['Claude Code', 'Codex']) {
               path: join(dirname(process.env.ACC_REPORT_PATH), `D-2318-${engine.replaceAll(' ', '-')}-${targetKind}.png`),
             });
           }
+        } catch (error) {
+          console.error(`D-2318 ${engine} → ${targetKind}:`, error);
+          throw error;
         } finally {
+          if (targetKind === '本机文件夹') rmSync(join(USER_DATA, 'acc-dialog-response.json'), { force: true });
           if (localFixture) rmSync(localFixture, { recursive: true, force: true });
           await closeMenus(page);
           if (id) await deleteSession(page, id);
-          if (originalEngine) {
-            await go(page, '#/cc-agent/new');
-            await chooseEngine(page, originalEngine);
+          if (sshDirectoryCreated) {
+            const { hosts } = await api.must('ssh_host_list');
+            if (hosts.find(host => host.id === SSH_HOST)?.projects.some(project => project.dir === sshDir)) {
+              await api.must('ssh_project_remove', { host: SSH_HOST, dir: sshDir });
+            }
+            await withSshUploadEnabled(() => api.must('ssh_fs_delete', { host: SSH_HOST, path: sshDir }));
+          }
+          if (createsTarget || registersSsh) {
+            const list = await api.must('workspace_list');
+            const workspaceName = registersSsh ? cwdName : target;
+            if ((list.workspaces ?? list).some(workspace => workspace.name === workspaceName)) created.push(workspaceName);
           }
           for (const project of created.reverse()) {
             await api.must('workspace_delete', { name: project, confirm_name: project });
           }
+          await go(page, '#/cc-agent/new');
+          if (created.length) {
+            // The fixture API also bypasses the desktop event on deletion.
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await page.getByTestId('create-agent-shell').waitFor();
+            if (registersSsh) await sshProjectRow(page, target).waitFor({ state: 'hidden' });
+            for (const project of created) {
+              await sidebarProject(page, project).waitFor({ state: 'hidden' });
+            }
+          }
+          if (originalEngine) await chooseEngine(page, originalEngine);
         }
       });
   }

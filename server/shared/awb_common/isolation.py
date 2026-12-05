@@ -930,6 +930,8 @@ def build_bwrap_command(
     scoped_chat_dir: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    scoped_workspace_reads: tuple[Path, ...] = (),
+    shared_employee_home: Path | None = None,
     workspace_git_views: tuple[Path, ...] = (),
     writable_root: Path | None = None,
     new_session: bool = True,
@@ -1199,12 +1201,47 @@ def build_bwrap_command(
             _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
         _apply_secret_tool_overlays(args)
 
+    if shared_employee_home is not None:
+        from awb_common.team_runtime import (
+            TEAM_LEGACY_PUBLIC_TOOL_PATHS, TEAM_PRIVATE_HOME_DIRS, employee_shared_home,
+        )
+
+        if (shared_employee_home != employee_shared_home(personal)
+                or shared_employee_home.resolve() != shared_employee_home
+                or not shared_employee_home.is_dir()
+                or (scoped_root is None and (jail is None or include_agent_tools))
+                or (scoped_root is not None and not include_agent_tools)):
+            raise IsolationError("invalid Team shared HOME mount", "isolation_sandbox_scope_invalid")
+
     if scoped_root is not None:
         bind_flag = "--ro-bind" if readonly_personal else "--bind"
         paths = (scoped_root,) if transport_work else (scoped_root, work)
         _declare_bind_parent_dirs(args, list(map(str, paths)))
         for path in paths:
             args.extend([bind_flag, str(path), str(path)])
+        if shared_employee_home is not None:
+            _declare_bind_parent_dirs(args, [str(shared_employee_home)])
+            args.extend([bind_flag, str(shared_employee_home), str(shared_employee_home)])
+            for name in TEAM_LEGACY_PUBLIC_TOOL_PATHS:
+                source, dest = shared_employee_home / name, personal / "home" / name
+                if not source.is_dir() or source.resolve() != source:
+                    continue
+                _declare_bind_parent_dirs(args, [str(dest)])
+                args.extend(["--ro-bind", str(source), str(dest)])
+        if scoped_workspace_reads:
+            from awb_common.store.types import is_team_chat_workspace
+
+            target = (shared_employee_home or scoped_root / "home") / "workspaces"
+            if target.resolve() != target:
+                raise IsolationError("invalid Team workspace read target", "isolation_sandbox_scope_invalid")
+            args.extend(["--perms", "0755", "--tmpfs", str(target)])
+            for source in scoped_workspace_reads:
+                if (source.parent != personal / "workspaces" or source.name.startswith(".")
+                        or is_team_chat_workspace(source.name) or source.resolve() != source
+                        or not source.is_dir()):
+                    raise IsolationError("invalid Team workspace read mount", "isolation_sandbox_scope_invalid")
+                dest = target / source.name
+                args.extend(["--ro-bind", str(source), str(dest)])
         if scoped_chat_dir is not None:
             _declare_bind_parent_dirs(args, [str(scoped_chat_dir)])
             args.extend([bind_flag, str(scoped_chat_dir), str(scoped_chat_dir)])
@@ -1286,6 +1323,8 @@ def build_bwrap_command(
             # does not carry over. Without it tempfile() falls through /tmp
             # (root-owned 0755) to the cwd and litters the user's workspace.
             args.extend(["--perms", "0777", "--dir", str(home_dir / "tmp")])
+            if shared_employee_home is not None:
+                args.extend([bind_flag, str(shared_employee_home), str(shared_employee_home)])
         else:
             for name in ("home", "workspaces"):
                 src = personal / name
@@ -1395,6 +1434,15 @@ def build_bwrap_command(
         dest_s = str(dest)
         if not _already_bound(args, dest_s):
             args.extend(["--ro-bind", str(src), dest_s])
+
+    if scoped_root is not None and shared_employee_home is not None:
+        # Bind aliases after overlays so the new HOME sees the same engine assets as the old path.
+        flag = "--ro-bind" if readonly_personal else "--bind"
+        for name in TEAM_PRIVATE_HOME_DIRS:
+            source, dest = scoped_root / "home" / name, shared_employee_home / name
+            if source.resolve() != source or not source.is_dir() or dest.resolve() != dest or not dest.is_dir():
+                raise IsolationError("invalid private Team HOME mount", "isolation_sandbox_scope_invalid")
+            args.extend([flag, str(source), str(dest)])
 
     for raw_src, raw_dest in extra_tmp_bind_pairs or ():
         if scoped_root is not None:
@@ -1549,6 +1597,8 @@ def spawn_as_operator(
     scoped_chat_dir: Path | None = None,
     scoped_git_ro_binds: list[str] | None = None,
     scoped_team_git_objects: Path | None = None,
+    scoped_workspace_reads: tuple[Path, ...] = (),
+    shared_employee_home: Path | None = None,
     workspace_git_views: tuple[Path, ...] = (),
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
@@ -1659,6 +1709,8 @@ def spawn_as_operator(
             scoped_chat_dir=scoped_chat_dir,
             scoped_git_ro_binds=scoped_git_ro_binds,
             scoped_team_git_objects=scoped_team_git_objects,
+            scoped_workspace_reads=scoped_workspace_reads,
+            shared_employee_home=shared_employee_home,
             workspace_git_views=workspace_git_views,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
@@ -1680,7 +1732,8 @@ def spawn_as_operator(
                         continue
                     source = Path(final_cmd[index + 1])
                     if not (
-                        source == narrow_workspace
+                        source in (narrow_workspace, shared_employee_home)
+                        or (scoped_root is not None and source.parent == scoped_root / "home")
                         or source in workspace_git_views
                         or (scoped_root is not None and (
                             source.is_relative_to(personal) or source in (scoped_root, socket_root, scoped_team_git_objects)
