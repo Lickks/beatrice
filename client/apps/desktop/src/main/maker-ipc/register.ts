@@ -676,7 +676,7 @@ import { readLatestWorkerTurnError } from './orcaTurnErrorQuery.js';
 import { startOrcaTeamWithPermissionGate } from './orcaStartTeamPermissionGate.js';
 import { createWorkerCreationPrefsSyncHandler } from './workerCreationPrefsSyncHandler.js';
 import { createMakerSendTransaction } from './makerSendTransaction.js';
-import { setSoloImTurnHandler } from '../awb/soloIm.js';
+import { setSoloImTurnHandler, SoloImSessionBusy } from '../awb/soloIm.js';
 import { deliverSoloImFiles } from '../awb/soloImFiles.js';
 import { buildPersistedUserContent } from '../im/messagePersistence.js';
 import { integrationCacheKey, integrationCachePut, supportedMime } from '../cindy-media/integrationCache.js';
@@ -12985,6 +12985,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const visibleText = [input.text, ...unavailableAttachments.map(name => `[附件] ${name}`)].filter(Boolean).join('\n');
       const history = buildPersistedUserContent(visibleText || (displayedAttachments.length ? '' : input.context), displayedAttachments);
       let observer: ReturnType<typeof observeHookTurn> | undefined;
+      let started = false;
       let rejectOnAbort: (reason: unknown) => void = () => {};
       const aborted = new Promise<never>((_, reject) => { rejectOnAbort = reject; });
       void aborted.catch(() => {});
@@ -12999,6 +13000,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             shouldBroadcast: () => !signal.aborted,
             async onPersisted() {
               await input.start();
+              started = true;
               const active = maker.getSession(sessionId);
               if (!active) throw new Error('IM 会话尚未启动。');
               observer?.stop();
@@ -13014,6 +13016,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return input.channel_type === 'weaver'
           ? await deliverSoloImFiles(createOpts.workingDir, text, observer.text(), input.sendFile, signal)
           : text;
+      } catch (error) {
+        if (!started && isSessionRunningError(error)) throw new SoloImSessionBusy();
+        throw error;
       } finally {
         signal.removeEventListener('abort', abort);
         observer?.stop();

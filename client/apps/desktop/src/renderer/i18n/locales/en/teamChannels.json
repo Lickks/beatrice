@@ -68,6 +68,7 @@
     "groupForgetFailed": "Could not remove the group"
   },
   "solo": {
+    "openConversation": "Open recent conversation",
     "project": "Default project",
     "chooseProject": "Choose a project",
     "engine": "Engine",

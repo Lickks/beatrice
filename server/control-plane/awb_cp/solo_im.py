@@ -200,8 +200,13 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
         bound = session.scalar(select(tm.TeamChannelUserBinding.external_user_id).where(
             tm.TeamChannelUserBinding.installation_id == inst.id,
         ).limit(1))
+        latest = session.scalar(select(cm.SoloImDelivery.session_id).where(
+            cm.SoloImDelivery.installation_id == inst.id,
+            cm.SoloImDelivery.state.in_(("running", "sending", "sent", "failed")),
+        ).order_by(cm.SoloImDelivery.received_at.desc(), cm.SoloImDelivery.id.desc()).limit(1))
         return {
             "id": inst.id, "channel_type": inst.channel_type, "bot_name": inst.bot_name,
+            "recent_session_id": latest,
             "bound": bool(bound), "working_dir": connection.working_dir, "engine": connection.engine,
             "this_device": connection.device_id == device_id,
             "device_online": int(time.time()) - connection.last_seen_at <= 30,
@@ -307,6 +312,15 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                 raise TeamConflict("消息已被接收或取消。", "solo_im_already_claimed")
             return ok({"session_id": row.session_id, "channel_type": inst.channel_type,
                        "working_dir": connection.working_dir, "engine": connection.engine, **row.input_json})
+
+    @router.post(PREFIX + "/deliveries/{delivery_id}/defer")
+    def defer(delivery_id: UUID, body: Claim, user: dict = Depends(user_dependency_fn)):
+        with ctx.session() as session:
+            row, _, _ = get_delivery(session, delivery_id, user, body.device_id, lock=True)
+            if row.state != "claimed" or row.claim_id != str(body.claim_id):
+                raise TeamConflict("此消息已启动或由其他设备领取。", "solo_im_already_started")
+            row.state, row.claim_id, row.claim_until = "queued", None, None
+        return ok({"deferred": True})
 
     @router.get(PREFIX + "/deliveries/{delivery_id}/media/{index}")
     def media(delivery_id: UUID, index: int, device_id: DeviceId, claim_id: UUID,

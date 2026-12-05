@@ -449,7 +449,15 @@ def test_solo_weaver_device_queue(cp: Cp, me: Node) -> None:
         }), "Solo 连接泛微")
         try:
             with FakeE10Plugin(token) as plugin:
-                assert weaver_callback(callback_secret, event="7", text="你好", mid=acc_name("bind")).ok
+                def connected():
+                    current = must(team("GET", f"{path}?device_id={device}", me), "读泛微连接")
+                    return next(item for item in current if item["id"] == installation["id"])["connection"]["state"]
+
+                deadline = time.monotonic() + 20
+                while connected() != "connected" and time.monotonic() < deadline:
+                    time.sleep(1)
+                assert connected() == "connected"
+                assert weaver_callback(callback_secret, event="7", text="你好", mid=acc_name("bind")).status == 200
                 prompt = plugin.sent("/send/sendSingleMsg", match=lambda p: p.get("robotToken") == robot_token)[-1]
                 binding = re.search(r"token=([\w-]+)", prompt["txt"])
                 assert binding
@@ -458,7 +466,7 @@ def test_solo_weaver_device_queue(cp: Cp, me: Node) -> None:
                 }), "绑定个人泛微账号")
                 mid = acc_name("solo-message")
                 for _ in range(2):
-                    assert weaver_callback(callback_secret, event="7", text="查看项目", mid=mid).ok
+                    assert weaver_callback(callback_secret, event="7", text="查看项目", mid=mid).status == 200
                 assert must(team("POST", f"{path}/poll", me, {"device_id": other_device}), "其他设备轮询") == []
                 offers = must(team("POST", f"{path}/poll", me, {"device_id": device}), "接收设备领取消息")
                 assert len(offers) == 1

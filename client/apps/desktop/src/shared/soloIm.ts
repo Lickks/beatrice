@@ -5,6 +5,7 @@ export interface SoloImConnection {
   id: string;
   channel_type: SoloImPlatform;
   bot_name: string;
+  recent_session_id: string | null;
   bound: boolean;
   working_dir: string;
   engine: SoloImEngine;

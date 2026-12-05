@@ -70,7 +70,10 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
     assert client.post(response + "/claim", headers=owner["headers"], json={**claim, "device_id": "b" * 64}).status_code == 404
     assert client.post(response + "/claim", headers=visitor["headers"], json=claim).status_code == 404
     assert client.post(response + "/claim", headers=owner["headers"], json=claim).json()["result"]["text"] == "继续"
+    assert client.post(response + "/defer", headers=owner["headers"], json=claim).json()["result"]["deferred"]
+    assert client.post(response + "/claim", headers=owner["headers"], json=claim).status_code == 200
     assert client.post(response + "/start", headers=owner["headers"], json=claim).status_code == 200
+    assert client.post(response + "/defer", headers=owner["headers"], json=claim).status_code == 409
     finish = {**claim, "text": "完成", "success": True}
     for _ in range(2):
         assert client.post(response + "/finish", headers=owner["headers"], json=finish).json()["result"]["sent"]
