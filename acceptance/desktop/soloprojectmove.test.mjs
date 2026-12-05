@@ -98,8 +98,11 @@ for (const engine of ['Claude Code', 'Codex']) {
               await press(page.getByRole('menuitem', { name: '远程连接', exact: true }));
               const picker = page.getByRole('dialog', { name: /^添加为项目/ });
               await pickOption(picker.getByRole('combobox').first(), { value: SSH_HOST });
-              await picker.getByText('显示隐藏目录', { exact: true }).waitFor();
-              await picker.locator('input[placeholder^="/home/"]').fill(sshDir);
+              const pathInput = picker.locator('input[placeholder^="/home/"]');
+              // 主机首屏目录请求完成时会覆盖输入框，先等它实际填上解析后的路径。
+              await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] input')]
+                .some(input => input.value.startsWith('/')));
+              await pathInput.fill(sshDir);
               await picker.getByRole('button', { name: '转到', exact: true }).click();
               await picker.getByText('没有子目录', { exact: true }).waitFor();
               await picker.getByRole('button', { name: '添加为项目', exact: true }).click();
