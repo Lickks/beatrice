@@ -22,10 +22,10 @@ def test_move_preserves_solo_binding_and_is_idempotent(tmp_path, monkeypatch, en
     prepared = []
     monkeypatch.setattr(
         "awb_node.session.solo_move.prepare_native_history",
-        lambda *args: prepared.append(args),
+        lambda *args, **kwargs: prepared.append(args),
     )
     context = AuthContext(kind="operator", operator=operator)
-    request = {"session_id": session["id"], "source": source.name, "target": target.name, "observe_only": False, "expected_resume_id": native_id}
+    request = {"session_id": session["id"], "source": source.name, "target": target.name, "observe_only": False, "expected_resume_id": native_id, "desktop_id": "desktop-id"}
 
     assert router.session_move_workspace(context, {**request, "observe_only": True})["workspace_name"] == source.name
     assert not prepared
@@ -51,7 +51,7 @@ def test_legacy_binding_is_exact_and_scoped(tmp_path, engine):
     bob_workspace = store.create_workspace(bob, "source")
     router = RpcRouter(store)
     ctx = AuthContext(kind="operator", operator=alice)
-    request = dict(desktop_id="desktop-task", source=workspace.name, engine=engine, resume_id="native-id")
+    request = dict(desktop_id="desktop-task", source=workspace.name, engine=engine, resume_id="11111111-2222-3333-4444-555555555555")
 
     def create(owner, project):
         session = store.create_session(owner, project, title=request["desktop_id"], engine=engine)
@@ -59,17 +59,56 @@ def test_legacy_binding_is_exact_and_scoped(tmp_path, engine):
         return session["id"]
 
     create(bob, bob_workspace)
-    create(alice, other_workspace)
+    other = create(alice, other_workspace)
     assert router.session_move_find_binding(ctx, request) == {"binding": None}
     sid = create(alice, workspace)
+    assert router.session_move_find_binding(ctx, request) == {"binding": None}
+    store.update_session(other, clear_resume_id=True, operator_id=alice.id)
     assert router.session_move_find_binding(ctx, request) == {"binding": {"id": sid, "idle": True}}
-    assert router.session_move_find_binding(ctx, {**request, "resume_id": "other-id"}) == {"binding": None}
+    assert router.session_move_find_binding(ctx, {**request, "resume_id": "00000000-2222-3333-4444-555555555555"}) == {"binding": None}
     with pytest.raises(RpcError, match="requires the Solo account"):
         router.session_move_find_binding(AuthContext(kind="operator", operator=alice, actor_id=bob.id), request)
     store.update_session(sid, status="running", operator_id=alice.id)
     assert router.session_move_find_binding(ctx, request) == {"binding": {"id": sid, "idle": False}}
     create(alice, workspace)
     assert router.session_move_find_binding(ctx, request) == {"binding": None}
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_legacy_placeholder_is_bound_only_after_proving_original_history(tmp_path, monkeypatch, engine):
+    from awb_node.session.solo_move import MoveUnavailable
+
+    store = sqlite_node_store(tmp_path)
+    operator = store.create_operator("alice", "Alice")
+    source = store.create_workspace(operator, "source")
+    target = store.create_workspace(operator, "target")
+    title = "desktop-id"
+    native_id = "11111111-2222-3333-4444-555555555555"
+    session = store.create_session(operator, source, title=title, engine=engine)
+    router = RpcRouter(store)
+    ctx = AuthContext(kind="operator", operator=operator)
+    monkeypatch.setattr(router, "_workspace_root", lambda ctx, params: Path(operator.personal_root) / "workspaces" / params["workspace"])
+    allow = False
+
+    def verify(owner, candidate, original, destination, *args, verify_source_cwd):
+        assert owner.id == operator.id and candidate["resume_id"] == native_id
+        assert original.name == "source" and destination.name == "target" and verify_source_cwd
+        if not allow:
+            raise MoveUnavailable("history belongs to a different workspace")
+
+    monkeypatch.setattr("awb_node.session.solo_move.prepare_native_history", verify)
+    proof = router.session_move_find_binding(ctx, dict(desktop_id=title, source=source.name, engine=engine, resume_id=native_id))
+    assert proof["binding"] == {"id": session["id"], "idle": True}
+    request = dict(session_id=session["id"], desktop_id=title, source=source.name, target=target.name,
+                   expected_resume_id=native_id, observe_only=False)
+    with pytest.raises(RpcError, match="history or idle runtime"):
+        router.session_move_workspace(ctx, request)
+    original = store.get_session(operator, session["id"])
+    assert original["resume_id"] is None and original["workspace_name"] == source.name
+    allow = True
+    assert router.session_move_workspace(ctx, request)["workspace_name"] == target.name
+    assert store.get_session(operator, session["id"])["resume_id"] == native_id
+    assert len(store.list_sessions(operator)) == 1
 
 def test_move_rejects_another_operators_session(tmp_path):
     store = sqlite_node_store(tmp_path)
@@ -82,7 +121,7 @@ def test_move_rejects_another_operators_session(tmp_path):
     with pytest.raises(RpcError, match="session not found"):
         router.session_move_workspace(
             AuthContext(kind="operator", operator=bob),
-            {"session_id": session["id"], "source": "source", "target": "target", "observe_only": True, "expected_resume_id": None},
+            {"session_id": session["id"], "source": "source", "target": "target", "observe_only": True, "expected_resume_id": None, "desktop_id": "desktop-id"},
         )
 
 

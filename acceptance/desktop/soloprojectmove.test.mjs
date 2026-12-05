@@ -87,6 +87,13 @@ for (const engine of ['Claude Code', 'Codex']) {
             assert.ok(originalBinding, '测试会话已有服务端绑定');
             const serverSession = await api.must('session_get', { session_id: originalBinding });
             assert.ok(serverSession.resume_id, '服务端已记录原生续聊 ID');
+            // Recreate the old Server row for this disposable fixture. Its native history
+            // still lives under the original workspace, with only the resume column missing.
+            await page.evaluate(sessionId => window.electronAPI.maker.closeSession(sessionId, { preserveWorkspace: true }), id);
+            await page.evaluate(({ sessionId, nativeId }) => window.electronAPI.localDb.sessions.update(sessionId, {
+              sdkSessionId: nativeId,
+            }), { sessionId: id, nativeId: serverSession.resume_id });
+            await api.must('session_set_resume', { session_id: originalBinding, resume_id: null });
             const proof = await api.must('session_move_find_binding', {
               desktop_id: id, source: origin, engine: serverSession.engine, resume_id: serverSession.resume_id,
             });
@@ -150,6 +157,7 @@ for (const engine of ['Claude Code', 'Codex']) {
           if (originalBinding) {
             const serverSession = await api.must('session_get', { session_id: originalBinding });
             assert.equal(serverSession.workspace_name, 'default', '移动沿用核对得到的原服务端会话');
+            assert.ok(serverSession.resume_id, '移动恢复了原生续聊绑定');
           }
           if (targetKind === '本机文件夹') {
             const file = await api.must('fs_read', { workspace: target, path: 'imported.txt' });

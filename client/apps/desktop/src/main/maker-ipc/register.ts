@@ -9086,6 +9086,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           agentKind: sessions.agentKind,
           model: sessions.model,
           sdkSessionId: sessions.sdkSessionId,
+          clearedAt: sessions.clearedAt,
           providerId: sessions.providerId,
           effort: sessions.effort,
           fastMode: sessions.fastMode,

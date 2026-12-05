@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.store.models import (
@@ -84,21 +84,24 @@ class SessionMixin:
         self, operator: Operator, workspace: Workspace, title: str, engine: str, resume_id: str,
     ) -> tuple[str, str] | None:
         stmt = select(
-            SessionRow.id, SessionRow.status, SessionRow.title, SessionRow.engine, SessionRow.resume_id,
+            SessionRow.id, SessionRow.status, SessionRow.workspace_id,
+            SessionRow.title, SessionRow.engine, SessionRow.resume_id,
         ).where(
             SessionRow.operator_id == operator.id,
-            SessionRow.workspace_id == workspace.id,
-            SessionRow.title == title,
             SessionRow.engine == engine,
-            SessionRow.resume_id == resume_id,
+            or_(
+                SessionRow.resume_id == resume_id,
+                and_(SessionRow.workspace_id == workspace.id, SessionRow.title == title, SessionRow.resume_id.is_(None)),
+            ),
         ).limit(2)
         with self._session() as db:
             rows = db.execute(stmt).all()
         # SQL collation can match unequal spellings. Require one exact candidate.
         if len(rows) != 1:
             return None
-        sid, status, stored_title, stored_engine, stored_resume = rows[0]
-        if (stored_title, stored_engine, stored_resume) != (title, engine, resume_id):
+        sid, status, stored_workspace, stored_title, stored_engine, stored_resume = rows[0]
+        if (stored_workspace != workspace.id or stored_title != title or stored_engine != engine
+                or stored_resume not in (None, resume_id)):
             return None
         return sid, status
 
@@ -205,11 +208,20 @@ class SessionMixin:
             }
 
     def move_session_workspace(
-        self, operator: Operator, source: dict[str, Any], target: Workspace,
+        self, operator: Operator, source: dict[str, Any], target: Workspace, *, recovered_resume_id: str | None = None,
     ) -> bool:
         if target.operator_id != operator.id:
             return False
         with self._session() as s:
+            if recovered_resume_id is not None:
+                other = s.execute(select(SessionRow.id).where(
+                    SessionRow.operator_id == operator.id,
+                    SessionRow.engine == source["engine"],
+                    SessionRow.resume_id == recovered_resume_id,
+                    SessionRow.id != source["id"],
+                ).limit(1).with_for_update()).first()
+                if other is not None:
+                    return False
             result = s.execute(
                 update(SessionRow)
                 .where(
@@ -220,7 +232,7 @@ class SessionMixin:
                     SessionRow.engine == source["engine"],
                     SessionRow.status == source["status"],
                 )
-                .values(workspace_id=target.id)
+                .values(workspace_id=target.id, resume_id=recovered_resume_id or source["resume_id"])
             )
             return bool(result.rowcount)
 

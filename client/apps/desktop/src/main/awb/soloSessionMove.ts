@@ -43,7 +43,7 @@ function workspaceName(workingDir: string, remoteHostId?: string | null): string
 }
 
 type MoveRow = Pick<typeof sessions.$inferSelect,
-  'id' | 'workingDir' | 'remoteHostId' | 'pendingProjectMove' | 'awbSessionId' | 'sdkSessionId'>;
+  'id' | 'workingDir' | 'remoteHostId' | 'pendingProjectMove' | 'awbSessionId' | 'sdkSessionId' | 'clearedAt'>;
 
 export function captureMoveScope() {
   const snapshot = getCurrentDbClientSnapshot();
@@ -76,7 +76,8 @@ export async function finishPendingSoloSessionMove(
   const reconcile = (observeOnly: boolean) => client.rpc<{ id: string; workspace_name: string }>(
     'session_move_workspace', {
       session_id: serverId, source: sourceWorkspace, target: targetWorkspace, observe_only: observeOnly,
-      expected_resume_id: claudeResumeSessionId(row.sdkSessionId) ?? null,
+      desktop_id: row.id.slice(0, 48),
+      expected_resume_id: row.clearedAt == null ? claudeResumeSessionId(row.sdkSessionId) ?? null : null,
     },
   );
   const clearIntent = async (reason: SoloSessionMoveError['reason'] = 'unavailable', bindingMissing = false) => {
@@ -228,7 +229,7 @@ export async function moveSoloSessionProject(
   const staleStartedAt = interrupted ? row.activeTurnStartedAt : null;
   if (!serverId) {
     const resumeId = claudeResumeSessionId(row.sdkSessionId);
-    if (!resumeId || row.projectMoved) throw new SoloSessionMoveError('bindingMissing');
+    if (!resumeId || row.clearedAt != null || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(resumeId) || row.projectMoved) throw new SoloSessionMoveError('bindingMissing');
     assertCurrent();
     const { binding } = await createAwbNodeClient().rpc<{ binding: { id: string; idle: boolean } | null }>(
       'session_move_find_binding', {
@@ -264,6 +265,7 @@ export async function moveSoloSessionProject(
     isNull(sessions.pendingProjectMove),
     row.awbSessionId == null ? isNull(sessions.awbSessionId) : eq(sessions.awbSessionId, row.awbSessionId),
     row.sdkSessionId == null ? isNull(sessions.sdkSessionId) : eq(sessions.sdkSessionId, row.sdkSessionId),
+    row.clearedAt == null ? isNull(sessions.clearedAt) : eq(sessions.clearedAt, row.clearedAt),
     staleStartedAt == null ? undefined : and(
       eq(sessions.activeTurnStartedAt, staleStartedAt), ...interruptedPendingSessionConditions(),
     ),

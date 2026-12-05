@@ -49,7 +49,9 @@ def _retire_runtime(operator, session, native_id, ccmgr, codex):
                 raise MoveUnavailable("Codex thread is still live")
 
 
-def prepare_native_history(operator, session, source: Path, target: Path, ccmgr, codex):
+def prepare_native_history(
+    operator, session, source: Path, target: Path, ccmgr, codex, *, verify_source_cwd: bool = False,
+):
     engine = session["engine"]
     native_id = (
         normalize_claude_resume_id(session["resume_id"]) if engine == "claude"
@@ -59,9 +61,9 @@ def prepare_native_history(operator, session, source: Path, target: Path, ccmgr,
     if not native_id:
         raise MoveUnavailable("No native resume binding")
 
-    _retire_runtime(operator, session, native_id, ccmgr, codex)
     if engine == "claude":
-        _copy_claude_history(operator, native_id, source, target)
+        _retire_runtime(operator, session, native_id, ccmgr, codex)
+        _copy_claude_history(operator, native_id, source, target, verify_source_cwd=verify_source_cwd)
         return
 
     # The Codex rollout is operator-wide, so the same thread is resumed in
@@ -79,6 +81,9 @@ def prepare_native_history(operator, session, source: Path, target: Path, ccmgr,
     meta = row.get("payload") if isinstance(row, dict) and row.get("type") == "session_meta" else None
     if not isinstance(meta, dict) or meta.get("id") != native_id:
         raise MoveUnavailable("Codex rollout identity mismatch")
+    if verify_source_cwd and meta.get("cwd") != str(source):
+        raise MoveUnavailable("Codex rollout does not belong to the source workspace")
+    _retire_runtime(operator, session, native_id, ccmgr, codex)
 
 
 def _open_history(directory: int, filename: str, uid: int):
@@ -91,7 +96,9 @@ def _open_history(directory: int, filename: str, uid: int):
     return opened
 
 
-def _copy_claude_history(operator, native_id: str, source: Path, target: Path) -> None:
+def _copy_claude_history(
+    operator, native_id: str, source: Path, target: Path, *, verify_source_cwd: bool = False,
+) -> None:
     source_key, target_key = (re.sub(r"[^a-zA-Z0-9]", "-", str(cwd)) for cwd in (source, target))
     if max(len(source_key), len(target_key)) > 200 or source_key == target_key:
         raise MoveUnavailable("Ambiguous Claude project key")
@@ -105,6 +112,7 @@ def _copy_claude_history(operator, native_id: str, source: Path, target: Path) -
             # Only accept the main transcript of this exact native session.
             if not any(
                 isinstance(row, dict) and row.get("sessionId") == native_id
+                and (not verify_source_cwd or row.get("cwd") == str(source))
                 for row in (json.loads(line) for line in origin if line.strip())
             ):
                 raise MoveUnavailable("Claude transcript identity mismatch")

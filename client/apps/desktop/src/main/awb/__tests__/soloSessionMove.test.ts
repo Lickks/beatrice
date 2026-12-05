@@ -26,9 +26,9 @@ import { finishPendingSoloSessionMove, moveSoloSessionProject } from '../soloSes
 function fixture(target: string, legacy?: { agentKind: string; activeTurnStartedAt: number | null }) {
   const written: unknown[] = [];
   const row = {
-    id: 'job', awbSessionId: legacy ? null : 'sess_1', sdkSessionId: legacy ? 'native-id' : null,
+    id: 'job', awbSessionId: legacy ? null : 'sess_1', sdkSessionId: legacy ? '11111111-2222-3333-4444-555555555555' : null,
     workingDir: 'awb://source', remoteHostId: 'awb', pendingProjectMove: legacy ? null : target,
-    status: 'active', source: 'desktop', hiddenAt: null, awbQuotaResumeAt: null, ...legacy,
+    status: 'active', source: 'desktop', clearedAt: null, hiddenAt: null, awbQuotaResumeAt: null, ...legacy,
   };
   const db = {
     select: (columns?: unknown) => ({
@@ -69,10 +69,10 @@ describe('pending Solo project move', () => {
       expect(written[0]).toMatchObject({ awbSessionId: 'sess_1', pendingProjectMove: 'awb://target' });
       expect(written[0]).not.toHaveProperty('lastTurnEndedAt');
       expect(h.rpc).toHaveBeenNthCalledWith(1, 'session_move_find_binding', {
-        desktop_id: 'job', source: 'source', engine: legacy.agentKind === 'cc' ? 'claude' : 'codex', resume_id: 'native-id',
+        desktop_id: 'job', source: 'source', engine: legacy.agentKind === 'cc' ? 'claude' : 'codex', resume_id: '11111111-2222-3333-4444-555555555555',
       });
       expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
-        session_id: 'sess_1', source: 'source', target: 'target', observe_only: false, expected_resume_id: 'native-id',
+        session_id: 'sess_1', source: 'source', target: 'target', observe_only: false, desktop_id: 'job', expected_resume_id: '11111111-2222-3333-4444-555555555555',
       });
     },
   );
@@ -97,7 +97,7 @@ describe('pending Solo project move', () => {
       .mockRejectedValueOnce(new AwbHttpError('resume changed', 'session_move_identity_changed', 409))
       .mockResolvedValueOnce({ id: 'sess_1', workspace_name: 'source' });
 
-    await expect(finishPendingSoloSessionMove({ ...row, sdkSessionId: 'native-id' }, scope))
+    await expect(finishPendingSoloSessionMove({ ...row, sdkSessionId: '11111111-2222-3333-4444-555555555555' }, scope))
       .rejects.toMatchObject({ reason: 'bindingMissing' });
     expect(written).toEqual([{ pendingProjectMove: null }]);
   });
@@ -111,7 +111,7 @@ describe('pending Solo project move', () => {
       workingDir: 'awb://target', remoteHostId: 'awb',
     });
     expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
-      session_id: 'sess_1', source: 'source', target: 'target', observe_only: false, expected_resume_id: null,
+      session_id: 'sess_1', source: 'source', target: 'target', observe_only: false, desktop_id: 'job', expected_resume_id: null,
     });
   });
 
@@ -125,7 +125,7 @@ describe('pending Solo project move', () => {
     });
     expect(h.ensureWorkspace).toHaveBeenCalledWith('default', { createIfMissing: true });
     expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
-      session_id: 'sess_1', source: 'source', target: 'default', observe_only: false, expected_resume_id: null,
+      session_id: 'sess_1', source: 'source', target: 'default', observe_only: false, desktop_id: 'job', expected_resume_id: null,
     });
   });
 
@@ -138,7 +138,7 @@ describe('pending Solo project move', () => {
     await expect(finishPendingSoloSessionMove(row, scope)).rejects.toMatchObject({ reason: 'unavailable' });
     expect(written).toEqual([{ pendingProjectMove: null }]);
     expect(h.rpc).toHaveBeenLastCalledWith('session_move_workspace', {
-      session_id: 'sess_1', source: 'source', target: 'ssh-host', observe_only: true, expected_resume_id: null,
+      session_id: 'sess_1', source: 'source', target: 'ssh-host', observe_only: true, desktop_id: 'job', expected_resume_id: null,
     });
     expect(h.ensureWorkspace).not.toHaveBeenCalled();
   });
