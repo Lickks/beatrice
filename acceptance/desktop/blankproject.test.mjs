@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   acc, accName, after, app, before, closeMenus, detach, go, node, press,
-  quickChatEntry, test, waitProjectInSidebar,
+  quickChatEntry, removeProject, test, waitProjectInSidebar,
 } from './desktop.mjs';
 
 let page;
@@ -65,8 +65,14 @@ test(acc.case('D-2277', '新建空白项目：取消不落盘，创建后侧栏�
     await closeMenus(page);
     const minimize = page.getByTestId('solo-quick-chat-panel').getByRole('button', { name: '最小化', exact: true });
     if (await minimize.isVisible()) await press(minimize);
-    // 包括创建成功但 UI 后置读取失败的情况，仍按唯一名称清掉工作区。
-    if ((await names()).includes(name)) await n.must('workspace_delete', { name, confirm_name: name });
+    await go(page, '#/cc-agent/new');
+    try {
+      // 从客户端删除，侧栏和服务端的项目记录一起清理。
+      await removeProject(page, name);
+    } finally {
+      // 即使项目还没出现在侧栏，也清掉这条用例的工作区。
+      if ((await names()).includes(name)) await n.must('workspace_delete', { name, confirm_name: name });
+    }
     await go(page, '#/');
   }
 });
