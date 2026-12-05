@@ -254,4 +254,58 @@ describe('Team raw conversation projection', () => {
     expect(rows.map((message) => message.content)).toEqual(['question', 'raw final']);
     hook.unmount();
   });
+
+  it('places a queued input after the earlier native reply when the next run starts', async () => {
+    const at = (seq: number) => new Date(1700000000000 + seq).toISOString();
+    const status = { type: 'status', data: { isRunning: true, status: 'Running' } } as const;
+    replay.mockResolvedValueOnce(page([
+      entry(2, status),
+      entry(4, { type: 'text', data: { text: 'first reply', isFinal: true } }, {
+        createdAt: Date.parse(at(6)),
+      }),
+      entry(5, { type: 'done', data: {} }),
+      entry(6, status, { runId: 'r2' }),
+      entry(7, { type: 'text', data: { text: 'second reply', isFinal: true } }, {
+        runId: 'r2', createdAt: Date.parse(at(6)),
+      }),
+    ], { reset: true, visibleRunIds: ['r1', 'r2'] }));
+    const hook = renderHook(() => useTeamConversation('c1'));
+    try {
+      await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+      const rows = conversationMessages(hook.result.current, [
+        { id: 'input-a', role: 'user', run_id: 'r1', content: 'first input', created_at: at(1) },
+        { id: 'input-b', role: 'user', run_id: 'r2', content: 'queued input', created_at: at(3) },
+        { id: 'reply-a', role: 'assistant', run_id: 'r1', content: 'first reply', created_at: at(6) },
+      ] as ChatMessage[]);
+      expect(rows.map((message) => message.content)).toEqual(['first input', 'first reply', 'queued input', 'second reply']);
+      expect(rows[2].createdAt).toBe(at(3));
+    } finally {
+      hook.unmount();
+    }
+  });
+
+  it('keeps the original input before its failed attempt when a queued run finishes before the retry', async () => {
+    const running = { type: 'status', data: { isRunning: true, status: 'Running' } } as const;
+    replay.mockResolvedValueOnce(page([
+      entry(1, running),
+      entry(2, { type: 'error', data: { message: 'rate limited', reason: 'provider_error', isTerminal: true } }),
+      entry(3, running, { runId: 'r2' }),
+      entry(4, { type: 'text', data: { text: 'queued reply', isFinal: true } }, { runId: 'r2' }),
+      entry(5, { type: 'done', data: {} }, { runId: 'r2' }),
+      entry(6, running, { runId: 'r3' }),
+      entry(7, { type: 'text', data: { text: 'retried reply', isFinal: true } }, { runId: 'r3' }),
+    ], { reset: true, visibleRunIds: ['r1', 'r2', 'r3'] }));
+    const hook = renderHook(() => useTeamConversation('c1'));
+    try {
+      await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+      const rows = conversationMessages(hook.result.current, [
+        { id: 'original-input', role: 'user', run_id: 'r3', content: 'question', created_at: new Date(1700000000000).toISOString() },
+        { id: 'queued-input', role: 'user', run_id: 'r2', content: 'queued question', created_at: new Date(1700000000002).toISOString() },
+        { id: 'queued-final', role: 'assistant', run_id: 'r2', content: 'queued reply', created_at: new Date(1700000000005).toISOString() },
+      ] as ChatMessage[]);
+      expect(rows.map(message => message.content)).toEqual(['question', 'rate limited', 'queued question', 'queued reply', 'retried reply']);
+    } finally {
+      hook.unmount();
+    }
+  });
 });

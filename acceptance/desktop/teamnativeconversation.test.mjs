@@ -163,26 +163,28 @@ test(acc.case('D-231', '排队接续完成后两轮各自提供执行记录'), w
   }, Boolean, '首轮工具未开始', 120_000);
   const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, { content: followUp, locale: 'zh-CN', steer: false });
   assert.equal(queued.queued, true);
-  await page.locator('[aria-label="排队中的消息"]').getByText(followUp, { exact: true }).waitFor();
+  assert.notEqual(queued.run_id, firstRunId);
+  await pending().getByText(followUp, { exact: true }).waitFor();
 
-  const replies = await until(async () => {
-    const { messages } = await api('GET', `/team/v1/chats/${chat.id}/messages`);
-    const rows = [firstReply, nextReply].map(content => messages.find(row => row.role === 'assistant' && row.content === content));
-    return rows.every(Boolean) && rows;
-  }, Boolean, '两轮预期正文尚未分别落盘', 180_000);
-  assert.equal(replies[0].run_id, firstRunId);
-  assert.notEqual(replies[1].run_id, firstRunId);
+  await until(() => state(chat), current => !current.run_id && !current.queued.length, '两轮尚未结束', 180_000);
+  const { messages } = await api('GET', `/team/v1/chats/${chat.id}/messages`);
+  const replies = [[firstRunId, firstReply], [queued.run_id, nextReply]];
+  for (const [runId, content] of replies) {
+    assert.deepEqual(messages.filter(row => row.role === 'assistant' && row.run_id === runId).map(row => row.content), [content]);
+    await stream().getByText(content, { exact: true }).waitFor({ timeout: 30_000 });
+  }
   await page.getByRole('status', { name: '运行状态' }).waitFor({ state: 'detached' });
-  for (const [index, reply] of replies.entries()) {
-    const work = page.locator(`[data-work-run-id="${reply.run_id}"]`);
+  for (const [index, [runId, content]] of replies.entries()) {
+    const work = page.locator(`[data-work-run-id="${runId}"]`);
     const header = work.locator('button[data-scroll-disclosure-header]').first();
     await header.waitFor({ timeout: 30_000 });
     if (await header.getAttribute('aria-expanded') === 'false') await header.click();
     await until(async () => (await header.getAttribute('aria-expanded')) === 'true', Boolean, `未展开第 ${index + 1} 轮工作组`);
+    if (index === 0) await work.getByText('sleep 24', { exact: true }).waitFor();
     await work.getByRole('button', { name: '查看详情', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: new RegExp(`${employee.name} · 执行记录`) });
-    await dialog.locator('[data-seq]').getByText(reply.content, { exact: true }).waitFor();
-    assert.equal(await dialog.locator('[data-seq]').getByText(replies[1 - index].content, { exact: true }).count(), 0);
+    await dialog.locator('[data-seq]').getByText(content, { exact: true }).waitFor();
+    assert.equal(await dialog.locator('[data-seq]').getByText(replies[1 - index][1], { exact: true }).count(), 0);
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   }
 });
