@@ -5,7 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SoloImSection } from '../SoloImSection';
 import type { SoloImConnection, SoloImProjectPreference, SoloImSettings } from '../../../../shared/soloIm';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async (original) => ({
+  ...await original<typeof import('react-i18next')>(),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 vi.mock('@/hooks/useProjectPickerOptions', () => ({
   useProjectPickerOptions: () => [{ name: '产品文档', path: 'awb://docs' }],
 }));
@@ -71,8 +74,9 @@ it('configures project rows and connects from the credentials-only page', async 
     return connection;
   });
   const saveProject = vi.fn(async (value: SoloImProjectPreference) => value);
+  const configure = vi.fn(async () => connection);
   vi.stubGlobal('electronAPI', {
-    soloIm: { settings: async () => ({ platforms, connections: connected ? [connection] : [], projects: [] }), connect, saveProject },
+    soloIm: { settings: async () => ({ platforms, connections: connected ? [connection] : [], projects: [] }), connect, saveProject, configure },
   });
   render(
     <MemoryRouter initialEntries={['/settings']}>
@@ -104,6 +108,13 @@ it('configures project rows and connects from the credentials-only page', async 
   fireEvent.click(submit);
   await waitFor(() => expect(connect).toHaveBeenCalledWith({
     channel_type: 'dingtalk', config: { app_key: 'app', app_secret: 'secret' },
+    working_dir: 'awb://default', engine: 'claude-code', model: null,
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'solo.project' }));
+  const picker = await screen.findByRole('dialog');
+  expect(picker.querySelector('input')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'solo.dialogue' }));
+  await waitFor(() => expect(configure).toHaveBeenCalledWith(connection.id, {
     working_dir: 'awb://default', engine: 'claude-code', model: null,
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'solo.openConversation' }));

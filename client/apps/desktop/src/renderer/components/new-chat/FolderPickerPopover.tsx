@@ -15,6 +15,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { PROJECT_PICKER_ROW_CLASS, ProjectPickerLabel, ProjectPickerList } from './ProjectPickerList';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import { AwbDeleteProjectDialog } from '@/components/awb/AwbDeleteProjectDialog';
@@ -82,9 +83,6 @@ export type FolderPickerSelectSource = 'project' | 'recent' | 'browse' | 'dialog
 
 const WHEEL_LINE_HEIGHT = 16;
 
-// Four 56px project rows, with the fifth fully below the scroll boundary.
-const PROJECT_LIST_MAX_HEIGHT_CLASS = 'max-h-56';
-
 /**
  * Read recent folders from localStorage.
  */
@@ -151,6 +149,7 @@ interface FolderPickerPopoverProps {
   projectOptions?: readonly FolderPickerOption[];
   /** 列出「对话」那一行（选 Worker 项目目录时关掉） */
   allowDialogue?: boolean;
+  emptyChoiceLabel?: string;
   /** 项目行带删除按钮（选 Worker 项目目录时关掉） */
   allowRemove?: boolean;
   /**
@@ -190,6 +189,7 @@ export function FolderPickerPopover({
   onSelect,
   projectOptions,
   allowDialogue = true,
+  emptyChoiceLabel,
   allowRemove = true,
   deviceScope,
   onRemoveRemoteProject,
@@ -295,7 +295,8 @@ export function FolderPickerPopover({
       <div
         key={project.key ?? project.path}
         className={cn(
-          'group flex h-14 w-full items-center gap-3 rounded-[8px] px-3',
+          PROJECT_PICKER_ROW_CLASS,
+          'group flex w-full items-center gap-3 rounded-[8px] px-3',
           'transition-colors',
           'hover:bg-[var(--folder-item-hover)]',
         )}
@@ -309,50 +310,7 @@ export function FolderPickerPopover({
             'outline-none',
           )}
         >
-          {/* 项目类型只有两种符号:SSH 项目是云,AWB / 本机项目是文件夹(与侧栏一致)。 */}
-          {project.sshProject ? (
-            <Cloud
-              size={20}
-              className={cn(
-                'shrink-0 text-[var(--folder-item-icon)]',
-                project.missing && 'opacity-50',
-              )}
-            />
-          ) : (
-            <Folder
-              size={20}
-              className={cn(
-                'shrink-0 text-[var(--folder-item-icon)]',
-                project.missing && 'opacity-50',
-              )}
-            />
-          )}
-          <div className="flex min-w-0 flex-1 flex-col items-start">
-            <span
-              className={cn(
-                'w-full truncate text-sm font-medium text-[var(--folder-item-name)]',
-                project.missing && 'opacity-50',
-              )}
-            >
-              {project.name}
-            </span>
-            {(project.description || project.missing) && (
-              <span
-                className={cn(
-                  'w-full truncate text-xs text-[var(--folder-item-path)]',
-                  project.missing && 'opacity-50',
-                )}
-              >
-                {project.missing && (
-                  <span className="text-[var(--error-fg)]">
-                    {t('newChat.folderPicker.missingDir')}
-                    {project.description ? ' · ' : ''}
-                  </span>
-                )}
-                {project.description}
-              </span>
-            )}
-          </div>
+          <ProjectPickerLabel project={project} />
         </button>
         {canRemove && (
           <button
@@ -469,11 +427,13 @@ export function FolderPickerPopover({
           <>
             {allowDialogue && (
               <>
-                <div className="px-3 py-2">
-                  <span className="text-xs font-normal text-[var(--folder-label)]">
-                    {t('newChat.folderPicker.dialogueOrSelectProject')}
-                  </span>
-                </div>
+                {!emptyChoiceLabel && (
+                  <div className="px-3 py-2">
+                    <span className="text-xs font-normal text-[var(--folder-label)]">
+                      {t('newChat.folderPicker.dialogueOrSelectProject')}
+                    </span>
+                  </div>
+                )}
                 <button
                   type="button"
                   disabled={selectionPending}
@@ -486,7 +446,7 @@ export function FolderPickerPopover({
                 >
                   <MessageCircle size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
                   <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
-                    {t('newChat.folderPicker.dialogue')}
+                    {emptyChoiceLabel ?? t('newChat.folderPicker.dialogue')}
                   </span>
                 </button>
               </>
@@ -496,15 +456,13 @@ export function FolderPickerPopover({
                 {t('newChat.folderPicker.projects')}
               </span>
             </div>
-            <div
+            <ProjectPickerList
               ref={setProjectScrollEl}
-              data-folder-picker-scroll="true"
               onScroll={updateScrollFade}
               className={cn(
-                'pending-queue-scroll -mr-2 overflow-x-hidden overflow-y-auto overscroll-contain pr-2',
+                '-mr-2 pr-2',
                 scrollFade.top && 'folder-picker-fade-top',
                 scrollFade.bottom && 'folder-picker-fade-bottom',
-                PROJECT_LIST_MAX_HEIGHT_CLASS,
               )}
             >
               {deviceScope?.status === 'loading' ? (
@@ -564,7 +522,7 @@ export function FolderPickerPopover({
                   {t('newChat.folderPicker.noProjects')}
                 </div>
               )}
-            </div>
+            </ProjectPickerList>
             <div className="mx-2 my-1 h-px bg-[var(--folder-picker-border)]" />
           </>
         )}

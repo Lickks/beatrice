@@ -1,7 +1,8 @@
-import { ChevronRight, Cloud, Folder, MessageCircle } from 'lucide-react';
+import { ChevronRight, MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { SoloProjectActionLabel } from '@/components/awb/SoloProjectActionLabel';
+import { PROJECT_PICKER_ROW_CLASS, ProjectPickerLabel, ProjectPickerList } from '@/components/new-chat/ProjectPickerList';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import {
   DropdownMenuItem,
@@ -42,34 +43,25 @@ export function SessionProjectMoveSubmenu({
         <div className="px-3 py-1.5 text-xs font-medium text-[var(--cmd-palette-item-meta)]">
           {t('ccAgent.sidebar.sessionMenu.moveToProjectHeading')}
         </div>
-        <div className="pending-queue-scroll max-h-[208px] overflow-x-hidden overflow-y-auto">
+        <ProjectPickerList>
           {projects.length === 0 && (
             <div className="px-3 py-2 text-sm text-[var(--cmd-palette-item-meta)]">
               {t('ccAgent.sidebar.sessionMenu.noProjects')}
             </div>
           )}
-          {projects.map(project => {
-            const Icon = project.sshProject ? Cloud : Folder;
-            return (
-              <DropdownMenuItem
-                key={project.path}
-                className="h-[52px] px-3"
-                aria-label={project.name}
-                aria-description={project.path}
-                disabled={normalizeWorkingDirForStorage(project.path) === current}
-                onSelect={() => onMove(project.path)}
-              >
-                <Icon size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" aria-hidden />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate" title={project.name}>{project.name}</span>
-                  <span className="truncate text-xs text-[var(--cmd-palette-item-meta)]" title={project.path}>
-                    {project.path}
-                  </span>
-                </span>
-              </DropdownMenuItem>
-            );
-          })}
-        </div>
+          {projects.map(project => (
+            <DropdownMenuItem
+              key={project.path}
+              className={`${PROJECT_PICKER_ROW_CLASS} gap-3 px-3`}
+              aria-label={project.name}
+              aria-description={project.path}
+              disabled={normalizeWorkingDirForStorage(project.path) === current}
+              onSelect={() => onMove(project.path)}
+            >
+              <ProjectPickerLabel project={{ ...project, description: project.path }} />
+            </DropdownMenuItem>
+          ))}
+        </ProjectPickerList>
         <DropdownMenuSeparator />
         <DropdownMenuItem className="h-8 gap-2" onSelect={onCreateEmptyProject}>
           <SoloProjectActionLabel action="create" />

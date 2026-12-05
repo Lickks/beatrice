@@ -9,6 +9,7 @@ import { PermissionSelector } from '@/components/new-chat/PermissionSelector';
 import { AwbCreateProjectDialog } from '@/components/awb/AwbCreateProjectDialog';
 import { SoloProjectActionLabel } from '@/components/awb/SoloProjectActionLabel';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { SoloProjectPreferencePicker } from './SoloProjectPreferencePicker';
 import { AwbSshBrowseDialog } from './AwbSshBrowseDialog';
 import { parseAwbSshBrowseHosts, type AwbSshBrowseHost } from './awbSshBrowse';
 import { cn } from '@/lib/utils';
@@ -514,14 +515,14 @@ export function SoloImSection() {
             )}
             <FormField label={t('solo.project')}>
               {({ error: _error, ...control }) => (
-                <select {...control} className="h-9 w-full min-w-0 rounded-full border bg-transparent px-3 text-13"
-                  value={connection.working_dir} onChange={event => void selectProject(connection, event.target.value)}>
-                  <option value={DIALOGUE}>{t('solo.dialogue')}</option>
-                  {connection.working_dir !== DIALOGUE && !projects.some(item => item.path === connection.working_dir) &&
-                    <option value={connection.working_dir} disabled>{connection.working_dir}</option>}
-                  {projects.filter(project => project.path !== DIALOGUE).map(project =>
-                    <option key={project.path} value={project.path}>{project.name}</option>)}
-                </select>
+                <SoloProjectPreferencePicker
+                  projects={projects}
+                  value={connection.working_dir}
+                  emptyValue={DIALOGUE}
+                  emptyLabel={t('solo.dialogue')}
+                  onSelect={workingDir => selectProject(connection, workingDir)}
+                  triggerProps={{ ...control, className: 'w-full' }}
+                />
               )}
             </FormField>
             <p className="text-13 text-muted-foreground">

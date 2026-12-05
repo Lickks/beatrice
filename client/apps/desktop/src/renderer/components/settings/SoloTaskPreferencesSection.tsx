@@ -4,6 +4,7 @@ import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { useSoloTaskPreferences } from '@/hooks/useSoloTaskPreferences';
 import { IDLE_ARCHIVE_DAYS } from '../../../shared/soloTaskPreferences';
 import { SelectField } from '@/components/ui/select';
+import { SoloProjectPreferencePicker } from './SoloProjectPreferencePicker';
 import { toast } from '@/lib/toast';
 
 export function SoloTaskPreferencesSection() {
@@ -28,17 +29,13 @@ export function SoloTaskPreferencesSection() {
           <p className="text-14 font-medium">{t('settings.soloTasks.defaultProject')}</p>
           <p className="mt-1 text-12 text-[var(--text-secondary)]">{t('settings.soloTasks.defaultProjectHint')}</p>
         </div>
-        <SelectField
-          ariaLabel={t('settings.soloTasks.defaultProject')}
-          className="max-w-full"
+        <SoloProjectPreferencePicker
+          projects={projects}
           value={projectValue}
-          onValueChange={save(preferences.setDefaultProject)}
-          options={[
-            { value: '', label: t('settings.soloTasks.lastProject') },
-            ...projects.map((project) => ({
-              value: project.path, label: project.name, description: project.description,
-            })),
-          ]}
+          emptyValue=""
+          emptyLabel={t('settings.soloTasks.lastProject')}
+          onSelect={save(preferences.setDefaultProject)}
+          triggerProps={{ 'aria-label': t('settings.soloTasks.defaultProject') }}
         />
       </div>
       <div className={card}>
