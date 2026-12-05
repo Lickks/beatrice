@@ -153,14 +153,23 @@ test(acc.case('D-231', '排队接续完成后两轮各自提供执行记录'), w
     { when: followUp, text: nextReply }, { bash: 'sleep 24' }, { text: firstReply },
   ) });
   await open(space, chat);
-  await send('请运行工具后答复 A。');
+  const firstPrompt = '请运行工具后答复 A。';
+  await input().fill(firstPrompt);
+  // 等草稿同步到实际发送按钮，避免派发合成点击时按钮尚未启用。
+  await page.getByRole('button', { name: '发送', exact: true }).click();
   const firstRunId = await until(async () => {
-    const pending = await api('GET', `/team/v1/chats/${chat.id}/pending`);
-    if (pending.status !== 'running') return false;
-    const { events } = await api('GET', `/team/v1/chats/${chat.id}/events`);
-    return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
-      || event.message?.content?.some(block => block.type === 'tool_use')) && pending.run_id;
-  }, Boolean, '首轮工具未开始', 120_000);
+    const { messages } = await api('GET', `/team/v1/chats/${chat.id}/messages`);
+    return messages.find(row => row.role === 'user' && row.content === firstPrompt)?.run_id ?? null;
+  }, Boolean, '首条用户消息未落盘或未绑定运行');
+  await until(async () => {
+    const current = await state(chat);
+    const { events } = await history(chat);
+    const toolStarted = events.some(({ run_id, event }) => run_id === firstRunId && (
+      event.event?.content_block?.type === 'tool_use'
+      || event.message?.content?.some?.(block => block.type === 'tool_use')
+    ));
+    return { runId: current.run_id, status: current.status, toolStarted, eventCount: events.length };
+  }, current => current.runId === firstRunId && current.status === 'running' && current.toolStarted, '首轮工具未开始', 120_000);
   const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, { content: followUp, locale: 'zh-CN', steer: false });
   assert.equal(queued.queued, true);
   assert.notEqual(queued.run_id, firstRunId);
