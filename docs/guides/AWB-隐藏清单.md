@@ -44,6 +44,7 @@
 | 右栏「后台任务」页 | 子 Agent 条目（Claude / Codex） | `BackgroundTasksBody` 把 `listSessionTasks` 结果里 `kind === 'agent'` 的条目滤掉；子 Agent 只在「子代理」页看，聊天里的子 Agent 卡也跳那里，后台任务页只留 Workflow 和后台命令 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
 | 侧栏会话菜单 | 「导出会话」.cshare | `SessionItem.canExportShare` 要求 `!remoteHostId`，AWB 行自动没这项 |
+| 会话菜单 · 移动任务 | 「复制到其他电脑」 | `SessionProjectMoveSubmenu` 列出当前账号的 AWB / SSH 项目、本机文件夹导入、新建项目和移到对话 |
 | 侧栏项目右键 | 「同步此项目的 Codex 任务」 | 读的是桌面本机 rollout 文件，AWB 下 codex 跑在 Server，本机没有对应数据源；`ProjectNode` 产品模式不渲染该菜单项 |
 | 会话报错卡 | Codex 401 的「去跑 `codex login`」引导 | AWB 凭证在 Server 侧，桌面不持票，用户没有可执行的修复动作；`ErrorBanner` 对 AWB 会话走单独分支，只说明状态 |
 | 会话报错卡 | Codex 401 的「同步登录态」按钮 | 该动作是把本机 auth.json 推到远端机器，与平台共享凭证模型冲突（ADR-0012）；对 AWB 会话屏蔽 |
