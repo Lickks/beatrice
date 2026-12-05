@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   WEEKLY, SSH_BASE, SSH_HOST, USER, USER_DATA, acc, accName, admin, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
@@ -147,10 +148,17 @@ for (const engine of ['Claude Code', 'Codex']) {
             }
           }
 
-          await page.waitForFunction(async ({ id, expected }) => {
-            const response = await window.electronAPI.localDb.sessions.get(id);
-            return (response?.data ?? response)?.workingDir === expected;
-          }, { id, expected }, { timeout: 30_000 });
+          let actual;
+          const moveDeadline = Date.now() + 45_000;
+          do {
+            actual = await page.evaluate(async sessionId => {
+              const response = await window.electronAPI.localDb.sessions.get(sessionId);
+              return (response?.data ?? response)?.workingDir;
+            }, id);
+            if (actual === expected) break;
+            await delay(250);
+          } while (Date.now() < moveDeadline);
+          assert.equal(actual, expected, '等待会话移动提交后再核对旧历史');
           assert.ok(page.url().includes(`/cc-agent/${id}`), '移动后仍在同一会话');
           if (originalBinding) {
             const serverSession = await api.must('session_get', { session_id: originalBinding });
