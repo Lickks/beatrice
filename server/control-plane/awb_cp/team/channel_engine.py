@@ -592,6 +592,12 @@ class Router:
             inst = session.get(tm.TeamChannelInstallation, msg.installation_id)
             if inst is None:
                 return _log_inbound_route(msg, "unknown", Result(DROPPED, "invalid_event"))
+            if not inst.employee_id:
+                from awb_cp.solo_im import handle_inbound
+
+                solo = True
+            else:
+                solo = False
             space_id, channel_type = inst.space_id, inst.channel_type
             # 管理端关掉了这个平台：消息不处理，连接留着，重新打开后照常
             reason = ("revoked_installation" if inst.status != "active"
@@ -600,6 +606,9 @@ class Router:
                 _audit(session, inst, msg, reason)
         if reason:
             return _log_inbound_route(msg, channel_type, Result(DROPPED, reason))
+
+        if solo:
+            return handle_inbound(self, msg, typed, visible)
 
         token = self._claim(space_id, msg) if msg.message_id else ""
         if token is None:

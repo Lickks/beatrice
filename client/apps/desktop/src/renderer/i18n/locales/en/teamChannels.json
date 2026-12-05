@@ -66,5 +66,25 @@
     "groupForgetConfirm": "Forget group",
     "groupForgetSuccess": "Group removed from the inventory",
     "groupForgetFailed": "Could not remove the group"
+  },
+  "solo": {
+    "project": "Default project",
+    "chooseProject": "Choose a project",
+    "engine": "Engine",
+    "device": "Receiving device",
+    "thisDevice": "This computer",
+    "otherDevice": "Another computer",
+    "online": "Online",
+    "offline": "Offline. Messages wait for the device.",
+    "account": "Account",
+    "bound": "Linked. Only you can start a conversation.",
+    "bindHint": "Message the bot privately and follow the link to connect your account.",
+    "copyCallback": "Copy callback URL",
+    "copied": "Copied",
+    "copyFailed": "Could not copy the callback URL. Select and copy it manually.",
+    "loadFailed": "Could not load IM bot settings. Try again.",
+    "retry": "Retry",
+    "disabled": "This channel has not been enabled by an administrator.",
+    "disconnectDesc": "Disconnecting cancels pending messages and keeps existing conversations."
   }
 }

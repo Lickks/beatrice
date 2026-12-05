@@ -210,6 +210,7 @@ import yaml from 'js-yaml';
 import matter from 'gray-matter';
 import type { Maker } from '@cindy/maker-core';
 import { feishuIm, initDesktopIm, startImConnection, stopImConnection } from '@beatrice/desktop-im';
+import { registerSoloImIpc } from './awb/soloIm.js';
 import * as authManager from './authManager';
 import { hasPersistedSessionHint } from './authSessionHint';
 import { warmStaleProcessProvenance } from './ownerNamespaceMigration.js';
@@ -7893,8 +7894,9 @@ app.on('ready', async () => {
       );
     }
   }
-  // 上游桌面机器人在首个窗口创建前注册 handler，登录后连接。
-  if (!isAwbProductModeEnabled()) initDesktopIm();
+  // 桌面机器人在首个窗口创建前注册 handler，登录后连接。
+  if (isAwbProductModeEnabled()) registerSoloImIpc();
+  else initDesktopIm();
   // Renderer → main 的 "应用真正就绪" 兼容信号。LocalDbGate 在
   // localDb.ensureReady 成功之后调一次。Hook 与 FeishuBot 的权威启动已由
   // localDb onReady 排到 provider readiness 之后；这里同样等待屏障，再为旧时序

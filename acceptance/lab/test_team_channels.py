@@ -430,3 +430,48 @@ def test_weaver_issue_results_go_back(cp: Cp, me: Node, engine: str) -> None:
             f"@acc 张三 📋 任务 {ident}：acc 结果回发"))[0]
         assert "acc-pong" in result["txt"] and result["groupId"] == group, result
         assert result["atUsers"] == [{"cid": "acc-cid", "uid": "acc-uid"}] and "rMsgId" not in result
+
+
+@pytest.mark.case("W-1201")
+def test_solo_weaver_device_queue(cp: Cp, me: Node) -> None:
+    from uuid import uuid4
+
+    path = "/me/im"
+    device = uuid4().hex * 2
+    other_device = "0" * 64
+    callback_secret = acc_name("solo-im-secret")
+    robot_token = acc_name("solo-im-robot")
+    with platforms(cp, weaver=True) as token:
+        assert token, "lab 已配置泛微桥接令牌，请用独立 lab 执行本用例"
+        installation = must(team("POST", path, me, {
+            "channel_type": "weaver", "config": {"robot_token": robot_token, "callback_secret": callback_secret},
+            "engine": "codex", "working_dir": "awb://default", "device_id": device,
+        }), "Solo 连接泛微")
+        try:
+            with FakeE10Plugin(token) as plugin:
+                assert weaver_callback(callback_secret, event="7", text="你好", mid=acc_name("bind")).ok
+                prompt = plugin.sent("/send/sendSingleMsg", match=lambda p: p.get("robotToken") == robot_token)[-1]
+                binding = re.search(r"token=([\w-]+)", prompt["txt"])
+                assert binding
+                must(http("POST", f"{CP_URL}/team/channel-bind", json_body={
+                    "token": binding.group(1), "username": USER, "password": PASSWORD,
+                }), "绑定个人泛微账号")
+                mid = acc_name("solo-message")
+                for _ in range(2):
+                    assert weaver_callback(callback_secret, event="7", text="查看项目", mid=mid).ok
+                assert must(team("POST", f"{path}/poll", me, {"device_id": other_device}), "其他设备轮询") == []
+                offers = must(team("POST", f"{path}/poll", me, {"device_id": device}), "接收设备领取消息")
+                assert len(offers) == 1
+                delivery = f"{path}/deliveries/{offers[0]['id']}"
+                claim = {"device_id": device, "claim_id": str(uuid4())}
+                assert team("POST", f"{delivery}/claim", me, {**claim, "device_id": other_device}).status == 404
+                assert must(team("POST", f"{delivery}/claim", me, claim), "领取消息")["text"] == "查看项目"
+                must(team("POST", f"{delivery}/start", me, claim), "开始派发")
+                reply = {**claim, "success": True, "text": "Solo 回复已收到"}
+                for _ in range(2):
+                    assert must(team("POST", f"{delivery}/finish", me, reply), "回传结果")["sent"]
+                sent = plugin.sent("/send/sendSingleMsg", match=lambda p: p.get("txt") == reply["text"])
+                assert len(sent) == 1 and sent[0]["reciver"] == {"cid": "acc-cid", "uid": "acc-uid"}
+                assert not plugin.errors, plugin.errors
+        finally:
+            must(team("DELETE", f"{path}/{installation['id']}", me), "断开 Solo 泛微")

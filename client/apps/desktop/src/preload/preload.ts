@@ -1137,6 +1137,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     onChanged: fanOutAwbChanged,
   },
+  soloIm: {
+    settings: (): Promise<import('../shared/soloIm').SoloImSettings> => ipcRenderer.invoke('solo-im:settings'),
+    connect: (input: import('../shared/soloIm').SoloImConnectInput): Promise<import('../shared/soloIm').SoloImConnection> =>
+      ipcRenderer.invoke('solo-im:connect', input),
+    disconnect: (id: string): Promise<void> => ipcRenderer.invoke('solo-im:disconnect', id),
+  },
   /** Team 模式：控制面 /team/v1/... 通道与实时事件（见 main/team/ipc.ts）。 */
   team: {
     readConversationFile: (input: TeamConversationFileInput): Promise<TeamConversationFileResult> =>

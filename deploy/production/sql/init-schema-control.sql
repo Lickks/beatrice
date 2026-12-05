@@ -1752,3 +1752,29 @@ CREATE TABLE IF NOT EXISTS team_github_repository_connections (
     PRIMARY KEY (id),
     CONSTRAINT uq_team_github_space_repository UNIQUE (space_id, repository_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_im_connections (
+    installation_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    owner_id VARCHAR(64) NOT NULL,
+    device_id VARCHAR(64) NOT NULL,
+    engine VARCHAR(16) NOT NULL,
+    working_dir VARCHAR(1024) NOT NULL,
+    last_seen_at BIGINT NOT NULL,
+    KEY ix_solo_im_owner_device (owner_id, device_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS solo_im_deliveries (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    installation_id VARCHAR(64) NOT NULL,
+    external_id VARCHAR(64) NOT NULL,
+    received_at BIGINT NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    session_id VARCHAR(36) NOT NULL,
+    route_json JSON NOT NULL,
+    input_json JSON NOT NULL,
+    claim_id VARCHAR(36),
+    claim_until BIGINT,
+    UNIQUE KEY uq_solo_im_external (installation_id, external_id),
+    KEY ix_solo_im_delivery_queue (installation_id, state, received_at),
+    KEY ix_solo_im_delivery_retention (received_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
