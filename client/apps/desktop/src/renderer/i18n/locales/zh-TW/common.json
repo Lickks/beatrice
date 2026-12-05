@@ -5007,8 +5007,6 @@
         "leaveInbox": "切換到任務列表模式"
       },
       "sessionMenu": {
-        "browseProjectFolder": "選擇專案資料夾",
-        "newProject": "新增專案…",
         "compacting": "正在壓縮…",
         "moveToProjectHeading": "目前帳號的專案",
         "exportHtml": "匯出為 HTML…",

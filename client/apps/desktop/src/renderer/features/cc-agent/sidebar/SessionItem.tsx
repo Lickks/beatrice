@@ -425,7 +425,7 @@ export const SessionItem = memo(function SessionItem({
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
   const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
     workingDir => onMoveSession?.(session.id, { kind: 'project', workingDir }),
-    { running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
+    { sessionId: session.id, running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
   );
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   // heartbeat schedule 绑定标识(targetSessionId 指向本会话);schedule 删除/过期后

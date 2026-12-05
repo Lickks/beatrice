@@ -9,8 +9,7 @@ import { AWB_REMOTE_HOST_ID, parseSshProjectWorkingDir } from './awbProfile';
  *    那台机器;host = 那台机器的 alias(**不是** `awb`,判 AWB 要用
  *    `isAwbBackedSession`)
  *
- * 抽出来是因为这条规则有三个调用点(新建草稿、任务导入、移动到项目),而漏掉
- * remoteHostId 的后果不是报错而是一条自相矛盾的会话行:host 说 awb,路径说 ssh。
+ * 新建草稿、任务导入、移动到项目及 Worker 显式选项目时统一按目标路径确定主机。
  */
 export function resolveAwbWorkspaceTarget(workingDir: string): { remoteHostId: string } {
   const ssh = parseSshProjectWorkingDir(workingDir);

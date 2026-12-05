@@ -100,7 +100,7 @@ export const createWorkerSpecSchema = z.object({
     .regex(WORKER_LABEL_PATTERN)
     .describe('worker 短标识, 1-32 chars, 只能含字母、数字、-、_, 同 workflow 内唯一'),
   working_dir: z.string().trim().min(1).optional()
-    .describe('可选，Worker 的目标项目目录；不传使用 Lead 的目录'),
+    .describe('可选，Worker 的目标项目目录。Solo 支持 awb:// 工作区及 ssh:// 项目路径，显式选择时按目标项目确定主机。省略时沿用 Lead 的目录'),
   new_worktree: z.object({
     name: z.string().trim().max(20).optional(),
     source_branch: z.string().trim().min(1).optional(),

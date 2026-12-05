@@ -1,13 +1,14 @@
 // Modified by the Beatrice project.
 import type { AgentKind } from '@cindy/maker-core';
 import { createWorkerWorktree, getWorkerOwnedWorktree, resolveWorkerWorktreeSourceSelection, type WorkerWorktreeSourceSelection } from './orcaWorkerProject.js';
+import { resolveAwbWorkspaceTarget } from '../../shared/awbWorkspaceTarget.js';
 import type { WorkerCreationSelection } from '../../shared/workerCreationSelection.js';
 import { resolveWorkerCreationDefaults, type OrcaWorkerCreateRequest, type WorkerDefaultsResolution } from './orcaWorkerDefaults.js';
 import type { AuthStrategy } from '@cindy/model-providers';
 
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
 import { isSubscriptionDirectModel } from '../../shared/subscriptionModels.js';
-import { isAwbBackedSession } from '../../shared/awbProfile.js';
+import { isAwbBackedSession, isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import type { DispatchWorkerTaskResult, OrcaWorkerEffort, OrcaWorkerStatus } from './orcaTeamService.js';
@@ -1191,11 +1192,10 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       const workerOpts = deps.buildCreateOptsWithStderr({
         id: workerSessionId,
         agentKind: params.agent,
-        // Worker 与 Lead 共用同一个工作目录,dialogue Lead 的 Worker 也就同样归为对话。
         workingDir: workerWorkingDir,
-        // remote lead 的 worker 继承 remoteHostId:在同一台远端主机上 spawn,
-        // 与 lead 共享远端 workingDir;本地 lead 不带此字段 (本地 worker)。
-        ...(lead.remoteHostId ? { remoteHostId: lead.remoteHostId } : {}),
+        ...(params.workingDir !== undefined && isAwbProductModeEnabled() && isAwbBackedWorkdir(workerWorkingDir)
+          ? resolveAwbWorkspaceTarget(workerWorkingDir)
+          : lead.remoteHostId ? { remoteHostId: lead.remoteHostId } : {}),
         model: resolved.model,
         providerId: resolved.providerId,
         effort: resolved.effort as MakerSessionCreateOpts['effort'],

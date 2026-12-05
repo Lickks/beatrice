@@ -1,6 +1,7 @@
-import { ChevronRight, Cloud, Folder, FolderPlus, MessageCircle, Plus } from 'lucide-react';
+import { ChevronRight, Cloud, Folder, MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { SoloProjectActionLabel } from '@/components/awb/SoloProjectActionLabel';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import {
   DropdownMenuItem,
@@ -17,13 +18,14 @@ interface Props {
   currentWorkingDir: string | null;
   projectOptions: readonly FolderPickerOption[];
   onMove: (workingDir: string) => void;
-  onBrowseProject: () => void;
-  onNewProject: () => void;
+  onCreateEmptyProject: () => void;
+  onImportLocalFolder: () => void;
+  onAddRemoteProject: () => void;
   disabled?: boolean;
 }
 
 export function SessionProjectMoveSubmenu({
-  currentWorkingDir, projectOptions, onMove, onBrowseProject, onNewProject, disabled,
+  currentWorkingDir, projectOptions, onMove, onCreateEmptyProject, onImportLocalFolder, onAddRemoteProject, disabled,
 }: Props) {
   const { t } = useTranslation();
   const current = normalizeWorkingDirForStorage(currentWorkingDir);
@@ -69,13 +71,14 @@ export function SessionProjectMoveSubmenu({
           })}
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="h-8 px-3" onSelect={onBrowseProject}>
-          <FolderPlus size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" aria-hidden />
-          {t('ccAgent.sidebar.sessionMenu.browseProjectFolder')}
+        <DropdownMenuItem className="h-8 gap-2" onSelect={onCreateEmptyProject}>
+          <SoloProjectActionLabel action="create" />
         </DropdownMenuItem>
-        <DropdownMenuItem className="h-8 px-3" onSelect={onNewProject}>
-          <Plus size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" aria-hidden />
-          {t('ccAgent.sidebar.sessionMenu.newProject')}
+        <DropdownMenuItem className="h-8 gap-2" onSelect={onImportLocalFolder}>
+          <SoloProjectActionLabel action="open" />
+        </DropdownMenuItem>
+        <DropdownMenuItem className="h-8 gap-2" onSelect={onAddRemoteProject}>
+          <SoloProjectActionLabel action="remote" />
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem

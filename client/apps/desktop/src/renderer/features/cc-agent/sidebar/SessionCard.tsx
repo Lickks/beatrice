@@ -187,7 +187,7 @@ export const SessionCard = memo(function SessionCard({
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
   const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
     workingDir => onMoveSession?.(session.id, { kind: 'project', workingDir }),
-    { running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
+    { sessionId: session.id, running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
   );
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   const boundSchedules = useSessionBoundSchedules(session.id);

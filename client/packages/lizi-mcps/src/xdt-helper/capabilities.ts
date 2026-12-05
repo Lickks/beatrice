@@ -128,6 +128,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【怎么开】用户表达"用 worker / 协同模式 / 独立 agent / 派一个 agent 帮我 X"等意图时, Lead 调 start_team 工具创建 team, 再调 create_worker 工具添加 worker。worker 创建后可通过 send_to_worker 派活, 通过 list_workers 查看所有 worker, 通过 switch_focus 切换 focused worker。',
       '【怎么关】用户表达"够了 / 关掉 worker / 不要协同了"时, Lead 调 end_team 结束整个 team(归档所有 worker), 或调 archive_worker 归档单个 worker。Lead 自身保留可继续单 session 对话。',
       '【硬边界】Worker session 不能再开 team(嵌套禁止, 返 WORKER_CANNOT_NEST);Claude Code / Codex 的 Beatrice 项目与 SSH 项目会话都可以作为 Lead 调 start_team,也都可以作为 Worker;Worker 不能结束自己所在 team(返 WORKER_CANNOT_DISABLE)。',
+      '在 Solo 协同面板添加 Worker 时，「项目目录」可以选择已有项目，或用「新建空白项目」「打开文件夹」「远程连接」添加并选中项目。',
       '【旧回报】Worker 失败后重派或归档，会收起 Lead 还没收到的原失败通知。派活回执带回被撤下的说明。',
       '在 Solo 的 Orca Lead 侧栏打开待回答任务时，若只有一个 Worker 提问且 Lead 没有待回答问题，会打开对应 Worker。按角色或标签派单仍查实时成员名单。',
       '【工具归属】18 个 team 工具(start_team / create_worker / create_workers / send_to_worker / interrupt_worker / get_worker_queue_status / update_queued_message / cancel_queued_message / merge_queued_messages / steer_queued_message / move_queued_message / list_workers / switch_focus / idle_worker / end_team / archive_worker / update_worker / list_available_models)在独立的 beatrice_orca server 直接顶层注册, 对应"协同模式"可关开关(设置 → 工具)。通用 session handoff 原语 send_to_session 在 beatrice_helper 的 handoff 类目下(走 call_tool, 常开, 供 skill 路由用)。',
@@ -156,7 +157,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
       'Solo 会话右键菜单和会话标题栏菜单提供「消息免打扰」和「允许消息通知」。当前桌面按会话记住设置，静音会话保留灰色未读提示，从个人未读总数和应用角标中排除。history 类 list_sessions 在开启免打扰时返回 notificationsMuted。',
-      '用户可在 Solo 会话菜单选择「移动任务」，移入已有 AWB 或 SSH 项目、选择本机项目文件夹并上传、创建新项目，或「移到对话」。也可把空闲会话拖到另一个已有项目。移动沿用原任务 ID、链接和历史，下一轮在目标工作区继续。移动由用户在桌面操作。',
+      '用户可在 Solo 会话菜单选择「移动任务」，从已有项目选目标，或用「新建空白项目」「打开文件夹」「远程连接」添加后移动，也可「移到对话」。也可把空闲会话拖到另一个已有项目。移动沿用原任务 ID、链接和历史，下一轮在目标工作区继续。移动由用户在桌面操作。',
       'Solo 侧栏置顶区的「切换显示样式」菜单可选手动或最近活动排序。卡片标题过长时可悬停读全文。',
       '右键 Solo 聊天里的 HTTPS GitHub PR 或 GitLab MR 链接，选择「添加到任务顶栏」。点徽标可查看、复制链接或移除关联。GitLab 的状态详情需要已在本机 glab 登录对应主机。',
       '当前任务所有关联的 PR 或 MR 都确认合并后，顶栏详情可以手动归档任务。',

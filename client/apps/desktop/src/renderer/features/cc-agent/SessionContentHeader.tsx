@@ -155,7 +155,7 @@ export function SessionContentHeader({
   const remoteWritesBlocked = remoteSessionUnavailable || isRemoteSessionWriteBlocked(session);
   const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
     workingDir => { void moveSessionToProject(session, workingDir, runningSessionIds.has(session.id), t); },
-    { running: runningSessionIds.has(session.id), disabled: remoteWritesBlocked },
+    { sessionId: session.id, running: runningSessionIds.has(session.id), disabled: remoteWritesBlocked },
   );
   const canExportShare =
     !isEmpty &&
