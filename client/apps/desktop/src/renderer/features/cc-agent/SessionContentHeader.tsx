@@ -602,11 +602,6 @@ export function SessionContentHeader({
             sideOffset={4}
             className="min-w-32 overflow-hidden"
           >
-            {/* 菜单变体、条目与分组顺序对齐 SessionItem 右键菜单：
-                - Archived：Rename / Unarchive / [导出会话] / Copy ‖ Delete
-                - Draft：Rename / Copy ‖ Delete
-                - 标准：Pin↔Unpin / Rename ‖ Copy / 新窗口打开 /
-                  [导出会话] ‖ Archive / Delete */}
             {isArchived ? (
               <>
                 <DropdownMenuItem

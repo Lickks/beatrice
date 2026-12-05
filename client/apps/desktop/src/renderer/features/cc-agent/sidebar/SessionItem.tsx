@@ -1257,7 +1257,6 @@ export const SessionItem = memo(function SessionItem({
               </>
             ) : (
               <>
-                {/* 标准 / Pinned 变体：Pin↔Unpin / Rename / 标签 / [Copy Session ID submenu] / Archived / Delete */}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
