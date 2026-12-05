@@ -19,7 +19,6 @@ type Platform = SoloImSettings['platforms'][number];
 type Page = 'home' | 'routing' | SoloImPlatform;
 const PANEL = 'min-w-0 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]';
 const DIALOGUE = 'awb://default';
-const IM_AGENTS = ['claude-code', 'codex'] as const;
 const IM_PERMISSIONS = ['ask', 'acceptEdits', 'auto', 'bypassPermissions'] as const;
 
 function SoloChannelMark({ type }: { type: SoloImPlatform }) {
@@ -253,14 +252,15 @@ function ProjectRow({ name, description, value, save, catalogs }: {
           triggerVariant="field"
           popoverSide="bottom"
           dense
-          unifiedPanel
-          unifiedAgents={IM_AGENTS}
-          onUnifiedSelect={({ engine, modelId: model, effort }) => {
-            if (engine !== 'cc' && engine !== 'codex') return false;
-            const next = engine === 'cc' ? 'claude-code' : 'codex';
-            return apply({ engine: next, model, effort: isImDefaultEffort(effort) ? effort : null,
-              permission_mode: next === value.engine ? value.permission_mode : 'ask' });
+          agentSwitch={{
+            currentVendor: vendorKey,
+            hiddenVendors: ['pi', 'orca'],
+            onSwitch: (engine, model) => engine === 'pi' ? false
+              : apply({ engine, model, effort: null, permission_mode: 'ask' }),
           }}
+          onProviderChange={(_providerId, model, effort) => model
+            ? apply({ model, effort: isImDefaultEffort(effort) ? effort : null })
+            : false}
           onModelChange={model => apply({ model, effort: null })}
           onEffortChange={effort => apply({ effort: isImDefaultEffort(effort) ? effort : null })}
           providersOverride={[...catalogs.claude.providers, ...catalogs.codex.providers]}

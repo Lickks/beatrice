@@ -13,9 +13,9 @@ vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: () => ({ providers: [], capabilities: { availableModels: [{ id: 'codex-model', displayName: 'Codex model' }] } }),
 }));
 vi.mock('@/components/new-chat/ModelSelector', () => ({
-  ModelSelector: ({ ariaContext, onUnifiedSelect }: {
-    ariaContext: string; onUnifiedSelect(value: { engine: string; modelId: string; effort: string }): void;
-  }) => <button aria-label={ariaContext} onClick={() => onUnifiedSelect({ engine: 'codex', modelId: 'codex-model', effort: 'high' })}>Model</button>,
+  ModelSelector: ({ ariaContext, agentSwitch }: {
+    ariaContext: string; agentSwitch: { onSwitch(engine: string, modelId: string): void };
+  }) => <button aria-label={ariaContext} onClick={() => agentSwitch.onSwitch('codex', 'codex-model')}>Model</button>,
 }));
 vi.mock('@/components/new-chat/PermissionSelector', () => ({
   PermissionSelector: ({ ariaContext, onPermissionModeChange }: {
@@ -77,11 +77,11 @@ it('configures project rows and connects from the credentials-only page', async 
   expect(screen.getByText('solo.dialogue')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'solo.model · 产品文档' }));
   await waitFor(() => expect(saveProject).toHaveBeenCalledWith({
-    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: 'high', permission_mode: 'ask',
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: null, permission_mode: 'ask',
   }));
   fireEvent.click(screen.getByRole('button', { name: 'solo.permission · 产品文档' }));
   await waitFor(() => expect(saveProject).toHaveBeenLastCalledWith({
-    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: 'high', permission_mode: 'bypassPermissions',
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: null, permission_mode: 'bypassPermissions',
   }));
   fireEvent.click(screen.getByRole('button', { name: 'solo.back' }));
   fireEvent.click(screen.getByRole('button', { name: /platform.dingtalk/ }));
