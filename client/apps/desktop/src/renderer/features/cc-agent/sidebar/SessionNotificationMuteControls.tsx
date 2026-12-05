@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { MENU_ITEM_CLASS } from './menuStyles';
 import { setSessionNotificationsMuted } from './sessionNotificationMute';
 
-export function SessionNotificationMuteMenuItem({ session }: { session: Session }) {
+export function SessionNotificationMuteMenuItem({ session, disabled }: { session: Session; disabled?: boolean }) {
   const { t } = useTranslation();
   // device-link 镜像的会话由来源桌面管理。当前桌面上的 AWB / SSH 会话走同一本地设置。
   if (session.deviceLinkDeviceId) return null;
@@ -17,6 +17,7 @@ export function SessionNotificationMuteMenuItem({ session }: { session: Session 
   return (
     <DropdownMenuItem
       className={MENU_ITEM_CLASS}
+      disabled={disabled}
       data-testid="session-toggle-notification-mute"
       onSelect={() => {
         void setSessionNotificationsMuted(session, !muted).catch(() => {

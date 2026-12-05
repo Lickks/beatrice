@@ -1,24 +1,27 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   WEEKLY, SSH_BASE, SSH_HOST, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
-  openNewDraftForProject, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
+  openNewDraftForProject, presetOpenDialog, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
   test, waitProjectInSidebar, waitSessionIdle,
 } from './desktop.mjs';
 
 after(detach);
 
 for (const engine of ['Claude Code', 'Codex']) {
-  for (const targetKind of ['AWB', 'SSH']) {
-    test(acc.case('D-2318', `${engine} 移动 Solo 会话到 ${targetKind} 项目并续聊`),
+  const destinations = ['AWB', 'SSH', '对话', ...(engine === 'Claude Code' ? ['新建项目'] : ['本机文件夹'])];
+  for (const targetKind of destinations) {
+    test(acc.case('D-2318', `${engine} 移动 Solo 会话到 ${targetKind} 并续聊`),
       { skip: !WEEKLY && '每周档' }, async () => {
         const { page } = await app();
         const api = await node();
         const origin = accName('move-source');
-        const target = targetKind === 'SSH' ? await ensureFixtureSshProject(page) : accName('move-target');
+        const target = targetKind === 'SSH' ? await ensureFixtureSshProject(page)
+          : targetKind === '对话' ? 'default' : accName('move-target');
+        const createsTarget = targetKind === '新建项目' || targetKind === '本机文件夹';
         const expected = targetKind === 'SSH' ? `ssh://${SSH_HOST}${SSH_BASE}/${target}` : `awb://${target}`;
         const marker = accName('move-history-secret');
         const created = [];
@@ -60,18 +63,36 @@ for (const engine of ['Claude Code', 'Codex']) {
           await waitSessionIdle(page, id);
 
           const row = sessionRow(page, id).first();
-          const destination = targetKind === 'SSH' ? sshProjectRow(page, target) : sidebarProject(page, target);
-          if (engine === 'Claude Code') {
+          const openMoveMenu = async () => {
             await row.click({ button: 'right' });
-            const move = page.getByRole('menuitem', { name: '移动到项目', exact: true });
+            const move = page.getByRole('menuitem', { name: '移动任务', exact: true });
             await move.focus();
             await page.keyboard.press('ArrowRight');
             const current = page.getByRole('menuitem', { name: origin, exact: true });
             await current.waitFor();
             assert.equal(await current.isDisabled(), true, '当前项目不能再次选中');
-            await page.getByRole('menuitem', { name: target }).last().click();
+            await current.getByText(`awb://${origin}`, { exact: true }).waitFor();
+          };
+          if (engine === 'Codex' && (targetKind === 'AWB' || targetKind === 'SSH')) {
+            await row.dragTo(targetKind === 'SSH' ? sshProjectRow(page, target) : sidebarProject(page, target));
           } else {
-            await row.dragTo(destination);
+            await openMoveMenu();
+            if (targetKind === '对话') {
+              await page.getByRole('menuitem', { name: '移到对话', exact: true }).click();
+            } else if (targetKind === '新建项目') {
+              await page.getByRole('menuitem', { name: '新建项目…', exact: true }).click();
+              const dialog = page.getByRole('alertdialog');
+              await dialog.getByRole('textbox', { name: '项目名称' }).fill(target);
+              await dialog.getByRole('button', { name: '创建项目', exact: true }).click();
+            } else if (targetKind === '本机文件夹') {
+              const folder = join(localFixture, target);
+              mkdirSync(folder);
+              writeFileSync(join(folder, 'imported.txt'), 'Selected from the move menu');
+              presetOpenDialog([folder]);
+              await page.getByRole('menuitem', { name: '选择项目文件夹', exact: true }).click();
+            } else {
+              await page.getByRole('menuitem', { name: target, exact: true }).last().click();
+            }
           }
 
           await page.waitForFunction(async ({ id, expected }) => {
@@ -79,6 +100,10 @@ for (const engine of ['Claude Code', 'Codex']) {
             return (response?.data ?? response)?.workingDir === expected;
           }, { id, expected }, { timeout: 30_000 });
           assert.ok(page.url().includes(`/cc-agent/${id}`), '移动后仍在同一会话');
+          if (targetKind === '本机文件夹') {
+            const file = await api.must('fs_read', { workspace: target, path: 'imported.txt' });
+            assert.equal(file.content, 'Selected from the move menu');
+          }
 
           await go(page, '#/cc-agent/new');
           await go(page, `#/cc-agent/${id}`);
@@ -104,6 +129,10 @@ for (const engine of ['Claude Code', 'Codex']) {
           if (originalEngine) {
             await go(page, '#/cc-agent/new');
             await chooseEngine(page, originalEngine);
+          }
+          if (createsTarget) {
+            const list = await api.must('workspace_list');
+            if ((list.workspaces ?? list).some(workspace => workspace.name === target)) created.push(target);
           }
           for (const project of created.reverse()) {
             await api.must('workspace_delete', { name: project, confirm_name: project });

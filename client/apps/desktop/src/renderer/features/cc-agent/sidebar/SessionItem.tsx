@@ -1,6 +1,7 @@
 // Modified by the Beatrice project.
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
+import { useSessionMoveMenu } from './useSessionMoveMenu';
 import { isDialogueSession } from '@/lib/sessionKind';
 import { SessionSnoozeAction } from './SessionSnoozeAction';
 import { ProjectAppearanceContext, SoloProjectIcon } from '../ProjectAppearance';
@@ -422,6 +423,10 @@ export const SessionItem = memo(function SessionItem({
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
   const showRightStatus = rightStatusKind !== 'time';
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
+  const { dialog: moveProjectDialog, ...moveMenu } = useSessionMoveMenu(
+    workingDir => onMoveSession?.(session.id, { kind: 'project', workingDir }),
+    { running: isRunning, attached: isAttached, disabled: remoteWritesBlocked },
+  );
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   // heartbeat schedule 绑定标识(targetSessionId 指向本会话);schedule 删除/过期后
   // schedulesStore 'changed' 刷新 → 列表为空 → 徽章消失。
@@ -1262,7 +1267,6 @@ export const SessionItem = memo(function SessionItem({
                     ? t('ccAgent.sidebar.sessionMenu.unpin')
                     : t('ccAgent.sidebar.sessionMenu.pin')}
                 </DropdownMenuItem>
-                <SessionNotificationMuteMenuItem session={session} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}
@@ -1270,13 +1274,7 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                {onMoveSession && canMoveSessionWorkspace(session) && (
-                  <SessionProjectMoveSubmenu
-                    currentWorkingDir={session.workingDir}
-                    projectOptions={projectOptions}
-                    onMove={workingDir => onMoveSession(session.id, { kind: 'project', workingDir })}
-                  />
-                )}
+                <SessionNotificationMuteMenuItem session={session} disabled={remoteWritesBlocked} />
                 <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}
@@ -1288,6 +1286,13 @@ export const SessionItem = memo(function SessionItem({
                 />
                 <DropdownMenuSeparator />
                 {copySessionIdSubmenu}
+                {onMoveSession && canMoveSessionWorkspace(session) && (
+                  <SessionProjectMoveSubmenu
+                    currentWorkingDir={session.workingDir}
+                    projectOptions={projectOptions}
+                    {...moveMenu}
+                  />
+                )}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleOpenInNewWindowSelect}
@@ -1316,6 +1321,8 @@ export const SessionItem = memo(function SessionItem({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
+      {moveProjectDialog}
 
       {tagEditorPos && (
         <TaskTagEditorPopover

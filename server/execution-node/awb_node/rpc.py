@@ -1348,7 +1348,7 @@ class RpcRouter:
         observe_only = params.get("observe_only")
         if not isinstance(observe_only, bool):
             raise RpcError("observe_only must be a boolean", "bad_params")
-        if source == target or target == "default":
+        if source == target:
             raise RpcError("select another project", "bad_params")
 
         with self._session_move_locks[hash((operator.id, sid)) % len(self._session_move_locks)]:

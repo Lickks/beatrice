@@ -7,12 +7,14 @@ import pytest
 from test_usage_session_binding import sqlite_node_store
 
 
-def test_move_preserves_solo_binding_and_is_idempotent(tmp_path, monkeypatch):
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("target_name", ["target", "default"])
+def test_move_preserves_solo_binding_and_is_idempotent(tmp_path, monkeypatch, engine, target_name):
     store = sqlite_node_store(tmp_path)
     operator = store.create_operator("alice", "Alice")
     source = store.create_workspace(operator, "source")
-    target = store.create_workspace(operator, "target")
-    session = store.create_session(operator, source, title="desktop-id", engine="claude")
+    target = store.create_workspace(operator, target_name)
+    session = store.create_session(operator, source, title="desktop-id", engine=engine)
     native_id = "11111111-2222-3333-4444-555555555555"
     store.update_session(session["id"], resume_id=native_id, operator_id=operator.id)
     router = RpcRouter(store)
