@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  WEEKLY, SSH_BASE, SSH_HOST, USER_DATA, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
+  WEEKLY, SSH_BASE, SSH_HOST, USER, USER_DATA, acc, accName, admin, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
   openNewDraftForProject, pickOption, presetOpenDialog, press, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
   test, waitProjectInSidebar, waitSessionIdle, withSshUploadEnabled,
@@ -79,12 +79,10 @@ for (const engine of ['Claude Code', 'Codex']) {
 
           let originalBinding;
           if (targetKind === '对话') {
-            originalBinding = await page.evaluate(async sessionId => {
-              const response = await window.electronAPI.localDb.sessions.get(sessionId);
-              const row = response?.data ?? response;
-              return row.awbSessionId ?? row.sdkSessionId?.match(/^awb:(.+)$/)?.[1];
-            }, id);
-            assert.ok(originalBinding, '测试会话已有服务端绑定');
+            const { sessions } = await admin('admin_operator_node_session_list', { name: USER });
+            const bound = sessions.filter(session => session.title === id && session.workspace_name === origin);
+            assert.equal(bound.length, 1, '找到唯一的测试会话服务端记录');
+            originalBinding = bound[0].id;
             const serverSession = await api.must('session_get', { session_id: originalBinding });
             assert.ok(serverSession.resume_id, '服务端已记录原生续聊 ID');
             // Recreate the old Server row for this disposable fixture. Its native history
