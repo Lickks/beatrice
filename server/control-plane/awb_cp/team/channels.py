@@ -209,15 +209,21 @@ document.getElementById("f").addEventListener("submit", async (e) => {
 </script></body></html>"""
 
 
+def _binding_token(session: Session, token_hash: str, *, lock: bool = False) -> tm.TeamChannelBindingToken:
+    row = session.get(tm.TeamChannelBindingToken, token_hash, with_for_update=lock)
+    expires = parse_iso(row.expires_at) if row else None
+    if row is None or not row.external_user_id or row.used_at or expires is None or expires <= parse_iso(iso()):
+        raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
+    return row
+
+
 def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -> dict[str, Any]:
     """用 Beatrice 账号密码兑现绑定链接（Multica binding token redeem）。"""
+    token_hash = sha256_hex(token)
     with ctx.session() as session:
-        row = session.get(tm.TeamChannelBindingToken, sha256_hex(token)) if token else None
-        expires = parse_iso(row.expires_at) if row else None
-        if row is None or row.used_at or expires is None or expires < parse_iso(iso()):
-            raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
-        inst = session.get(tm.TeamChannelInstallation, row.installation_id)
-        if inst is None or not inst.employee_id or inst.status != "active":
+        installation_id = _binding_token(session, token_hash).installation_id
+        inst = session.get(tm.TeamChannelInstallation, installation_id)
+        if inst is None or inst.status != "active" or (not inst.employee_id and inst.channel_type != "dingtalk"):
             raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
     try:
         user = ctx.service.password_login(username=username, password=password)["user"]
@@ -230,12 +236,22 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
     except ControlPlaneError as error:
         raise TeamError(str(error), "team_channel_login_failed", status=401) from error
     with ctx.session() as session:
-        row = session.get(tm.TeamChannelBindingToken, sha256_hex(token), with_for_update=True)
-        if row is None or row.used_at:
-            raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
-        inst = session.get(tm.TeamChannelInstallation, row.installation_id, with_for_update=True)
-        if inst is None or not inst.employee_id or inst.status != "active":
+        inst = session.get(tm.TeamChannelInstallation, installation_id, with_for_update=True)
+        if inst is None or inst.status != "active":
             raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
+        row = _binding_token(session, token_hash, lock=True)
+        solo = not inst.employee_id
+        if solo:
+            connection = session.get(cm.SoloImConnection, inst.id)
+            if connection is None or inst.channel_type != "dingtalk" or inst.channel_type not in ce.active_types(ctx):
+                raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
+            if connection.owner_id != user["id"]:
+                raise TeamForbidden("请用连接此机器人的 Beatrice 账号关联。", "solo_im_owner_required")
+            existing_sender = session.scalar(select(tm.TeamChannelUserBinding.external_user_id).where(
+                tm.TeamChannelUserBinding.installation_id == inst.id,
+            ).limit(1).with_for_update())
+            if existing_sender and existing_sender != row.external_user_id:
+                raise TeamConflict("此机器人已关联其他聊天账号。", "solo_im_account_bound")
         row.used_at = iso()
         binding = session.get(tm.TeamChannelUserBinding, (row.installation_id, row.external_user_id))
         if binding is None:
@@ -245,7 +261,7 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
         else:
             binding.user_id = user["id"]
         name = user.get("display_name") or user.get("username")
-        joined = member_role(session, row.space_id, user["id"]) is not None
+        joined = solo or member_role(session, row.space_id, user["id"]) is not None
     message = f"已关联为 {name}，回到聊天里直接发消息即可。"
     if not joined:
         message = f"已关联为 {name}。不过你还不是这个团队空间的成员，请先请管理员把你加进去。"

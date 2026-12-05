@@ -171,7 +171,9 @@ function ConnectionForm({ platform, onConnected }: {
       })}
       <div className="min-h-[18px] break-words text-12">
         {error ? <span role="alert" className="text-[var(--settings-error-text)]">{error}</span>
-          : <span className="text-[var(--settings-source-meta)]">{t('solo.connectionHint')}</span>}
+          : <span className="text-[var(--settings-source-meta)]">
+            {t(platform.type === 'dingtalk' ? 'solo.dingtalkBindHint' : 'solo.connectionHint')}
+          </span>}
       </div>
       <Button type="submit" variant="cta" size="lg" disabled={!ready} loading={busy}>{t('connect')}</Button>
       <SetupGuide platform={platform} />
@@ -179,7 +181,7 @@ function ConnectionForm({ platform, onConnected }: {
   );
 }
 
-function Pairing({ connection, refresh }: { connection: SoloImConnection; refresh(): Promise<void> }) {
+function PairingMessage({ connection, refresh }: { connection: SoloImConnection; refresh(): Promise<void> }) {
   const { t } = useTranslation('teamChannels');
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -203,15 +205,14 @@ function Pairing({ connection, refresh }: { connection: SoloImConnection; refres
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <h4 className="text-14 font-medium">{t('solo.waitingForBinding')}</h4>
+    <>
       <p className="text-13 text-muted-foreground">{t('solo.bindHint')}</p>
       <Button variant="secondary" loading={busy} onClick={() => void copy()}>
         {t(copied ? 'solo.copyNewBinding' : 'solo.copyBinding')}
       </Button>
       {copied && <p role="status" className="text-13">{t('solo.bindingCopied')}</p>}
       {error && <p role="alert" className="text-13 text-[var(--error-fg)]">{error}</p>}
-    </div>
+    </>
   );
 }
 
@@ -504,8 +505,13 @@ export function SoloImSection() {
               </h3>
               {platform ? <ConnectionChip connection={connection.connection} /> : t('solo.disabled')}
             </div>
-            {connection.bound ? <p className="text-13">{t('solo.bound')}</p>
-              : platform && <Pairing key={connection.id} connection={connection} refresh={refresh} />}
+            {connection.bound ? <p className="text-13">{t('solo.bound')}</p> : platform && (
+              <div className="flex flex-col gap-2">
+                <h4 className="text-14 font-medium">{t('solo.waitingForBinding')}</h4>
+                {page === 'dingtalk' ? <p className="text-13 text-muted-foreground">{t('solo.dingtalkBindHint')}</p>
+                  : <PairingMessage key={connection.id} connection={connection} refresh={refresh} />}
+              </div>
+            )}
             <FormField label={t('solo.project')}>
               {({ error: _error, ...control }) => (
                 <select {...control} className="h-9 w-full min-w-0 rounded-full border bg-transparent px-3 text-13"

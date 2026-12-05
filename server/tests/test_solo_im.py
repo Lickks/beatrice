@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
+
 from sqlalchemy import select
 
 from awb_cp.team import channel_engine as ce, models as tm
@@ -8,6 +10,70 @@ from awb_cp.team.core import TeamError, iso_after, sha256_hex
 from team_harness import TeamHarness
 
 import pytest
+
+
+def test_solo_dingtalk_binds_from_private_chat_link(monkeypatch):
+    harness = TeamHarness()
+    monkeypatch.setattr(harness.service, "public_base_url", lambda: "https://beatrice.example")
+    monkeypatch.setitem(ce.VALIDATORS, "dingtalk", lambda _config: None)
+    harness.service.set_channel_settings({"dingtalk": True})
+    owner = harness.add_user("solo-owner")
+    visitor = harness.add_user("solo-visitor")
+    router = harness.ctx.services["channels"]
+    router.spawn = lambda fn: fn()
+    sent = []
+    monkeypatch.setattr(router.supervisor, "send", lambda installation_id, message: sent.append(message))
+    monkeypatch.setattr(router.supervisor, "call", lambda *args: None)
+    client = harness.client
+    root = "/team/v1/me/im"
+    device = {"device_id": "a" * 64}
+    connected = client.post(root, headers=owner["headers"], json={
+        **device, "channel_type": "dingtalk",
+        "config": {"app_key": "solo-app-key", "app_secret": "solo-app-secret"},
+        "working_dir": "awb://docs", "engine": "codex",
+    })
+    assert connected.status_code == 200, connected.text
+    installation_id = connected.json()["result"]["id"]
+    assert client.post(f"{root}/{installation_id}/pairing", headers=owner["headers"], json=device).status_code == 404
+
+    def inbound(message_id, *, sender="owner-im", group=False):
+        return router.handle(ce.InboundMessage(
+            installation_id=installation_id, message_id=message_id, chat_id="group" if group else "direct",
+            chat_type=ce.GROUP if group else ce.P2P, addressed_to_bot=group, sender_id=sender, text="你好",
+        ))
+
+    def binding_link(message_id, *, sender="owner-im"):
+        result = inbound(message_id, sender=sender)
+        assert result.outcome == ce.NEEDS_BINDING
+        assert result.binding_url in sent[-1].text
+        assert sent[-1].chat_type == ce.P2P and sent[-1].sender_id == sender
+        parsed = urlsplit(result.binding_url)
+        assert (parsed.netloc, parsed.path) == ("beatrice.example", "/team/channel-bind")
+        assert client.get(f"{parsed.path}?{parsed.query}").status_code == 200
+        return parse_qs(parsed.query)["token"][0]
+
+    def bind(token, username="solo-owner"):
+        return client.post("/team/channel-bind", json={
+            "token": token, "username": username, "password": f"pw-{username}",
+        })
+
+    assert inbound("group", group=True).outcome == ce.DROPPED
+    assert not sent
+    expired = binding_link("hello")
+    with harness.ctx.session() as session:
+        session.get(tm.TeamChannelBindingToken, sha256_hex(expired)).expires_at = iso_after(-1)
+    assert bind(expired).json()["code"] == "team_channel_binding_expired"
+    other_sender = binding_link("hello-from-visitor", sender="visitor-im")
+    token = binding_link("hello-again")
+    assert bind(token, "solo-visitor").json()["code"] == "solo_im_owner_required"
+    assert client.post(root + "/poll", headers=owner["headers"], json=device).json()["result"] == []
+    assert bind(token).json()["result"]["user_id"] == owner["id"]
+    assert bind(token).json()["code"] == "team_channel_binding_expired"
+    assert bind(other_sender).json()["code"] == "solo_im_account_bound"
+    assert inbound("visitor-after-binding", sender="visitor-im").outcome == ce.DROPPED
+    assert inbound("owner-after-binding").outcome == ce.INGESTED
+    assert client.get(root, headers=owner["headers"], params=device).json()["result"][0]["bound"] is True
+    assert len(client.post(root + "/poll", headers=owner["headers"], json=device).json()["result"]) == 1
 
 
 def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):

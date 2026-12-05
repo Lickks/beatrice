@@ -110,7 +110,7 @@ it('configures project rows and connects from the credentials-only page', async 
   expect(screen.getByText('最近会话')).toBeTruthy();
 });
 
-it('copies the one-time message only when requested from the connected platform page', async () => {
+it('guides DingTalk users to the link in their private chat and copies a message for Weaver', async () => {
   const pairing = vi.fn(async () => ({ message: '/bind test-message', expires_at: '2026-12-05T03:00:00Z' }));
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { clipboard: { writeText } });
@@ -118,18 +118,24 @@ it('copies the one-time message only when requested from the connected platform 
     soloIm: {
       pairing,
       settings: async () => ({
-        platforms: [{ type: 'weaver', fields: [], callback_url: '' }], projects: [],
-        connections: [{ id: 'tchi_test', channel_type: 'weaver', bound: false, this_device: true,
-          device_online: true, connection: { state: 'connected', error: '' } }],
+        platforms: ['dingtalk', 'weaver'].map(type => ({ type, fields: [], callback_url: '' })), projects: [],
+        connections: ['dingtalk', 'weaver'].map(channel_type => ({
+          id: `tchi_${channel_type}`, channel_type, bound: false, this_device: true, working_dir: 'awb://default',
+          device_online: true, connection: { state: 'connected', error: '' },
+        })),
       }),
     },
   });
   render(<MemoryRouter><SoloImSection /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /platform.dingtalk/ }));
+  expect(screen.getByText('solo.dingtalkBindHint')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'solo.copyBinding' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'solo.back' }));
   fireEvent.click(await screen.findByRole('button', { name: /platform.weaver/ }));
   expect(pairing).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'solo.copyBinding' }));
   await screen.findByText('solo.bindingCopied');
-  expect(pairing).toHaveBeenCalledWith('tchi_test');
+  expect(pairing).toHaveBeenCalledWith('tchi_weaver');
   expect(writeText).toHaveBeenCalledWith('/bind test-message');
 });
 

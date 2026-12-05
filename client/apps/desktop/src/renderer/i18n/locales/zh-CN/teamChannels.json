@@ -69,6 +69,7 @@
   "solo": {
     "ownRobot": "用你自己的机器人",
     "connectionHint": "连接后，复制绑定消息发给机器人私聊。",
+    "dingtalkBindHint": "连接后，去钉钉私聊机器人，打开它发来的「关联账号」链接完成绑定。",
     "routingDescription": "消息应用在项目里开新对话时，使用这里设置的模型和权限。",
     "dialogue": "对话",
     "dialogueDescription": "未指定项目的消息应用使用这里的模型和权限。",
