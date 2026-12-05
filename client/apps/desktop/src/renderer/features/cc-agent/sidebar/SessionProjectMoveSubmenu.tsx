@@ -42,7 +42,7 @@ export function SessionProjectMoveSubmenu({
         <div className="px-3 py-1.5 text-xs font-medium text-[var(--cmd-palette-item-meta)]">
           {t('ccAgent.sidebar.sessionMenu.moveToProjectHeading')}
         </div>
-        <div className="pending-queue-scroll max-h-56 overflow-x-hidden overflow-y-auto">
+        <div className="pending-queue-scroll max-h-[208px] overflow-x-hidden overflow-y-auto">
           {projects.length === 0 && (
             <div className="px-3 py-2 text-sm text-[var(--cmd-palette-item-meta)]">
               {t('ccAgent.sidebar.sessionMenu.noProjects')}
@@ -53,7 +53,7 @@ export function SessionProjectMoveSubmenu({
             return (
               <DropdownMenuItem
                 key={project.path}
-                className="h-auto min-h-9 px-3 py-2"
+                className="h-[52px] px-3"
                 aria-label={project.name}
                 aria-description={project.path}
                 disabled={normalizeWorkingDirForStorage(project.path) === current}
