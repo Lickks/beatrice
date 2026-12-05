@@ -178,7 +178,16 @@ export function isConversationMetadataReply(message: NativeMessage): boolean {
 /** Metadata supplies user attachments/failures; raw events alone supply agent prose. */
 export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean; stoppedLabel?: string } = { hasMore: false }): NativeMessage[] {
   const raw = native.state?.messages ?? [];
-  const rawRuns = new Set(native.events.map((entry) => entry.runId));
+  const rawRuns = new Set<string>();
+  const runStarts = new Map<string, { at: number; order: number; previousRunId: string | undefined }>();
+  let previousRunId: string | undefined;
+  for (const { runId, event, createdAt } of native.events) {
+    rawRuns.add(runId);
+    if (event.type === 'status' && (event.data as { isRunning?: boolean } | null)?.isRunning && !runStarts.has(runId)) {
+      runStarts.set(runId, { at: createdAt, order: runStarts.size, previousRunId });
+      previousRunId = runId;
+    }
+  }
   const coveredRuns = new Set(metadata.flatMap((message) => (message.role === 'user' || message.wakeup_id) && message.run_id ? [message.run_id] : []));
   const pendingRuns = new Set(pendingRunIds);
   // Replay still owns full runtime state and anchors. Only prose follows CP pagination;
@@ -196,6 +205,10 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
   // 已有原生回复的运行、已在列的消息 id：用 Set 查，不在 metadata 循环里反复扫原生消息（长对话是 原生数 × 元数据数）
   const repliedRuns = new Set(raw.filter(isConversationMetadataReply).map((row) => native.messageRuns[row.clientId]));
   const rowIds = new Set(rows.map((row) => row.clientId));
+  const completedReplies = new Set(metadata.filter(message =>
+    message.role === 'assistant' && !message.failure_reason && !message.stopped
+  ).map(message => message.run_id));
+  const queuedInputStarts = new Map<string, { at: number; order: number }>();
   for (const message of metadata) {
     // 已忽略的失败回复整条不显示；它的原始报错行已经由上面的 failedRuns 过滤掉
     if (message.failure_dismissed) continue;
@@ -211,9 +224,26 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
     const clientId = migratedStops.get(message.id) ?? message.id;
     if (rowIds.has(clientId)) continue;
     rowIds.add(clientId);
+    // 只移动在前一轮执行期间收到的接续输入。自动重试也会换 run ID，
+    // 但原输入早于其他在重试间隔内运行的轮次，仍应留在失败尝试之前。
+    const start = message.role === 'user' && message.run_id ? runStarts.get(message.run_id) : undefined;
+    if (start?.previousRunId && completedReplies.has(start.previousRunId)) {
+      const previous = runStarts.get(start.previousRunId);
+      const acceptedAt = Date.parse(message.created_at);
+      if (previous && acceptedAt >= previous.at && acceptedAt < start.at) queuedInputStarts.set(clientId, start);
+    }
     rows.push({ clientId, role: message.failure_reason ? 'error' : message.role, content: message.stopped ? (history.stoppedLabel ?? message.content) : message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
-  return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
+  return rows.sort((a, b) => {
+    const aStart = queuedInputStarts.get(a.clientId);
+    const bStart = queuedInputStarts.get(b.clientId);
+    const time = (aStart?.at ?? Date.parse(a.createdAt ?? '')) - (bStart?.at ?? Date.parse(b.createdAt ?? ''));
+    if (time !== 0 || !queuedInputStarts.size) return time;
+    // 同毫秒先按运行顺序，再把本轮输入放在本轮输出之前。
+    const aOrder = aStart?.order ?? runStarts.get(native.messageRuns[a.clientId])?.order ?? -1;
+    const bOrder = bStart?.order ?? runStarts.get(native.messageRuns[b.clientId])?.order ?? -1;
+    return aOrder - bOrder || Number(Boolean(bStart)) - Number(Boolean(aStart));
+  });
 }
 
 interface ConversationRunMetadata {
