@@ -236,7 +236,7 @@ describe('Shared create project picker', () => {
     expect(folderPickerPopoverSource).toContain('if (selectionPendingRef.current) return;');
     expect(folderPickerPopoverSource).toContain('selectionPendingRef.current = true;');
     expect((folderPickerPopoverSource.match(/disabled=\{selectionPending\}/g) ?? []).length).toBe(
-      8,
+      9,
     );
 
     const handlerStart = folderPickerPopoverSource.indexOf('const handleSelectPath = async (');
@@ -1326,7 +1326,10 @@ describe('Shared create project picker', () => {
     // 通用新建默认项目与设备 pill、工作区 picker、对话导航等路径共用目标迁移。
     // 声明本身是 `= useCallback(` 不匹配这个模式,所以数出来的就是调用点。
     const calls = newMakerDraftRouteSource.match(/applyDraftTarget\(\{/g) ?? [];
-    expect(calls.length).toBe(8);
+    expect(calls.length).toBe(7);
+    expect(newMakerDraftRouteSource).toContain('onCreated={selectSoloProject}');
+    expect(newMakerDraftRouteSource).toContain('selectSoloProject(outcome.imported.workingDir)');
+    expect(newMakerDraftRouteSource).toContain('selectSoloProject(buildSshProjectWorkingDir(hostId, dir))');
     expect(newMakerDraftRouteSource).toContain('applyDraftTarget({ deviceId: null, deviceName: null, workingDir: defaultProject })');
     // 组件里不得再有任何一处手写这些副作用 —— 手写一处就等于又开了一条绕过推导的路。
     // patchDraft 仍可出现(入场清 extraDirs、发送后复位),但不得再带设备字段。

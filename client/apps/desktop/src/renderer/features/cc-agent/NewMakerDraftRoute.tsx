@@ -71,6 +71,7 @@ import { ConnectProviderCard } from '@/components/onboarding/ConnectProviderCard
 import { InheritedSubscriptionNotice } from '@/components/onboarding/InheritedSubscriptionNotice';
 import { PromotionalGrantNotice } from '@/components/onboarding/PromotionalGrantNotice';
 import { importLocalProjectToAwb } from '@/lib/awbImportLocalProject';
+import { AwbCreateProjectDialog } from '@/components/awb/AwbCreateProjectDialog';
 import { AwbSshBrowseDialog } from '@/components/settings/AwbSshBrowseDialog';
 import {
   parseAwbSshBrowseHosts,
@@ -721,6 +722,7 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
   const [addRemoteProjectOpen, setAddRemoteProjectOpen] = useState(false);
   const [addRemoteProjectDeviceId, setAddRemoteProjectDeviceId] = useState<string | null>(null);
   // AWB 产品模式「添加远程项目」:走 Server SSH 主机浏览,不读本机 SSH 池。
+  const [createEmptyProjectOpen, setCreateEmptyProjectOpen] = useState(false);
   const [sshBrowseOpen, setSshBrowseOpen] = useState(false);
   const [sshBrowseHosts, setSshBrowseHosts] = useState<AwbSshBrowseHost[]>([]);
   const outletContext = useOutletContext<{
@@ -3048,8 +3050,11 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
     [navigate, t],
   );
 
-  // 产品模式「选择其他项目文件夹」:上传本机目录成 AWB 工作区,并把当前草稿绑到新工作区,
-  // 人留在 /cc-agent/new(与侧栏「新建项目」的消息闭环一致,区别只是不立即建会话)。
+  const selectSoloProject = useCallback((workingDir: string) => {
+    applyDraftTarget({ deviceId: null, deviceName: null, workingDir });
+  }, [applyDraftTarget]);
+
+  // 「打开文件夹」导入成 AWB 工作区，并选为当前草稿的项目。
   const handleImportLocalFolder = useCallback(async () => {
     const outcome = await importLocalProjectToAwb(t);
     if (!outcome.ok) {
@@ -3060,8 +3065,8 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
       }
       return;
     }
-    applyDraftTarget({ deviceId: null, deviceName: null, workingDir: outcome.imported.workingDir });
-  }, [applyDraftTarget, navigate, t]);
+    selectSoloProject(outcome.imported.workingDir);
+  }, [navigate, selectSoloProject, t]);
   /**
    * 选工作区。设备维度已经由设备 pill 定好(#807 方案 B),所以这里**只换 workingDir** ——
    * 不再需要「选中远程行 → 异步切设备」那套隧道往返,也因此不再需要期间禁用输入框。
@@ -5343,11 +5348,13 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
                 deviceScope={folderPickerDeviceScope}
                 onRemoveRemoteProject={removeRemoteProject}
                 hideLocalWorkspaceActions={awbRequireRemoteWorkspace()}
-                // 产品模式:「选择其他项目文件夹」= 上传本机目录成 AWB 工作区并绑草稿。
+                onCreateEmptyProject={
+                  awbRequireRemoteWorkspace() ? () => setCreateEmptyProjectOpen(true) : undefined
+                }
                 onImportLocalFolder={
                   awbRequireRemoteWorkspace() ? handleImportLocalFolder : undefined
                 }
-                // 「添加远程项目」入口在产品模式下总是下发(走 AWB SSH 浏览,无主机时
+                // 「远程连接」入口在产品模式下总是下发(走 AWB SSH 浏览,无主机时
                 // 引导去设置页添加);非产品模式仍按既有 gate(SSH ready 主机 / device-link)。
                 // 已选定对端设备时无条件下发:此时浏览目标是明确的那台机器,不该再受
                 // hasAnyRemoteTarget 影响 —— 它会在该设备离线时变 false,把「浏览文件夹」推回
@@ -5642,6 +5649,12 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
         onCancel={crossAgentDialog.onCancel}
       />
 
+      <AwbCreateProjectDialog
+        open={createEmptyProjectOpen}
+        onOpenChange={setCreateEmptyProjectOpen}
+        onCreated={selectSoloProject}
+      />
+
       {/* 添加远程项目弹窗 (入口在 mode pill 的 FolderPickerPopover 里, gate 走 hasAnyRemoteTarget =
           SSH ready 主机 或 device-link 可控设备)。onProjectAdded 带 kind:SSH 立即建会话 + navigate;
           device-link 把当前草稿指向被控设备项目,发首条消息时 create-on-send。 */}
@@ -5655,21 +5668,14 @@ export function NewMakerDraftRoute({ onSessionCreated, floatingDraftKey }: NewMa
         onProjectAdded={handleRemoteProjectAdded}
       />
 
-      {/* AWB 产品模式「添加远程项目」:Server SSH 主机目录浏览,加完刷新已知项目列表,
-          并把草稿绑到新加的 SSH 项目(人留在创建页,发首条消息时走既有 SSH 链路)。 */}
+      {/* Solo「远程连接」添加 SSH 项目后刷新列表，并选为当前草稿的项目。 */}
       <AwbSshBrowseDialog
         open={sshBrowseOpen}
         host={null}
         hosts={sshBrowseHosts}
         onOpenChange={setSshBrowseOpen}
         onAdded={refreshKnownAwbProjects}
-        onProjectAdded={(hostId, dir) => {
-          applyDraftTarget({
-            deviceId: null,
-            deviceName: null,
-            workingDir: buildSshProjectWorkingDir(hostId, dir),
-          });
-        }}
+        onProjectAdded={(hostId, dir) => selectSoloProject(buildSshProjectWorkingDir(hostId, dir))}
       />
     </div>
   );
