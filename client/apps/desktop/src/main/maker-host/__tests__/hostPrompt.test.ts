@@ -13,9 +13,13 @@ describe('resolveHostIdentityPrompt', () => {
     const { resolveHostIdentityPrompt, resolveHostBasePrompt } = await import('../host-prompt.js');
     expect(resolveHostIdentityPrompt()).toBe('You are Beatrice.');
     const base = resolveHostBasePrompt();
-    expect(base.startsWith('You are Beatrice.\n\n## Access policy')).toBe(true);
+    expect(base).toMatch(/^You are Beatrice\.\n\n(?:<!--[^\n]*-->\n)?## Access policy/);
     expect(base).not.toContain('open-source AI assistant');
     expect(base).not.toContain('makecindy/cindy');
+    expect(base).toContain('## Beatrice team spaces');
+    expect(base).toContain('`space_list`');
+    expect(base).toContain('`employee_list`');
+    expect(base).toContain('`issue_create`');
   });
 
   it('non-product mode keeps Cindy source identity', async () => {
@@ -24,6 +28,8 @@ describe('resolveHostIdentityPrompt', () => {
     const { resolveHostIdentityPrompt, resolveHostBasePrompt } = await import('../host-prompt.js');
     expect(resolveHostIdentityPrompt()).toContain('You are Beatrice, an open-source AI assistant.');
     expect(resolveHostIdentityPrompt()).toContain('https://github.com/makecindy/cindy');
-    expect(resolveHostBasePrompt()).toContain('## Access policy');
+    const base = resolveHostBasePrompt();
+    expect(base).toContain('## Access policy');
+    expect(base).not.toContain('## Beatrice team spaces');
   });
 });

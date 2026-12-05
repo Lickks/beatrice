@@ -1,6 +1,6 @@
 // Team · Solo 会话以用户本人身份操作团队空间（桌面）。
 // D-1800 设置 → 工具 → 内置工具里的「团队空间」开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
-// D-1801 Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是登录账号本人 [双][A/S]。
+// D-1801 Solo 会话用自然语言建任务并派给已有的数字员工，创建人是登录账号本人 [双][A/S]。
 // D-2259 Solo 里连问 5 个列任务的问题，卡片旁不再重复任务标题。
 // 团队空间、任务经控制面对外接口准备，收尾经接口删空间、删会话。
 import assert from 'node:assert/strict';
@@ -82,6 +82,10 @@ test(acc.case('D-1800', '设置 → 工具里的「团队空间」默认开，�
 async function runCase(engine, project, opts) {
   const space = await api('POST', '/team/v1/spaces', { token: me.token, body: { name: accName('solo'), slug: accName('solo') } });
   spaces.push(space.id);
+  const employee = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: me.token,
+    body: { name: accName('bob'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '收到测试任务时只回复 OK。' },
+  });
   const title = `acc-solo-${randomBytes(3).toString('hex')}`;
   await api('PATCH', '/team/v1/me', { token: me.token, body: { solo_team_tools: true } });
   await openNewDraftForProject(page, project, opts);
@@ -89,7 +93,7 @@ async function runCase(engine, project, opts) {
   if (engine === 'Codex') await chooseCodexTestModel(page);
   else await chooseModel(page, TEAM_MODEL);
   await choosePermission(page, '完全访问');
-  await sendChatMessage(page, `用 beatrice_team 的工具，在团队空间「${space.name}」里新建一个任务，标题就叫 ${title}，建好后只回复 DONE。`);
+  await sendChatMessage(page, `在团队空间「${space.name}」里新建一个任务，标题叫 ${title}，指派给这个空间里已有的数字员工 ${employee.name}，先不要启动执行。`);
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   sessions.push(id);
@@ -99,16 +103,19 @@ async function runCase(engine, project, opts) {
   const hit = issues.issues.find((i) => i.title === title);
   assert.ok(hit, `Solo 会话（${engine}）没有在团队空间里建出任务 ${title}`);
   assert.deepEqual([hit.creator_type, hit.creator_id], ['member', me.id], '任务创建人应是登录账号本人');
+  assert.deepEqual([hit.assignee_type, hit.assignee_id], ['employee', employee.id], '任务应派给空间里已有的数字员工');
+  const runs = await api('GET', `/team/v1/issues/${hit.id}/runs`, { token: me.token });
+  assert.equal(runs.length, 0, '用户要求先不启动执行');
   // Team 页面上能看到
   await go(page, `#/team/${space.id}/issues/${hit.id}`);
   await page.getByText(title).first().waitFor({ timeout: 15_000 });
 }
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-1801', `Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是本人（${engine} · AWB 项目）`), weekly, async () => {
+  test(acc.case('D-1801', `Solo 会话用自然语言建任务并派给已有的数字员工，创建人是本人（${engine} · AWB 项目）`), weekly, async () => {
     await runCase(engine, WS, {});
   });
-  test(acc.case('D-1801', `Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是本人（${engine} · SSH 项目）`), weekly, async () => {
+  test(acc.case('D-1801', `Solo 会话用自然语言建任务并派给已有的数字员工，创建人是本人（${engine} · SSH 项目）`), weekly, async () => {
     await runCase(engine, await ensureFixtureSshProject(page), { worktree: null });
   });
 }
