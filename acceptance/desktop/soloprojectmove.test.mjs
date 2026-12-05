@@ -141,10 +141,16 @@ for (const engine of ['Claude Code', 'Codex']) {
           for (const project of created.reverse()) {
             await api.must('workspace_delete', { name: project, confirm_name: project });
           }
-          if (originalEngine) {
-            await go(page, '#/cc-agent/new');
-            await chooseEngine(page, originalEngine);
+          await go(page, '#/cc-agent/new');
+          if (created.length) {
+            // The fixture API also bypasses the desktop event on deletion.
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await page.getByTestId('create-agent-shell').waitFor();
+            for (const project of created) {
+              await sidebarProject(page, project).waitFor({ state: 'hidden' });
+            }
           }
+          if (originalEngine) await chooseEngine(page, originalEngine);
         }
       });
   }
