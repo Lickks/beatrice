@@ -1143,6 +1143,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('solo-im:connect', input),
     pairing: (id: string): Promise<import('../shared/soloIm').SoloImPairing> =>
       ipcRenderer.invoke('solo-im:pairing', id),
+    saveProject: (input: import('../shared/soloIm').SoloImProjectPreference): Promise<import('../shared/soloIm').SoloImProjectPreference> => ipcRenderer.invoke('solo-im:save-project', input),
     configure: (id: string, input: import('../shared/soloIm').SoloImRouting): Promise<void> =>
       ipcRenderer.invoke('solo-im:configure', id, input),
     disconnect: (id: string): Promise<void> => ipcRenderer.invoke('solo-im:disconnect', id),

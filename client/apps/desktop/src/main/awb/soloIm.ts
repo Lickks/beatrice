@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { app, ipcMain } from 'electron';
-import type { SoloImConnectInput, SoloImConnection, SoloImEngine, SoloImPairing, SoloImPlatform, SoloImRouting, SoloImSettings } from '../../shared/soloIm.js';
+import type { SoloImConnectInput, SoloImConnection, SoloImPairing, SoloImPlatform, SoloImProjectPreference, SoloImRouting, SoloImSettings } from '../../shared/soloIm.js';
 import { createLogger } from '../logger.js';
 import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
@@ -13,12 +13,9 @@ const log = createLogger('solo-im');
 
 type Offer = { id: string; session_id: string; stop: boolean };
 type Media = { name: string; mime: string; index: number; size: number };
-type Delivery = {
+type Delivery = SoloImProjectPreference & {
   session_id: string;
   channel_type: SoloImPlatform;
-  working_dir: string;
-  engine: SoloImEngine;
-  model: string | null;
   text: string;
   context: string;
   media: Media[];
@@ -71,11 +68,12 @@ function clientForAccount() {
 export function registerSoloImIpc(): void {
   ipcMain.handle('solo-im:settings', async event => {
     assertTrustedAppRendererEvent(event);
-    if (scopedEmployeeTicket()) return { platforms: [], connections: [] } satisfies SoloImSettings;
+    if (scopedEmployeeTicket()) return { platforms: [], connections: [], projects: [] } satisfies SoloImSettings;
     const { request, assertCurrent } = clientForAccount();
-    const [config, connections] = await Promise.all([
+    const [config, connections, projects] = await Promise.all([
       request<{ types: SoloImSettings['platforms'] }>('GET', '/team/v1/channels/config'),
       request<SoloImConnection[]>('GET', PREFIX, undefined, true),
+      request<SoloImProjectPreference[]>('GET', `${PREFIX}/projects`),
     ]);
     const visibleConnections = await Promise.all(connections.map(async connection => {
       const session = connection.this_device && connection.recent_session_id
@@ -87,7 +85,7 @@ export function registerSoloImIpc(): void {
       };
     }));
     assertCurrent();
-    return { platforms: config.types, connections: visibleConnections } satisfies SoloImSettings;
+    return { platforms: config.types, connections: visibleConnections, projects } satisfies SoloImSettings;
   });
   ipcMain.handle('solo-im:connect', (event, input: SoloImConnectInput) => {
     assertTrustedAppRendererEvent(event);
@@ -100,6 +98,10 @@ export function registerSoloImIpc(): void {
     const pairing = await client.request<SoloImPairing>('POST', `${PREFIX}/${id}/pairing`);
     client.assertCurrent();
     return pairing;
+  });
+  ipcMain.handle('solo-im:save-project', (event, input: SoloImProjectPreference) => {
+    assertTrustedAppRendererEvent(event);
+    return clientForAccount().request<SoloImProjectPreference>('PUT', `${PREFIX}/projects`, { ...input });
   });
   ipcMain.handle('solo-im:configure', (event, id: string, input: SoloImRouting) => {
     assertTrustedAppRendererEvent(event);

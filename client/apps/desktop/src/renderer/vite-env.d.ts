@@ -1180,6 +1180,7 @@ interface ElectronAPI {
     settings: () => Promise<import('../shared/soloIm').SoloImSettings>;
     connect: (input: import('../shared/soloIm').SoloImConnectInput) => Promise<import('../shared/soloIm').SoloImConnection>;
     pairing: (id: string) => Promise<import('../shared/soloIm').SoloImPairing>;
+    saveProject: (input: import('../shared/soloIm').SoloImProjectPreference) => Promise<import('../shared/soloIm').SoloImProjectPreference>;
     configure: (id: string, input: import('../shared/soloIm').SoloImRouting) => Promise<void>;
     disconnect: (id: string) => Promise<void>;
   };

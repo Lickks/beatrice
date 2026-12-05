@@ -482,3 +482,13 @@ class SoloImDelivery(ControlBase):
     input_json: Mapped[Any] = mapped_column(JSON, nullable=False)
     claim_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     claim_until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class SoloImProjectPreference(ControlBase):
+    __tablename__ = "solo_im_project_preferences"
+    __table_args__ = {**_TABLE_ARGS}
+
+    owner_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    working_dir: Mapped[str] = mapped_column(String(1024), nullable=False)
+    preference_json: Mapped[Any] = mapped_column(JSON, nullable=False)

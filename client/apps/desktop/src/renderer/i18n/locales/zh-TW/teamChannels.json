@@ -67,16 +67,22 @@
     "groupForgetFailed": "無法移除該群組"
   },
   "solo": {
+    "ownRobot": "使用你自己的機器人",
+    "connectionHint": "連線後，將綁定訊息發到你與機器人的私訊。",
+    "routingDescription": "訊息應用在專案中開啟新對話時，會使用這裡設定的模型與權限。",
+    "dialogue": "對話",
+    "dialogueDescription": "未指定專案的訊息應用使用這裡的模型與權限。",
+    "addProject": "新增專案",
+    "permission": "權限",
+    "fullAccessTitle": "啟用完整存取",
+    "fullAccessDescription": "從訊息應用在這個專案開啟的新對話會使用完整存取權限。",
     "openConversation": "開啟最近對話",
     "project": "預設專案",
-    "chooseProject": "選擇專案",
-    "engine": "引擎",
     "device": "接收裝置",
     "thisDevice": "這台電腦",
     "otherDevice": "其他電腦",
     "online": "上線",
     "offline": "離線，訊息將在上線後處理",
-    "account": "帳號",
     "bound": "已綁定，僅本人可觸發",
     "bindHint": "複製綁定訊息，發到你與機器人的私訊。15 分鐘內有效。",
     "copyCallback": "複製回呼網址",
@@ -97,11 +103,6 @@
     "bindingCopied": "已複製。請將完整訊息發給機器人。",
     "pairingFailed": "無法複製綁定訊息，請重試。",
     "model": "模型",
-    "defaultModel": "使用引擎預設模型",
-    "applyRouting": "套用",
-    "routingApplied": "已套用到本次連線",
-    "save": "儲存",
-    "saved": "已儲存",
     "saveFailed": "無法儲存專案與模型，請重試。"
   }
 }
