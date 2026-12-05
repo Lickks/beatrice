@@ -29,8 +29,6 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  Cloud,
-  FolderOpen,
   MessagesSquare,
   Plus,
   SquarePen,
@@ -39,6 +37,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { SoloProjectActionLabel } from '@/components/awb/SoloProjectActionLabel';
 import { Tip } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
@@ -816,32 +815,17 @@ export function ProjectsSection({
                   >
                     {onCreateEmptyProject && (
                       <DropdownMenuItem onClick={onCreateEmptyProject} className={MENU_ITEM_CLASS}>
-                        <Plus size={14} strokeWidth={1.8} className="shrink-0 text-[var(--cmd-palette-item-meta)]" />
-                        <span className="truncate">{t('ccAgent.sidebar.blankProject.title')}</span>
+                        <SoloProjectActionLabel action="create" iconClassName="text-[var(--cmd-palette-item-meta)]" />
                       </DropdownMenuItem>
                     )}
                     {onCreateProject && (
                       <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
-                        <FolderOpen
-                          size={14}
-                          strokeWidth={1.8}
-                          className="shrink-0 text-[var(--cmd-palette-item-meta)]"
-                        />
-                        <span className="truncate">
-                          {t('ccAgent.sidebar.addProjectLocal', { defaultValue: '打开文件夹' })}
-                        </span>
+                        <SoloProjectActionLabel action="open" iconClassName="text-[var(--cmd-palette-item-meta)]" />
                       </DropdownMenuItem>
                     )}
                     {onAddRemoteProject && (
                       <DropdownMenuItem onClick={onAddRemoteProject} className={MENU_ITEM_CLASS}>
-                        <Cloud
-                          size={14}
-                          strokeWidth={1.8}
-                          className="shrink-0 text-[var(--cmd-palette-item-meta)]"
-                        />
-                        <span className="truncate">
-                          {t('ccAgent.sidebar.addProjectRemote', { defaultValue: '远程连接' })}
-                        </span>
+                        <SoloProjectActionLabel action="remote" iconClassName="text-[var(--cmd-palette-item-meta)]" />
                       </DropdownMenuItem>
                     )}
                   </DropdownMenuContent>

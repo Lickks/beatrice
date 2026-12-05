@@ -1,7 +1,7 @@
 /**
  * awbImportLocalProject —— 把本机目录上传成全新 AWB Server 工作区。
  *
- * 侧栏「新建项目」与新会话下拉「选择其他项目文件夹」共用这条链路:选目录 →
+ * Solo 侧栏、新建对话和快捷询问里的「打开文件夹」共用这条链路:选目录 →
  * 鉴权检查 → 进度 toast → testConnection → importLocalFolderAsWorkspace。
  * 上传成功后只回 imported 结果,**是否建会话 / 绑草稿由调用方决定**(侧栏建
  * session 跳会话页;新会话把草稿绑到新建工作区留在创建页)。
