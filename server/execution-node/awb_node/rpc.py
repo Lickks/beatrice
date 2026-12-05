@@ -991,6 +991,7 @@ class RpcRouter:
         root = Path(ctx.operator.personal_root).resolve() / "workspaces"
         path = Path(workspace.path).resolve()
         return (path.parent == root and path.name == workspace.name
+                and (ctx.workspace_target is None or workspace.name == ctx.workspace_target)
                 and workspace.name not in ctx.workspace_denied and not is_team_chat_workspace(workspace.name))
 
     def _workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:

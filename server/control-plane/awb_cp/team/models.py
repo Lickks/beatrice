@@ -24,6 +24,8 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Double,
+    ForeignKey,
+    LargeBinary,
     Index,
     Integer,
     String,
@@ -31,7 +33,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.mysql import MEDIUMTEXT
+from sqlalchemy.dialects.mysql import MEDIUMTEXT, VARBINARY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from awb_cp.avatar_store import AvatarText
@@ -773,6 +775,23 @@ class TeamRun(ControlBase):
     completed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     last_seen_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamRunWorkspaceFact(ControlBase):
+    """Run-derived authorization inputs. Project grants and relationship targets stay live."""
+
+    __tablename__ = "team_run_workspace_facts"
+    __table_args__ = (
+        Index("idx_team_workspace_facts_lookup", "employee_id", "kind", "value", "run_id"),
+        Index("idx_team_workspace_facts_run", "run_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ID, ForeignKey("team_runs.id", ondelete="CASCADE"), nullable=False)
+    employee_id: Mapped[str] = _id()
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    value: Mapped[bytes] = mapped_column(LargeBinary(256).with_variant(VARBINARY(256), "mysql"), nullable=False)
 
 
 class TeamRunMessage(ControlBase):

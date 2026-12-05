@@ -681,15 +681,18 @@ def _managed_workspace(session: Session, employee_id: str, actor_id: str) -> tm.
         return employee
     hidden = project_access.hidden_projects(session, employee.space_id, project_access.member(actor_id))
     if hidden:
-        runs = session.scalars(select(tm.TeamRun).where(tm.TeamRun.employee_id == employee_id))
-        if any(not hidden.isdisjoint(project_access.run_projects(session, run)) for run in runs):
+        from awb_cp.team.workspace_facts import has_hidden_run
+
+        if has_hidden_run(session, employee_id, hidden):
             raise TeamForbidden("you do not have access to this workspace", "team_employee_workspace_forbidden")
     return employee
 
 
-def _workspace_visibility(session: Session, employee: tm.TeamEmployee, actor_id: str) -> tuple[frozenset[str], bool]:
+def _workspace_visibility(
+    session: Session, employee: tm.TeamEmployee, actor_id: str, *, workspace: str | None = None,
+) -> tuple[frozenset[str], bool]:
     if has_full_employee_workspace_access(session, employee, actor_id):
-        return project_access.employee_workspace_scope(session, employee)
+        return project_access.employee_workspace_scope(session, employee, workspace=workspace)
     return project_access.private_workspace_scope(session, employee.user_id)
 
 
@@ -1733,6 +1736,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                              authorization: str | None = Header(default=None)):
         node_id = authenticate_node(ctx, request, authorization)
         actor = body.get("actor_id")
+        workspace = body.get("workspace")
+        if "workspace" in body and (not isinstance(workspace, str) or not workspace):
+            return ok({"allowed": False})
         with ctx.session() as session:
             assigned = session.get(cm.UserNodeAssignment, employee_id)
             if not isinstance(actor, str) or assigned is None or assigned.node_id != node_id:
@@ -1741,7 +1747,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 row = _managed_workspace(session, employee_id, actor)
             except (TeamNotFound, TeamForbidden):
                 return ok({"allowed": False})
-            blocked, ssh_denied = _workspace_visibility(session, row, actor)
+            blocked, ssh_denied = _workspace_visibility(session, row, actor, workspace=workspace)
+            if workspace is not None:
+                blocked = blocked & {workspace}
             return ok({"allowed": True, "blocked_workspaces": sorted(blocked), "ssh_denied": ssh_denied,
                        "shared_home": has_full_employee_workspace_access(session, row, actor)})
 

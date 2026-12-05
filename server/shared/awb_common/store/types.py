@@ -99,6 +99,7 @@ class AuthContext:
     #: 拿工位票代数字员工操作的人；空 = operator 本人的票
     actor_id: str = ""
     workspace_denied: frozenset[str] = frozenset()
+    workspace_target: str | None = None
     workspace_ssh_denied: bool = False
     workspace_shared_home: bool = False
     transfer_root: str | None = None

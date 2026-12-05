@@ -222,6 +222,11 @@ def test_management_workspace_excludes_private_chat_locations() -> None:
     check = f"/team/node/v1/employees/{employee}/workspace-permission"
     result = h.client.post(check, headers=h.default_node["headers"], json={"actor_id": bob["id"]}).json()["result"]
     assert result == {"allowed": True, "blocked_workspaces": [legacy], "ssh_denied": False, "shared_home": False}
+    for workspace, denied in ((legacy, [legacy]), ("team-acme-1", [])):
+        response = h.client.post(check, headers=h.default_node["headers"],
+                                 json={"actor_id": bob["id"], "workspace": workspace})
+        assert response.status_code == 200, response.text
+        assert response.json()["result"]["blocked_workspaces"] == denied
 
 
 def test_workspace_permission_follows_project_changes_after_a_run() -> None:

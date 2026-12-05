@@ -20,3 +20,16 @@ SET @stmt := IF(EXISTS (
 PREPARE stmt FROM @stmt;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- 工位权限索引。控制面首次启动时从历史运行回填，并在同一事务标记 schema 15。
+CREATE TABLE IF NOT EXISTS team_run_workspace_facts (
+	id INTEGER NOT NULL AUTO_INCREMENT,
+	run_id VARCHAR(64) NOT NULL,
+	employee_id VARCHAR(64) NOT NULL,
+	kind VARCHAR(24) NOT NULL,
+	value VARBINARY(256) NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES team_runs (id) ON DELETE CASCADE,
+	KEY idx_team_workspace_facts_lookup (employee_id, kind, value, run_id),
+	KEY idx_team_workspace_facts_run (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

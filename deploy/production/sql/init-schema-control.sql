@@ -761,6 +761,19 @@ CREATE TABLE IF NOT EXISTS team_github_installations (
 	KEY idx_team_github_installation (installation_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_github_repository_connections (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	repository_id BIGINT NOT NULL,
+	repository VARCHAR(512) NOT NULL,
+	credentials TEXT NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	checked_at VARCHAR(40),
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_space_repository UNIQUE (space_id, repository_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_github_setups (
 	id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,
@@ -1687,6 +1700,18 @@ CREATE TABLE IF NOT EXISTS team_workflows (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_workflows_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_run_workspace_facts (
+	id INTEGER NOT NULL AUTO_INCREMENT,
+	run_id VARCHAR(64) NOT NULL,
+	employee_id VARCHAR(64) NOT NULL,
+	kind VARCHAR(24) NOT NULL,
+	value VARBINARY(256) NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES team_runs (id) ON DELETE CASCADE,
+	KEY idx_team_workspace_facts_lookup (employee_id, kind, value, run_id),
+	KEY idx_team_workspace_facts_run (run_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- END TEAM TABLES

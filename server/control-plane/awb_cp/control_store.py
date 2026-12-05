@@ -31,7 +31,7 @@ from awb_cp.team import models as _team_models  # noqa: F401 - 注册 Team 表�
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 #: 迁移还没冻结账号的阶段：这时用户照常在源节点上用。
 MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
@@ -455,7 +455,14 @@ class ControlStore:
                     text("CREATE UNIQUE INDEX uq_control_users_ldap_username ON users (ldap_username)")
                 )
         self._capitalize_default_display_names()
+        from awb_cp.team import workspace_facts
+
         with self._session() as session:
+            current_version = session.scalar(
+                select(m.SchemaMeta.version).where(m.SchemaMeta.component == "control-plane").with_for_update()
+            )
+            if current_version is None or current_version < 15:
+                workspace_facts.backfill(session)
             upsert(
                 session,
                 m.SchemaMeta,

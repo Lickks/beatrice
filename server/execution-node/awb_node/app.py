@@ -634,7 +634,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     )
     app.state.slow_rpc_executor = slow_rpc_executor
 
-    def _execution_auth(authorization: str | None, *, allow_workspace: bool = False) -> AuthContext:
+    def _execution_auth(
+        authorization: str | None, *, allow_workspace: bool = False, directory_key: str | None = None,
+    ) -> AuthContext:
         if verifier is None or not node_id:
             raise HTTPException(status_code=503, detail={"error": "node token verifier is not configured", "code": "auth_node_unconfigured"})
         auth = authenticate(
@@ -648,6 +650,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             projection_revision=projections.revision,
             projection_epoch=projections.epoch,
         )
+        if directory_key and auth.actor_id and auth.operator is not None:
+            workspace = store.get_workspace(auth.operator, directory_key)
+            # Pin the response to the resolved name. A concurrently re-registered
+            # name or ID must also pass the node's subsequent workspace check.
+            if workspace is not None:
+                auth.workspace_target = workspace.name
         _check_workspace_permission(auth)
         return auth
 
@@ -660,8 +668,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             runner = getattr(app.state, "team_runner", None)
             cp = runner.cp if runner is not None else CPClient(settings, resolve_node_credential(settings, create=False))
             # 投影的 name 保存控制面账号 ID，id 是节点为本地 operator 生成的主键。
-            result = cp.post(f"/node/v1/employees/{auth.operator.name}/workspace-permission",
-                             {"actor_id": auth.actor_id}, timeout=3)
+            body = {"actor_id": auth.actor_id}
+            if auth.workspace_target is not None:
+                body["workspace"] = auth.workspace_target
+            result = cp.post(f"/node/v1/employees/{auth.operator.name}/workspace-permission", body, timeout=3)
         except Exception as error:
             raise HTTPException(status_code=503, detail={"code": "auth_workspace_check_unavailable"}) from error
         if not isinstance(result, dict) or result.get("allowed") is not True:
@@ -1234,8 +1244,14 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             },
         )
 
+    def rpc_auth(payload: RpcBody, authorization: str | None = Header(default=None)) -> AuthContext:
+        params = payload.params or {}
+        key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        return _execution_auth(authorization, allow_workspace=True,
+                               directory_key=key if payload.method == "fs_list" else None)
+
     @app.post("/rpc")
-    async def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(workspace_auth)) -> Any:
+    async def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(rpc_auth)) -> Any:
         if ctx.actor_id and (payload.method not in WORKSPACE_TICKET_RPC_METHODS
                              or ctx.workspace_ssh_denied and _is_ssh_rpc_method(payload.method)):
             return _error(RpcError("this method is not available with a workspace ticket", "auth_workspace_scope", 403))

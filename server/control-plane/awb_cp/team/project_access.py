@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from sqlalchemy import and_, exists, false, or_, select, true
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session
 
-from awb_common.store.types import is_team_chat_workspace
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE, ACTOR_MEMBER, ROLE_GUEST, RunIdentity, TeamNotFound, can_view_employee, unblock_issue_ids,
@@ -161,34 +160,48 @@ def chat_project(session: Session, chat: tm.TeamChat | None, principals: Princip
     return chat.project_id if allows(session, chat.space_id, chat.project_id, bound) else None
 
 
-def run_projects(session: Session, run: tm.TeamRun) -> set[str]:
-    """运行可能读取所在项目、父任务项目，以及派发时已注入的项目。"""
+def run_project_references(run: tm.TeamRun) -> dict[str, set[str]]:
+    """Separate recorded project IDs from relationships that can still move."""
     context = run.context_json or {}
     projects = set(context.get("access_project_ids") or ())
     dispatch = context.get("chat_dispatch") or {}
     if project_id := (dispatch.get("workspace") or {}).get("project_id"):
         projects.add(project_id)
-    if run.issue_id:
-        issue = session.get(tm.TeamIssue, run.issue_id)
+    issues = {run.issue_id} if run.issue_id else set()
+    if run.kind == "quick_create":
+        if parent_id := context.get("parent_issue_id"):
+            issues.add(parent_id)
+        if project_id := context.get("project_id"):
+            projects.add(project_id)
+    mr_id = context.get("merge_request_id")
+    return {
+        "project": projects,
+        "issue": issues,
+        "autopilot": {run.autopilot_run_id} if run.autopilot_run_id else set(),
+        "merge_request": {mr_id} if run.kind == "goal" and context.get("goal_role") == "review_merge"
+        and isinstance(mr_id, str) else set(),
+    }
+
+
+def run_projects(session: Session, run: tm.TeamRun) -> set[str]:
+    """运行可能读取所在项目、父任务项目，以及派发时已注入的项目。"""
+    refs = run_project_references(run)
+    projects = refs["project"]
+    for issue_id in refs["issue"]:
+        issue = session.get(tm.TeamIssue, issue_id)
         if issue and issue.project_id:
             projects.add(issue.project_id)
-    if run.autopilot_run_id:
-        record = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+    for record_id in refs["autopilot"]:
+        record = session.get(tm.TeamAutopilotRun, record_id)
         autopilot = session.get(tm.TeamAutopilot, record.autopilot_id) if record else None
         if record and isinstance(record.project_scope_json, list):
             projects.update(record.project_scope_json)
         if autopilot and autopilot.project_id:
             projects.add(autopilot.project_id)
-    if run.kind == "goal" and context.get("goal_role") == "review_merge":
-        mr_id = context.get("merge_request_id")
-        mr = session.get(tm.TeamMergeRequest, mr_id) if isinstance(mr_id, str) and mr_id else None
+    for mr_id in refs["merge_request"]:
+        mr = session.get(tm.TeamMergeRequest, mr_id)
         if mr is not None and mr.space_id == run.space_id:
             projects.add(mr.project_id)
-    if run.kind == "quick_create":
-        parent_id = context.get("parent_issue_id")
-        parent = session.get(tm.TeamIssue, parent_id) if parent_id else None
-        projects.update(project_id for project_id in (context.get("project_id"), parent.project_id if parent else None)
-                        if project_id)
     return projects
 
 
@@ -255,28 +268,14 @@ def allows_blob(session: Session, blob: tm.TeamBlob, principals: Principals, *,
 
 def private_workspace_scope(session: Session, employee_id: str) -> tuple[frozenset[str], bool]:
     """历史私聊可能用过项目目录。文件留在原处供会话恢复，管理工位排除这些目录。"""
-    legacy = set()
-    svn = False
-    runs = session.scalars(select(tm.TeamRun).options(
-        load_only(tm.TeamRun.work_dir, tm.TeamRun.context_json, tm.TeamRun.lock_key)
-    ).where(tm.TeamRun.employee_id == employee_id, tm.TeamRun.chat_id.is_not(None)))
-    for run in runs:
-        context = run.context_json or {}
-        spec = (context.get("chat_dispatch") or {}).get("workspace") or {}
-        name = spec.get("workspace")
-        if name and not is_team_chat_workspace(name):
-            legacy.add(name)
-        parts = str(run.work_dir or "").split("/workspaces/", 1)
-        if len(parts) == 2:
-            name = parts[1].split("/", 1)[0]
-            if name and not is_team_chat_workspace(name):
-                legacy.add(name)
-        if spec.get("type") == "svn" or (run.lock_key or "").startswith("svn:") or context.get("svn"):
-            svn = True
-    return frozenset(legacy), svn
+    from awb_cp.team.workspace_facts import private_scope
+
+    return private_scope(session, employee_id)
 
 
-def employee_workspace_scope(session: Session, employee: tm.TeamEmployee) -> tuple[frozenset[str], bool]:
+def employee_workspace_scope(
+    session: Session, employee: tm.TeamEmployee, *, workspace: str | None = None,
+) -> tuple[frozenset[str], bool]:
     """工位完整权限依照员工的项目授权，并始终排除历史私聊目录。"""
     blocked, ssh_denied = private_workspace_scope(session, employee.user_id)
     hidden = hidden_projects(session, employee.space_id, member(employee.owner_id))
@@ -290,20 +289,10 @@ def employee_workspace_scope(session: Session, employee: tm.TeamEmployee) -> tup
     )):
         name = resource_workspace(resource)
         denied.update((name, public_workspace_name(name, blocked)))
-    for run in session.scalars(select(tm.TeamRun).where(
-        tm.TeamRun.employee_id == employee.user_id, tm.TeamRun.chat_id.is_(None)
-    )):
-        if hidden.isdisjoint(run_projects(session, run)):
-            continue
-        name = (run.context_json or {}).get("runtime_workspace")
-        if name:
-            denied.add(name)
-        parts = str(run.work_dir or "").split("/workspaces/", 1)
-        if len(parts) == 2:
-            denied.add(parts[1].split("/", 1)[0])
-        if (run.lock_key or "").startswith("svn:") or (run.context_json or {}).get("svn"):
-            ssh_denied = True
-    return frozenset(denied), ssh_denied
+    from awb_cp.team.workspace_facts import project_scope
+
+    project_workspaces, project_ssh_denied = project_scope(session, employee.user_id, hidden, workspace)
+    return frozenset(denied | project_workspaces), ssh_denied or project_ssh_denied
 
 
 def legacy_chat_memory(session: Session, employee_id: str, scope: str) -> bool:
