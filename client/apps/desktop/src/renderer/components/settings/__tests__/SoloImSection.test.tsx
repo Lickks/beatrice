@@ -22,7 +22,18 @@ vi.mock('@/components/new-chat/PermissionSelector', () => ({
     ariaContext: string; onPermissionModeChange(value: string): void;
   }) => <button aria-label={ariaContext} onClick={() => onPermissionModeChange('bypassPermissions')}>Permission</button>,
 }));
-vi.mock('@/components/awb/AwbCreateProjectDialog', () => ({ AwbCreateProjectDialog: () => null }));
+const { importFolder } = vi.hoisted(() => ({
+  importFolder: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock('@/lib/awbImportLocalProject', () => ({ importLocalProjectToAwb: importFolder }));
+vi.mock('@/components/awb/AwbCreateProjectDialog', () => ({
+  AwbCreateProjectDialog: ({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) =>
+    open ? <button onClick={() => onOpenChange(false)}>Close blank project</button> : null,
+}));
+vi.mock('../AwbSshBrowseDialog', () => ({
+  AwbSshBrowseDialog: ({ open, hosts }: { open: boolean; hosts: { id: string }[] }) =>
+    open ? <p>SSH hosts: {hosts.map(({ id }) => id).join(', ')}</p> : null,
+}));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: async () => true }),
 }));
@@ -120,4 +131,37 @@ it('copies the one-time message only when requested from the connected platform 
   await screen.findByText('solo.bindingCopied');
   expect(pairing).toHaveBeenCalledWith('tchi_test');
   expect(writeText).toHaveBeenCalledWith('/bind test-message');
+});
+
+it('offers all three Solo project actions from Project and Model settings', async () => {
+  const rpc = vi.fn(async () => ({ hosts: [{ id: 'ssh-host' }] }));
+  vi.stubGlobal('electronAPI', {
+    awb: { rpc },
+    soloIm: { settings: async () => ({
+      platforms: [{ type: 'weaver', fields: [], callback_url: '' }],
+      projects: [], connections: [],
+    }) },
+  });
+  render(<MemoryRouter><SoloImSection /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'solo.routing' }));
+  const openMenu = async () => {
+    fireEvent.keyDown(screen.getByRole('button', { name: 'solo.addProject' }), { key: 'ArrowDown' });
+    return await screen.findAllByRole('menuitem');
+  };
+
+  const menu = await openMenu();
+  expect(menu.map(item => item.textContent)).toEqual([
+    'ccAgent.sidebar.blankProject.title',
+    'ccAgent.sidebar.addProjectLocal',
+    'ccAgent.sidebar.addProjectRemote',
+  ]);
+  fireEvent.click(menu[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Close blank project' }));
+
+  fireEvent.click((await openMenu())[1]);
+  expect(importFolder).toHaveBeenCalledOnce();
+
+  fireEvent.click((await openMenu())[2]);
+  expect(await screen.findByText('SSH hosts: ssh-host')).toBeTruthy();
+  expect(rpc).toHaveBeenCalledWith('ssh_host_list', {});
 });

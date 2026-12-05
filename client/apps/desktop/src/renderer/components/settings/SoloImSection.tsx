@@ -7,9 +7,16 @@ import { FormField } from '@/components/ui/form-field';
 import { ModelSelector } from '@/components/new-chat/ModelSelector';
 import { PermissionSelector } from '@/components/new-chat/PermissionSelector';
 import { AwbCreateProjectDialog } from '@/components/awb/AwbCreateProjectDialog';
+import { SoloProjectActionLabel } from '@/components/awb/SoloProjectActionLabel';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { AwbSshBrowseDialog } from './AwbSshBrowseDialog';
+import { parseAwbSshBrowseHosts, type AwbSshBrowseHost } from './awbSshBrowse';
 import { cn } from '@/lib/utils';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { ChannelMark, ConnectionChip } from '@/features/team/channels/ChannelParts';
+import { importLocalProjectToAwb } from '@/lib/awbImportLocalProject';
+import { toast } from '@/lib/toast';
+import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { isImDefaultEffort } from '../../../shared/imDefaultSettings';
@@ -302,9 +309,33 @@ function ProjectSettings({ projects, preferences, save }: {
   save(value: SoloImProjectPreference): Promise<void>;
 }) {
   const { t } = useTranslation('teamChannels');
+  const { t: common } = useTranslation();
+  const navigate = useNavigate();
   const claude = useAwbRemoteCatalog(undefined, 'claude-code');
   const codex = useAwbRemoteCatalog(undefined, 'codex');
   const [createProject, setCreateProject] = useState(false);
+  const [sshHosts, setSshHosts] = useState<AwbSshBrowseHost[] | null>(null);
+
+  async function openFolder() {
+    const result = await importLocalProjectToAwb(common);
+    if (!result.ok && result.message) toast.error(result.message);
+  }
+
+  async function openRemote() {
+    try {
+      const response = await window.electronAPI.awb.rpc('ssh_host_list', {});
+      const hosts = parseAwbSshBrowseHosts((response as { result?: unknown } | null)?.result ?? response);
+      if (hosts.length === 0) {
+        toast.warning(common('ccAgent.draft.noSshHostsYet'));
+        navigate('/settings?tab=remote-control');
+        return;
+      }
+      setSshHosts(hosts);
+    } catch {
+      toast.error(common('ccAgent.draft.sshHostListFailed'));
+    }
+  }
+
   const rows = [{ path: DIALOGUE, name: t('solo.dialogue'), description: t('solo.dialogueDescription') },
     ...projects.filter(project => project.path !== DIALOGUE).map(project => ({ ...project, description: project.path }))];
 
@@ -319,8 +350,32 @@ function ProjectSettings({ projects, preferences, save }: {
             }} save={save} />
         ))}
       </div>
-      <div><Button variant="secondary" onClick={() => setCreateProject(true)}><Plus size={14} />{t('solo.addProject')}</Button></div>
-      <AwbCreateProjectDialog open={createProject} onOpenChange={setCreateProject} onCreated={() => setCreateProject(false)} />
+      <div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="secondary"><Plus size={14} />{t('solo.addProject')}</Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" sideOffset={4} className="min-w-[180px]">
+            <DropdownMenuItem onSelect={() => setCreateProject(true)} className="h-8 gap-2">
+              <SoloProjectActionLabel action="create" />
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void openFolder()} className="h-8 gap-2">
+              <SoloProjectActionLabel action="open" />
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void openRemote()} className="h-8 gap-2">
+              <SoloProjectActionLabel action="remote" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <AwbCreateProjectDialog open={createProject} onOpenChange={setCreateProject} />
+      <AwbSshBrowseDialog
+        open={sshHosts !== null}
+        host={null}
+        hosts={sshHosts ?? []}
+        onOpenChange={(open) => { if (!open) setSshHosts(null); }}
+        onAdded={refreshKnownAwbProjects}
+      />
     </div>
   );
 }

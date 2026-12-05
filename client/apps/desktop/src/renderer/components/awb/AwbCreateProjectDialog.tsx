@@ -7,7 +7,7 @@ import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (workingDir: string) => void;
+  onCreated?: (workingDir: string) => void;
 }
 
 /** 创建 Server 工作区，不启动引擎；引擎和模型留给新任务页选择。 */
@@ -59,7 +59,7 @@ export function AwbCreateProjectDialog({ open, onOpenChange, onCreated }: Props)
     busy.current = false;
     setPending(false);
     onOpenChange(false);
-    onCreated(`awb://${trimmed}`);
+    onCreated?.(`awb://${trimmed}`);
   };
 
   return (
