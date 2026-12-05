@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -685,7 +686,12 @@ export async function removeProject(page, name) {
 }
 
 /** dev 实例的 userData 目录。 */
-export const USER_DATA = process.env.ACC_USER_DATA ?? `${process.env.APPDATA}/Beatrice-dev`;
+const appData = process.platform === 'win32'
+  ? process.env.APPDATA ?? path.join(homedir(), 'AppData', 'Roaming')
+  : process.platform === 'darwin'
+    ? path.join(homedir(), 'Library', 'Application Support')
+    : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), '.config');
+export const USER_DATA = process.env.ACC_USER_DATA ?? path.join(appData, 'Beatrice-dev');
 
 /** 预设下一次原生「打开文件 / 文件夹」框的结果（dev 版读到即删，只生效一次）。 */
 export function presetOpenDialog(filePaths) {

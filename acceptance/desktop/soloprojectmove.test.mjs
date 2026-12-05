@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  WEEKLY, SSH_BASE, SSH_HOST, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
+  WEEKLY, SSH_BASE, SSH_HOST, USER_DATA, acc, accName, after, app, chooseEngine, choosePermission, chooseTestModel,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureSshProject, go, node,
   openNewDraftForProject, presetOpenDialog, sendChatMessage, sessionRow, sidebarProject, sshProjectRow,
   test, waitProjectInSidebar, waitSessionIdle,
@@ -32,8 +32,11 @@ for (const engine of ['Claude Code', 'Codex']) {
           for (const project of targetKind === 'AWB' ? [origin, target] : [origin]) {
             await api.must('workspace_create', { name: project });
             created.push(project);
-            await waitProjectInSidebar(page, project);
           }
+          // The fixture API bypasses the desktop workspace-changed event.
+          await go(page, '#/cc-agent/new');
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          for (const project of created) await waitProjectInSidebar(page, project);
           await openNewDraftForProject(page, origin, { worktree: null });
           originalEngine = await currentEngine(page);
           await chooseEngine(page, engine === 'Claude Code' ? 'Claude' : engine);
@@ -123,19 +126,20 @@ for (const engine of ['Claude Code', 'Codex']) {
             });
           }
         } finally {
+          if (targetKind === '本机文件夹') rmSync(join(USER_DATA, 'acc-dialog-response.json'), { force: true });
           if (localFixture) rmSync(localFixture, { recursive: true, force: true });
           await closeMenus(page);
           if (id) await deleteSession(page, id);
-          if (originalEngine) {
-            await go(page, '#/cc-agent/new');
-            await chooseEngine(page, originalEngine);
-          }
           if (createsTarget) {
             const list = await api.must('workspace_list');
             if ((list.workspaces ?? list).some(workspace => workspace.name === target)) created.push(target);
           }
           for (const project of created.reverse()) {
             await api.must('workspace_delete', { name: project, confirm_name: project });
+          }
+          if (originalEngine) {
+            await go(page, '#/cc-agent/new');
+            await chooseEngine(page, originalEngine);
           }
         }
       });
