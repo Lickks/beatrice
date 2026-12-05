@@ -4496,7 +4496,7 @@ interface ElectronAPI {
         target: string,
       ) => Promise<
         | { ok: true; patch: { workingDir: string; remoteHostId: string } }
-        | { ok: false; reason: 'busy' | 'attached' | 'unavailable' | 'unconfirmed' }
+        | { ok: false; reason: 'busy' | 'attached' | 'unavailable' | 'unconfirmed' | 'bindingMissing' | 'historyUnavailable' }
       >;
       touchUserSend: (id: string, atMs?: number) => Promise<void>;
       /** 置顶段切到卡片模式才生成/回填任务摘要。 */

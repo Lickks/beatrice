@@ -77,6 +77,22 @@ for (const engine of ['Claude Code', 'Codex']) {
           await stream.getByText('MOVE_READY', { exact: true }).waitFor({ timeout: 90_000 });
           await waitSessionIdle(page, id);
 
+          let originalBinding;
+          if (targetKind === '对话') {
+            originalBinding = await page.evaluate(async sessionId => {
+              const response = await window.electronAPI.localDb.sessions.get(sessionId);
+              const row = response?.data ?? response;
+              return row.awbSessionId ?? row.sdkSessionId?.match(/^awb:(.+)$/)?.[1];
+            }, id);
+            assert.ok(originalBinding, '测试会话已有服务端绑定');
+            const serverSession = await api.must('session_get', { session_id: originalBinding });
+            assert.ok(serverSession.resume_id, '服务端已记录原生续聊 ID');
+            const proof = await api.must('session_move_find_binding', {
+              desktop_id: id, source: origin, engine: serverSession.engine, resume_id: serverSession.resume_id,
+            });
+            assert.equal(proof.binding?.id, originalBinding);
+          }
+
           const row = sessionRow(page, id).first();
           const openMoveMenu = async () => {
             await row.click({ button: 'right' });
@@ -131,6 +147,10 @@ for (const engine of ['Claude Code', 'Codex']) {
             return (response?.data ?? response)?.workingDir === expected;
           }, { id, expected }, { timeout: 30_000 });
           assert.ok(page.url().includes(`/cc-agent/${id}`), '移动后仍在同一会话');
+          if (originalBinding) {
+            const serverSession = await api.must('session_get', { session_id: originalBinding });
+            assert.equal(serverSession.workspace_name, 'default', '移动沿用核对得到的原服务端会话');
+          }
           if (targetKind === '本机文件夹') {
             const file = await api.must('fs_read', { workspace: target, path: 'imported.txt' });
             assert.equal(file.content, 'Selected from the move menu');

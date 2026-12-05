@@ -25,9 +25,12 @@ def test_move_preserves_solo_binding_and_is_idempotent(tmp_path, monkeypatch, en
         lambda *args: prepared.append(args),
     )
     context = AuthContext(kind="operator", operator=operator)
-    request = {"session_id": session["id"], "source": source.name, "target": target.name, "observe_only": False}
+    request = {"session_id": session["id"], "source": source.name, "target": target.name, "observe_only": False, "expected_resume_id": native_id}
 
     assert router.session_move_workspace(context, {**request, "observe_only": True})["workspace_name"] == source.name
+    assert not prepared
+    with pytest.raises(RpcError, match="resume identity changed"):
+        router.session_move_workspace(context, {**request, "expected_resume_id": "replaced-native-id"})
     assert not prepared
     assert router.session_move_workspace(context, request)["workspace_name"] == target.name
     assert router.session_move_workspace(context, request)["workspace_name"] == target.name
@@ -36,6 +39,37 @@ def test_move_preserves_solo_binding_and_is_idempotent(tmp_path, monkeypatch, en
     assert store.get_session(operator, session["id"])["resume_id"] == native_id
     assert len(store.list_sessions(operator)) == 1
 
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_legacy_binding_is_exact_and_scoped(tmp_path, engine):
+    store = sqlite_node_store(tmp_path)
+    alice = store.create_operator("alice", "Alice")
+    bob = store.create_operator("bob", "Bob")
+    workspace = store.create_workspace(alice, "source")
+    other_workspace = store.create_workspace(alice, "other")
+    bob_workspace = store.create_workspace(bob, "source")
+    router = RpcRouter(store)
+    ctx = AuthContext(kind="operator", operator=alice)
+    request = dict(desktop_id="desktop-task", source=workspace.name, engine=engine, resume_id="native-id")
+
+    def create(owner, project):
+        session = store.create_session(owner, project, title=request["desktop_id"], engine=engine)
+        store.update_session(session["id"], resume_id=request["resume_id"], operator_id=owner.id)
+        return session["id"]
+
+    create(bob, bob_workspace)
+    create(alice, other_workspace)
+    assert router.session_move_find_binding(ctx, request) == {"binding": None}
+    sid = create(alice, workspace)
+    assert router.session_move_find_binding(ctx, request) == {"binding": {"id": sid, "idle": True}}
+    assert router.session_move_find_binding(ctx, {**request, "resume_id": "other-id"}) == {"binding": None}
+    with pytest.raises(RpcError, match="requires the Solo account"):
+        router.session_move_find_binding(AuthContext(kind="operator", operator=alice, actor_id=bob.id), request)
+    store.update_session(sid, status="running", operator_id=alice.id)
+    assert router.session_move_find_binding(ctx, request) == {"binding": {"id": sid, "idle": False}}
+    create(alice, workspace)
+    assert router.session_move_find_binding(ctx, request) == {"binding": None}
 
 def test_move_rejects_another_operators_session(tmp_path):
     store = sqlite_node_store(tmp_path)
@@ -48,7 +82,7 @@ def test_move_rejects_another_operators_session(tmp_path):
     with pytest.raises(RpcError, match="session not found"):
         router.session_move_workspace(
             AuthContext(kind="operator", operator=bob),
-            {"session_id": session["id"], "source": "source", "target": "target", "observe_only": True},
+            {"session_id": session["id"], "source": "source", "target": "target", "observe_only": True, "expected_resume_id": None},
         )
 
 

@@ -66,7 +66,7 @@ PLATFORM_RPC_METHODS = frozenset({
     "claude_subscription_usage", "codex_subscription_usage", "operator_usage", "quota_status",
     "client_log_upload", "image_tool_attach",
     "issue_list", "issue_get", "issue_create",
-    "session_create", "session_get", "session_set_resume", "session_set_engine",
+    "session_create", "session_get", "session_set_resume", "session_set_engine", "session_move_find_binding",
     "ccmgr_status", "ccmgr_ensure", "codex_status",
     # 经本人 helper（operator 身份）操作远端主机，不碰本机 operator 目录
     "ssh_fs_list", "ssh_fs_tree", "ssh_fs_stat", "ssh_fs_read", "ssh_fs_read_chunk", "ssh_fs_write",
@@ -234,6 +234,7 @@ class RpcRouter:
             "session_create": self.session_create,
             "session_get": self.session_get,
             "session_move_workspace": self.session_move_workspace,
+            "session_move_find_binding": self.session_move_find_binding,
             "session_interrupted_resume_candidates": self.session_interrupted_resume_candidates,
             "session_set_resume": self.session_set_resume,
             "session_set_engine": self.session_set_engine,
@@ -1334,6 +1335,30 @@ class RpcRouter:
             raise RpcError("session not found", "not_found", 404)
         return s
 
+    def session_move_find_binding(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        operator = ctx.operator
+        assert operator is not None
+        if (ctx.actor_id or ctx.workspace_target is not None or ctx.workspace_denied
+                or ctx.workspace_ssh_denied or ctx.workspace_shared_home or ctx.transfer_root is not None):
+            raise RpcError("workspace move requires the Solo account", "forbidden", 403)
+        title, source, engine, resume = (params.get(key) for key in ("desktop_id", "source", "engine", "resume_id"))
+        if (not all(isinstance(v, str) and 0 < len(v) <= 128 for v in (title, source, engine, resume))
+                or engine not in VALID_ENGINES or len(title) > 48 or title.startswith("[team]")
+                or is_team_chat_workspace(source)):
+            raise RpcError("invalid legacy Solo session identity", "bad_params")
+        normalize = normalize_codex_resume_id if engine == ENGINE_CODEX else normalize_claude_resume_id
+        if normalize(resume) != resume:
+            raise RpcError("invalid legacy Solo resume ID", "bad_params")
+        workspace = self.store.get_workspace(operator, source)
+        if not workspace or workspace.name != source or not self._workspace_visible(ctx, workspace):
+            return {"binding": None}
+        binding = self.store.find_solo_move_binding(operator, workspace, title, engine, resume)
+        if not binding:
+            return {"binding": None}
+        sid, status = binding
+        return {"binding": {"id": sid, "idle": status == "idle"}}
+
     def session_move_workspace(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         from awb_node.session.solo_move import MoveUnavailable, prepare_native_history
 
@@ -1348,6 +1373,10 @@ class RpcRouter:
         observe_only = params.get("observe_only")
         if not isinstance(observe_only, bool):
             raise RpcError("observe_only must be a boolean", "bad_params")
+        expected_resume = params.get("expected_resume_id")
+        if ("expected_resume_id" not in params or
+                (expected_resume is not None and not (isinstance(expected_resume, str) and 0 < len(expected_resume) <= 128))):
+            raise RpcError("expected_resume_id must be a resume ID or null", "bad_params")
         if source == target:
             raise RpcError("select another project", "bad_params")
 
@@ -1366,6 +1395,8 @@ class RpcRouter:
             target_path = self._workspace_root(ctx, {"workspace": target})
             if session["workspace_id"] == target_row.id:
                 return {"id": sid, "workspace_name": target}
+            if expected_resume is not None and session["resume_id"] != expected_resume:
+                raise RpcError("session resume identity changed", "session_move_identity_changed", 409)
             if session["workspace_name"] != source or session["status"] != "idle":
                 raise RpcError("session route changed or is busy", "session_move_conflict", 409)
             source_path = self._workspace_root(ctx, {"workspace": source})

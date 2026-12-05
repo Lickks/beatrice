@@ -39,6 +39,16 @@ export async function moveSessionToProject(
         : 'ccAgent.sidebar.sessionMenu.moveToProjectAttachedBlocked'));
       return null;
     }
+    const reasonKey = {
+      bindingMissing: 'ccAgent.sidebar.sessionMenu.moveBindingMissing',
+      historyUnavailable: 'ccAgent.sidebar.sessionMenu.moveHistoryUnavailable',
+      unconfirmed: 'ccAgent.sidebar.sessionMenu.moveUnconfirmed',
+      unavailable: null,
+    }[result.reason];
+    if (reasonKey) {
+      toast.error(t(reasonKey));
+      return null;
+    }
   } catch {
     if (!isDataOwnerGenerationCurrent(owner)) return null;
   }

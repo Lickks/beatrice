@@ -80,6 +80,28 @@ class SessionMixin:
             )
         return self.get_session(operator, sid)  # type: ignore[return-value]
 
+    def find_solo_move_binding(
+        self, operator: Operator, workspace: Workspace, title: str, engine: str, resume_id: str,
+    ) -> tuple[str, str] | None:
+        stmt = select(
+            SessionRow.id, SessionRow.status, SessionRow.title, SessionRow.engine, SessionRow.resume_id,
+        ).where(
+            SessionRow.operator_id == operator.id,
+            SessionRow.workspace_id == workspace.id,
+            SessionRow.title == title,
+            SessionRow.engine == engine,
+            SessionRow.resume_id == resume_id,
+        ).limit(2)
+        with self._session() as db:
+            rows = db.execute(stmt).all()
+        # SQL collation can match unequal spellings. Require one exact candidate.
+        if len(rows) != 1:
+            return None
+        sid, status, stored_title, stored_engine, stored_resume = rows[0]
+        if (stored_title, stored_engine, stored_resume) != (title, engine, resume_id):
+            return None
+        return sid, status
+
     def list_sessions(self, operator: Operator) -> list[dict[str, Any]]:
         stmt = (
             select(SessionRow, *self._SESSION_WS_COLS)
