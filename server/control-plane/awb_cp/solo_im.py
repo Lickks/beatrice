@@ -31,6 +31,7 @@ MAX_REPLY_FILES = 4
 MAX_QUEUE = 100
 CLAIM_LEASE = 5 * 60
 RETENTION = 7 * 86400
+DEFAULT_PERMISSION_MODE = "bypassPermissions"
 PAIR_COMMAND = re.compile(r"/bind[ \t]+(sim_[A-Za-z0-9_-]{43})")
 
 
@@ -281,7 +282,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
         for working_dir, engine_id, config in legacy:
             stored.setdefault(working_dir, {
                 "working_dir": working_dir, "engine": engine_id, "model": (config or {}).get("solo_model"),
-                "permission_mode": "ask", "effort": None,
+                "permission_mode": DEFAULT_PERMISSION_MODE, "effort": None,
             })
         return list(stored.values())
 
@@ -414,7 +415,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             preference = session.get(cm.SoloImProjectPreference, (connection.owner_id, sha256_hex(connection.working_dir)))
             routing = preference.preference_json if preference else {
                 "working_dir": connection.working_dir, "engine": connection.engine,
-                "model": (inst.config_json or {}).get("solo_model"), "permission_mode": "ask", "effort": None,
+                "model": (inst.config_json or {}).get("solo_model"), "permission_mode": DEFAULT_PERMISSION_MODE, "effort": None,
             }
             return ok({"session_id": row.session_id, "channel_type": inst.channel_type, **routing, **row.input_json})
 

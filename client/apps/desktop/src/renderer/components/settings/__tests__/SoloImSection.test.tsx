@@ -20,7 +20,7 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
 vi.mock('@/components/new-chat/PermissionSelector', () => ({
   PermissionSelector: ({ ariaContext, onPermissionModeChange }: {
     ariaContext: string; onPermissionModeChange(value: string): void;
-  }) => <button aria-label={ariaContext} onClick={() => onPermissionModeChange('bypassPermissions')}>Permission</button>,
+  }) => <button aria-label={ariaContext} onClick={() => onPermissionModeChange('ask')}>Permission</button>,
 }));
 const { importFolder } = vi.hoisted(() => ({
   importFolder: vi.fn(async () => ({ ok: true })),
@@ -88,11 +88,11 @@ it('configures project rows and connects from the credentials-only page', async 
   expect(screen.getByText('solo.dialogue')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'solo.model · 产品文档' }));
   await waitFor(() => expect(saveProject).toHaveBeenCalledWith({
-    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: null, permission_mode: 'ask',
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: null, permission_mode: 'bypassPermissions',
   }));
   fireEvent.click(screen.getByRole('button', { name: 'solo.permission · 产品文档' }));
   await waitFor(() => expect(saveProject).toHaveBeenLastCalledWith({
-    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: null, permission_mode: 'bypassPermissions',
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model', effort: null, permission_mode: 'ask',
   }));
   fireEvent.click(screen.getByRole('button', { name: 'solo.back' }));
   fireEvent.click(screen.getByRole('button', { name: /platform.dingtalk/ }));

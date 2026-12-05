@@ -263,7 +263,8 @@ function ProjectRow({ name, description, value, save, catalogs }: {
             currentVendor: vendorKey,
             hiddenVendors: ['pi', 'orca'],
             onSwitch: (engine, model) => engine === 'pi' ? false
-              : apply({ engine, model, effort: null, permission_mode: 'ask' }),
+              : apply({ engine, model, effort: null, permission_mode: engine === 'codex' && value.permission_mode === 'acceptEdits'
+                ? 'ask' : value.permission_mode }),
           }}
           onProviderChange={(_providerId, model, effort) => model
             ? apply({ model, effort: isImDefaultEffort(effort) ? effort : null })
@@ -346,7 +347,7 @@ function ProjectSettings({ projects, preferences, save }: {
           <ProjectRow key={project.path} name={project.name} description={project.description}
             catalogs={{ claude, codex }}
             value={preferences.find(pref => pref.working_dir === project.path) ?? {
-              working_dir: project.path, engine: 'claude-code', model: null, effort: null, permission_mode: 'ask',
+              working_dir: project.path, engine: 'claude-code', model: null, effort: null, permission_mode: 'bypassPermissions',
             }} save={save} />
         ))}
       </div>

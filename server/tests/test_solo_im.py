@@ -76,13 +76,12 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
 
     projects_path = root + "/projects"
     assert client.get(projects_path, headers=owner["headers"]).json()["result"] == [
-        {**routing, "permission_mode": "ask", "effort": None},
+        {**routing, "permission_mode": "bypassPermissions", "effort": None},
     ]
     settings = {**routing, "engine": "codex", "model": "model-b", "effort": "high", "permission_mode": "auto"}
     assert client.get(projects_path, headers=visitor["headers"]).json()["result"] == []
     assert client.put(projects_path, json={**settings, "permission_mode": "acceptEdits"},
                       headers=owner["headers"]).status_code == 400
-    assert client.put(projects_path, json=settings, headers=owner["headers"]).json()["result"] == settings
 
     poll = root + "/poll"
     assert inbound("guest", "读取项目", sender="stranger").outcome == ce.DROPPED
@@ -103,9 +102,11 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
     assert client.post(response + "/claim", headers=visitor["headers"], json=claim).status_code == 404
     delivery = client.post(response + "/claim", headers=owner["headers"], json=claim).json()["result"]
     assert delivery["text"] == "继续"
-    assert all(delivery[key] == value for key, value in settings.items())
+    assert delivery["permission_mode"] == "bypassPermissions"
+    assert client.put(projects_path, json=settings, headers=owner["headers"]).json()["result"] == settings
     assert client.post(response + "/defer", headers=owner["headers"], json=claim).json()["result"]["deferred"]
-    assert client.post(response + "/claim", headers=owner["headers"], json=claim).status_code == 200
+    configured = client.post(response + "/claim", headers=owner["headers"], json=claim).json()["result"]
+    assert all(configured[key] == value for key, value in settings.items())
     assert client.post(response + "/start", headers=owner["headers"], json=claim).status_code == 200
     assert client.post(response + "/defer", headers=owner["headers"], json=claim).status_code == 409
     finish = {**claim, "text": "完成", "success": True}
