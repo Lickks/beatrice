@@ -65,7 +65,7 @@ import {
   shouldFollowTranscript,
   summarizeTeamResult,
 } from '../detail/ExecutionLog';
-import { collectTextMatches, FindQueryProvider, type IssueFind } from '../detail/IssueFind';
+import { collectTextMatches, FindQueryProvider } from '../detail/IssueFind';
 import { PropertyStrip } from '../detail/IssueProperties';
 import { loadSubIssueDisplay, SubIssues } from '../detail/SubIssues';
 import { commentTitle, minimapItems, ThreadMinimap } from '../detail/ThreadMinimap';
@@ -1130,7 +1130,6 @@ describe('trigger preview chip', () => {
 });
 
 describe('in-issue find', () => {
-  const findOn = (q: string) => ({ hitQuery: q }) as IssueFind;
 
   it('collects case-insensitive matches in text nodes, skipping inputs and [data-find-ignore]', () => {
     const root = document.createElement('div');
@@ -1144,7 +1143,7 @@ describe('in-issue find', () => {
     expect(collectTextMatches(root, '')).toEqual([]);
   });
 
-  it('shows matches in a long comment and keeps resolved replies hidden until the discussion is opened', () => {
+  it('temporarily reveals a resolved discussion with a find match and keeps manual expansion', () => {
     const long = Array.from({ length: 40 }, (_, i) => (i === 30 ? 'the Needle line' : `line ${i}`)).join('\n');
     const entries = [
       comment({ id: 'big', thread_root_id: 'big', content: long }),
@@ -1152,7 +1151,7 @@ describe('in-issue find', () => {
       comment({ id: 'reply', thread_root_id: 'root', parent_id: 'root', content: 'hidden needle reply', created_at: '2026-10-24T10:02:00Z' }),
     ];
     const ui = (q: string) => (
-      <FindQueryProvider find={findOn(q)}>
+      <FindQueryProvider find={{ hitQuery: q, revealedThreads: new Set(q ? ['root'] : []) }}>
         <Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />
       </FindQueryProvider>
     );
@@ -1161,11 +1160,14 @@ describe('in-issue find', () => {
     expect(document.querySelector('[data-comment-id="reply"]')).toBeNull();
     rerender(ui('needle'));
     expect(document.querySelector('[data-comment-content="big"]')).toBeTruthy();
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeTruthy();
+    rerender(ui(''));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
     expect(document.querySelector('[data-comment-id="reply"]')).toBeNull();
     fireEvent.click(document.querySelector('[data-resolved-bar]')!);
-    expect(document.querySelector('[data-comment-id="reply"]')).toBeTruthy();
-    // 关掉查找恢复收起
+    rerender(ui('needle'));
     rerender(ui(''));
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeTruthy();
     expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
   });
 });

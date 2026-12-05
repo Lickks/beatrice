@@ -3,8 +3,7 @@
  * 打开右上角的查找条，在标题、描述、子任务和讨论正文里找字，不区分大小写，CSS Custom Highlight 标出所有命中、
  * 当前那个另一种颜色；Enter 下一个，Shift+Enter 上一个，显示「当前 / 总数」，Esc 或 × 关闭。
  * - 任务详情挂着时接管 Ctrl+F（findInPageOwnership），应用级的整页查找让位；离开任务详情就还给它，Solo 不受影响
- * - 时间线只计入当前打开的讨论正文与运行结果，查找隐藏的历史回复前先展开对应的讨论。
- *   时间线保持虚拟渲染，命中旧评论时按需加载讨论。
+ * - 查找临时展开命中的已解决讨论，保留手动收起的整串。时间线保持虚拟渲染，定位旧评论时按需加载讨论。
  * - 标题是 textarea，里面的字画不了高亮：查找条开着时在它底下垫一层同字体、透明字的镜像（FindMirror），高亮画在镜像上
  * - 匹配只在单个文本节点里找（跨加粗等元素边界的不算），和 Multica 一样
  */
@@ -68,6 +67,9 @@ function scrollToRange(container: HTMLElement | null, range: Range) {
 }
 
 const FindQueryContext = createContext('');
+const FindRevealedThreadsContext = createContext<ReadonlySet<string>>(new Set());
+
+export const useFindRevealsThread = (threadId: string) => useContext(FindRevealedThreadsContext).has(threadId);
 
 /** 查找条开着且有查找词时，`texts()` 给出的文字里有没有它（收起的内容据此展开）；没在查找时不调 `texts` */
 export function useFindHit(texts: () => (string | null | undefined)[]): boolean {
@@ -141,6 +143,7 @@ interface FindUnit {
   threadId?: string;
   threadAt?: string;
   runAt?: string;
+  revealThread?: boolean;
 }
 
 export function timelineMatches(
@@ -166,11 +169,10 @@ export function timelineMatches(
       root ? root.conclusion_comment_id : match.conclusion_comment_id,
       root ? Boolean(root.quick_action_id) : match.thread_is_quick_action,
     );
-    if (thread.summaryOnly) continue;
-    if (thread.onlyReplyId !== undefined && match.id !== match.thread_root_id && match.id !== thread.onlyReplyId) continue;
     const count = markdownMatchCount(match.content, needle);
     if (count) units.push({
       id: match.id, kind: 'comment', count, threadId: match.thread_root_id, threadAt: match.thread_created_at ?? undefined,
+      revealThread: thread.summaryOnly || (thread.onlyReplyId !== undefined && match.id !== match.thread_root_id && match.id !== thread.onlyReplyId),
     });
   }
   for (const run of runs) {
@@ -227,6 +229,13 @@ export function useIssueFind(
     () => needle === lookup ? timelineMatches(search.data ?? [], entries, runs, collapsed, expandedResolved, needle) : [],
     [needle, lookup, search.data, entries, runs, collapsed, expandedResolved],
   );
+  const revealedThreads = useMemo(() => {
+    const threads = new Set<string>();
+    for (const hit of timelineHits) {
+      if (hit.revealThread && hit.threadId) threads.add(hit.threadId);
+    }
+    return threads;
+  }, [timelineHits]);
   const timelineCount = timelineHits.reduce((total, hit) => total + hit.count, 0);
   const pendingMatch = useRef<{ id: string; occurrence: number } | null>(null);
   const activeRef = useRef(active);
@@ -378,14 +387,19 @@ export function useIssueFind(
     next: () => step(1),
     prev: () => step(-1),
     /** 给 useFindHit 的查找词：开着且非空才有 */
-    hitQuery: open ? query.trim().toLowerCase() : '',
+    hitQuery: needle,
+    revealedThreads,
   };
 }
 
 export type IssueFind = ReturnType<typeof useIssueFind>;
 
-export function FindQueryProvider({ find, children }: { find: IssueFind; children: ReactNode }) {
-  return <FindQueryContext.Provider value={find.hitQuery}>{children}</FindQueryContext.Provider>;
+export function FindQueryProvider({ find, children }: { find: Pick<IssueFind, 'hitQuery' | 'revealedThreads'>; children: ReactNode }) {
+  return (
+    <FindQueryContext.Provider value={find.hitQuery}>
+      <FindRevealedThreadsContext.Provider value={find.revealedThreads}>{children}</FindRevealedThreadsContext.Provider>
+    </FindQueryContext.Provider>
+  );
 }
 
 /** 浮在正文栏右上角的查找条（和文档模式的查找条同一个样子） */

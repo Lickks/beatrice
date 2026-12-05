@@ -321,13 +321,14 @@ describe('timeline find', () => {
   } as TeamRun;
   const comments = [match('root'), match('hidden'), match('conclusion')];
 
-  it('counts only bodies exposed by the current thread state', () => {
+  it('counts hidden resolved replies while respecting manually folded threads', () => {
     const ids = (collapsed: string[], expanded: string[]) =>
       timelineMatches(comments, [], [run], collapsed, expanded, 'found').map(({ id, count }) => [id, count]);
-    expect(ids([], [])).toEqual([['root', 1], ['conclusion', 1], ['r1', 2]]);
+    expect(ids([], [])).toEqual([['root', 1], ['hidden', 1], ['conclusion', 1], ['r1', 2]]);
     expect(ids(['root'], [])).toEqual([['r1', 2]]);
     expect(ids([], ['root'])).toEqual([['root', 1], ['hidden', 1], ['conclusion', 1], ['r1', 2]]);
-    expect(timelineMatches([{ ...match('root'), conclusion_comment_id: null }], [], [], [], [], 'found')).toEqual([]);
+    const summaryOnly = { ...match('hidden'), conclusion_comment_id: null };
+    expect(timelineMatches([summaryOnly], [], [], [], [], 'found')).toMatchObject([{ id: 'hidden', count: 1 }]);
   });
 
   it('renders searchable output only when the run has no comment', () => {
