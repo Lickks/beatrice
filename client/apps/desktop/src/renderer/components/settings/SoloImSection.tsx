@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import dingtalkIcon from '@/assets/dingtalk.png';
 import { ChannelMark, ConnectionChip } from '@/features/team/channels/ChannelParts';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
@@ -18,9 +17,12 @@ const PANEL = 'min-w-0 rounded-xl border border-[var(--settings-theme-card-borde
 const SELECT = 'h-9 w-full min-w-0 rounded-lg border bg-transparent px-3 text-13';
 
 function SoloChannelMark({ type }: { type: SoloImPlatform }) {
-  // DingTalk's official site uses this mark as its favicon.
   return type === 'dingtalk'
-    ? <img src={dingtalkIcon} alt="" className="h-9 w-9 shrink-0" />
+    ? (
+        <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)]">
+          <Zap size={18} className="shrink-0 text-[var(--text-secondary)]" />
+        </span>
+      )
     : <ChannelMark type={type} />;
 }
 
