@@ -22,15 +22,16 @@ test(acc.case('D-2277', '新建空白项目：取消不落盘，创建后侧栏�
     return page.getByRole('alertdialog');
   };
   const openFromPicker = async (scope) => {
-    await press(scope.getByTestId('create-agent-mode-pill'));
+    await scope.getByTestId('create-agent-mode-pill').click();
     const picker = page.getByRole('dialog').filter({
       has: page.getByRole('button', { name: '新建空白项目', exact: true }),
     });
     const actions = picker.getByRole('button', {
       name: /^(新建空白项目|打开文件夹|远程连接)$/,
     });
+    await actions.last().waitFor();
     assert.deepEqual(await actions.allTextContents(), ['新建空白项目', '打开文件夹', '远程连接']);
-    await press(actions.first());
+    await actions.first().click();
     return page.getByRole('alertdialog');
   };
   const names = async () => (await n.must('workspace_list')).workspaces.map((w) => w.name);
