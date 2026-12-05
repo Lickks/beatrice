@@ -4,19 +4,20 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import re
 import time
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from awb_cp import models as cm
 from awb_cp.team import channel_engine as ce, channels, models as tm
 from awb_cp.team.core import (
     ACTOR_MEMBER, TeamContext, TeamConflict, TeamError, TeamForbidden, TeamNotFound,
-    iso, new_id, ok, sha256_hex, user_dependency, wake_job,
+    iso, iso_after, new_id, new_token, ok, sha256_hex, user_dependency, wake_job,
 )
 
 log = logging.getLogger(__name__)
@@ -30,16 +31,21 @@ MAX_REPLY_FILES = 4
 MAX_QUEUE = 100
 CLAIM_LEASE = 5 * 60
 RETENTION = 7 * 86400
+PAIR_COMMAND = re.compile(r"/bind[ \t]+(sim_[A-Za-z0-9_-]{43})")
 
 
-class Connect(BaseModel):
+class Routing(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    working_dir: Annotated[str, StringConstraints(pattern=r"^(awb|ssh)://[^\x00-\x1f]+$", max_length=1024)]
+    engine: Engine
+    model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)] | None = None
+
+
+class Connect(Routing):
     device_id: DeviceId
     channel_type: Platform
     config: dict[str, str]
-    working_dir: Annotated[str, StringConstraints(pattern=r"^(awb|ssh)://[^\x00-\x1f]+$", max_length=1024)]
-    engine: Engine
 
 
 class Device(BaseModel):
@@ -90,15 +96,32 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                     or inst.channel_type not in ce.active_types(ctx)):
                 return ce.Result(ce.DROPPED, "inactive_connection")
             binding = session.get(tm.TeamChannelUserBinding, (inst.id, msg.sender_id))
+            command = typed.strip().split(maxsplit=1)
+            pairing = bool(command and command[0] == "/bind")
+            if pairing and msg.chat_type != ce.P2P:
+                return ce.Result(ce.DROPPED, "pairing_requires_private_chat")
             if binding is None:
                 if session.scalar(select(tm.TeamChannelUserBinding.external_user_id).where(
                     tm.TeamChannelUserBinding.installation_id == inst.id,
-                ).limit(1)):
+                ).limit(1)) or msg.chat_type != ce.P2P:
                     return ce.Result(ce.DROPPED, "unbound_user")
-                url = engine._binding_url(session, inst, msg)
-                if url:
-                    result = ce.Result(ce.NEEDS_BINDING, binding_url=url)
-                    reply = ce.binding_prompt(inst.channel_type, url)
+                match = PAIR_COMMAND.fullmatch(typed.strip())
+                token = session.get(tm.TeamChannelBindingToken, sha256_hex(match[1])) if match else None
+                if token and token.installation_id == inst.id and not token.external_user_id and not token.used_at and token.expires_at > iso():
+                    token.used_at = iso()
+                    session.add(tm.TeamChannelUserBinding(
+                        installation_id=inst.id, external_user_id=msg.sender_id,
+                        space_id="", user_id=connection.owner_id, created_at=iso(),
+                    ))
+                    result = ce.Result("bound")
+                    reply = "绑定成功，发一条消息就可以开始对话。"
+                else:
+                    result = ce.Result(ce.NEEDS_BINDING)
+                    reply = ("绑定消息无效或已过期。请在 Beatrice 的机器人设置里重新复制绑定消息。"
+                             if pairing else "请在 Beatrice 的机器人设置里复制绑定消息，再发到这个私聊。")
+            elif pairing:
+                result = ce.Result("bound")
+                reply = "这个账号已经绑定，可以直接发消息。"
             else:
                 if binding.user_id != connection.owner_id:
                     return ce.Result(ce.DROPPED, "wrong_owner")
@@ -179,7 +202,7 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                 log.warning("Solo IM could not remove uncommitted media %s", key)
         raise
     if reply:
-        engine._reply(msg, result, reply, visible)
+        engine._reply(msg, result, reply, "" if pairing else visible)
     return result
 
 
@@ -208,6 +231,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             "id": inst.id, "channel_type": inst.channel_type, "bot_name": inst.bot_name,
             "recent_session_id": latest,
             "bound": bool(bound), "working_dir": connection.working_dir, "engine": connection.engine,
+            "model": (inst.config_json or {}).get("solo_model"),
             "this_device": connection.device_id == device_id,
             "device_online": int(time.time()) - connection.last_seen_at <= 30,
             "connection": engine.supervisor.state(inst),
@@ -246,7 +270,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
     @ctx.tools.register(
         "solo_im_list", category="user",
         description="List your personal DingTalk and Weaver E10 bot connections and enabled platforms. "
-                    "Solo only. Read-only. Credentials are entered in Solo Settings → IM bots.",
+                    "Solo only. Read-only. Configure and copy the one-time private-chat pairing message in Solo Settings → IM bots.",
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         visible=personal,
     )
@@ -269,8 +293,38 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                 working_dir=body.working_dir, last_seen_at=int(time.time()),
             )
             session.add(connection)
+            inst.config_json = {**(inst.config_json or {}), "solo_model": body.model}
             wake_job(session, "channel-supervisor")
             return ok(view(session, inst, connection, body.device_id))
+
+    @router.post(PREFIX + "/{installation_id}/pairing")
+    def pairing(installation_id: str, _body: Device, user: dict = Depends(user_dependency_fn)):
+        with ctx.session() as session:
+            inst, _ = owned_installation(session, installation_id, owner(user), lock=True)
+            if inst.channel_type not in ce.active_types(ctx):
+                raise TeamConflict("管理员尚未启用这个渠道。", "solo_im_platform_disabled")
+            if session.scalar(select(tm.TeamChannelUserBinding.external_user_id).where(
+                tm.TeamChannelUserBinding.installation_id == inst.id,
+            ).limit(1).with_for_update()):
+                raise TeamConflict("这个机器人已绑定。", "solo_im_account_bound")
+            session.execute(delete(tm.TeamChannelBindingToken).where(
+                tm.TeamChannelBindingToken.installation_id == inst.id,
+            ))
+            token = new_token("sim")
+            expires = iso_after(ce.BINDING_TOKEN_TTL_SEC)
+            session.add(tm.TeamChannelBindingToken(
+                token_hash=sha256_hex(token), installation_id=inst.id, external_user_id="",
+                space_id="", created_at=iso(), expires_at=expires,
+            ))
+        return ok({"message": "/bind " + token, "expires_at": expires})
+
+    @router.patch(PREFIX + "/{installation_id}")
+    def configure(installation_id: str, body: Routing, user: dict = Depends(user_dependency_fn)):
+        with ctx.session() as session:
+            inst, connection = owned_installation(session, installation_id, owner(user), lock=True)
+            connection.working_dir, connection.engine = body.working_dir, body.engine
+            inst.config_json = {**(inst.config_json or {}), "solo_model": body.model}
+        return ok({"updated": True})
 
     @router.delete(PREFIX + "/{installation_id}")
     def disconnect(installation_id: str, user: dict = Depends(user_dependency_fn)):
@@ -311,7 +365,8 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             if row.state != "claimed" or row.claim_id != claim_id:
                 raise TeamConflict("消息已被接收或取消。", "solo_im_already_claimed")
             return ok({"session_id": row.session_id, "channel_type": inst.channel_type,
-                       "working_dir": connection.working_dir, "engine": connection.engine, **row.input_json})
+                       "working_dir": connection.working_dir, "engine": connection.engine,
+                       "model": (inst.config_json or {}).get("solo_model"), **row.input_json})
 
     @router.post(PREFIX + "/deliveries/{delivery_id}/defer")
     def defer(delivery_id: UUID, body: Claim, user: dict = Depends(user_dependency_fn)):

@@ -1,14 +1,18 @@
 export type SoloImPlatform = 'dingtalk' | 'weaver';
 export type SoloImEngine = 'claude-code' | 'codex';
 
-export interface SoloImConnection {
+export interface SoloImRouting {
+  working_dir: string;
+  engine: SoloImEngine;
+  model: string | null;
+}
+
+export interface SoloImConnection extends SoloImRouting {
   id: string;
   channel_type: SoloImPlatform;
   bot_name: string;
   recent_session_id: string | null;
   bound: boolean;
-  working_dir: string;
-  engine: SoloImEngine;
   this_device: boolean;
   device_online: boolean;
   connection: { state: 'connected' | 'connecting' | 'error' | 'disconnected'; error: string };
@@ -19,9 +23,12 @@ export interface SoloImSettings {
   connections: SoloImConnection[];
 }
 
-export interface SoloImConnectInput {
+export interface SoloImConnectInput extends SoloImRouting {
   channel_type: SoloImPlatform;
   config: Record<string, string>;
-  working_dir: string;
-  engine: SoloImEngine;
+}
+
+export interface SoloImPairing {
+  message: string;
+  expires_at: string;
 }

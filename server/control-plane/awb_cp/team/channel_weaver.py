@@ -760,7 +760,7 @@ def _learn_robot(ctx: TeamContext, inst_id: str, cb: dict[str, Any]) -> None:
     if not uid:
         return
     with ctx.session() as session:
-        inst = session.get(tm.TeamChannelInstallation, inst_id)
+        inst = session.get(tm.TeamChannelInstallation, inst_id, with_for_update=True)
         if inst is None:
             return
         config = dict(inst.config_json or {})

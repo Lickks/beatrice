@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { app, ipcMain } from 'electron';
-import type { SoloImConnectInput, SoloImConnection, SoloImEngine, SoloImPlatform, SoloImSettings } from '../../shared/soloIm.js';
+import type { SoloImConnectInput, SoloImConnection, SoloImEngine, SoloImPairing, SoloImPlatform, SoloImRouting, SoloImSettings } from '../../shared/soloIm.js';
 import { createLogger } from '../logger.js';
 import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
@@ -18,6 +18,7 @@ type Delivery = {
   channel_type: SoloImPlatform;
   working_dir: string;
   engine: SoloImEngine;
+  model: string | null;
   text: string;
   context: string;
   media: Media[];
@@ -56,7 +57,7 @@ function clientForAccount() {
     const target = query ? `${path}${path.includes('?') ? '&' : '?'}device_id=${deviceId}` : path;
     const result = await client.requestJson<{ result: T }>(target, {
       method,
-      ...(method === 'POST' ? { body: { ...body, device_id: deviceId } } : {}),
+      ...(method === 'POST' ? { body: { ...body, device_id: deviceId } } : body ? { body } : {}),
       authenticated: true,
       timeoutMs: 45_000,
       maxResponseBytes: 30 << 20,
@@ -91,6 +92,19 @@ export function registerSoloImIpc(): void {
   ipcMain.handle('solo-im:connect', (event, input: SoloImConnectInput) => {
     assertTrustedAppRendererEvent(event);
     return clientForAccount().request<SoloImConnection>('POST', PREFIX, { ...input });
+  });
+  ipcMain.handle('solo-im:pairing', async (event, id: string) => {
+    assertTrustedAppRendererEvent(event);
+    if (!/^tchi_[a-z0-9]+$/i.test(id)) throw new Error('机器人连接标识无效。');
+    const client = clientForAccount();
+    const pairing = await client.request<SoloImPairing>('POST', `${PREFIX}/${id}/pairing`);
+    client.assertCurrent();
+    return pairing;
+  });
+  ipcMain.handle('solo-im:configure', (event, id: string, input: SoloImRouting) => {
+    assertTrustedAppRendererEvent(event);
+    if (!/^tchi_[a-z0-9]+$/i.test(id)) throw new Error('机器人连接标识无效。');
+    return clientForAccount().request('PATCH', `${PREFIX}/${id}`, { ...input });
   });
   ipcMain.handle('solo-im:disconnect', (event, id: string) => {
     assertTrustedAppRendererEvent(event);

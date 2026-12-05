@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from awb_cp.team import channel_engine as ce, models as tm
 from awb_cp.team.channels import redeem_binding
-from awb_cp.team.core import TeamForbidden
+from awb_cp.team.core import TeamError, iso_after, sha256_hex
 from team_harness import TeamHarness
 
 import pytest
@@ -43,14 +43,36 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
             chat_type=ce.GROUP if group else ce.P2P, addressed_to_bot=group, sender_id=sender, text=text,
         ))
 
-    result = inbound("bind", "你好")
-    assert result.outcome == ce.NEEDS_BINDING
-    token = result.binding_url.split("token=")[-1]
-    monkeypatch.setattr(harness.service, "password_login", lambda **_: {"user": visitor})
-    with pytest.raises(TeamForbidden):
-        redeem_binding(harness.ctx, token, "visitor", "password")
-    monkeypatch.setattr(harness.service, "password_login", lambda **_: {"user": owner})
-    redeem_binding(harness.ctx, token, "owner", "password")
+    result = inbound("bind", "你好", sender="stranger")
+    assert result.outcome == ce.NEEDS_BINDING and not result.binding_url
+    assert "复制绑定消息" in sent[-1].text
+    pairing = f"{root}/{installation_id}/pairing"
+    device = {"device_id": device_id}
+    assert client.post(pairing, json=device, headers=visitor["headers"]).status_code == 404
+
+    def new_pairing():
+        response = client.post(pairing, json=device, headers=owner["headers"])
+        assert response.status_code == 200, response.text
+        return response.json()["result"]["message"]
+
+    expired = new_pairing()
+    with harness.ctx.session() as session:
+        row = session.get(tm.TeamChannelBindingToken, sha256_hex(expired.split()[1]))
+        row.expires_at = iso_after(-1)
+    assert inbound("expired", expired).outcome == ce.NEEDS_BINDING
+    old = new_pairing()
+    command = new_pairing()
+    assert inbound("old", old).outcome == ce.NEEDS_BINDING
+    assert inbound("group-bind", command, group=True).outcome == ce.DROPPED
+    with pytest.raises(TeamError):
+        redeem_binding(harness.ctx, command.split()[1], "owner", "password")
+    assert inbound("owner-bind", command).outcome == "bound"
+    assert inbound("reuse", command, sender="stranger").outcome == ce.DROPPED
+    assert not any(command in reply.text or command in reply.quote for reply in sent)
+    assert client.post(pairing, json=device, headers=owner["headers"]).status_code == 409
+    routing = {"working_dir": "awb://project", "engine": "claude-code", "model": "model-a"}
+    assert client.patch(f"{root}/{installation_id}", json=routing, headers=visitor["headers"]).status_code == 404
+    assert client.patch(f"{root}/{installation_id}", json=routing, headers=owner["headers"]).status_code == 200
 
     poll = root + "/poll"
     assert inbound("guest", "读取项目", sender="stranger").outcome == ce.DROPPED
@@ -69,7 +91,9 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
     response = f"{root}/deliveries/{offers[0]['id']}"
     assert client.post(response + "/claim", headers=owner["headers"], json={**claim, "device_id": "b" * 64}).status_code == 404
     assert client.post(response + "/claim", headers=visitor["headers"], json=claim).status_code == 404
-    assert client.post(response + "/claim", headers=owner["headers"], json=claim).json()["result"]["text"] == "继续"
+    delivery = client.post(response + "/claim", headers=owner["headers"], json=claim).json()["result"]
+    assert delivery["text"] == "继续"
+    assert all(delivery[key] == value for key, value in routing.items())
     assert client.post(response + "/defer", headers=owner["headers"], json=claim).json()["result"]["deferred"]
     assert client.post(response + "/claim", headers=owner["headers"], json=claim).status_code == 200
     assert client.post(response + "/start", headers=owner["headers"], json=claim).status_code == 200

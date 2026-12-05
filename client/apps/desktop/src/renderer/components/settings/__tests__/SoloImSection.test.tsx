@@ -9,6 +9,9 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@/hooks/useProjectPickerOptions', () => ({
   useProjectPickerOptions: () => [{ name: '产品文档', path: 'awb://docs' }],
 }));
+vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
+  useAwbRemoteCatalog: () => ({ capabilities: { availableModels: [{ id: 'codex-model', displayName: 'Codex model' }] } }),
+}));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: async () => true }),
 }));
@@ -26,6 +29,7 @@ it('connects with a selected project and opens a locally available recent conver
     bound: true,
     working_dir: 'awb://docs',
     engine: 'codex',
+    model: 'codex-model',
     this_device: true,
     device_online: true,
     recent_session_id: 'solo-im-session',
@@ -55,17 +59,49 @@ it('connects with a selected project and opens a locally available recent conver
       </Routes>
     </MemoryRouter>,
   );
-  const submit = await screen.findByRole('button', { name: 'connect' });
-  expect(submit.hasAttribute('disabled')).toBe(true);
-  fireEvent.change(screen.getByLabelText('field.app_key'), { target: { value: ' app ' } });
-  fireEvent.change(screen.getByLabelText('field.app_secret'), { target: { value: ' secret ' } });
+  expect(await screen.findByRole('button', { name: /platform.dingtalk/ })).toBeTruthy();
+  expect(screen.queryByLabelText('Client ID')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'solo.routing' }));
   fireEvent.change(screen.getByLabelText('solo.project'), { target: { value: 'awb://docs' } });
   fireEvent.change(screen.getByLabelText('solo.engine'), { target: { value: 'codex' } });
+  fireEvent.change(screen.getByLabelText('solo.model'), { target: { value: 'codex-model' } });
+  fireEvent.click(screen.getByRole('button', { name: 'solo.applyRouting' }));
+  await screen.findByText('solo.routingApplied');
+  fireEvent.click(screen.getByRole('button', { name: 'solo.back' }));
+  fireEvent.click(screen.getByRole('button', { name: /platform.dingtalk/ }));
+  const submit = screen.getByRole('button', { name: 'connect' });
+  expect(submit.hasAttribute('disabled')).toBe(true);
+  fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: ' app ' } });
+  fireEvent.change(screen.getByLabelText('Client Secret'), { target: { value: ' secret ' } });
+  expect(screen.queryByLabelText('solo.project')).toBeNull();
   fireEvent.click(submit);
   await waitFor(() => expect(connect).toHaveBeenCalledWith({
     channel_type: 'dingtalk', config: { app_key: 'app', app_secret: 'secret' },
-    working_dir: 'awb://docs', engine: 'codex',
+    working_dir: 'awb://docs', engine: 'codex', model: 'codex-model',
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'solo.openConversation' }));
   expect(screen.getByText('最近会话')).toBeTruthy();
+});
+
+it('copies the one-time message only when requested from the connected platform page', async () => {
+  const pairing = vi.fn(async () => ({ message: '/bind test-message', expires_at: '2026-12-05T03:00:00Z' }));
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.stubGlobal('electronAPI', {
+    soloIm: {
+      pairing,
+      settings: async () => ({
+        platforms: [{ type: 'weaver', fields: [], callback_url: '' }],
+        connections: [{ id: 'tchi_test', channel_type: 'weaver', bound: false, this_device: true,
+          device_online: true, connection: { state: 'connected', error: '' } }],
+      }),
+    },
+  });
+  render(<MemoryRouter><SoloImSection /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /platform.weaver/ }));
+  expect(pairing).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'solo.copyBinding' }));
+  await screen.findByText('solo.bindingCopied');
+  expect(pairing).toHaveBeenCalledWith('tchi_test');
+  expect(writeText).toHaveBeenCalledWith('/bind test-message');
 });

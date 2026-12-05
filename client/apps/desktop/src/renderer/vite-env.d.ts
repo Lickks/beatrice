@@ -1179,6 +1179,8 @@ interface ElectronAPI {
   soloIm: {
     settings: () => Promise<import('../shared/soloIm').SoloImSettings>;
     connect: (input: import('../shared/soloIm').SoloImConnectInput) => Promise<import('../shared/soloIm').SoloImConnection>;
+    pairing: (id: string) => Promise<import('../shared/soloIm').SoloImPairing>;
+    configure: (id: string, input: import('../shared/soloIm').SoloImRouting) => Promise<void>;
     disconnect: (id: string) => Promise<void>;
   };
   /** Team 模式：控制面 /team/v1/... 通道与实时事件（见 main/team/ipc.ts）。 */

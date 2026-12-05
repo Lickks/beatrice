@@ -217,7 +217,7 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
         if row is None or row.used_at or expires is None or expires < parse_iso(iso()):
             raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
         inst = session.get(tm.TeamChannelInstallation, row.installation_id)
-        if inst is None or inst.status != "active":
+        if inst is None or not inst.employee_id or inst.status != "active":
             raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
     try:
         user = ctx.service.password_login(username=username, password=password)["user"]
@@ -234,16 +234,8 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
         if row is None or row.used_at:
             raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
         inst = session.get(tm.TeamChannelInstallation, row.installation_id, with_for_update=True)
-        if inst is None or inst.status != "active":
+        if inst is None or not inst.employee_id or inst.status != "active":
             raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
-        solo = not inst.employee_id
-        if solo and inst.installer_id != user["id"]:
-            raise TeamForbidden("请用连接此机器人的 Beatrice 账号关联。", "solo_im_owner_required")
-        if solo and session.scalar(select(tm.TeamChannelUserBinding).where(
-            tm.TeamChannelUserBinding.installation_id == inst.id,
-            tm.TeamChannelUserBinding.external_user_id != row.external_user_id,
-        )) is not None:
-            raise TeamConflict("此机器人已关联其他聊天账号，请先断开连接。", "solo_im_account_bound")
         row.used_at = iso()
         binding = session.get(tm.TeamChannelUserBinding, (row.installation_id, row.external_user_id))
         if binding is None:
@@ -253,7 +245,7 @@ def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -
         else:
             binding.user_id = user["id"]
         name = user.get("display_name") or user.get("username")
-        joined = solo or member_role(session, row.space_id, user["id"]) is not None
+        joined = member_role(session, row.space_id, user["id"]) is not None
     message = f"已关联为 {name}，回到聊天里直接发消息即可。"
     if not joined:
         message = f"已关联为 {name}。不过你还不是这个团队空间的成员，请先请管理员把你加进去。"

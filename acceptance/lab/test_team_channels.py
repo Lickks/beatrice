@@ -459,11 +459,11 @@ def test_solo_weaver_device_queue(cp: Cp, me: Node) -> None:
                 assert connected() == "connected"
                 assert weaver_callback(callback_secret, event="7", text="你好", mid=acc_name("bind")).status == 200
                 prompt = plugin.sent("/send/sendSingleMsg", match=lambda p: p.get("robotToken") == robot_token)[-1]
-                binding = re.search(r"token=([\w-]+)", prompt["txt"])
-                assert binding
-                must(http("POST", f"{CP_URL}/team/channel-bind", json_body={
-                    "token": binding.group(1), "username": USER, "password": PASSWORD,
-                }), "绑定个人泛微账号")
+                assert "复制绑定消息" in prompt["txt"]
+                pairing = must(team("POST", f"{path}/{installation['id']}/pairing", me,
+                                    {"device_id": device}), "生成绑定消息")
+                assert weaver_callback(callback_secret, event="7", text=pairing["message"], mid=acc_name("pair")).status == 200
+                plugin.sent("/send/sendSingleMsg", match=lambda payload: "绑定成功" in payload.get("txt", ""))
                 mid = acc_name("solo-message")
                 for _ in range(2):
                     assert weaver_callback(callback_secret, event="7", text="查看项目", mid=mid).status == 200

@@ -12915,7 +12915,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (!catalogAgent) throw new Error('不支持此会话引擎。');
         const models = await fetchAwbAgentModels(catalogAgent);
         const preferred = getWorkerDefaultsFromNewMaker(input.engine);
-        const model = models.find(item => item.id === preferred.model) ?? models[0];
+        const model = input.model
+          ? models.find(item => item.id === input.model)
+          : models.find(item => item.id === preferred.model) ?? models[0];
         const remoteHostId = deriveRemoteHostIdForWorkingDir(input.working_dir, undefined);
         if (!model || !remoteHostId) throw new Error('此项目或引擎当前不可用。');
         createOpts = {
