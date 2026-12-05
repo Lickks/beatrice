@@ -70,6 +70,7 @@
   "solo": {
     "ownRobot": "Use your own bot",
     "connectionHint": "After connecting, send your pairing message in a direct chat with the bot.",
+    "dingtalkBindHint": "After connecting, message the bot in DingTalk and select “Link account” in its reply.",
     "routingDescription": "Choose the model and permissions each project uses for new conversations from messaging apps.",
     "dialogue": "Chat",
     "dialogueDescription": "Messaging apps without a project use these model and permission settings.",

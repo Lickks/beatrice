@@ -111,20 +111,25 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                     tm.TeamChannelUserBinding.installation_id == inst.id,
                 ).limit(1)) or msg.chat_type != ce.P2P:
                     return ce.Result(ce.DROPPED, "unbound_user")
-                match = PAIR_COMMAND.fullmatch(typed.strip())
-                token = session.get(tm.TeamChannelBindingToken, sha256_hex(match[1])) if match else None
-                if token and token.installation_id == inst.id and not token.external_user_id and not token.used_at and token.expires_at > iso():
-                    token.used_at = iso()
-                    session.add(tm.TeamChannelUserBinding(
-                        installation_id=inst.id, external_user_id=msg.sender_id,
-                        space_id="", user_id=connection.owner_id, created_at=iso(),
-                    ))
-                    result = ce.Result("bound")
-                    reply = "绑定成功，发一条消息就可以开始对话。"
+                if inst.channel_type == "dingtalk":
+                    url = engine._binding_url(session, inst, msg)
+                    result = ce.Result(ce.NEEDS_BINDING, binding_url=url)
+                    reply = ce.reply_text(result, inst.channel_type, typed)
                 else:
-                    result = ce.Result(ce.NEEDS_BINDING)
-                    reply = ("绑定消息无效或已过期。请在 Beatrice 的机器人设置里重新复制绑定消息。"
-                             if pairing else "请在 Beatrice 的机器人设置里复制绑定消息，再发到这个私聊。")
+                    match = PAIR_COMMAND.fullmatch(typed.strip())
+                    token = session.get(tm.TeamChannelBindingToken, sha256_hex(match[1])) if match else None
+                    if token and token.installation_id == inst.id and not token.external_user_id and not token.used_at and token.expires_at > iso():
+                        token.used_at = iso()
+                        session.add(tm.TeamChannelUserBinding(
+                            installation_id=inst.id, external_user_id=msg.sender_id,
+                            space_id="", user_id=connection.owner_id, created_at=iso(),
+                        ))
+                        result = ce.Result("bound")
+                        reply = "绑定成功，发一条消息就可以开始对话。"
+                    else:
+                        result = ce.Result(ce.NEEDS_BINDING)
+                        reply = ("绑定消息无效或已过期。请在 Beatrice 的机器人设置里重新复制绑定消息。"
+                                 if pairing else "请在 Beatrice 的机器人设置里复制绑定消息，再发到这个私聊。")
             elif pairing:
                 result = ce.Result("bound")
                 reply = "这个账号已经绑定，可以直接发消息。"
@@ -317,7 +322,8 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
     @ctx.tools.register(
         "solo_im_list", category="user",
         description="List your personal DingTalk and Weaver E10 bot connections and enabled platforms. "
-                    "Solo only. Read-only. Configure and copy the one-time private-chat pairing message in Solo Settings → IM bots.",
+                    "Solo only. Read-only. DingTalk sends a binding link in a private chat. "
+                    "For Weaver E10, copy the pairing message from Solo Settings → IM bots.",
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         visible=personal,
     )
@@ -349,6 +355,8 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
     def pairing(installation_id: str, _body: Device, user: dict = Depends(user_dependency_fn)):
         with ctx.session() as session:
             inst, _ = owned_installation(session, installation_id, owner(user), lock=True)
+            if inst.channel_type != "weaver":
+                raise TeamNotFound("Weaver E10 bot not found", "solo_im_connection_not_found")
             if inst.channel_type not in ce.active_types(ctx):
                 raise TeamConflict("管理员尚未启用这个渠道。", "solo_im_platform_disabled")
             if session.scalar(select(tm.TeamChannelUserBinding.external_user_id).where(
