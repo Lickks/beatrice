@@ -1,6 +1,7 @@
 // Modified by the Beatrice project.
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { Button } from '@/components/ui/button';
+import { COMPOSER_MENU_ROW } from '@/components/ui/menu-row';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -33,7 +34,11 @@ const log = createLogger('FolderPickerPopover');
 const RECENT_FOLDERS_KEY = 'cc-agent-recent-folders';
 const MAX_RECENT = 5;
 const FOLDER_ACTION_CLASS = 'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left outline-none transition-colors hover:bg-[var(--folder-item-hover)]';
-const SOLO_PROJECT_ACTION_CLASS = 'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-[var(--folder-item-name)] outline-none transition-colors hover:bg-[var(--folder-item-hover)] focus-visible:bg-[var(--folder-item-hover)]';
+const SOLO_PROJECT_ACTION_CLASS = cn(
+  COMPOSER_MENU_ROW,
+  'flex h-8 w-full items-center gap-2 px-2 text-left',
+  'hover:bg-sidebar-item-hover hover:font-medium focus-visible:bg-sidebar-item-hover focus-visible:font-medium',
+);
 const PROJECT_ACTION_ICON_CLASS = 'text-[var(--folder-item-icon)]';
 
 export interface RecentFolder {
@@ -736,7 +741,7 @@ export function FolderPickerPopover({
             }}
             className={SOLO_PROJECT_ACTION_CLASS}
           >
-            <SoloProjectActionLabel action="create" iconClassName={PROJECT_ACTION_ICON_CLASS} />
+            <SoloProjectActionLabel action="create" />
           </button>
         )}
 
@@ -748,7 +753,7 @@ export function FolderPickerPopover({
             className={createEmptyProject ? SOLO_PROJECT_ACTION_CLASS : FOLDER_ACTION_CLASS}
           >
             {createEmptyProject ? (
-              <SoloProjectActionLabel action="open" iconClassName={PROJECT_ACTION_ICON_CLASS} />
+              <SoloProjectActionLabel action="open" />
             ) : (
               <>
                 <Folder size={20} className={cn('shrink-0', PROJECT_ACTION_ICON_CLASS)} />
@@ -774,7 +779,7 @@ export function FolderPickerPopover({
             className={createEmptyProject ? SOLO_PROJECT_ACTION_CLASS : FOLDER_ACTION_CLASS}
           >
             {createEmptyProject ? (
-              <SoloProjectActionLabel action="remote" iconClassName={PROJECT_ACTION_ICON_CLASS} />
+              <SoloProjectActionLabel action="remote" />
             ) : (
               <>
                 <Cloud size={20} className={cn('shrink-0', PROJECT_ACTION_ICON_CLASS)} />

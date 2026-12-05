@@ -815,17 +815,17 @@ export function ProjectsSection({
                   >
                     {onCreateEmptyProject && (
                       <DropdownMenuItem onClick={onCreateEmptyProject} className={MENU_ITEM_CLASS}>
-                        <SoloProjectActionLabel action="create" iconClassName="text-[var(--cmd-palette-item-meta)]" />
+                        <SoloProjectActionLabel action="create" />
                       </DropdownMenuItem>
                     )}
                     {onCreateProject && (
                       <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
-                        <SoloProjectActionLabel action="open" iconClassName="text-[var(--cmd-palette-item-meta)]" />
+                        <SoloProjectActionLabel action="open" />
                       </DropdownMenuItem>
                     )}
                     {onAddRemoteProject && (
                       <DropdownMenuItem onClick={onAddRemoteProject} className={MENU_ITEM_CLASS}>
-                        <SoloProjectActionLabel action="remote" iconClassName="text-[var(--cmd-palette-item-meta)]" />
+                        <SoloProjectActionLabel action="remote" />
                       </DropdownMenuItem>
                     )}
                   </DropdownMenuContent>
