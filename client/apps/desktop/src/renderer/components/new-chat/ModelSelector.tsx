@@ -623,6 +623,7 @@ interface ModelSelectorProps {
    */
   agentSwitch?: {
     currentVendor: 'cc' | 'codex' | 'pi';
+    hiddenVendors?: Parameters<typeof VendorSegmentedSwitcher>[0]['hiddenVendors'];
     /**
      * 进入非当前 Agent 浏览态前确认；false 时保持原分段，什么都不改。
      *
@@ -791,6 +792,7 @@ interface ModelSelectorContentProps {
   /** 语义同 ModelSelectorProps.agentSwitch(显式两步引擎切换)。 */
   agentSwitch?: {
     currentVendor: 'cc' | 'codex' | 'pi';
+    hiddenVendors?: Parameters<typeof VendorSegmentedSwitcher>[0]['hiddenVendors'];
     /** 语义同 ModelSelectorProps.agentSwitch.confirmBrowseSwitch(带本次目标引擎)。 */
     confirmBrowseSwitch?: (targetVendor: 'cc' | 'codex' | 'pi') => Promise<boolean>;
     /**
@@ -2234,6 +2236,7 @@ function ModelSelectorContentView({
         <>
           <VendorSegmentedSwitcher
             value={browseVendor}
+            hiddenVendors={agentSwitch.hiddenVendors}
             onChange={(next) => {
               if (next !== 'orca') void handleBrowseVendorChange(next);
             }}
