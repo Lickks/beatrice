@@ -1,7 +1,7 @@
 // Team 原生聊天。公共 HTTP 准备数据，真实界面发送和观察；不读写 renderer store / 产品内部对象。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, deleteSession, detach, ensureFixtureProject, gitlabEmployeeEnv, gitlabRepo, go,
+  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, deleteSession, detach, ensureFixtureProject, fake, gitlabEmployeeEnv, gitlabRepo, go,
   newSession, openNewDraftForProject, PASSWORD, press, sessionRow, SSH_BASE, TEAM_MODEL, test, USER, WEEKLY,
 } from './desktop.mjs';
 
@@ -48,7 +48,7 @@ async function until(read, matches, label, timeout = 15_000) {
   assert.fail(`${label}: ${JSON.stringify(last)?.slice(0, 600)}`);
 }
 
-async function fixture(engine, projectKind, { verifySpaceCleanup = false } = {}) {
+async function fixture(engine, projectKind, { verifySpaceCleanup = false, instructions } = {}) {
   const target = projectKind === 'ssh' ? sshTarget() : null;
   const name = accName('native');
   const space = await api('POST', '/team/v1/spaces', { name, slug: name });
@@ -71,7 +71,7 @@ async function fixture(engine, projectKind, { verifySpaceCleanup = false } = {})
   assert.ok(models.length, `${engine} 没有可用模型`);
   const model = models.find((m) => m.id === TEAM_MODEL)?.id ?? models[0].id;
   employee = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    name: accName('emp'), engine, model, access: 'space',
+    name: accName('emp'), engine, model, access: 'space', instructions,
     ...(projectKind === 'awb' ? { custom_env: gitlabEmployeeEnv() } : {}),
   });
   let projectId;
@@ -143,6 +143,48 @@ after(async () => {
   try { if (page) await go(page, '#/cc-agent'); }
   finally { await detach(); }
   if (errors.length) throw new AggregateError(errors, '原生聊天验收收尾失败');
+});
+
+test(acc.case('D-231', '排队接续完成后两轮各自提供执行记录'), weekly, async () => {
+  const firstReply = accName('first-reply');
+  const nextReply = accName('queued-reply');
+  const followUp = `只回复 ${nextReply}`;
+  const { space, employee, chat } = await fixture('claude', null, { verifySpaceCleanup: true, instructions: fake(
+    { when: followUp, text: nextReply }, { bash: 'sleep 24' }, { text: firstReply },
+  ) });
+  await open(space, chat);
+  await send('请运行工具后答复 A。');
+  const firstRunId = await until(async () => {
+    const pending = await api('GET', `/team/v1/chats/${chat.id}/pending`);
+    if (pending.status !== 'running') return false;
+    const { events } = await api('GET', `/team/v1/chats/${chat.id}/events`);
+    return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
+      || event.message?.content?.some(block => block.type === 'tool_use')) && pending.run_id;
+  }, Boolean, '首轮工具未开始', 120_000);
+  const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, { content: followUp, locale: 'zh-CN', steer: false });
+  assert.equal(queued.queued, true);
+  await page.locator('[aria-label="排队中的消息"]').getByText(followUp, { exact: true }).waitFor();
+
+  const replies = await until(async () => {
+    const { messages } = await api('GET', `/team/v1/chats/${chat.id}/messages`);
+    const rows = [firstReply, nextReply].map(content => messages.find(row => row.role === 'assistant' && row.content === content));
+    return rows.every(Boolean) && rows;
+  }, Boolean, '两轮预期正文尚未分别落盘', 180_000);
+  assert.equal(replies[0].run_id, firstRunId);
+  assert.notEqual(replies[1].run_id, firstRunId);
+  await page.getByRole('status', { name: '运行状态' }).waitFor({ state: 'detached' });
+  for (const [index, reply] of replies.entries()) {
+    const work = page.locator(`[data-work-run-id="${reply.run_id}"]`);
+    const header = work.locator('button[data-scroll-disclosure-header]').first();
+    await header.waitFor({ timeout: 30_000 });
+    if (await header.getAttribute('aria-expanded') === 'false') await header.click();
+    await until(async () => (await header.getAttribute('aria-expanded')) === 'true', Boolean, `未展开第 ${index + 1} 轮工作组`);
+    await work.getByRole('button', { name: '查看详情', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: new RegExp(`${employee.name} · 执行记录`) });
+    await dialog.locator('[data-seq]').getByText(reply.content, { exact: true }).waitFor();
+    assert.equal(await dialog.locator('[data-seq]').getByText(replies[1 - index].content, { exact: true }).count(), 0);
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  }
 });
 
 for (const engine of engines) {

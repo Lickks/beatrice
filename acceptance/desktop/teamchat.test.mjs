@@ -296,50 +296,6 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
 
-test(acc.case('D-231', '排队接续完成后两轮各自提供执行记录'), weekly, async () => {
-  const firstReply = accName('first-reply');
-  const nextReply = accName('queued-reply');
-  const followUp = `只回复 ${nextReply}`;
-  const { space, emp } = await spaceWithEmployee('claude', { instructions: fake(
-    { when: followUp, text: nextReply }, { bash: 'sleep 24' }, { text: firstReply },
-  ) });
-  const chat = await openChat(space, emp, accName('queue-details'));
-  await sendText('请运行工具后答复 A。');
-  const firstRunId = await until(async () => {
-    const pending = await api('GET', `/team/v1/chats/${chat.id}/pending`);
-    if (pending.status !== 'running') return false;
-    const { events } = await api('GET', `/team/v1/chats/${chat.id}/events`);
-    return events.some(({ event }) => event.event?.content_block?.type === 'tool_use'
-      || event.message?.content?.some(block => block.type === 'tool_use')) && pending.run_id;
-  }, '首轮工具未开始', 120_000);
-  const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
-    body: { content: followUp, locale: 'zh-CN', steer: false },
-  });
-  assert.equal(queued.queued, true);
-  await page.locator('[aria-label="排队中的消息"]').getByText(followUp, { exact: true }).waitFor();
-
-  const replies = await until(async () => {
-    const { messages } = await api('GET', `/team/v1/chats/${chat.id}/messages`);
-    const rows = [firstReply, nextReply].map(content => messages.find(row => row.role === 'assistant' && row.content === content));
-    return rows.every(Boolean) && rows;
-  }, '两轮预期正文尚未分别落盘', 180_000);
-  assert.equal(replies[0].run_id, firstRunId);
-  assert.notEqual(replies[1].run_id, firstRunId);
-  await page.getByRole('status', { name: '运行状态' }).waitFor({ state: 'detached' });
-  for (const [index, reply] of replies.entries()) {
-    const work = page.locator(`[data-work-run-id="${reply.run_id}"]`);
-    const header = work.locator('button[data-scroll-disclosure-header]').first();
-    await header.waitFor({ timeout: 30_000 });
-    if (await header.getAttribute('aria-expanded') === 'false') await header.click();
-    await until(async () => (await header.getAttribute('aria-expanded')) === 'true', `未展开第 ${index + 1} 轮工作组`);
-    await work.getByRole('button', { name: '查看详情', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
-    await dialog.locator('[data-seq]').getByText(reply.content, { exact: true }).waitFor();
-    assert.equal(await dialog.locator('[data-seq]').getByText(replies[1 - index].content, { exact: true }).count(), 0);
-    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-  }
-});
-
 for (const engine of ['claude', 'codex']) {
   test(acc.case('D-231', `最终回复后约半秒内收起运行状态且不回跳（${engine}）`), weekly, async () => {
     const { space, emp } = await spaceWithEmployee(engine);
