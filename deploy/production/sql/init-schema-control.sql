@@ -1747,6 +1747,7 @@ CREATE TABLE IF NOT EXISTS solo_webhook_deliveries (
     FOREIGN KEY (webhook_id) REFERENCES solo_webhooks(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 控制面首次启动在工位权限索引回填事务内将版本更新为 v15。
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
