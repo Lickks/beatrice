@@ -58,6 +58,22 @@ class ResourceLeaseTest(unittest.TestCase):
         self.assertEqual(run(args), 0)
         self.change("finish", item, run_id=run_id)
 
+    def test_interactive_exit_releases_locks_and_finishes_ticket(self):
+        first, second, *_ = self.enroll("exclusive")
+        self.assertEqual(self.watch()["eventPayload"]["reserved"][0]["ticket"], first["ticket"])
+        args = Namespace(db=self.args.db, ticket=first["ticket"], issue=first["issue"],
+                         run_id="interactive-run", previous_ticket=None, previous_run=None,
+                         interactive=True, command=["sh", "-ec",
+                             'test -d "$ACC_TEAM_INTERACTIVE_DIR"; '
+                             'flock -n "$ACC_TEAM_LINUX_DESKTOP_FD"; '
+                             'flock -n "$ACC_TEAM_LAB_FD"; exit 75'])
+        self.assertEqual(run(args), 75)
+        self.assertEqual(self.change("status", first)["state"], "absent")
+        self.assertEqual(self.entry_result("lab.lock"), 0)
+        self.assertEqual(self.entry_result("linux-desktop.lock"), 0)
+        self.now += 61
+        self.assertEqual(self.watch()["eventPayload"]["reserved"][0]["ticket"], second["ticket"])
+
     def test_six_desktop_tickets_stay_in_order_with_smoke_and_deploy(self):
         waiting = self.enroll("exclusive")
         for name in ("linux-desktop.lock", "lab.lock"):

@@ -11,6 +11,14 @@ sha=${1:?请提供已推送的完整提交号}
 shift
 [[ "$sha" =~ ^[0-9a-f]{40}$ && $# -gt 0 ]] || exit 2
 check_window=false
+interactive=false
+if [[ $# == 1 && "$1" == --interactive ]]; then
+  [[ $batch == 1 && -n ${ACC_TEAM_INTERACTIVE_DIR:-} && ${ACC_TEAM_INTERACTIVE_SHA:-} == "$sha" &&
+      -n ${ACC_TEAM_LINUX_DESKTOP_FD:-} && -n ${ACC_TEAM_LAB_FD:-} ]] || exit 2
+  interactive=true
+  check_window=true
+  shift
+fi
 if [[ $# == 1 && "$1" == --check-window ]]; then
   check_window=true
   shift
@@ -117,7 +125,9 @@ finish() {
   local rc=$? restore_rc=0
   trap - EXIT
   if [[ -n "$stage" ]]; then end_stage "$rc"; fi
-  if (( (task_client_started && !window_reusable) || (rc && lab_locked && (!batch || (window_touched && !window_reusable))) )); then
+  if [[ $interactive == true && $window_touched == 1 ]]; then
+    stop || rc=1
+  elif (( (task_client_started && !window_reusable) || (rc && lab_locked && (!batch || (window_touched && !window_reusable))) )); then
     if (( rc )); then docker logs "$name" > "$out/client.log" 2>&1 || true; fi
     stop || rc=1
   fi
@@ -132,9 +142,11 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
-if [[ -n "$task_network" ]]; then
+if [[ -n "$task_network" || $interactive == true ]]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
+fi
+if [[ -n "$task_network" ]]; then
   printf 'task=%s\nsha=%s\nnetwork=%s\n' "$task_id" "$sha" "$network_id" > "$out/task-lab.txt"
 fi
 start_stage desktop_lock
@@ -291,6 +303,13 @@ if (( batch )); then
   fi
   window_reusable=1
   cat "$out/workbench.log"
+  end_stage
+fi
+if [[ $interactive == true ]]; then
+  start_stage interactive_desktop
+  rm -f "$state/sha"
+  container_id=$(docker inspect --format '{{.Id}}' "$name")
+  python3 acceptance/ci/interactive_desktop.py serve "$ACC_TEAM_INTERACTIVE_DIR/cdp" --container "$container_id"
   end_stage
 fi
 if [[ $check_window == false ]]; then

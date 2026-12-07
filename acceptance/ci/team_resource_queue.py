@@ -201,6 +201,8 @@ def transition(db, args, now):
         if not held_batch_socket(args.db, ticket).is_socket():
             state = "waiting"
     result = {"ticket": ticket, "state": state, "ready": [dict(item) for item in ready]}
+    if row and row["batch"]:
+        result.update(batch=True, version=row["version"], mode=row["mode"])
     if row and row["task_desktop"]:
         result["task_desktop"] = True
         result["version"] = row["version"]

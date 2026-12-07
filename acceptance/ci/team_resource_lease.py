@@ -10,6 +10,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from uuid import UUID
 
@@ -126,6 +127,9 @@ def run(args):
     version = getattr(args, "task_desktop_version", None)
     if task_desktop != bool(version) or version and version != ticket["version"]:
         raise ValueError("独立桌面票须与作业提交一致")
+    interactive = getattr(args, "interactive", False)
+    if interactive and (not ticket.get("batch") or ticket["mode"] != "exclusive"):
+        raise ValueError("交互桌面需要共享批次的独占工位票")
     path = held_batch_socket(args.db, args.ticket)
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(str(path))
@@ -148,12 +152,18 @@ def run(args):
         else:
             names = ("ACC_TEAM_LAB_FD",) if len(fds) == 1 else ("ACC_TEAM_LINUX_DESKTOP_FD", "ACC_TEAM_LAB_FD")
         env = {**os.environ, **dict(zip(names, map(str, fds)))}
-        result = subprocess.run(args.command, env=env, pass_fds=fds, check=False)
+        if interactive:
+            with tempfile.TemporaryDirectory(prefix="beatrice-cdp-") as directory:
+                env["ACC_TEAM_INTERACTIVE_DIR"] = directory
+                env["ACC_TEAM_INTERACTIVE_SHA"] = ticket["version"]
+                result = subprocess.run(args.command, env=env, pass_fds=fds, check=False)
+        else:
+            result = subprocess.run(args.command, env=env, pass_fds=fds, check=False)
         return result.returncode if result.returncode >= 0 else 128 - result.returncode
     finally:
         for fd in fds:
             os.close(fd)
-        if claimed and task_desktop:
+        if claimed and (task_desktop or interactive):
             args.action = "finish"
             execute(args)
 
@@ -171,6 +181,7 @@ def main(argv):
     parser.add_argument("--previous-ticket", type=lambda value: UUID(value).hex)
     parser.add_argument("--previous-run")
     parser.add_argument("--task-desktop-version")
+    parser.add_argument("--interactive", action="store_true", help="启用桌面交互通道并自动结束票据")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.command[:1] == ["--"]:
