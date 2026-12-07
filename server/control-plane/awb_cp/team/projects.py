@@ -174,7 +174,7 @@ def record_project_activity(
                                            project_id=project.id, actor_type=actor_type,
                                            actor_id=actor_id, action=action, details_json=details, created_at=iso()))
     publish(session, "project:activity_changed", {"project_id": project.id}, space_id=project.space_id,
-            project_ids=(project.id,))
+            actor_type=actor_type, actor_id=actor_id, project_ids=(project.id,))
 
 
 def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals,
