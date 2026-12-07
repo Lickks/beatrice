@@ -53,7 +53,7 @@ def serve(path, container):
                 listener.settimeout(max(0, idle_until - time.monotonic()))
                 try:
                     connection, _ = listener.accept()
-                except (TimeoutError, BlockingIOError):
+                except (socket.timeout, BlockingIOError):
                     break
                 with connection:
                     finish = False
