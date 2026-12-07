@@ -311,6 +311,7 @@ if [[ $interactive == true ]]; then
   container_id=$(docker inspect --format '{{.Id}}' "$name")
   python3 acceptance/ci/interactive_desktop.py serve "$ACC_TEAM_INTERACTIVE_DIR/cdp" --container "$container_id"
   end_stage
+  exit 0
 fi
 if [[ $check_window == false ]]; then
   if [[ -n "$task_network" ]]; then
