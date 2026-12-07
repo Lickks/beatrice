@@ -223,6 +223,10 @@ def test_project_switch_mapping_and_edit_mapping() -> None:
     assert out["updated_issues"] == 1 and out["project"]["workflow_id"] == wf["id"]
     assert e.req("GET", f"/issues/{on_review['id']}")["status"] == "in_progress"
     assert e.runs_of(on_review["id"]) == []
+    activity = e.req("GET", f"/projects/{project}/activity")["entries"]
+    assert [entry["details"] for entry in activity if entry["action"] == "project_workflow_changed"] == [
+        {"from": None, "to": "Lean"},
+    ]
     # 命名工作流拒绝它没列的状态（同一事务内，任务不变）
     r = e.call("PATCH", f"/issues/{on_review['id']}", json={"status": "in_review"})
     assert r.status_code == 400 and r.json()["code"] == "status_not_in_workflow"

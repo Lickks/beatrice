@@ -13,7 +13,7 @@ import { simulateMenuExitAnimation } from '@/components/ui/__tests__/menuExitAni
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string, args?: { from?: string; to?: string }) => k === 'activity.status_transition'
+  useTranslation: () => ({ t: (k: string, args?: { from?: string; to?: string }) => (k === 'activity.status_transition' || k === 'activity.change_values')
     ? k + ' ' + args?.from + ' ' + args?.to
     : k, i18n: { language: 'zh-CN' } }),
 }));
@@ -611,13 +611,23 @@ describe('ProjectDetailPage', () => {
     respond('member', { '/team/v1/me': { id: 'u1', username: 'alice', display_name: 'Alice' } });
     const get = api.get.getMockImplementation()!;
     api.get.mockImplementation((path: string) => path === '/team/v1/projects/p1/activity'
-      ? Promise.resolve({ entries: [{ id: 'a1', action: 'status_changed', created_at: '2026-11-24T10:00:00Z',
+      ? Promise.resolve({ entries: [{ id: 'a2', action: 'project_status_changed', created_at: '2026-11-24T11:00:00Z',
+        actor_type: 'member', actor_id: 'u1', issue: null, details: { from: 'planned', to: 'in_progress' } },
+      { id: 'a1', action: 'status_changed', created_at: '2026-11-24T10:00:00Z',
         actor_type: 'member', actor_id: 'u1', issue: { id: 'i1', identifier: 'ACM-1', title: 'Plan', status: 'done', status_category: 'done' },
         details: { from: 'in_progress', to: 'todo' } }], next_cursor: null })
       : get(path));
     renderAt('/team/s1/projects/p1');
     fireEvent.click(await screen.findByRole('button', { name: 'tabs.activity' }));
     expect((await screen.findAllByRole('button', { name: 'ACM-1 Plan' })).length).toBeGreaterThan(0);
+    for (const listId of ['project-activity', 'project-activity-summary']) {
+      const list = screen.getByTestId(listId);
+      const [projectRow, taskRow] = within(list).getAllByRole('listitem');
+      expect(within(projectRow).getByText('activity.project_status_changed')).toBeTruthy();
+      expect(within(projectRow).getByText('activity.change_values status.planned status.in_progress')).toBeTruthy();
+      expect(within(projectRow).queryByRole('button')).toBeNull();
+      expect(within(taskRow).getByRole('button', { name: 'ACM-1 Plan' })).toBeTruthy();
+    }
     const rows = screen.getAllByRole('button', { name: 'ACM-1 Plan' }).map((button) => button.closest('li')!);
     for (const row of rows) {
       expect(row.querySelector<HTMLElement>('[data-avatar="member"]')?.style.borderRadius).toBe('4px');

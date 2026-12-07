@@ -1328,6 +1328,16 @@ def delete_for(session: Session, workflow_id: str, user_id: str) -> dict[str, An
     return {"deleted": True}
 
 
+def record_project_workflow_change(session: Session, project: tm.TeamProject, user_id: str,
+                                    previous: tm.TeamWorkflow | None, current: tm.TeamWorkflow | None) -> None:
+    from awb_cp.team.projects import record_project_activity
+
+    record_project_activity(session, project, ACTOR_MEMBER, user_id, [
+        ("project_workflow_changed", {"from": previous.name if previous else None,
+                                      "to": current.name if current else None}),
+    ])
+
+
 def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status_key: str, user_id: str,
                     body: dict[str, Any]) -> dict[str, Any]:
     """Multica SetIssueWorkflowHandoff：只改一列的交接，对所有用它的项目生效；带 ``copy_for_project_id`` 时
@@ -1345,7 +1355,7 @@ def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status
         return _view_one(session, row, access.member(user_id))
     if row.is_default:
         raise TeamError("the Default workflow cannot be copied for one project", "invalid_handoff")
-    project = session.get(tm.TeamProject, copy_for)
+    project = session.get(tm.TeamProject, copy_for, with_for_update=True, populate_existing=True)
     if project is None or project.space_id != row.space_id:
         raise TeamNotFound("project not found", "team_project_not_found")
     access.require_project(session, project, access.member(user_id))
@@ -1360,6 +1370,7 @@ def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status
                            is_default=False, owner_id=user_id, created_at=now, updated_at=now)
     session.add(copy)
     project.workflow_id, project.updated_at = copy.id, now
+    record_project_workflow_change(session, project, user_id, row, copy)
     session.flush()
     _workflow_changed(session, row.space_id, user_id, "created")
     publish(session, "project:updated", {"project": ctx.services["projects"].project_view(session, project)},
@@ -1369,7 +1380,7 @@ def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status
 
 def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str, user_id: str,
                              body: dict[str, Any]) -> dict[str, Any]:
-    project = session.get(tm.TeamProject, project_id)
+    project = session.get(tm.TeamProject, project_id, with_for_update=not body.get("dry_run"), populate_existing=True)
     if project is None:
         raise TeamNotFound("project not found", "team_project_not_found")
     require_member(session, project.space_id, user_id)
@@ -1378,6 +1389,7 @@ def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str
         raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
                             "team_admin_required")
     target: Flow | None = None
+    target_row: tm.TeamWorkflow | None = None
     target_id = str_id(body.get("workflow_id"), "workflow_id")
     if target_id:
         row = session.get(tm.TeamWorkflow, target_id)
@@ -1387,6 +1399,7 @@ def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str
             target_id = None  # 选 Default 行 = 回到 Default
         else:
             target = flow_of(row)
+            target_row = row
     catalog = status_map(session, project.space_id)
     if target is None:
         allowed = lambda k: k in catalog or k in BUILTIN_CATEGORY  # noqa: E731
@@ -1400,6 +1413,9 @@ def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str
     if body.get("dry_run"):
         return _dry_run(session, {"dry_run": True, "plan": plan})
     _check_mapping(plan, body.get("status_mapping"), accepts)
+    if project.workflow_id != target_id:
+        previous = session.get(tm.TeamWorkflow, project.workflow_id) if project.workflow_id else None
+        record_project_workflow_change(session, project, user_id, previous, target_row)
     project.workflow_id, project.updated_at = target_id, iso()
     moved = _remap(session, project.space_id, [project.id], plan, body.get("status_mapping") or {}, user_id)
     view = ctx.services["projects"].project_view(session, project)

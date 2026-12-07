@@ -205,6 +205,21 @@ class TeamProject(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamProjectActivity(ControlBase):
+    __tablename__ = "team_project_activity"
+    __table_args__ = (Index("idx_team_project_activity_page", "project_id", "created_at", "id"),
+                      Index("idx_team_project_activity_space", "space_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    project_id: Mapped[str] = _id()
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[str] = _id()
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    details_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamProjectMember(ControlBase):
     __tablename__ = "team_project_members"
     __table_args__ = (Index("idx_team_project_members_user", "space_id", "user_id"), {**_TABLE_ARGS})

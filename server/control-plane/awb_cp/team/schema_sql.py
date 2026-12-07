@@ -46,7 +46,7 @@ def render() -> str:
         rendered = body.rstrip() + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
         if table.name in {"team_attachments", "team_blobs", "team_chats", "team_chat_event_batches", "team_chat_commands", "team_chat_interactions", "team_issues",
                           "team_chat_submissions", "team_inbox_snoozes", "team_projects", "team_project_subscribers",
-                          "team_project_members", "team_project_preferences",
+                          "team_project_activity", "team_project_members", "team_project_preferences",
                           "team_chat_guidance", "team_chat_wakeups", "team_issue_unread", "team_members",
                           "team_run_workspace_facts", "team_github_repository_connections"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())

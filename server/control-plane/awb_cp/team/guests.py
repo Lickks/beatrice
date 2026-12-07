@@ -303,11 +303,18 @@ def manage_projects(session: Session, ctx: TeamContext, space_id: str, actor_id:
     row.guest_project_ids = [*hidden, *requested]
     session.flush()
     for project_id in set(previous) - set(hidden) - set(requested):
+        project = session.get(tm.TeamProject, project_id)
+        if project:
+            project_api.record_project_activity(session, project, ACTOR_MEMBER, actor_id,
+                                                [("project_members_removed", {"member_ids": [user_id]})])
         link = session.get(tm.TeamProjectMember, (project_id, user_id))
         if link:
             session.delete(link)
     for project_id in requested:
         project = session.get(tm.TeamProject, project_id)
+        if project_id not in previous:
+            project_api.record_project_activity(session, project, ACTOR_MEMBER, actor_id,
+                                                [("project_members_added", {"member_ids": [user_id]})])
         if project.visibility == access.PRIVATE:
             insert_if_absent(session, tm.TeamProjectMember(project_id=project_id, user_id=user_id, space_id=space_id,
                                                           added_by=actor_id, created_at=iso()))
@@ -486,7 +493,7 @@ def register_tools(ctx: TeamContext) -> None:
     def tool_progress(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict):
         return progress_for_guest(session, _membership(session, ident.space_id, ident.employee_id), args["project_id"])
 
-    @tool("guest_project_activity", "Read activity in a project shared with you, including each task’s current status.",
+    @tool("guest_project_activity", "Read project and task activity in a project shared with you. Project entries have issue=null. Task entries include the current status. Access history and change details are excluded.",
           {"project_id": _p("string", "Shared project ID"), "before": _p("string", "Next page cursor")},
           ("project_id",))
     def tool_activity(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict):

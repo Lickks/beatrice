@@ -76,7 +76,7 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
     teamApi.get<Omit<ProjectProgressData, 'assignees' | 'labels'>>(`${base}/projects/${projectId}/progress`) }, teamQueryClient);
   const activity = useQuery({ queryKey: [...key, 'activity', projectId, before], enabled: !!projectId && activityPage === 'activity',
     queryFn: () => teamApi.get<{ entries: { id: string; action: string; author: string; created_at: string;
-      issue: { id: string; identifier: string; title: string } }[]; next_cursor: string | null }>(
+      issue: { id: string; identifier: string; title: string } | null }[]; next_cursor: string | null }>(
       `${base}/projects/${projectId}/activity${qs({ before })}`) }, teamQueryClient);
 
   useEffect(() => { setComment(''); setEditing(null); }, [issueId, dataOwnerId, space.id]);
@@ -265,9 +265,9 @@ export function GuestSpace({ space, spaces }: { space: TeamSpace; spaces: TeamSp
                     {new Date(entry.created_at).toLocaleString(i18n.language)}
                   </time>
                   <span>{entry.author || t('activity.system', { ns: 'teamProjects' })} {t(`activity.${entry.action}`, { ns: 'teamProjects' })}</span>
-                  <Link to={teamPath(space.id, `issues/${encodeURIComponent(entry.issue.id)}`)} className="min-w-0 break-words underline">
+                  {entry.issue && <Link to={teamPath(space.id, `issues/${encodeURIComponent(entry.issue.id)}`)} className="min-w-0 break-words underline">
                     {entry.issue.identifier} {entry.issue.title}
-                  </Link>
+                  </Link>}
                 </li>)}
                 {!activity.data.entries.length && <li>{t('activity.empty', { ns: 'teamProjects' })}</li>}
                 {activity.data.next_cursor && <li><Button size="sm" tone="quiet" onClick={() =>

@@ -589,6 +589,8 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
                 made_workflows[wf_key] = _install_workflow(session, space_id, user_id, workflows_by_key[wf_key], ids,
                                                             {"name": workflows_by_key[wf_key]["name"]}, legacy=True)
             row.workflow_id = made_workflows[wf_key]
+            workflows.record_project_workflow_change(session, row, user_id, None,
+                                                     session.get(tm.TeamWorkflow, row.workflow_id))
             publish(session, "project:updated", {"project": projects.project_view(session, row)},
                     space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
         done("projects", p["key"], row.id)

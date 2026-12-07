@@ -62,7 +62,7 @@ def test_project_crud_and_events() -> None:
     assert call(x, "GET", f"/projects/{p['id']}", x.alice)["status"] == "in_progress"
     assert call(x, "GET", "/spaces/tsp/projects?status=planned", x.alice) == []
     assert len(call(x, "GET", "/spaces/tsp/projects?q=laun", x.alice)) == 1
-    assert events(x, x.alice)[:2] == ["project:created", "project:updated"]
+    assert [e for e in events(x, x.alice) if e != "project:activity_changed"][:2] == ["project:created", "project:updated"]
 
 
 def test_project_archive_hides_it_and_rejects_new_work_until_restored() -> None:
@@ -398,12 +398,80 @@ def test_project_activity_only_lists_visible_project_changes() -> None:
     call(x, "PATCH", f"/issues/{issue['id']}", x.bob, {"status": "done"})
     call(x, "PATCH", f"/issues/{issue['id']}", x.bob, {"priority": "high"})
     entries = call(x, "GET", f"/projects/{p['id']}/activity", x.bob)["entries"]
-    assert [entry["action"] for entry in entries] == ["priority_changed", "status_changed", "created"]
-    assert {entry["issue"]["id"] for entry in entries} == {issue["id"]}
-    assert {(entry["issue"]["status"], entry["issue"]["status_category"]) for entry in entries} == {("done", "done")}
+    assert [entry["action"] for entry in entries] == ["priority_changed", "status_changed", "created", "project_created"]
+    assert entries[-1]["issue"] is None
+    assert {entry["issue"]["id"] for entry in entries[:-1]} == {issue["id"]}
+    assert {(entry["issue"]["status"], entry["issue"]["status_category"]) for entry in entries[:-1]} == {("done", "done")}
     transition = entries[1]["details"]
     assert transition["from"] != transition["to"] == "done"
     call(x, "GET", f"/projects/{p['id']}/activity", x.carol, status=404)
+
+
+def test_mixed_project_activity_history_and_access() -> None:
+    x = setup()
+    with x.h.ctx.session() as s:
+        s.add(tm.TeamMember(space_id="tsp", user_id=x.carol["id"], role="member", created_at=iso()))
+    project = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "One"})
+    pid = project["id"]
+    path = f"/projects/{pid}"
+    call(x, "PUT", path, x.alice, {"visibility": "private", "member_ids": [x.bob["id"], x.carol["id"]]})
+    call(x, "PUT", path, x.alice, {"lead_type": "member", "lead_id": x.bob["id"]})
+    call(x, "PUT", path, x.bob, {"status": "in_progress", "description": "new long context"})
+    call(x, "PUT", path, x.bob, {"status": "in_progress"})
+    call(x, "POST", "/spaces/tsp/issues", x.bob, {"title": "Task", "project_id": pid})
+    resource = call(x, "POST", f"{path}/resources", x.bob,
+                    {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/team/checkout.git"}})
+    call(x, "PUT", f"/project-resources/{resource['id']}", x.bob, {"label": "Front end"})
+    call(x, "DELETE", f"/project-resources/{resource['id']}", x.bob)
+    call(x, "PUT", f"{path}/archive", x.alice, {"archived": True})
+    call(x, "PUT", f"{path}/archive", x.alice, {"archived": False})
+
+    entries = call(x, "GET", f"{path}/activity", x.bob)["entries"]
+    by_action = {entry["action"]: entry for entry in entries}
+    assert len(by_action) == len(entries)
+    assert [e["action"] for e in entries[:6]] == [
+        "project_restored", "project_archived", "project_resource_removed",
+        "project_resource_changed", "project_resource_added", "created",
+    ]
+    assert by_action["project_status_changed"]["details"] == {"from": "planned", "to": "in_progress"}
+    assert by_action["project_description_changed"]["details"] == {}
+    assert by_action["project_resource_added"]["details"] == {"label": "checkout", "kind": "git"}
+    assert by_action["project_resource_removed"]["details"] == {"label": "Front end", "kind": "git"}
+    assert by_action["project_visibility_changed"]["details"] == {"from": "workspace", "to": "private"}
+    assert set(by_action["project_members_added"]["details"]["member_ids"]) == {
+        x.alice["id"], x.bob["id"], x.carol["id"],
+    }
+
+    ordinary = call(x, "GET", f"{path}/activity", x.carol)["entries"]
+    assert [entry["action"] for entry in ordinary] == [
+        e["action"] for e in entries if e["action"] not in ("project_visibility_changed", "project_members_added")
+    ]
+
+
+def test_mixed_project_activity_paginates_entries_with_equal_times() -> None:
+    from awb_cp.team import project_access
+    from awb_cp.team.projects import project_activity
+
+    x = setup()
+    pid = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "One"})["id"]
+    add_issue(x, 1, "todo", pid)
+    with x.h.ctx.session() as s:
+        at = "2026-01-01T12:00:00.000000+00:00"
+        for n in range(16):
+            actor = {"actor_type": "member", "actor_id": x.alice["id"], "space_id": "tsp", "created_at": at}
+            s.add(tm.TeamActivity(id=f"tact_{n:02}", issue_id="tis1", action="status_changed", **actor))
+            s.add(tm.TeamProjectActivity(id=f"tpa_{n:02}", project_id=pid, action="project_title_changed", **actor))
+        s.flush()
+        project = s.get(tm.TeamProject, pid)
+        principal = project_access.member(x.bob["id"])
+        first = project_activity(s, project, principal)
+        second = project_activity(s, project, principal, first["next_cursor"])
+    entries = first["entries"] + second["entries"]
+    assert len(first["entries"]) == 30 and len(second["entries"]) == 3 and not second["next_cursor"]
+    assert len({entry["id"] for entry in entries}) == 33
+    assert [(entry["created_at"], entry["id"]) for entry in entries] == sorted(
+        [(entry["created_at"], entry["id"]) for entry in entries], reverse=True,
+    )
 
 
 def test_project_progress_breakdown_history_and_forecast(monkeypatch) -> None:

@@ -62,11 +62,21 @@ def test_project_fields_roundtrip_and_hidden_from_outsiders(me: Node, space: str
     assert {k: listed[created["id"]][k] for k in fields} == fields
     assert {k: must(me, "GET", f"/projects/{created['id']}")[k] for k in fields} == fields
 
+    issue = must(me, "POST", f"/spaces/{space}/issues", {"title": "项目内任务", "project_id": created["id"]})
     must(me, "PATCH", f"/projects/{created['id']}", {"status": "paused", "due_date": None})
     got = must(me, "GET", f"/projects/{created['id']}")
     assert got["status"] == "paused" and got["due_date"] is None and got["title"] == fields["title"]
 
+    activity_path = f"/projects/{created['id']}/activity"
+    entries = must(me, "GET", activity_path)["entries"]
+    project_status = next(entry for entry in entries if entry["action"] == "project_status_changed")
+    assert project_status["issue"] is None
+    assert project_status["details"] == {"from": "in_progress", "to": "paused"}
+    assert next(entry for entry in entries if entry["action"] == "created")["issue"]["id"] == issue["id"]
+    assert [entry["created_at"] for entry in entries] == sorted((entry["created_at"] for entry in entries), reverse=True)
+
     outsider = tmp_account().login()
+    assert team(outsider, "GET", activity_path).status == 404
     assert team(outsider, "GET", f"/projects/{created['id']}").status == 404
     assert team(outsider, "GET", f"/spaces/{space}/projects").status == 404
     assert team(outsider, "PATCH", f"/projects/{created['id']}", {"title": "hacked"}).status == 404

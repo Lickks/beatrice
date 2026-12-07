@@ -218,15 +218,81 @@ function FailedIssues({
 
 type ProjectTab = 'overview' | 'issues' | 'activity';
 
-interface ProjectActivity {
+type ProjectActor = { type: 'member' | 'employee'; id: string };
+
+type ProjectChange =
+  | { action: 'project_status_changed' | 'project_priority_changed' | 'project_start_date_changed'
+      | 'project_due_date_changed' | 'project_title_changed' | 'project_visibility_changed'
+      | 'project_workflow_changed'; details: { from: string | null; to: string | null } }
+  | { action: 'project_lead_changed'; details: { from: ProjectActor | null; to: ProjectActor | null } }
+  | { action: 'project_resource_added' | 'project_resource_changed' | 'project_resource_removed';
+      details: { label: string; kind: 'git' | 'svn' | 'ssh' | 'shared' } }
+  | { action: 'project_members_added' | 'project_members_removed'; details: { member_ids: string[] } }
+  | { action: 'project_created' | 'project_description_changed' | 'project_icon_changed' | 'project_archived'
+      | 'project_restored'; details: Record<string, never> };
+
+type ProjectActivity = {
   id: string;
-  action: 'created' | 'status_changed' | 'assignee_changed' | 'project_changed' | 'priority_changed'
-    | 'start_date_changed' | 'due_date_changed' | 'title_changed' | 'duplicate_marked';
   created_at: string;
   actor_id: string;
   actor_type: 'member' | 'employee' | 'squad' | 'system';
+} & ((ProjectChange & { issue: null }) | {
+  id: string;
+  action: 'created' | 'status_changed' | 'assignee_changed' | 'project_changed' | 'priority_changed'
+    | 'start_date_changed' | 'due_date_changed' | 'title_changed' | 'duplicate_marked';
   details: { from?: string; to?: string };
   issue: { id: string; identifier: string; title: string; status: string; status_category: StatusCategory | null };
+});
+
+function ProjectChangeRow({ entry }: { entry: ProjectChange & { id: string; actor_type: string; actor_id: string; created_at: string } }) {
+  const { t } = useTranslation(['teamProjects', 'teamWorkflows']);
+  const catalog = useIssueCatalog();
+  const transition = (from: string | null, to: string | null) => t('activity.change_values', {
+    from: from ?? t('activity.no_value'), to: to ?? t('activity.no_value'),
+  });
+  const leadName = (actor: ProjectActor | null) => actor
+    ? catalog.actorName(actor.type, actor.id) || t('activity.unknown_actor')
+    : t('lead.none');
+  let detail: string | undefined;
+  switch (entry.action) {
+    case 'project_status_changed':
+      detail = transition(t(`status.${entry.details.from}`), t(`status.${entry.details.to}`));
+      break;
+    case 'project_priority_changed':
+      detail = transition(t(`priority.${entry.details.from}`), t(`priority.${entry.details.to}`));
+      break;
+    case 'project_visibility_changed':
+      detail = transition(t(`access.${entry.details.from}`), t(`access.${entry.details.to}`));
+      break;
+    case 'project_workflow_changed': {
+      const defaultName = t('defaultName', { ns: 'teamWorkflows' });
+      detail = transition(entry.details.from ?? defaultName, entry.details.to ?? defaultName);
+      break;
+    }
+    case 'project_lead_changed':
+      detail = transition(leadName(entry.details.from), leadName(entry.details.to));
+      break;
+    case 'project_start_date_changed':
+    case 'project_due_date_changed':
+    case 'project_title_changed':
+      detail = transition(entry.details.from, entry.details.to);
+      break;
+    case 'project_members_added':
+    case 'project_members_removed':
+      detail = entry.details.member_ids.map((id) => leadName({ type: 'member', id })).join(t('activity.member_separator'));
+      break;
+    case 'project_resource_added':
+    case 'project_resource_changed':
+    case 'project_resource_removed':
+      detail = entry.details.label || t(`resource.choice.${entry.details.kind}`);
+      break;
+  }
+  return (
+    <ActivityRow data-project-activity-id={entry.id} actor={{ type: entry.actor_type, id: entry.actor_id }}
+      systemLabel={t('activity.system')} action={<span className="min-w-0 break-words">{t(`activity.${entry.action}`)}</span>}
+      timestamp={entry.created_at}
+      subject={detail && <span title={detail} className="min-w-0 truncate text-[var(--text-primary)]">{detail}</span>} />
+  );
 }
 
 function useProjectActivity(spaceId: string, projectId: string, enabled: boolean) {
@@ -241,10 +307,16 @@ function useProjectActivity(spaceId: string, projectId: string, enabled: boolean
   }, teamQueryClient);
   const entries = data?.pages.flatMap((page) => page.entries) ?? [];
   useTeamEvents((event) => {
-    if (!enabled || event.space_id !== spaceId || !event.type.startsWith('issue:')) return;
+    if (!enabled || event.space_id !== spaceId) return;
+    if (event.type === 'project:activity_changed' || event.type === 'project_access:changed' || event.type.startsWith('member:')) {
+      const payload = event.payload as { project_id?: string };
+      if (!payload?.project_id || payload.project_id === projectId) void refreshTeamQueries({ queryKey });
+      return;
+    }
+    if (!event.type.startsWith('issue:')) return;
     const payload = event.payload as { issue?: { project_id?: string }; prev?: { project_id?: string }; issue_id?: string };
     if (payload?.issue?.project_id === projectId || payload?.prev?.project_id === projectId
-        || entries.some((entry) => entry.issue.id === payload?.issue_id)) {
+        || entries.some((entry) => entry.issue?.id === payload?.issue_id)) {
       void refreshTeamQueries({ queryKey });
     }
   });
@@ -268,6 +340,7 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
     <div className={compact ? undefined : 'mx-auto w-full max-w-3xl px-5'}>
       <ol data-testid={compact ? 'project-activity-summary' : 'project-activity'} className="divide-y divide-[var(--border-default)]">
         {(compact ? entries.slice(0, 5) : entries).map((entry) => {
+          if (!entry.issue) return <ProjectChangeRow key={entry.id} entry={entry} />;
           const { issue, details } = entry;
           const currentStatus = catalog.status(issue.status);
           const title = issue.identifier + ' ' + issue.title;

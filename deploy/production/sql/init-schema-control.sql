@@ -1111,6 +1111,20 @@ CREATE TABLE IF NOT EXISTS team_pins (
 	CONSTRAINT uq_team_pins UNIQUE (space_id, user_id, item_type, item_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_project_activity (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	project_id VARCHAR(64) NOT NULL,
+	actor_type VARCHAR(16) NOT NULL,
+	actor_id VARCHAR(64) NOT NULL,
+	action VARCHAR(64) NOT NULL,
+	details_json JSON NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_project_activity_page (project_id, created_at, id),
+	KEY idx_team_project_activity_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_project_file_versions (
 	id VARCHAR(64) NOT NULL, 
 	resource_id VARCHAR(64) NOT NULL, 

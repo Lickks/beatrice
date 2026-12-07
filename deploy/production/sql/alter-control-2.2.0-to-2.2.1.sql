@@ -65,3 +65,18 @@ CREATE TABLE IF NOT EXISTS solo_im_project_preferences (
     preference_json JSON NOT NULL,
     PRIMARY KEY (owner_id, project_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 项目设置的活动历史。既有项目从升级后开始记录。
+CREATE TABLE IF NOT EXISTS team_project_activity (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	project_id VARCHAR(64) NOT NULL,
+	actor_type VARCHAR(16) NOT NULL,
+	actor_id VARCHAR(64) NOT NULL,
+	action VARCHAR(64) NOT NULL,
+	details_json JSON NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_project_activity_page (project_id, created_at, id),
+	KEY idx_team_project_activity_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

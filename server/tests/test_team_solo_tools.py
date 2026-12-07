@@ -621,7 +621,10 @@ def test_guest_collaboration_controls_are_scoped_to_the_project() -> None:
     assert client.get(progress, headers=guest_headers).json()["result"]["scope"] == 1
     assert client.get(f"{base}/projects/{hidden['id']}/activity", headers=guest_headers).status_code == 404
     assert client.get(f"{base}/issues/{other['id']}", headers=guest_headers).status_code == 404
-    assert client.get(f"{base}/projects/{shared['id']}/activity", headers=guest_headers).json()["result"]["entries"]
+    entries = client.get(f"{base}/projects/{shared['id']}/activity", headers=guest_headers).json()["result"]["entries"]
+    assert any(entry["action"] == "project_created" and entry["issue"] is None for entry in entries)
+    assert any(entry["issue"] and entry["issue"]["id"] == issue["id"] for entry in entries)
+    assert all(entry["action"] != "project_members_added" and "details" not in entry for entry in entries)
 
     e.ok(guest, "guest_issue_subscription", {"issue_id": issue["id"], "action": "subscribe"})
     e.ok(guest, "guest_issue_subscription", {"issue_id": issue["id"], "action": "unsubscribe"})

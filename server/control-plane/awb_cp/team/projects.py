@@ -25,7 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, inspect, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -160,6 +160,23 @@ PROJECT_ACTIVITY_ACTIONS = (
 )
 
 
+PROJECT_ACCESS_ACTIVITY = ("project_visibility_changed", "project_members_added", "project_members_removed")
+
+
+def record_project_activity(
+    session: Session, project: tm.TeamProject, actor_type: str, actor_id: str,
+    changes: list[tuple[str, dict[str, Any]]],
+) -> None:
+    if not changes:
+        return
+    for action, details in changes:
+        session.add(tm.TeamProjectActivity(id=new_id("tpa"), space_id=project.space_id,
+                                           project_id=project.id, actor_type=actor_type,
+                                           actor_id=actor_id, action=action, details_json=details, created_at=iso()))
+    publish(session, "project:activity_changed", {"project_id": project.id}, space_id=project.space_id,
+            project_ids=(project.id,))
+
+
 def project_activity(session: Session, project: tm.TeamProject, principals: access.Principals,
                      before: str | None = None, *, visible_project_ids: set[str] | None = None) -> dict[str, Any]:
     from awb_cp.team.comments import _timeline_cursor
@@ -169,10 +186,19 @@ def project_activity(session: Session, project: tm.TeamProject, principals: acce
     query = select(A, I).join(I, I.id == A.issue_id).where(
         I.project_id == project.id, A.space_id == project.space_id, A.action.in_(PROJECT_ACTIVITY_ACTIONS)
     )
+    P = tm.TeamProjectActivity
+    project_query = select(P).where(P.project_id == project.id)
+    if visible_project_ids is not None or not can_read_project_access_activity(session, project, principals):
+        project_query = project_query.where(P.action.not_in(PROJECT_ACCESS_ACTIVITY))
     if cursor := _timeline_cursor(before):
         at, entry_id = cursor
         query = query.where(or_(A.created_at < at, and_(A.created_at == at, A.id < entry_id)))
-    rows = session.execute(query.order_by(A.created_at.desc(), A.id.desc()).limit(31)).all()
+        project_query = project_query.where(or_(P.created_at < at, and_(P.created_at == at, P.id < entry_id)))
+    rows = [(entry, issue) for entry, issue in
+            session.execute(query.order_by(A.created_at.desc(), A.id.desc()).limit(31))]
+    rows.extend((entry, None) for entry in
+                session.scalars(project_query.order_by(P.created_at.desc(), P.id.desc()).limit(31)))
+    rows.sort(key=lambda pair: (pair[0].created_at, pair[0].id), reverse=True)
 
     def visible(issue_id: str) -> bool:
         issue = session.get(I, issue_id)
@@ -180,21 +206,25 @@ def project_activity(session: Session, project: tm.TeamProject, principals: acce
                     and (issue.project_id in visible_project_ids if visible_project_ids is not None
                          else access.allows(session, issue.space_id, issue.project_id, principals)))
 
-    statuses = status_map(session, project.space_id) if rows else {}
+    statuses = status_map(session, project.space_id) if any(issue is not None for _, issue in rows[:30]) else {}
     entries = []
     for entry, issue in rows[:30]:
-        details = access.redact_activity_references(entry.action, entry.details_json or {}, visible)
-        if visible_project_ids is None:
-            if not access.activity_visible(session, project.space_id, entry.action, details, principals):
+        item: dict[str, Any] = {"id": entry.id, "action": entry.action, "created_at": entry.created_at,
+                                "actor_id": entry.actor_id, "actor_type": entry.actor_type,
+                                "details": entry.details_json, "issue": None}
+        if issue is not None:
+            details = access.redact_activity_references(entry.action, entry.details_json or {}, visible)
+            if visible_project_ids is None:
+                if not access.activity_visible(session, project.space_id, entry.action, details, principals):
+                    continue
+            elif not access.activity_projects(session, entry.action, details).issubset(visible_project_ids):
                 continue
-        elif not access.activity_projects(session, entry.action, details).issubset(visible_project_ids):
-            continue
-        status = statuses.get(issue.status)
-        entries.append({"id": entry.id, "action": entry.action, "created_at": entry.created_at,
-                        "actor_id": entry.actor_id, "actor_type": entry.actor_type, "details": details,
-                        "issue": {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title,
-                                  "status": issue.status,
-                                  "status_category": status.category if status else BUILTIN_CATEGORY.get(issue.status)}})
+            status = statuses.get(issue.status)
+            item["details"] = details
+            item["issue"] = {"id": issue.id, "identifier": identifier(session, issue), "title": issue.title,
+                             "status": issue.status,
+                             "status_category": status.category if status else BUILTIN_CATEGORY.get(issue.status)}
+        entries.append(item)
     next_cursor = None
     if len(rows) > 30:
         last, _ = rows[29]
@@ -569,6 +599,16 @@ def access_manager(project: tm.TeamProject, members: list[tm.TeamProjectMember])
     return min(members, key=lambda member: (member.created_at, member.added_by != member.user_id, member.user_id)).user_id
 
 
+def can_read_project_access_activity(
+    session: Session, project: tm.TeamProject, principals: access.Principals,
+) -> bool:
+    if not principals or not access.project_visible(session, project, principals):
+        return False
+    manager = access_manager(project, _members(session, project)) if project.visibility == access.PRIVATE else None
+    return all(uid == manager or member_role(session, project.space_id, uid) in (ROLE_OWNER, ROLE_ADMIN)
+               for uid in principals)
+
+
 def _human(actor_type: str) -> None:
     if actor_type != ACTOR_MEMBER:
         raise TeamForbidden("only people can change project access", "team_project_access_human_required")
@@ -606,9 +646,13 @@ def _add_members(session: Session, project: tm.TeamProject, requested: list[str]
     return added
 
 
-def _members_changed(session: Session, project: tm.TeamProject, actor_id: str, affected: list[str]) -> None:
+def _members_changed(session: Session, project: tm.TeamProject, actor_id: str, affected: list[str],
+                     *, removed: bool = False) -> None:
     if not affected:
         return
+    record_project_activity(session, project, ACTOR_MEMBER, actor_id, [
+        ("project_members_removed" if removed else "project_members_added", {"member_ids": affected}),
+    ])
     publish(session, "project:members_changed", {"project_id": project.id},
             space_id=project.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
     if project.visibility == access.PRIVATE:
@@ -650,7 +694,7 @@ def remove_member(session: Session, project_id: str, member_id: str, actor_id: s
     if guest and guest.role == ROLE_GUEST:
         guest.guest_project_ids = [project_id for project_id in (guest.guest_project_ids or []) if project_id != project.id]
     session.flush()
-    _members_changed(session, project, actor_id, [member_id])
+    _members_changed(session, project, actor_id, [member_id], removed=True)
     return {"deleted": True}
 
 
@@ -718,12 +762,17 @@ def create_project(
             ref = normalize_resource_ref(session, space_id, "ssh", res.get("ref"))
             fingerprints[i] = _login_once(ctx, actor_id, ref, _ssh_secret(res))
     session.add(row)
-    _add_members(session, row, requested, actor_id)
+    members_added = _add_members(session, row, requested, actor_id)
+    record_project_activity(session, row, actor_type, actor_id, [("project_created", {})])
+    if members_added:
+        record_project_activity(session, row, actor_type, actor_id,
+                                [("project_members_added", {"member_ids": members_added})])
     session.flush()
     added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i, fingerprint=fingerprints.get(i, ""))
              for i, res in enumerate(resources)]
     _publish(session, "project:created", {"project": project_view(session, row)}, space_id, actor_type, actor_id)
     for res in added:
+        record_project_activity(session, row, actor_type, actor_id, [_resource_activity("project_resource_added", res)])
         _publish(session, "project_resource:created", {"project_id": row.id, "resource": resource_view(res)},
                  space_id, actor_type, actor_id)
     return row
@@ -743,6 +792,9 @@ def update_project(
 ) -> tm.TeamProject:
     """只改传了的字段；description / icon / lead / 日期传 null 即清空。"""
     row = _locked_project(session, project_id)
+    tracked_fields = ("title", "description", "icon", "status", "priority", "start_date", "due_date", "visibility")
+    previous = {field: getattr(row, field) for field in tracked_fields}
+    old_lead = {"type": row.lead_type, "id": row.lead_id} if row.lead_id else None
     old_visibility = row.visibility
     visibility = _enum(fields.get("visibility", old_visibility), "visibility", (access.WORKSPACE, access.PRIVATE))
     lead = row.lead_type, row.lead_id
@@ -787,6 +839,16 @@ def update_project(
         row.start_date = _date(fields, "start_date")
     if "due_date" in fields:
         row.due_date = _date(fields, "due_date")
+    changes = []
+    for field, old_value in previous.items():
+        value = getattr(row, field)
+        if value != old_value:
+            details = {} if field in ("description", "icon") else {"from": old_value, "to": value}
+            changes.append((f"project_{field}_changed", details))
+    new_lead = {"type": row.lead_type, "id": row.lead_id} if row.lead_id else None
+    if old_lead != new_lead:
+        changes.append(("project_lead_changed", {"from": old_lead, "to": new_lead}))
+    record_project_activity(session, row, actor_type, actor_id, changes)
     row.updated_at = iso()
     session.flush()
     _members_changed(session, row, actor_id, added)
@@ -827,6 +889,8 @@ def set_project_archived(session: Session, ctx: TeamContext, project: tm.TeamPro
                 ap.pause_reason = "project_archived"
                 ap.updated_at = iso()
     session.flush()
+    record_project_activity(session, project, actor_type, actor_id,
+                            [("project_archived" if archived else "project_restored", {})])
     view = project_view(session, project)
     _publish(session, "project:updated", {"project": view}, project.space_id, actor_type, actor_id)
     return {**view, "paused_autopilot_ids": paused_ids}
@@ -854,6 +918,7 @@ def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor
     for res in project_resources(session, row.id):
         if (res.ref_json or {}).get("source") == "shared":
             drop_resource_files(session, ctx, res.id)
+    session.execute(delete(tm.TeamProjectActivity).where(tm.TeamProjectActivity.project_id == row.id))
     session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
     session.execute(delete(tm.TeamProjectSubscriber).where(tm.TeamProjectSubscriber.project_id == row.id))
     private_members = {row.id: [member.user_id for member in _members(session, row)]} if row.visibility == access.PRIVATE else None
@@ -953,11 +1018,28 @@ def _seed_shared(session: Session, ctx: TeamContext, project: tm.TeamProject, ro
     import_zip(session, ctx, row, blob_id, actor_type=actor_type, actor_id=actor_id)
 
 
+def _resource_activity(action: str, row: tm.TeamProjectResource) -> tuple[str, dict[str, Any]]:
+    ref = row.ref_json or {}
+    kind = row.kind if row.kind != "awb" else ("shared" if ref.get("source") == "shared" else "git")
+    label = row.label
+    if not label and kind in ("git", "svn"):
+        url = ref.get("git_url" if kind == "git" else "url", "")
+        try:
+            parts = urlsplit(url).path.strip("/").split("/")
+        except ValueError:
+            parts = []
+        if parts:
+            label = (parts[-2] if kind == "svn" and parts[-1] == "trunk" and len(parts) > 1 else parts[-1])
+            label = label.removesuffix(".git") if kind == "git" else label
+    return action, {"label": label, "kind": kind}
+
+
 def add_resource(
     session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
 ) -> tm.TeamProjectResource:
     project = _get_project(session, project_id)
     row = _insert_resource(session, ctx, project, fields, actor_type, actor_id, len(project_resources(session, project.id)))
+    record_project_activity(session, project, actor_type, actor_id, [_resource_activity("project_resource_added", row)])
     _publish(session, "project_resource:created", {"project_id": project.id, "resource": resource_view(row)},
              project.space_id, actor_type, actor_id)
     return row
@@ -968,6 +1050,8 @@ def update_resource(
 ) -> tm.TeamProjectResource:
     """``ref`` 整体替换（重新校验），``kind`` 不能改。"""
     row = _get_resource(session, resource_id)
+    if row.kind != "ssh" or "ref" not in fields:
+        session.refresh(row, with_for_update=True)
     if "ref" in fields:
         if row.kind == "ssh":
             # A directory-only edit must retain a fingerprint pinned by a
@@ -996,6 +1080,11 @@ def update_resource(
         row.label = check_len(_str(fields, "label"), "label", 256)
     if fields.get("position") is not None:
         row.position = parse_int(fields["position"], "position", lo=-INT32_MAX)
+    attrs = inspect(row).attrs
+    if any(attrs[field].history.has_changes() for field in ("ref_json", "secret", "label", "position")):
+        project = _get_project(session, row.project_id)
+        record_project_activity(session, project, actor_type, actor_id,
+                                [_resource_activity("project_resource_changed", row)])
     session.flush()
     _publish(session, "project_resource:updated", {"project_id": row.project_id, "resource": resource_view(row)},
              row.space_id, actor_type, actor_id)
@@ -1009,6 +1098,8 @@ def remove_resource(session: Session, ctx: TeamContext, resource_id: str, *, act
         from awb_cp.team.project_files import drop_resource_files
 
         drop_resource_files(session, ctx, row.id)
+    project = _get_project(session, project_id)
+    record_project_activity(session, project, actor_type, actor_id, [_resource_activity("project_resource_removed", row)])
     session.delete(row)
     _publish(session, "project_resource:deleted", {"project_id": project_id, "resource_id": resource_id},
              space_id, actor_type, actor_id)
