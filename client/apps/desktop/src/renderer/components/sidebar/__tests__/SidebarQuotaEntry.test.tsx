@@ -5,6 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   claude: null as unknown,
+  claudeModels: ['claude-haiku'],
+  codexModels: ['gpt-5'],
+  codexLoading: false,
   codexAuthMode: 'claude_subscription' as string | null,
   codexUsage: null as unknown,
   personalQuota: null as unknown,
@@ -37,7 +40,14 @@ vi.mock('@/hooks/useAwbPersonalQuota', () => ({
   useAwbPersonalQuota: () => state.personalQuota,
 }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
-  useAwbRemoteCatalog: () => ({ authMode: state.codexAuthMode, loading: false }),
+  useAwbRemoteCatalog: (_host: string, agent: string) => {
+    const codex = agent === 'codex';
+    return {
+      authMode: codex ? state.codexAuthMode : 'claude_subscription',
+      loading: codex && state.codexLoading,
+      capabilities: { availableModels: codex ? state.codexModels : state.claudeModels },
+    };
+  },
 }));
 vi.mock('@/hooks/useAccountUsage', () => ({
   useAccountUsage: (_sessionId: unknown, vendorKey: unknown) =>
@@ -53,6 +63,9 @@ const win = (utilization: number) => ({ utilization, resetsAt: null, severity: n
 
 beforeEach(() => {
   state.refreshes = 0;
+  state.claudeModels = ['claude-haiku'];
+  state.codexModels = ['gpt-5'];
+  state.codexLoading = false;
   state.codexAuthMode = 'claude_subscription';
   state.personalQuota = { ...win(23), used: 23, limit: 100 };
   state.claude = {
@@ -108,6 +121,51 @@ describe('SidebarQuotaEntry', () => {
     expect(within(card).queryByTestId('quota-session-usage')).toBeNull();
     expect(within(card).queryByTestId('quota-turn-usage')).toBeNull();
     expect(state.refreshes).toBe(2);
+  });
+
+  it.each([
+    { visible: 'Claude', hidden: 'Codex', fiveHour: '5h 87%', weekly: '周 10%' },
+    { visible: 'Codex', hidden: 'Claude', fiveHour: '5h 62%', weekly: '周 45%' },
+  ])('仅 $visible 有可见模型时，$hidden 订阅不显示也不计入摘要', ({
+    visible, hidden, fiveHour, weekly,
+  }) => {
+    state.personalQuota = null;
+    if (hidden === 'Claude') state.claudeModels = [];
+    else state.codexModels = [];
+    render(<SidebarQuotaEntry />);
+
+    const entry = screen.getByTestId('sidebar-quota-entry');
+    expect(within(entry).getByText(fiveHour)).toBeTruthy();
+    expect(within(entry).getByText(weekly)).toBeTruthy();
+    fireEvent.click(entry);
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).getByText(visible)).toBeTruthy();
+    expect(within(card).queryByText(hidden)).toBeNull();
+    expect(state.refreshes).toBe(visible === 'Codex' ? 2 : 0);
+  });
+
+  it('模型分组刷新时，立即隐藏旧快照并在重新开放引擎后刷新订阅', () => {
+    const { rerender } = render(<SidebarQuotaEntry />);
+    fireEvent.click(screen.getByTestId('sidebar-quota-entry'));
+
+    state.claudeModels = [];
+    state.codexLoading = true;
+    rerender(<SidebarQuotaEntry />);
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).queryByText('Codex')).toBeNull();
+    expect(within(card).queryByText('Claude')).toBeNull();
+    expect(within(card).getByText(/^我的额度/)).toBeTruthy();
+    expect(within(screen.getByTestId('sidebar-quota-entry')).queryByText(/^周 /)).toBeNull();
+
+    state.codexLoading = false;
+    state.codexModels = [];
+    rerender(<SidebarQuotaEntry />);
+    expect(state.refreshes).toBe(2);
+
+    state.codexModels = ['gpt-5'];
+    rerender(<SidebarQuotaEntry />);
+    expect(within(card).getByText('Codex')).toBeTruthy();
+    expect(state.refreshes).toBe(3);
   });
 
   it('引擎没有订阅时整段不出现，我的额度照常显示', () => {

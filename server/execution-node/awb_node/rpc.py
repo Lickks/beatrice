@@ -422,10 +422,6 @@ class RpcRouter:
         from awb_common.engine import ENGINE_CLAUDE, engine_auth, subscription_pool
         from awb_common.quota import token as token_quota
 
-        force = bool(params.get("force") or params.get("refresh"))
-        snapshot = engine_auth.subscription_usage_snapshot(
-            force=force, account=subscription_pool.current(ENGINE_CLAUDE, ctx.operator.id)
-        )
         status = token_quota.status(ctx.operator, self.store)
         my_quota = (
             {
@@ -440,6 +436,15 @@ class RpcRouter:
             }
             if status["limit"]
             else None
+        )
+        if (
+            engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION
+            and not modelsmod.list_models(operator=ctx.operator, engine=ENGINE_CLAUDE)["models"]
+        ):
+            return engine_auth.unavailable_subscription_usage("no_visible_models", myQuota=my_quota)
+        force = bool(params.get("force") or params.get("refresh"))
+        snapshot = engine_auth.subscription_usage_snapshot(
+            force=force, account=subscription_pool.current(ENGINE_CLAUDE, ctx.operator.id)
         )
         return {**snapshot, "myQuota": my_quota}
 
@@ -486,6 +491,9 @@ class RpcRouter:
         if engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
             # 网关模式下取不到订阅快照是预期稳态，客户端会周期轮询，不留日志。
             unavailable["reason"] = "gateway_mode_no_subscription"
+            return unavailable
+        if not modelsmod.list_models(operator=ctx.operator, engine=ENGINE_CODEX)["models"]:
+            unavailable["reason"] = "no_visible_models"
             return unavailable
         usage = codex_auth.usage_snapshot(subscription_pool.current(ENGINE_CODEX, ctx.operator.id))
         if usage is None:

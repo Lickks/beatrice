@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -927,6 +929,67 @@ def test_model_group_subscription_mode(monkeypatch) -> None:
         "claude-opus-4-6",
         "claude-haiku-4-5",
     }
+
+
+@pytest.mark.parametrize(
+    ("claude_ids", "codex_ids", "visible_engines"),
+    [
+        (["claude-haiku"], [], {"claude"}),
+        ([], ["gpt-5"], {"codex"}),
+        (["claude-haiku"], ["gpt-5"], {"claude", "codex"}),
+        ([], ["retired-model"], set()),
+    ],
+)
+def test_subscription_usage_follows_the_operator_catalog(
+    monkeypatch, claude_ids, codex_ids, visible_engines,
+) -> None:
+    from awb_common.auth import AuthContext
+    from awb_common.engine import codex_auth, subscription_pool
+    from awb_common.quota import token as token_quota
+    from awb_node.rpc import RpcRouter
+
+    platset.apply_patch(
+        {"model_groups": {"mgrp_usage": {"claude": claude_ids, "codex": codex_ids}}},
+        actor="test",
+    )
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "status", lambda: SimpleNamespace(ready=True, error=None))
+    monkeypatch.setattr(
+        engine_auth, "subscription_catalog_meta",
+        lambda force_refresh=False: {"models": [{"id": "claude-haiku"}]},
+    )
+    monkeypatch.setattr(
+        modelsmod, "_codex_subscription_models",
+        lambda force_refresh=False: ([{"id": "gpt-5"}], None),
+    )
+    monkeypatch.setattr(subscription_pool, "current", lambda engine, operator_id: "primary")
+    monkeypatch.setattr(token_quota, "status", lambda operator, store: {
+        "used": 20, "limit": 100, "utilization": 20, "resetsAt": 2000, "windowStart": 1000,
+    })
+    claude_usage = Mock(return_value={"available": True, "fiveHour": {"utilization": 60}})
+    codex_usage = Mock(return_value={"rate_limit": {"primary_window": {"used_percent": 70}}})
+    monkeypatch.setattr(engine_auth, "subscription_usage_snapshot", claude_usage)
+    monkeypatch.setattr(codex_auth, "usage_snapshot", codex_usage)
+
+    router = RpcRouter(object(), settings=object())
+    operator = SimpleNamespace(id="user_alice", username="alice", model_group_id="mgrp_usage")
+    ctx = AuthContext(kind="operator", operator=operator)
+    for engine, usage_window, probe in (
+        ("claude", "fiveHour", claude_usage),
+        ("codex", "rate_limit", codex_usage),
+    ):
+        result = router.dispatch(ctx, f"{engine}_subscription_usage", {})
+        visible = engine in visible_engines
+        assert result["available"] is visible
+        assert result["myQuota"]["used"] == 20
+        assert result["myQuota"]["limit"] == 100
+        if visible:
+            assert result[usage_window]
+            probe.assert_called_once()
+        else:
+            assert result["reason"] == "no_visible_models"
+            assert result[usage_window] is None
+            probe.assert_not_called()
 
 
 def test_default_model_group_catches_ungrouped(monkeypatch) -> None:

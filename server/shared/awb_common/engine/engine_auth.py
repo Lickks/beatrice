@@ -2114,7 +2114,7 @@ def _claude_subscription_plan(account: str, oauth: dict[str, Any]) -> dict[str, 
     return {"planDisplayName": name, "planTier": cli_tier if cli_tier in ("max_5x", "max_20x") else tier}
 
 
-def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
+def unavailable_subscription_usage(reason: str, **extra: Any) -> dict[str, Any]:
     payload = {
         "available": False,
         "reason": reason,
@@ -2216,14 +2216,14 @@ def cached_subscription_usage_snapshot(*, account: str = PRIMARY) -> dict[str, A
 def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) -> dict[str, Any]:
     """One Claude subscription's windows. Never returns the OAuth token."""
     if get_mode() != MODE_SUBSCRIPTION:
-        return _unavailable("gateway")
+        return unavailable_subscription_usage("gateway")
     oauth = load_oauth(refresh_if_needed=True, account=account)
     if not oauth or not oauth.get("accessToken"):
         _clear_usage_cache(account)
-        return _unavailable("missing_credentials")
+        return unavailable_subscription_usage("missing_credentials")
     if _is_rejected("usage", str(oauth["accessToken"])):
         _clear_usage_cache(account)
-        return _unavailable("unauthorized")
+        return unavailable_subscription_usage("unauthorized")
     fingerprint = _fingerprint(str(oauth["accessToken"]))
     subscription_type = (
         str(oauth["subscriptionType"]) if oauth.get("subscriptionType") else None
@@ -2242,11 +2242,11 @@ def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) 
         if now < state.backoff_until:
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
-            return _unavailable("rate_limited")
+            return unavailable_subscription_usage("rate_limited")
         if state.in_flight:
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
-            return _unavailable("refreshing")
+            return unavailable_subscription_usage("refreshing")
         state.fingerprint = fingerprint
         state.in_flight = True
     try:
@@ -2255,12 +2255,12 @@ def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) 
             with _lock:
                 if _usage.get(account) is state:
                     _usage.pop(account)
-            return _unavailable("empty")
+            return unavailable_subscription_usage("empty")
         if isinstance(snapshot, dict):
             snapshot.update(_claude_subscription_plan(account, oauth))
             with _lock:
                 if _usage.get(account) is not state:
-                    return _unavailable("refreshing")
+                    return unavailable_subscription_usage("refreshing")
                 state.cache = dict(snapshot)
                 state.at = time.monotonic()
                 state.backoff_until = 0.0
@@ -2273,20 +2273,20 @@ def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) 
             with _lock:
                 if _usage.get(account) is state:
                     _usage.pop(account)
-            return _unavailable("unauthorized")
+            return unavailable_subscription_usage("unauthorized")
         if reason == "rate_limited":
             with _lock:
                 if _usage.get(account) is not state:
-                    return _unavailable("refreshing")
+                    return unavailable_subscription_usage("refreshing")
                 delay = state.backoff_sec
                 state.backoff_until = time.monotonic() + delay
                 state.backoff_sec = min(delay * 2.0, USAGE_BACKOFF_MAX_SEC)
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
-            return _unavailable("rate_limited")
+            return unavailable_subscription_usage("rate_limited")
         if cached:
             return _public_usage_snapshot(cached, subscription_type=subscription_type)
-        return _unavailable(reason or "error")
+        return unavailable_subscription_usage(reason or "error")
     finally:
         with _lock:
             if _usage.get(account) is state:

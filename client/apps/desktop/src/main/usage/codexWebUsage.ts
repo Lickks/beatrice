@@ -154,7 +154,9 @@ export async function fetchAwbCodexSubscriptionUsageSnapshot(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const result = raw as { available?: boolean; reason?: string };
   if (result.available === false) {
-    if (result.reason === 'gateway_mode_no_subscription') onUnavailable();
+    if (result.reason === 'gateway_mode_no_subscription' || result.reason === 'no_visible_models') {
+      onUnavailable();
+    }
     return null;
   }
   const snapshot = codexWebUsageResponseToSnapshot(raw as CodexWebUsageResponse);

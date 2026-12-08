@@ -42,6 +42,7 @@ const NO_SUBSCRIPTION_REASONS = new Set([
   'unconfigured',
   'missing_credentials',
   'unauthorized',
+  'no_visible_models',
   'empty',
 ]);
 

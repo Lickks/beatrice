@@ -2,11 +2,10 @@
  * SidebarQuotaEntry — 侧栏底部的全局额度入口(Solo / Team 共用 Shell)。
  *
  * 会话底栏的 TodaySpendChip 只在会话里出现;账号额度本身与会话无关,这里在任何页面都能看:
- *   - 行上常驻两个数:5 小时只看我的额度(没设个人额度时取两个引擎 5 小时窗口里剩余最少的),
- *     周限取两个引擎里剩余最少的。
+ *   - 行上常驻两个数:5 小时优先看我的额度，缺省取可见订阅中剩余最少的 5 小时窗口；
+ *     周限取可见订阅中剩余最少的周限窗口。
  *   - 点开 / 悬停弹出 QuotaHoverCard:「我的额度」单独一段(两个引擎共用一份每人 5 小时预算),
- *     下面 Claude、Codex 各一段,只画真的有窗口的那些 —— 引擎走网关、没开过额度档或者
- *     暂时取不到余量时整段不出现,不留「没有订阅余量」这类空壳;一段都没有时连入口也不出现。
+ *     下方只展示模型目录可见且有余量窗口的订阅；一段都没有时隐藏入口。
  * 个人额度与会话底栏共用节点账本。Claude 订阅走 useAwbClaudeSubscriptionUsage 的共享 store(节点代查,
  * 3 分钟共享轮询);Codex 订阅余量读 useAccountUsage 的账号快照,挂载 / 打开时请 main 经
  * 节点 RPC `codex_subscription_usage` 补一次。本任务已用 / 最近一轮仍只在任务底栏。
@@ -25,7 +24,7 @@ import {
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
 import { useAwbPersonalQuota } from '@/hooks/useAwbPersonalQuota';
 import { requestCodexAccountRefresh, useAccountUsage } from '@/hooks/useAccountUsage';
-import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
+import { useAwbRemoteCatalog, type UseAwbRemoteCatalogResult } from '@/hooks/useAwbRemoteCatalog';
 import { QuotaHoverCard } from '@/components/status/QuotaHoverCard';
 import { quotaSeverity } from '@/components/status/QuotaBar';
 import {
@@ -62,22 +61,34 @@ function visibleAccount(card: UsageCardAccount | null): UsageCardAccount | null 
   return card && card.windows.length > 0 ? card : null;
 }
 
+function canViewSubscription(catalog: UseAwbRemoteCatalogResult): boolean {
+  return !catalog.loading &&
+    catalog.authMode === 'claude_subscription' &&
+    !!catalog.capabilities?.availableModels.length;
+}
+
 export function SidebarQuotaEntry({ inFooter = false }: { inFooter?: boolean } = {}): React.JSX.Element | null {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const [open, setOpen] = React.useState(false);
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const claude = useAwbClaudeSubscriptionUsage(true);
-  const personalQuota = useAwbPersonalQuota(true);
+  const claudeCatalog = useAwbRemoteCatalog('awb', 'claude-code');
   const codexCatalog = useAwbRemoteCatalog('awb', 'codex');
-  const codexSubscription = codexCatalog.authMode === 'claude_subscription';
+  const claudeSubscription = canViewSubscription(claudeCatalog);
+  const codexSubscription = canViewSubscription(codexCatalog);
+  const claude = useAwbClaudeSubscriptionUsage(claudeSubscription);
+  const personalQuota = useAwbPersonalQuota(true);
   const codexUsage = useAccountUsage(undefined, codexSubscription ? 'codex' : undefined);
 
   // 挂载时补一次给行上的数,打开卡片时再补一次;会话里的实时额度另由 daemon 每轮推送。
   const codexRefreshed = React.useRef(false);
   React.useEffect(() => {
-    if (!codexSubscription || (codexRefreshed.current && !open)) return;
+    if (!codexSubscription) {
+      codexRefreshed.current = false;
+      return;
+    }
+    if (codexRefreshed.current && !open) return;
     codexRefreshed.current = true;
     requestCodexAccountRefresh();
   }, [codexSubscription, open]);
@@ -93,7 +104,7 @@ export function SidebarQuotaEntry({ inFooter = false }: { inFooter?: boolean } =
     : null;
   const claudeSnapshot = claude.snapshot;
   const claudeAccount = visibleAccount(
-    claudeSnapshot ? buildClaudeUsageCard(claudeSnapshot, t, sharedNote) : null,
+    claudeSubscription && claudeSnapshot ? buildClaudeUsageCard(claudeSnapshot, t, sharedNote) : null,
   );
   const codexAccount = codexSubscription
     ? visibleAccount({

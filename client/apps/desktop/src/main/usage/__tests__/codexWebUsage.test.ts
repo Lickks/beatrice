@@ -177,16 +177,18 @@ describe('fetchAwbCodexSubscriptionUsageSnapshot', () => {
     await expect(fetchAwbCodexSubscriptionUsageSnapshot(rpc)).resolves.toBeNull();
   });
 
-  it('explicit absence is distinguished from a temporary query failure', async () => {
-    const unavailable = vi.fn();
-    const rpc = vi.fn().mockResolvedValue({ available: false, reason: 'gateway_mode_no_subscription' });
-    expect(await fetchAwbCodexSubscriptionUsageSnapshot(rpc, unavailable)).toBeNull();
-    expect(unavailable).toHaveBeenCalledTimes(1);
-    unavailable.mockClear();
-    rpc.mockResolvedValue({ available: false, reason: 'codex_usage_unavailable' });
-    expect(await fetchAwbCodexSubscriptionUsageSnapshot(rpc, unavailable)).toBeNull();
-    expect(unavailable).not.toHaveBeenCalled();
-  });
+  it.each(['gateway_mode_no_subscription', 'no_visible_models'])(
+    '%s clears cached usage, unlike a temporary query failure', async (reason) => {
+      const unavailable = vi.fn();
+      const rpc = vi.fn().mockResolvedValue({ available: false, reason });
+      expect(await fetchAwbCodexSubscriptionUsageSnapshot(rpc, unavailable)).toBeNull();
+      expect(unavailable).toHaveBeenCalledTimes(1);
+      unavailable.mockClear();
+      rpc.mockResolvedValue({ available: false, reason: 'codex_usage_unavailable' });
+      expect(await fetchAwbCodexSubscriptionUsageSnapshot(rpc, unavailable)).toBeNull();
+      expect(unavailable).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns null for a non-object RPC result instead of throwing', async () => {
     const rpc = vi.fn().mockResolvedValue(null);

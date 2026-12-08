@@ -295,7 +295,7 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     hook.unmount();
   });
 
-  it.each(['gateway', 'unauthorized', 'missing_credentials', 'empty'])(
+  it.each(['gateway', 'unauthorized', 'missing_credentials', 'empty', 'no_visible_models'])(
     '节点明确说没有订阅(%s)时清掉上一份',
     async (reason) => {
       const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
