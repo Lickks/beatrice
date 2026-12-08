@@ -84,6 +84,25 @@ describe('员工详情 · 集成', () => {
     }));
   });
 
+  it('泛微待验证和回复失败有可见说明，可以更正原连接', async () => {
+    serve([{ ...DING, channel_type: 'weaver', config: {},
+      connection: { state: 'verification_failed', error: '' } }]);
+    api.post.mockResolvedValue({});
+    render(<EmployeeChannelsTab spaceId="s1" employeeId="e1" canManage archived={false} />);
+    expect((await screen.findByRole('status')).textContent).toBe('weaverVerification.verification_failed');
+    fireEvent.click(screen.getByRole('button', { name: 'weaverVerification.reconfigure' }));
+    await waitFor(() => expect(document.querySelectorAll('form input')).toHaveLength(2));
+    const [token, secret] = document.querySelectorAll('form input');
+    fireEvent.change(token, { target: { value: 'correct-token' } });
+    fireEvent.change(secret, { target: { value: 'correct-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'weaverVerification.save' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/channels', {
+      channel_type: 'weaver', replace_channel_id: DING.id,
+      config: { robot_token: 'correct-token', callback_secret: 'correct-secret' },
+    }));
+    expect(api.del).not.toHaveBeenCalled();
+  });
+
   it('泛微连接列出机器人聊过的群，没读到名字的显示群 id', async () => {
     serve([{ ...DING, id: 'tchi3', channel_type: 'weaver', config: {}, bot_name: '小E', bound_user_ids: [],
       groups: [{ group_id: '900', name: '研发群' }, { group_id: '901', name: '' }] }]);

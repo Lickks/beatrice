@@ -172,6 +172,41 @@ def test_weaver_bridge_endpoints_need_token() -> None:
     assert c.get("/team/hooks/weaver/bridge/poll", headers=auth).status_code == 404
 
 
+def test_weaver_verification_and_credential_correction() -> None:
+    x = _weaver_setup()
+    path = f"/v1/employees/{x.emp}/channels"
+    endpoint = "/team/hooks/weaver/callback"
+    client = x.h.client
+
+    def state() -> str:
+        return next(row["connection"]["state"] for row in api(x, "GET", path, x.alice) if row["id"] == x.winst)
+
+    with FakePlugin(wv.BRIDGE, lambda _: {"ok": True, "data": '{"actionMsg":{"code":7}}'}):
+        assert state() == "pending_verification"
+        assert client.post(endpoint, json=_cb(text="/verify"), headers={"secret": "wrong-secret"}).status_code == 401
+        assert state() == "pending_verification"
+        assert client.post(endpoint, json=_cb(text="/verify"), headers={"secret": SECRET}).status_code == 200
+        assert state() == "verification_failed"
+
+    fixed_secret = "replacement-callback"
+    replacement = api(x, "POST", path, x.alice, {
+        "channel_type": "weaver", "replace_channel_id": x.winst,
+        "config": {"robot_token": "replacement-token", "callback_secret": fixed_secret},
+    })
+    assert replacement["id"] == x.winst and replacement["config"] == {"robot_uid": "r1"}
+    with FakePlugin(wv.BRIDGE, lambda _: {"ok": True, "data": '{"actionMsg":{"code":0}}'}) as plugin:
+        assert state() == "pending_verification"
+        request = _cb(text="/verify", msgIds=[102])
+        assert client.post(endpoint, json=request, headers={"secret": SECRET}).status_code == 401
+        assert client.post(endpoint, json={**request, "robotUid": "other"},
+                           headers={"secret": fixed_secret}).status_code == 409
+        assert client.post(endpoint, json=request, headers={"secret": fixed_secret}).status_code == 200
+        assert plugin.commands[0]["param"]["robotToken"] == "replacement-token"
+        assert state() == "connected"
+        assert client.post(endpoint, json=request, headers={"secret": fixed_secret}).status_code == 200
+        assert len(plugin.commands) == 1
+
+
 def test_weaver_callback_to_reply_through_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ce, "display_name", lambda *_: "Alice [图片]")
     x = _weaver_setup()

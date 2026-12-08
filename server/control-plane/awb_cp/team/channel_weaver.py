@@ -159,7 +159,7 @@ class Bridge:
             raise kind(f"{cmd['op']} {res.get('error') or ''}".strip())
         return res
 
-    def im(self, url: str, param: dict[str, Any], **kw: Any) -> dict[str, Any]:
+    def im(self, url: str, param: dict[str, Any], *, require_success_code: bool = False, **kw: Any) -> dict[str, Any]:
         """经插件调一次 E10 IM 服务（OaRest.executeIm），返回响应里的 data，``actionMsg.code`` 非 0 抛错。"""
         raw = self.call({"op": "im", "url": url, "param": param}, **kw).get("data") or ""
         try:
@@ -170,6 +170,8 @@ class Bridge:
         action = body.get("actionMsg")
         if isinstance(action, dict) and action.get("code") not in (0, "0", None):
             raise BridgeFailed(f"{url}: IM error {action.get('code')}: {action.get('message') or ''}")
+        if require_success_code and (not isinstance(action, dict) or action.get("code") not in (0, "0")):
+            raise BridgeFailed(f"{url}: IM did not confirm delivery")
         data = body.get("data")
         return data if isinstance(data, dict) else body
 
@@ -677,7 +679,7 @@ _FILE_SLOTS = threading.BoundedSemaphore(2)
 
 
 class WeaverChannel:
-    """连接没有自己的长连接：插件在轮询就算已连接。"""
+    """连接线程监测共享桥接插件的轮询状态。"""
 
     issue_results = True
 
@@ -754,16 +756,63 @@ ce.FACTORIES[TYPE] = WeaverChannel
 # ---------------------------------------------------------------------------
 
 
-def _learn_robot(ctx: TeamContext, inst_id: str, cb: dict[str, Any]) -> None:
+def connection_state(inst: tm.TeamChannelInstallation) -> dict[str, str]:
+    if not BRIDGE.online():
+        return {"state": "error", "error": "weaver_bridge_offline"}
+    state = (inst.config_json or {}).get("verification_state", "pending_verification")
+    return {"state": state, "error": ""}
+
+
+def _verify_reply(ctx: TeamContext, inst_id: str, secret: str, cb: Callback) -> bool:
+    """私聊 /verify 验证当前配置，禁止旧凭证的回执覆盖重新配置后的状态。"""
+    with ctx.session() as session:
+        inst = session.get(tm.TeamChannelInstallation, inst_id, with_for_update=True)
+        if inst is None or not inst.employee_id:
+            return False
+        saved = inst.secrets_json or {}
+        if inst.status != "active" or not hmac.compare_digest(secret.encode(), saved.get("callback_secret", "").encode()):
+            return True
+        config = dict(inst.config_json or {})
+        if config.get("verification_message_id") == cb.msg.message_id:
+            return True
+        config.update(verification_state="pending_reply", verification_message_id=cb.msg.message_id)
+        inst.config_json = config
+        updated_at, token = inst.updated_at, saved.get("robot_token", "")
+
+    out = ce.OutboundMessage(chat_id=cb.msg.chat_id, text="Beatrice 已收到消息，机器人连接验证通过。",
+                             chat_type=ce.P2P, sender_id=cb.msg.sender_id)
+    state = "connected"
+    try:
+        for url, param in send_params(token, out):
+            BRIDGE.im(url, param, require_success_code=True)
+    except (BridgeOffline, TimeoutError):
+        state = "verification_unavailable"
+    except BridgeFailed:
+        state = "verification_failed"
+
+    with ctx.session() as session:
+        inst = session.get(tm.TeamChannelInstallation, inst_id, with_for_update=True)
+        if inst is not None and inst.status == "active" and inst.updated_at == updated_at:
+            config = dict(inst.config_json or {})
+            if config.get("verification_message_id") == cb.msg.message_id:
+                config["verification_state"] = state
+                inst.config_json = config
+    return True
+
+
+def _learn_robot(ctx: TeamContext, inst_id: str, cb: dict[str, Any], secret: str) -> None:
     """记下回调带来的机器人 id 和名字，界面上才认得出是哪个机器人。不动 updated_at（那会让连接重连）。"""
     uid, name = _s(cb.get("robotUid")), str(cb.get("robotName") or "").strip()
     if not uid:
         return
     with ctx.session() as session:
         inst = session.get(tm.TeamChannelInstallation, inst_id, with_for_update=True)
-        if inst is None:
-            return
+        if (inst is None or inst.status != "active" or not hmac.compare_digest(
+                secret.encode(), (inst.secrets_json or {}).get("callback_secret", "").encode())):
+            raise TeamError("unknown callback secret", "team_channel_callback_unauthorized", status=401)
         config = dict(inst.config_json or {})
+        if inst.employee_id and config.get("robot_uid") not in (None, uid):
+            raise TeamError("callback is from a different Weaver robot", "team_channel_robot_mismatch", status=409)
         if config.get("robot_uid") == uid and inst.bot_name == name:
             return
         config["robot_uid"] = uid
@@ -803,9 +852,12 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
         if inst_id is None:
             raise TeamError("unknown callback secret", "team_channel_callback_unauthorized", status=401)
         if isinstance(payload, dict):
-            _learn_robot(ctx, inst_id, payload)
+            _learn_robot(ctx, inst_id, payload, secret or "")
         cb = parse_callback(payload, inst_id)
         if cb is not None:
+            if (cb.msg.chat_type == ce.P2P and cb.msg.command_text.strip() == "/verify"
+                    and _verify_reply(ctx, inst_id, secret or "", cb)):
+                return {"code": 0}
             if not ce.is_help_command(cb.msg.command_text):
                 context, quoted, files = build_context(BRIDGE, cb)
                 cb.msg.context, cb.msg.has_selected_context = context, quoted

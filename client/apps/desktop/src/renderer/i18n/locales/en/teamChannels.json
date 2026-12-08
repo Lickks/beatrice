@@ -7,7 +7,11 @@
     "connected": "Connected",
     "connecting": "Connecting",
     "error": "Error",
-    "disconnected": "Disconnected"
+    "disconnected": "Disconnected",
+    "pending_verification": "Saved, verification pending",
+    "pending_reply": "Callback verified, testing reply",
+    "verification_failed": "Reply verification failed",
+    "verification_unavailable": "Verification interrupted"
   },
   "field": {
     "app_key": "AppKey (Client ID)",
@@ -106,5 +110,14 @@
     "pairingFailed": "Could not copy the pairing message. Try again.",
     "model": "Model",
     "saveFailed": "Could not save the project and model. Try again."
+  },
+  "weaverVerification": {
+    "pending_verification": "Send /verify to this bot in an OA direct message. If the status stays the same, check the custom callback URL and callback secret in E10.",
+    "pending_reply": "Beatrice received the test message and is sending a reply.",
+    "verification_failed": "E10 did not confirm the reply. Check this bot’s token and send /verify again.",
+    "verification_unavailable": "The bridge did not complete the test. Send /verify again when it is available.",
+    "offline": "The E10 bridge is offline. Contact your administrator.",
+    "reconfigure": "Edit credentials",
+    "save": "Save"
   }
 }

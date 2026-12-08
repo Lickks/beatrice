@@ -7,7 +7,11 @@
     "connected": "接続済み",
     "connecting": "接続中",
     "error": "接続エラー",
-    "disconnected": "切断済み"
+    "disconnected": "切断済み",
+    "pending_verification": "保存済み、確認待ち",
+    "pending_reply": "コールバック確認済み、返信を確認中",
+    "verification_failed": "返信の確認に失敗",
+    "verification_unavailable": "確認が中断されました"
   },
   "field": {
     "app_key": "AppKey（Client ID）",
@@ -65,5 +69,14 @@
     "groupForgetConfirm": "一覧から削除",
     "groupForgetSuccess": "グループを一覧から削除しました",
     "groupForgetFailed": "グループを一覧から削除できませんでした"
+  },
+  "weaverVerification": {
+    "pending_verification": "OA でこのボットに /verify を個別送信してください。状態が変わらない場合は、E10 のコールバック URL とシークレットを確認してください。",
+    "pending_reply": "Beatrice はテストメッセージを受信し、返信を送信しています。",
+    "verification_failed": "E10 が返信を確認できませんでした。ボットのトークンを確認し、/verify を再送信してください。",
+    "verification_unavailable": "ブリッジでテストを完了できませんでした。復旧後に /verify を再送信してください。",
+    "offline": "E10 ブリッジがオフラインです。管理者に連絡してください。",
+    "reconfigure": "認証情報を編集",
+    "save": "保存"
   }
 }

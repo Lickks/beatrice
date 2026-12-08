@@ -81,10 +81,12 @@ def _view(session: Session, inst: tm.TeamChannelInstallation, user_id: str, supe
         groups = [{"group_id": g, "name": names.get(g, "")} for g in ids]
     return {
         "id": inst.id, "space_id": inst.space_id, "employee_id": inst.employee_id, "channel_type": inst.channel_type,
-        "config": dict(inst.config_json or {}), "bot_name": inst.bot_name,
+        "config": {key: value for key, value in (inst.config_json or {}).items()
+                   if key not in ("verification_state", "verification_message_id")}, "bot_name": inst.bot_name,
         "bot_identity_issue": inst.bot_identity_issue, "bound_user_ids": bound, "groups": groups,
         "installer_id": inst.installer_id,
-        "created_at": inst.created_at, "connection": supervisor.state(inst), "can_manage": manage,
+        "created_at": inst.created_at, "connection": (channel_weaver.connection_state(inst)
+            if inst.channel_type == channel_weaver.TYPE else supervisor.state(inst)), "can_manage": manage,
     }
 
 
@@ -101,19 +103,21 @@ def _publish_changed(session: Session, inst: tm.TeamChannelInstallation, actor_i
 
 
 def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_id: str,
-            channel_type: str, values: Any) -> tm.TeamChannelInstallation:
+            channel_type: str, values: Any, replace_channel_id: str = "") -> tm.TeamChannelInstallation:
     if not can_manage_employee(session, employee, user_id):
         raise TeamForbidden("only the employee owner or a team space owner / admin can connect it",
                             "team_channel_manage_forbidden")
     if employee.archived_at:
         raise TeamConflict("this digital employee is archived", "team_employee_archived")
-    inst = create_installation(session, ctx, user_id, channel_type, values, employee.space_id, employee.user_id)
+    inst = create_installation(session, ctx, user_id, channel_type, values, employee.space_id, employee.user_id,
+                               replace_channel_id=replace_channel_id)
     _publish_changed(session, inst, user_id)
     return inst
 
 
 def create_installation(session: Session, ctx: TeamContext, user_id: str, channel_type: str,
-                        values: Any, space_id: str, employee_id: str) -> tm.TeamChannelInstallation:
+                        values: Any, space_id: str, employee_id: str, *,
+                        replace_channel_id: str = "") -> tm.TeamChannelInstallation:
     spec = ce.SPECS.get(channel_type)
     if spec is None:
         raise TeamError(f"unsupported channel type {channel_type!r}", "team_channel_type_invalid")
@@ -148,7 +152,12 @@ def create_installation(session: Session, ctx: TeamContext, user_id: str, channe
     target = active.where(tm.TeamChannelInstallation.employee_id == employee_id)
     if not employee_id:
         target = target.where(tm.TeamChannelInstallation.installer_id == user_id)
-    if session.scalar(target) is not None:
+    existing = session.scalar(target)
+    if replace_channel_id:
+        if channel_type != channel_weaver.TYPE or not employee_id or existing is None or existing.id != replace_channel_id:
+            raise TeamNotFound("Weaver E10 connection not found", "team_channel_not_found")
+        active = active.where(tm.TeamChannelInstallation.id != existing.id)
+    elif existing is not None:
         message = "此账号已连接这个平台，请先断开。" if not employee_id else "this digital employee is already connected; disconnect it first"
         raise TeamConflict(message, "team_channel_already_connected")
     if session.scalar(active.where(tm.TeamChannelInstallation.app_id == app_id)) is not None:
@@ -161,6 +170,13 @@ def create_installation(session: Session, ctx: TeamContext, user_id: str, channe
             raise TeamConflict(f"another digital employee already uses this {key}", "team_channel_app_in_use",
                                data={"field": key})
     now = iso()
+    if replace_channel_id:
+        existing.app_id, existing.secrets_json = app_id, secrets
+        existing.config_json = {key: value for key, value in (existing.config_json or {}).items()
+                                if key == "robot_uid"}
+        existing.updated_at = now
+        session.flush()
+        return existing
     inst = tm.TeamChannelInstallation(
         id=new_id("tchi"), space_id=space_id, employee_id=employee_id, channel_type=channel_type,
         app_id=app_id, config_json=public, secrets_json=secrets, bot_name="", installer_id=user_id,
@@ -336,7 +352,7 @@ def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
 
     @tool("employee_channel_list", "Chat-app connections of a digital employee (people talk to it from that chat "
           "app), plus the channel types the administrator has turned on and the config fields each one needs. "
-          "In DingTalk and Weaver, connected members can send /help to the bot to see its commands.",
+          "Weaver reports callback and reply verification status. In DingTalk and Weaver, connected members can send /help.",
           {"employee_id": _EMPLOYEE_REF}, ("employee_id",))
     def employee_channel_list(session: Session, _ctx: TeamContext, ident: Any, args: dict[str, Any]) -> Any:
         emp = _employee(session, ident, args["employee_id"])
@@ -351,15 +367,18 @@ def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
                                      "callback_url": _callback_url(ctx, t)} for t in CHANNEL_PLATFORMS if t in enabled]}
 
     @tool("employee_channel_connect", "Connect a digital employee to a chat app with a bot's credentials (fields from "
-          "employee_channel_list available_types); secret fields are stored and never returned. Only for the "
+          "employee_channel_list available_types). Pass replace_channel_id to correct the credentials of the same Weaver robot. "
+          "DM /verify to the Weaver robot after saving. Secret fields are never returned. Only for the "
           "employee's owner or a team-space owner / admin.", {
               "employee_id": _EMPLOYEE_REF,
               "channel_type": _p("string", "A type from available_types"),
               "config": _p("object", "{field key: value} for that type"),
+              "replace_channel_id": _p("string", "Existing Weaver connection ID when correcting credentials"),
           }, ("employee_id", "channel_type", "config"))
     def employee_channel_connect(session: Session, _ctx: TeamContext, ident: Any, args: dict[str, Any]) -> Any:
         emp = _employee(session, ident, args["employee_id"])
-        inst = connect(session, ctx, emp, actor(session, ident), args["channel_type"], args["config"])
+        inst = connect(session, ctx, emp, actor(session, ident), args["channel_type"], args["config"],
+                       args.get("replace_channel_id", ""))
         view = _view(session, inst, actor(session, ident), supervisor)
         return view
 
@@ -432,7 +451,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             employee = _employee(session, employee_id, user["id"])
             inst = connect(session, ctx, employee, user["id"], str(body.get("channel_type") or ""),
-                           body.get("config"))
+                           body.get("config"), str(body.get("replace_channel_id") or ""))
             view = _view(session, inst, user["id"], supervisor)
         return ok(view)
 

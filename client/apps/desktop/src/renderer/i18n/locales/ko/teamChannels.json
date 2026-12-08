@@ -7,7 +7,11 @@
     "connected": "연결됨",
     "connecting": "연결 중",
     "error": "연결 오류",
-    "disconnected": "연결 해제됨"
+    "disconnected": "연결 해제됨",
+    "pending_verification": "저장됨, 확인 대기 중",
+    "pending_reply": "콜백 확인 완료, 답장 확인 중",
+    "verification_failed": "답장 확인 실패",
+    "verification_unavailable": "확인 중단됨"
   },
   "field": {
     "app_key": "AppKey(Client ID)",
@@ -65,5 +69,14 @@
     "groupForgetConfirm": "목록에서 삭제",
     "groupForgetSuccess": "그룹을 목록에서 삭제했습니다",
     "groupForgetFailed": "그룹을 목록에서 삭제하지 못했습니다"
+  },
+  "weaverVerification": {
+    "pending_verification": "OA에서 이 봇에게 /verify를 개인 메시지로 보내세요. 상태가 그대로라면 E10의 콜백 URL과 비밀 키를 확인하세요.",
+    "pending_reply": "Beatrice에서 테스트 메시지를 받았으며 답장을 보내는 중입니다.",
+    "verification_failed": "E10에서 답장을 확인하지 못했습니다. 봇 토큰을 확인하고 /verify를 다시 보내세요.",
+    "verification_unavailable": "브리지에서 테스트를 완료하지 못했습니다. 복구 후 /verify를 다시 보내세요.",
+    "offline": "E10 브리지가 오프라인입니다. 관리자에게 문의하세요.",
+    "reconfigure": "인증 정보 수정",
+    "save": "저장"
   }
 }

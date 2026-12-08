@@ -43,14 +43,32 @@ const STATE_TINT: Record<ConnectionState, string> = {
   connecting: STATE.orange.tint,
   error: STATE.red.tint,
   disconnected: STATE.gray.tint,
+  pending_verification: STATE.orange.tint,
+  pending_reply: STATE.orange.tint,
+  verification_failed: STATE.red.tint,
+  verification_unavailable: STATE.orange.tint,
 };
 
 export function ConnectionChip({ connection }: { connection: ChannelInstallation['connection'] }) {
   const { t } = useTranslation('teamChannels');
   return (
-    <span title={connection.error || undefined} className={cn('shrink-0 rounded-full px-2 py-0.5 text-12', STATE_TINT[connection.state])}>
+    <span title={connection.error === 'weaver_bridge_offline' ? t('weaverVerification.offline') : connection.error || undefined} className={cn('shrink-0 rounded-full px-2 py-0.5 text-12', STATE_TINT[connection.state])}>
       {t(`state.${connection.state}`)}
     </span>
+  );
+}
+
+export function WeaverVerificationHint({ inst }: { inst: ChannelInstallation }) {
+  const { t } = useTranslation('teamChannels');
+  if (inst.channel_type !== 'weaver') return null;
+  const { state, error } = inst.connection;
+  if (state === 'connected') return null;
+  const key = error === 'weaver_bridge_offline' ? 'offline' : state;
+  if (key === 'connecting' || key === 'disconnected' || key === 'error') return null;
+  return (
+    <p className="mt-1 whitespace-normal text-12" role="status">
+      {t(`weaverVerification.${key}`)}
+    </p>
   );
 }
 
@@ -106,11 +124,12 @@ function errorOf(t: TFunction, error: unknown): { field?: string; message: strin
 }
 
 /** 填平台凭证连接；字段由控制面下发（钉钉 AppKey / AppSecret，泛微 机器人 Token / 回调密钥） */
-export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
+export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose, replaceChannelId }: {
   spaceId: string;
   employeeId: string;
   spec: ChannelTypeConfig | null;
   onClose: () => void;
+  replaceChannelId?: string;
 }) {
   const { t } = useTranslation('teamChannels');
   const [values, setValues] = useState<Record<string, string>>({});
@@ -119,7 +138,7 @@ export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
   useEffect(() => {
     setValues({});
     setError(null);
-  }, [spec?.type]);
+  }, [spec?.type, replaceChannelId]);
   const ready = !!spec && spec.fields.every((f) => (values[f.key] ?? '').trim().length >= f.min_len);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -128,7 +147,7 @@ export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
     setError(null);
     try {
       await channelApi.connect(employeeId, spec.type as ChannelType, Object.fromEntries(
-        spec.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
+        spec.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])), replaceChannelId);
       void teamQueryClient.invalidateQueries({ queryKey: channelKeys.all(spaceId) });
       onClose();
     } catch (e) {
@@ -147,7 +166,7 @@ export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={t('connectTitle', { platform })} subtitle={spec ? t(`connectHint.${spec.type}`) : ''} />
+          <DialogHeader title={replaceChannelId ? t('weaverVerification.reconfigure') : t('connectTitle', { platform })} subtitle={spec ? t(`connectHint.${spec.type}`) : ''} />
           <form className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-5 pt-2" noValidate onSubmit={(e) => void submit(e)}>
             {spec?.callback_url && (
               <div className="text-12 leading-5 text-[var(--text-secondary)]" data-testid="channel-callback-url">
@@ -173,7 +192,7 @@ export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
               <Dialog.Close asChild>
                 <Button variant="secondary" disabled={busy}>{t('cancel')}</Button>
               </Dialog.Close>
-              <Button type="submit" variant="cta" loading={busy} disabled={!ready || busy}>{t('connect')}</Button>
+              <Button type="submit" variant="cta" loading={busy} disabled={!ready || busy}>{replaceChannelId || spec?.type === 'weaver' ? t('weaverVerification.save') : t('connect')}</Button>
             </div>
           </form>
         </Dialog.Content>

@@ -7,7 +7,11 @@
     "connected": "已連線",
     "connecting": "連線中",
     "error": "連線出錯",
-    "disconnected": "已中斷"
+    "disconnected": "已中斷",
+    "pending_verification": "已儲存，待驗證",
+    "pending_reply": "回呼已驗證，正在驗證回覆",
+    "verification_failed": "回覆驗證失敗",
+    "verification_unavailable": "驗證中斷"
   },
   "field": {
     "app_key": "AppKey（Client ID）",
@@ -105,5 +109,14 @@
     "pairingFailed": "無法複製綁定訊息，請重試。",
     "model": "模型",
     "saveFailed": "無法儲存專案與模型，請重試。"
+  },
+  "weaverVerification": {
+    "pending_verification": "在 OA 私聊該機器人並傳送 /verify。如果狀態沒有變化，請核對 E10 自訂回呼網址和密鑰。",
+    "pending_reply": "Beatrice 已收到測試訊息，正在嘗試回覆。",
+    "verification_failed": "E10 未確認回覆成功。請核對該機器人的 Token，再傳送 /verify。",
+    "verification_unavailable": "橋接外掛未完成測試。恢復後再傳送 /verify。",
+    "offline": "E10 橋接外掛離線，請聯絡管理員。",
+    "reconfigure": "重新設定",
+    "save": "儲存"
   }
 }

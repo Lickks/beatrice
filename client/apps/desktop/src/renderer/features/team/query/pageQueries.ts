@@ -300,6 +300,8 @@ export const spaceChannelsOptions = (spaceId: string, enabled = true) =>
   queryOptions({
     queryKey: channelKeys.space(spaceId),
     queryFn: async () => array(await teamApi.get<ChannelInstallation[]>(`${base(spaceId)}/channels`)),
+    refetchInterval: (query) => query.state.data?.some((inst) => inst.channel_type === 'weaver' && inst.can_manage
+      && inst.connection.state !== 'connected') ? 5000 : false,
     enabled: !!spaceId && enabled,
   });
 export const employeeChannelsOptions = (spaceId: string, employeeId: string, enabled = true) =>
@@ -307,6 +309,8 @@ export const employeeChannelsOptions = (spaceId: string, employeeId: string, ena
     queryKey: channelKeys.employee(spaceId, employeeId),
     queryFn: async () =>
       array(await teamApi.get<ChannelInstallation[]>(`/team/v1/employees/${encodeURIComponent(employeeId)}/channels`)),
+    refetchInterval: (query) => query.state.data?.some((inst) => inst.channel_type === 'weaver' && inst.can_manage
+      && inst.connection.state !== 'connected') ? 5000 : false,
     enabled: !!spaceId && !!employeeId && enabled,
   });
 export const quickActionKeys = {

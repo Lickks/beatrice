@@ -7,7 +7,11 @@
     "connected": "已连接",
     "connecting": "连接中",
     "error": "连接出错",
-    "disconnected": "已断开"
+    "disconnected": "已断开",
+    "pending_verification": "已保存，待验证",
+    "pending_reply": "回调已验证，正在验证回复",
+    "verification_failed": "回复验证失败",
+    "verification_unavailable": "验证中断"
   },
   "field": {
     "app_key": "AppKey（Client ID）",
@@ -105,5 +109,14 @@
     "pairingFailed": "无法复制绑定消息，请重试。",
     "model": "模型",
     "saveFailed": "保存项目与模型失败，请重试。"
+  },
+  "weaverVerification": {
+    "pending_verification": "在 OA 私聊该机器人并发送 /verify。状态没有变化时，核对 E10 的自定义回调地址和回调密钥。",
+    "pending_reply": "Beatrice 已收到测试消息，正在尝试发回回复。",
+    "verification_failed": "E10 未确认回复成功。核对该机器人的 Token 后，再发送 /verify。",
+    "verification_unavailable": "桥接插件未完成测试。恢复后再发送 /verify。",
+    "offline": "E10 桥接插件离线，请联系管理员。",
+    "reconfigure": "重新配置",
+    "save": "保存"
   }
 }

@@ -23,6 +23,7 @@ import {
   useChannelsConfig,
   useDisconnectChannel,
   WeaverGroupsLine,
+  WeaverVerificationHint,
 } from './ChannelParts';
 import { DingTalkBotGroups, DingTalkConnectionLabel } from './DingTalkParts';
 import type { ChannelInstallation, ChannelTypeConfig } from './model';
@@ -40,7 +41,7 @@ export function EmployeeChannelsTab({ spaceId, employeeId, canManage, archived }
   const { types } = useChannelsConfig();
   const installs = useQuery(employeeChannelsOptions(spaceId, employeeId), teamQueryClient).data ?? NONE;
   const disconnect = useDisconnectChannel(spaceId);
-  const [connecting, setConnecting] = useState<ChannelTypeConfig | null>(null);
+  const [connecting, setConnecting] = useState<{ spec: ChannelTypeConfig; replaceChannelId?: string } | null>(null);
 
   return (
     <>
@@ -68,18 +69,24 @@ export function EmployeeChannelsTab({ spaceId, employeeId, canManage, archived }
                 </div>
                 {inst?.channel_type === 'dingtalk' && <DingTalkBotGroups spaceId={spaceId} inst={inst} canForget={false} />}
                 {inst && <WeaverGroupsLine inst={inst} />}
+                {inst?.can_manage && <WeaverVerificationHint inst={inst} />}
               </div>
+              {inst?.can_manage && inst.channel_type === 'weaver' && !archived && (
+                <Button size="sm" variant="secondary" compact onClick={() => setConnecting({ spec, replaceChannelId: inst.id })}>
+                  {t('weaverVerification.reconfigure')}
+                </Button>
+              )}
               {inst && inst.can_manage && (
                 <Button size="sm" variant="secondary" compact onClick={() => void disconnect(inst)}>{t('disconnect')}</Button>
               )}
               {!inst && canManage && !archived && (
-                <Button size="sm" variant="secondary" compact onClick={() => setConnecting(spec)}>{t('connect')}</Button>
+                <Button size="sm" variant="secondary" compact onClick={() => setConnecting({ spec })}>{t('connect')}</Button>
               )}
             </li>
           );
         })}
       </ul>
-      <ConnectChannelDialog spaceId={spaceId} employeeId={employeeId} spec={connecting} onClose={() => setConnecting(null)} />
+      <ConnectChannelDialog spaceId={spaceId} employeeId={employeeId} spec={connecting?.spec ?? null} replaceChannelId={connecting?.replaceChannelId} onClose={() => setConnecting(null)} />
     </>
   );
 }

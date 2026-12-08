@@ -20,6 +20,7 @@ import {
   useChannelsConfig,
   useDisconnectChannel,
   WeaverGroupsLine,
+  WeaverVerificationHint,
 } from '../../channels/ChannelParts';
 import { DingTalkBotGroups, DingTalkConnectionLabel } from '../../channels/DingTalkParts';
 import { CHANNEL_TYPES, type ChannelInstallation, type ChannelType } from '../../channels/model';
@@ -102,6 +103,7 @@ function InstallationRow({ spaceId, inst, canManageSpace: spaceAdmin, onDisconne
         <div className="mt-0.5 truncate text-12 text-muted-foreground">{connectionSummary(t, inst)}</div>
         {dingtalk && <DingTalkBotGroups spaceId={spaceId} inst={inst} canForget={spaceAdmin} showDescription={false} />}
         <WeaverGroupsLine inst={inst} />
+        {inst.can_manage && <WeaverVerificationHint inst={inst} />}
       </div>
       {inst.can_manage && (
         <Button size="sm" variant="secondary" compact onClick={onDisconnect}>{t('disconnect')}</Button>

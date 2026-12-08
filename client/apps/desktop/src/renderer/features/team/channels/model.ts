@@ -25,7 +25,8 @@ export interface ChannelsConfig {
   types: ChannelTypeConfig[];
 }
 
-export type ConnectionState = 'connected' | 'connecting' | 'error' | 'disconnected';
+export type ConnectionState = 'connected' | 'connecting' | 'error' | 'disconnected'
+  | 'pending_verification' | 'pending_reply' | 'verification_failed' | 'verification_unavailable';
 
 export interface ChannelInstallation {
   id: string;
@@ -66,10 +67,11 @@ export interface ChannelGroupsPage {
 }
 
 export const channelApi = {
-  connect: (employeeId: string, channelType: ChannelType, config: Record<string, string>) =>
+  connect: (employeeId: string, channelType: ChannelType, config: Record<string, string>, replaceChannelId?: string) =>
     teamApi.post<ChannelInstallation>(`/team/v1/employees/${encodeURIComponent(employeeId)}/channels`, {
       channel_type: channelType,
       config,
+      ...(replaceChannelId && { replace_channel_id: replaceChannelId }),
     }),
   disconnect: (installationId: string) => teamApi.del(`/team/v1/channels/${encodeURIComponent(installationId)}`),
   forgetGroup: (installationId: string, conversationId: string) =>

@@ -269,8 +269,10 @@ def test_weaver_callback_and_bridge(cp: Cp, me: Node) -> None:
 
         with FakeE10Plugin(token) as plugin:
             deadline = time.time() + 40
-            while connection()["connection"]["state"] != "connected" and time.time() < deadline:
+            while connection()["connection"]["state"] != "pending_verification" and time.time() < deadline:
                 time.sleep(2)
+            assert connection()["connection"]["state"] == "pending_verification", connection()
+            assert weaver_callback(secret, event="7", text="/verify", mid=acc_name("verify")).status == 200
             assert connection()["connection"]["state"] == "connected", connection()
 
             # 没关联的人单聊机器人 → 插件收到一条发给他本人的单聊，里面是绑定链接
@@ -302,7 +304,7 @@ def test_weaver_callback_and_bridge(cp: Cp, me: Node) -> None:
 
 @contextmanager
 def weaver_employee(cp: Cp, me: Node, answer: Any = None, engine: str = "") -> Iterator[tuple[str, dict, str, Any]]:
-    """打开泛微、建 acc- 员工连上泛微、扮演插件并等连接变 connected、用 marcus 关联提问人。
+    """打开泛微、建 acc- 员工连上泛微、扮演插件并等它开始轮询、用 marcus 关联提问人。
     产出 (空间, 员工, 回调密钥, 插件)。``engine`` 非空时员工按这个引擎真跑。"""
     with platforms(cp, weaver=True) as token, (team_space(cp, me, engine) if engine else _plain_space(cp, me)) as \
             (sid, emp):
@@ -314,7 +316,7 @@ def weaver_employee(cp: Cp, me: Node, answer: Any = None, engine: str = "") -> I
         with FakeE10Plugin(token, answer) as plugin:
             deadline = time.time() + 40
             while time.time() < deadline and next(c for c in must(team("GET", f"/employees/{emp['id']}/channels", me),
-                                                                 "列员工连接") if c["id"] == inst)["connection"]["state"] != "connected":
+                                                                 "列员工连接") if c["id"] == inst)["connection"]["state"] != "pending_verification":
                 time.sleep(2)
             assert weaver_callback(secret, event="7", text="你好", mid=acc_name("m")).status == 200
             url = re.search(r"(http\S+/team/channel-bind\?token=[\w-]+)", plugin.sent("/send/sendSingleMsg")[-1]["txt"]).group(1)
