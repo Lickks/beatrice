@@ -12,6 +12,42 @@ from team_harness import TeamHarness
 import pytest
 
 
+def test_solo_im_task_links_use_the_requesters_space_and_project_permissions():
+    from awb_cp.solo_im import _format_reply
+
+    harness = TeamHarness()
+    owner = harness.add_user("owner")
+    visitor = harness.add_user("visitor")
+    client = harness.client
+
+    def create(path, body):
+        response = client.post(path, headers=owner["headers"], json=body)
+        assert response.status_code == 200, response.text
+        return response.json()["result"]
+
+    first = create("/team/v1/spaces", {"name": "First", "slug": "first", "issue_prefix": "ONE"})
+    second = create("/team/v1/spaces", {"name": "Second", "slug": "second", "issue_prefix": "TWO"})
+    for space in (first, second):
+        path = f"/team/v1/spaces/{space['id']}/issues"
+        space["issue"] = create(path, {"title": "Task"})
+    project = create(f"/team/v1/spaces/{first['id']}/projects", {"title": "Private", "visibility": "private"})
+    secret = create(f"/team/v1/spaces/{first['id']}/issues", {"title": "Private task", "project_id": project["id"]})
+    create(f"/team/v1/spaces/{first['id']}/members", {"user_id": visitor["id"], "role": "member"})
+
+    refs = " ".join(f"[task](mention://issue/{space['issue']['id']})" for space in (first, second))
+    with harness.ctx.session() as session:
+        assert _format_reply(session, refs, owner["id"], private=True) == " ".join(
+            ce.issue_label(space["id"], space["issue"]["id"], f"{prefix}-1")
+            for space, prefix in ((first, "ONE"), (second, "TWO"))
+        )
+        assert _format_reply(session, refs, owner["id"], private=False) == "task task"
+        assert _format_reply(session, refs, visitor["id"], private=True) == (
+            ce.issue_label(first["id"], first["issue"]["id"], "ONE-1") + " task"
+        )
+        assert _format_reply(session, f"[private](mention://issue/{secret['id']})",
+                            visitor["id"], private=True) == "private"
+
+
 def test_solo_dingtalk_binds_from_private_chat_link(monkeypatch):
     harness = TeamHarness()
     monkeypatch.setattr(harness.service, "public_base_url", lambda: "https://beatrice.example")

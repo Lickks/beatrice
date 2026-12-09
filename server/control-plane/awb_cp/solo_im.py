@@ -12,12 +12,13 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import channel_engine as ce, channels, models as tm
+from awb_cp.team import channel_engine as ce, channels, issues, models as tm, project_access
 from awb_cp.team.core import (
     ACTOR_MEMBER, TeamContext, TeamConflict, TeamError, TeamForbidden, TeamNotFound,
-    iso, iso_after, new_id, new_token, ok, sha256_hex, user_dependency, wake_job,
+    iso, iso_after, member_role, new_id, new_token, ok, sha256_hex, user_dependency, wake_job,
 )
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,27 @@ CLAIM_LEASE = 5 * 60
 RETENTION = 7 * 86400
 DEFAULT_PERMISSION_MODE = "bypassPermissions"
 PAIR_COMMAND = re.compile(r"/bind[ \t]+(sim_[A-Za-z0-9_-]{43})")
+ISSUE_MENTION = re.compile(r"\[([^\]\n]+)\]\(mention://issue/([A-Za-z0-9_-]{1,64})\)")
+
+
+def _format_reply(session: Session, text: str, user_id: str, *, private: bool) -> str:
+    """Translate accessible issue references to links understood by IM clients."""
+    principals = project_access.member(user_id)
+    links: dict[str, str | None] = {}
+
+    def replace(match: re.Match[str]) -> str:
+        label, issue_id = match.groups()
+        if not private:
+            return label
+        if issue_id not in links:
+            issue = session.get(tm.TeamIssue, issue_id)
+            links[issue_id] = None
+            if (issue is not None and member_role(session, issue.space_id, user_id) is not None
+                    and project_access.allows(session, issue.space_id, issue.project_id, principals)):
+                links[issue_id] = ce.issue_label(issue.space_id, issue.id, issues.identifier(session, issue))
+        return links[issue_id] or label
+
+    return ISSUE_MENTION.sub(replace, text)
 
 
 class Routing(BaseModel):
@@ -500,7 +522,9 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             installation_id = inst.id
             files = [ce.FileRef(_reply_key(row.id, int(index)), value["name"], value["mime"], value["size"])
                      for index, value in sorted((row.input_json.get("reply_files") or {}).items())]
-            out = ce.OutboundMessage(**row.route_json, text=body.text or "本轮没有文字回复。", result="chat")
+            text = _format_reply(session, body.text or "本轮没有文字回复。", owner(user),
+                                private=row.route_json["chat_type"] == ce.P2P)
+            out = ce.OutboundMessage(**row.route_json, text=text, result="chat")
         sent = False
         try:
             engine.supervisor.send(installation_id, out)
