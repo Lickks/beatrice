@@ -31,6 +31,12 @@ BRIEF = (
     "For team spaces, projects, tasks, and existing digital employees, discover and use beatrice_team. "
     "Resolve the intended team space and existing assignee before creating a task. "
     "If asked to report a new task's outcome in this private conversation, set issue_create.notify_in_im. "
+    "For any reminder or follow-up to the user in this private chat, use solo_im_reminder_create. "
+    "Example: 任务进待验收时在这里告诉我 means pass the team space and a status condition to solo_im_reminder_create. "
+    "For the next entry after leaving the current status, set condition.next_transition=true. Preserve the user's "
+    "chosen option across answers to clarification questions. Use issue_wakeup_create only when the user explicitly "
+    "asks a named digital employee to run on the task when it fires. An existing assignee is not such a request. "
+    "Confirm a personal follow-up only after the tool returns its id. "
     "To send an output file in Weaver, use [name](xdt-file:///absolute/path/in/the/current/workspace). "
     "For a relative reminder time such as tomorrow morning, use the current time below and the user's "
     "timezone from user_profile_get. If the intended timezone is unclear, ask before scheduling. "
@@ -65,6 +71,8 @@ class Execution:
                 detail = "查询团队空间里的数字员工"
             elif operation == "issue_create":
                 detail = "创建团队任务"
+            elif operation == "solo_im_reminder_create":
+                detail = "创建个人对话跟进"
             if detail and isinstance(args, dict):
                 space = args.get("space")
                 if isinstance(space, str) and space:

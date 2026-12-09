@@ -579,7 +579,7 @@ CREATE TABLE IF NOT EXISTS team_chat_wakeups (
 	chat_id VARCHAR(64) NOT NULL,
 	requester_id VARCHAR(64) NOT NULL,
 	employee_id VARCHAR(64) NOT NULL,
-	source_run_id VARCHAR(64) NOT NULL,
+	source_run_id VARCHAR(64),
 	source_message_id VARCHAR(64),
 	last_run_id VARCHAR(64),
 	generation VARCHAR(64) NOT NULL,

@@ -41,6 +41,13 @@ from awb_cp.team.core import (
 
 SOLO_TOKEN_PREFIX = "tst_"  # 令牌形如 tst_<随机串>，工具入口据此区分运行令牌
 SOLO_TOKEN_TTL_SEC = 7 * 24 * 3600
+ISSUE_WAKEUP_WRITES = frozenset({"issue_wakeup_create", "issue_wakeup_update"})
+EMPLOYEE_WAKEUP_INTENT = (
+    "Set true only if the user explicitly asks to run the specified digital employee on the task when the "
+    "rule fires. For 'tell/remind me here when this task changes', use solo_im_reminder_create with space and condition."
+)
+
+
 #: 不针对某个团队空间的工具：不要 ``space`` 参数，也不用先选空间
 SPACELESS_TOOLS = frozenset({"space_list", "space_create", "node_usage_get", "user_profile_get", "user_profile_update", "template_list",
                              "template_get", "solo_im_list"})
@@ -58,13 +65,13 @@ def user_spaces(session: Session, user_id: str) -> list[tuple[tm.TeamSpace, str]
     return [(space, role) for space, role in rows]
 
 
-def _group_im_session(session: Session, user_id: str, session_id: str) -> bool:
+def _im_session(session: Session, user_id: str, session_id: str, chat_type: str) -> bool:
     return session.scalar(select(tm.TeamChannelChatBinding.id).join(
         cm.SoloImConnection, cm.SoloImConnection.installation_id == tm.TeamChannelChatBinding.installation_id,
     ).where(
         cm.SoloImConnection.owner_id == user_id,
         tm.TeamChannelChatBinding.chat_id == session_id,
-        tm.TeamChannelChatBinding.chat_type == "group",
+        tm.TeamChannelChatBinding.chat_type == chat_type,
     ).limit(1)) is not None
 
 
@@ -80,7 +87,7 @@ def issue_token(session: Session, user_id: str, session_id: str) -> str | None:
         raise TeamError("session_id required", "INVALID_ARGS")
     # 同一用户的签发串行，首次签发也有稳定行可锁；不同用户仍能并发。
     session.execute(select(cm.User.id).where(cm.User.id == user_id).with_for_update())
-    if not solo_enabled(session, user_id) or _group_im_session(session, user_id, session_id):
+    if not solo_enabled(session, user_id) or _im_session(session, user_id, session_id, "group"):
         revoke(session, user_id, session_id)
         return None
     token = new_token("tst")
@@ -115,7 +122,7 @@ def _token_row(session: Session, token: str) -> tm.TeamSoloToken:
     expires = parse_iso(row.expires_at) if row else None
     user = session.get(cm.User, row.user_id) if row else None
     if row is None or (expires and expires < now_dt()) or user is None or not user.active \
-            or not solo_enabled(session, row.user_id) or _group_im_session(session, row.user_id, row.session_id):
+            or not solo_enabled(session, row.user_id) or _im_session(session, row.user_id, row.session_id, "group"):
         raise TeamForbidden("session token is not valid", "team_run_token_invalid")
     return row
 
@@ -163,6 +170,13 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
 
     if name in solo_im_reminders.TOOL_NAMES:
         return solo_im_reminders.call(ctx, session, user_id, token_row.session_id, name, args)
+    if name in ISSUE_WAKEUP_WRITES and _im_session(session, user_id, token_row.session_id, "p2p"):
+        if args.pop("wake_employee", None) is not True or not args.get("employee_id"):
+            raise TeamError(
+                "个人私聊提醒请用 solo_im_reminder_create。只有明确要求运行指定数字员工时，"
+                "才能用任务唤醒，并传 wake_employee=true 和 employee_id。",
+                "solo_im_employee_wakeup_intent_required",
+            )
     space = args.pop("space", None)
     origin = None
     if name == "issue_create" and "notify_in_im" in args:
@@ -197,7 +211,9 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
 
 def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]]:
     """可见工具；除不针对某个空间的工具（:data:`SPACELESS_TOOLS`）外，每个工具的 schema 都多一个 ``space`` 参数。"""
-    ident = identity(session, resolve(session, token), {}, needs_space=False)
+    token_row = _token_row(session, token)
+    ident = identity(session, token_row.user_id, {}, needs_space=False)
+    private_im = _im_session(session, token_row.user_id, token_row.session_id, "p2p")
     out = []
     memberships = user_spaces(session, ident.employee_id)
     guest_only = bool(memberships) and all(role == ROLE_GUEST for _, role in memberships)
@@ -214,8 +230,14 @@ def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]
                 "description": "Set true when the user asks to receive the task result in the current personal "
                                "DingTalk or Weaver private chat. Only available during an incoming private IM turn.",
             }}}
-        out.append({"name": spec.name, "category": spec.category, "description": spec.description,
-                    "input_schema": schema})
+        description = spec.description
+        if private_im and spec.name in ISSUE_WAKEUP_WRITES:
+            description = "Start a named digital employee on the task when the rule fires. " + EMPLOYEE_WAKEUP_INTENT
+            schema = {**schema, "required": [*schema["required"], "employee_id", "wake_employee"],
+                      "properties": {**schema["properties"], "wake_employee": {
+                          "type": "boolean", "const": True, "description": EMPLOYEE_WAKEUP_INTENT,
+                      }}}
+        out.append({"name": spec.name, "category": spec.category, "description": description, "input_schema": schema})
     from awb_cp import solo_im_reminders
 
     out.extend(solo_im_reminders.TOOLS)

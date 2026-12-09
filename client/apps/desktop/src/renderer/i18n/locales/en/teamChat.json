@@ -122,7 +122,9 @@
     "label": "Choose a skill",
     "group": "Skills"
   },
-  "personalWakeups": {
+  "conversationWakeups": {
+    "nextTransition": "Wait for the next entry into this status",
+    "loadSpacesFailed": "Could not load team spaces. Reopen the form to retry.",
     "new": "New wakeup",
     "time": "At a specific time",
     "check": "Periodic check",

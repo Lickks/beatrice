@@ -71,7 +71,11 @@ if SOLO:
         " Use this for Beatrice team-space requests from Solo conversations. To assign a new task to an existing "
         " digital employee, use the space category for space_list, employee for employee_list, and issue for issue_create."
         " In a personal IM private chat, set issue_create.notify_in_im when the user asks to get the outcome there."
-        " For explicitly requested reminders or recurring reports in personal IM, discover solo_im_reminder tools under wakeup. For a follow-up on an existing task or run, pass its space and condition."
+        ' In a personal IM private chat, "tell me here when DEMO-42 enters review" (进待验收时在这里告诉我) '
+        ' is a conversation wakeup. Discover solo_im_reminder_create under wakeup and pass space, condition and text.'
+        ' Use condition.next_transition=true if the user asks for the next entry into a task status.'
+        ' Use issue_wakeup_create only when the user explicitly asks to start a digital employee on the task.'
+        ' A task’s assignee is not the recipient of a personal reminder.'
         " A team space owner can grant or revoke standing full employee workspace access for an administrator "
         "with the space category's space_member_employee_full_access_set tool."
     )

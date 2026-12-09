@@ -406,6 +406,12 @@ class ControlStore:
         }
         self._add_missing_team_columns()
         self._add_missing_team_indexes()
+        if self.engine.dialect.name == "mysql" and any(
+            col["name"] == "source_run_id" and not col["nullable"]
+            for col in inspect(self.engine).get_columns("team_chat_wakeups")
+        ):
+            with self._session() as session:
+                session.execute(text("ALTER TABLE team_chat_wakeups MODIFY COLUMN source_run_id VARCHAR(64) NULL"))
         self._recolor_builtin_statuses()
         self._backfill_platform_details()
         if "team_issues" in existing_tables:

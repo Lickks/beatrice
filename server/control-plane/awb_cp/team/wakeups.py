@@ -2154,8 +2154,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
                   "not an automation); never call a wakeup an automation / 自动化.")
 
     @tool("issue_wakeup_create", "Persist an event, condition or time wakeup on an EXISTING issue, then finish the "
-          "current run; the platform starts an ordinary run when it fires. Only for reminders / check-backs tied to "
-          "that issue (\"remind me at …\", \"come back when CI finishes\"). NOT for automations: when the user asks "
+          "current run; the platform starts the configured employee on the task when it fires. To report back to the "
+          "current conversation use the conversation wakeup. For automations: when the user asks "
           "for an automation or scheduled / recurring work (自动化、定时、每天、每周、每月、每年, every day …) and "
           "names no existing issue, call `autopilot_create` instead, and never create an issue just to hang a "
           "wakeup on it. Events default to once; every/cron use continuous. Use one until_* argument instead of "

@@ -375,7 +375,12 @@ class SoloImRunner:
         if not met:
             row.received_at = min(now + 30_000, data["deadline"])
             return None
-        return "The conversation wakeup condition was satisfied. Metadata: " + json.dumps({key: value for key, value in observed.items() if key != "excerpt"}, ensure_ascii=False)
+        description = ("The requested task status transition occurred. Report the observed transition; "
+                       "the current status may have changed again. " if condition.get("next_transition") else
+                       "The conversation wakeup condition was satisfied. ")
+        return description + "Metadata: " + json.dumps(
+            {key: value for key, value in observed.items() if key != "excerpt"}, ensure_ascii=False,
+        )
 
     def send_reminders(self) -> None:
         now = int(time.time() * 1000)

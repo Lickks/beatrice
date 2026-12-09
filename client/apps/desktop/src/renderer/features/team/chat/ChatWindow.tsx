@@ -1113,7 +1113,8 @@ export function ChatWindow({
 
           <div className="shrink-0 px-4 pb-4">
             <div className="mx-auto" style={{ width: COMPOSER_WIDTH }}>
-              {chatId && <ChatWakeupsPanel chatId={chatId} archived={chat?.status === 'archived'} />}
+              {chatId && <ChatWakeupsPanel key={chatId} chatId={chatId} archived={chat?.status === 'archived'}
+                canCreate={Boolean(chat && !blocked && chat.status !== 'archived')} />}
               {pending && pending.queued.length > 0 && (
                 <div
                   className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)]"

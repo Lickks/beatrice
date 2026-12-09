@@ -80,3 +80,13 @@ CREATE TABLE IF NOT EXISTS team_project_activity (
 	KEY idx_team_project_activity_page (project_id, created_at, id),
 	KEY idx_team_project_activity_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 用户可以直接在对话中创建唤醒，规则可以没有来源运行。
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chat_wakeups'
+      AND COLUMN_NAME = 'source_run_id' AND IS_NULLABLE = 'NO'
+), 'ALTER TABLE team_chat_wakeups MODIFY COLUMN source_run_id VARCHAR(64) NULL', 'DO 0');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

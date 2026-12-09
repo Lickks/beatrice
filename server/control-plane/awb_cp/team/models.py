@@ -1196,7 +1196,7 @@ class TeamChatWakeup(ControlBase):
     chat_id: Mapped[str] = _id()
     requester_id: Mapped[str] = _id()
     employee_id: Mapped[str] = _id()
-    source_run_id: Mapped[str] = _id()
+    source_run_id: Mapped[str | None] = _id(nullable=True)
     source_message_id: Mapped[str | None] = _id(nullable=True)
     last_run_id: Mapped[str | None] = _id(nullable=True)
     generation: Mapped[str] = mapped_column(String(64), nullable=False)

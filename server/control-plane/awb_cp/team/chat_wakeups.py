@@ -10,10 +10,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from awb_cp import models as cm
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.chat import TERMINAL, _channel_binding, _publish_chat, _str, _user_messages_of, own_chat, require_chat_writable
 from awb_cp.team.core import (
-    run_has_full_employee_workspace_access,
+    ACTOR_MEMBER, run_has_full_employee_workspace_access,
     RunIdentity, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, can_view_employee,
     deadline_delay, iso, new_id, now_dt, ok, parse_iso, require_member, sha256_hex, user_dependency, wake_job,
 )
@@ -143,6 +144,11 @@ def normalize_condition(session: Session, ctx: TeamContext, ident: RunIdentity,
     issue = _issue(session, ctx, ident, _str(value.get("issue_id"), "issue_id", 64, required=True))
     condition = {"type": kind, "issue_id": issue.id}
     if kind == "issue":
+        next_transition = value.get("next_transition", False)
+        if type(next_transition) is not bool:
+            raise _invalid("next_transition must be a boolean")
+        if next_transition:
+            condition["next_transition"] = True
         state, status = value.get("state"), value.get("status")
         if (state is None) == (status is None):
             raise _invalid("choose either a state or an exact issue status")
@@ -169,6 +175,47 @@ def _pr_check(pr: tm.TeamPullRequest) -> str:
     if pr.head_sha and pr.head_sha == pr.ci_sha and not pr.github_snapshot_stale and pr.ci_state in ("passed", "failed"):
         return f"{pr.head_sha}:{pr.ci_state}"
     return ""
+
+
+def _matches_status(session: Session, space_id: str, condition: dict[str, Any], actual: str) -> bool:
+    if "status" in condition:
+        return actual == condition["status"]
+    effective = effective_status(session, space_id, actual)
+    return {"done": effective == "done", "ended": effective in ("done", "cancelled"),
+            "in_review": actual == "in_review", "blocked": actual == "blocked"}[condition["state"]]
+
+
+def _record_status_transition(session: Session, issue: tm.TeamIssue, previous: str) -> None:
+    def matching(column):
+        return (column["issue_id"].as_string() == issue.id, column["next_transition"].as_boolean().is_(True))
+
+    def record(condition):
+        if (condition and condition.get("issue_id") == issue.id and condition.get("next_transition")
+                and not condition.get("matched_status")
+                and not _matches_status(session, issue.space_id, condition, previous)
+                and _matches_status(session, issue.space_id, condition, issue.status)):
+            return {**condition, "matched_status": issue.status}
+        return None
+
+    # Persist the status seen on the event. Polling the current status could miss a short transition.
+    W = tm.TeamChatWakeup
+    for rule_id in session.scalars(select(W.id).where(
+        W.space_id == issue.space_id, W.status == "active", *matching(W.condition_json),
+    ).order_by(W.id)).all():
+        row = session.get(W, rule_id, with_for_update=True, populate_existing=True)
+        if row is not None and row.status == "active" and (condition := record(row.condition_json)):
+            row.condition_json = condition
+
+    from awb_cp.solo_im_reminders import REMINDER
+
+    D = cm.SoloImDelivery
+    for delivery_id in session.scalars(select(D.id).where(
+        D.state == REMINDER, D.input_json["space_id"].as_string() == issue.space_id,
+        *matching(D.input_json["condition"]),
+    ).order_by(D.id)).all():
+        delivery = session.get(D, delivery_id, with_for_update=True, populate_existing=True)
+        if delivery is not None and delivery.state == REMINDER and (condition := record(delivery.input_json["condition"])):
+            delivery.input_json = {**delivery.input_json, "condition": condition}
 
 
 def evaluate_condition(session: Session, space_id: str, c: dict[str, Any],
@@ -210,13 +257,12 @@ def evaluate_condition(session: Session, space_id: str, c: dict[str, Any],
         return met, {"repo": pr.repo, "number": pr.number, "state": pr.state, "checks": pr.ci_state}
     issue = session.get(tm.TeamIssue, c["issue_id"])
     if issue is None or issue.space_id != space_id:
-        return True, {"issue_id": c["issue_id"], "deleted": True}
+        return not c.get("next_transition"), {"issue_id": c["issue_id"], "deleted": True}
     if kind == "issue":
-        actual = issue.status
-        effective = effective_status(session, issue.space_id, actual)
-        met = {"done": effective == "done", "ended": effective in ("done", "cancelled"),
-               "in_review": actual == "in_review", "blocked": actual == "blocked"}
-        return (actual == c["status"] if "status" in c else met[c["state"]]), {"issue_id": issue.id, "status": actual}
+        if c.get("next_transition"):
+            matched = c.get("matched_status")
+            return bool(matched), {"issue_id": issue.id, "status": matched}
+        return _matches_status(session, space_id, c, issue.status), {"issue_id": issue.id, "status": issue.status}
     if kind == "children_done":
         query = select(tm.TeamIssue.stage, tm.TeamIssue.status, tm.TeamIssue.project_id).where(
             tm.TeamIssue.space_id == space_id, tm.TeamIssue.parent_id == issue.id,
@@ -269,7 +315,7 @@ def _emit(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup) -> None:
     _publish_chat(session, chat, "chat:wakeup", {"chat_id": chat.id, "wakeup": view(session, row)})
 
 
-def _origin(session: Session, source: tm.TeamRun) -> tuple[str, str | None]:
+def _origin(session: Session, source: tm.TeamRun) -> tuple[str | None, str | None]:
     wakeup_id = (source.context_json or {}).get("chat_wakeup_id")
     ancestor = session.get(tm.TeamChatWakeup, wakeup_id) if wakeup_id else None
     if ancestor is not None:
@@ -279,14 +325,21 @@ def _origin(session: Session, source: tm.TeamRun) -> tuple[str, str | None]:
 
 
 def _instruction_digest(row: tm.TeamChatWakeup) -> str:
-    return sha256_hex(json.dumps([row.title, row.instruction, row.condition_json, row.expires_at], sort_keys=True))
+    condition = row.condition_json
+    if condition and "matched_status" in condition:
+        condition = {key: value for key, value in condition.items() if key != "matched_status"}
+    return sha256_hex(json.dumps([row.title, row.instruction, condition, row.expires_at], sort_keys=True))
 
 
-def _copy_channel_delivery(session: Session, source_run_id: str, next_run_id: str) -> None:
-    source = session.get(tm.TeamRun, source_run_id)
+def _copy_channel_delivery(session: Session, source: tm.TeamRun | None, next_run_id: str,
+                           *, require_bound_sender: bool) -> None:
     while source is not None:
         delivery = session.get(tm.TeamChannelRunDelivery, source.id)
         if delivery is not None:
+            if require_bound_sender and delivery.chat_type == "p2p":
+                binding = session.get(tm.TeamChannelUserBinding, (delivery.installation_id, delivery.sender_id))
+                if binding is None or binding.user_id != source.originator_user_id:
+                    return
             fields = ("installation_id", "space_id", "external_chat_id", "thread_id",
                       "reply_to", "chat_type", "sender_id", "sender_name", "quote")
             session.add(tm.TeamChannelRunDelivery(
@@ -324,7 +377,7 @@ class ChatWakeups:
             raise TeamConflict("conversation context changed", "team_chat_stale_generation")
         principals = access.employee_principals(employee, row.requester_id)
         projects: set[str] = set()
-        if source := session.get(tm.TeamRun, row.source_run_id):
+        if row.source_run_id and (source := session.get(tm.TeamRun, row.source_run_id)):
             access.require_run(session, source, principals)
             projects.update(access.run_projects(session, source))
         condition = row.condition_json or {}
@@ -344,7 +397,8 @@ class ChatWakeups:
         return principals, projects
 
     def save(self, session: Session, chat: tm.TeamChat, ident: RunIdentity,
-             args: dict[str, Any], row: tm.TeamChatWakeup | None = None) -> dict[str, Any]:
+             args: dict[str, Any], row: tm.TeamChatWakeup | None = None, *,
+             manual: bool = False) -> dict[str, Any]:
         requester = ident.originator_user_id or ""
         self._requester(session, chat, requester)
         now = now_dt()
@@ -363,10 +417,13 @@ class ChatWakeups:
                                               .limit(MAX_PER_REQUESTER)).all()
             if len(chat_rows) >= MAX_PER_CHAT or len(requester_rows) >= MAX_PER_REQUESTER:
                 raise _invalid("too many active conversation wakeups")
-            run = session.get(tm.TeamRun, ident.run_id)
-            if run is None or (run.context_json or {}).get("generation") != chat.generation:
-                raise TeamConflict("conversation context changed", "team_chat_stale_generation")
-            source_run_id, source_message_id = _origin(session, run)
+            run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
+            if manual:
+                source_run_id, source_message_id = (run.id if run else None), None
+            else:
+                if run is None or (run.context_json or {}).get("generation") != chat.generation:
+                    raise TeamConflict("conversation context changed", "team_chat_stale_generation")
+                source_run_id, source_message_id = _origin(session, run)
             row = tm.TeamChatWakeup(
                 id=new_id("tcw"), space_id=chat.space_id, chat_id=chat.id, requester_id=requester,
                 employee_id=chat.employee_id, generation=chat.generation,
@@ -379,7 +436,9 @@ class ChatWakeups:
         row.title, row.instruction, row.condition_json = title, instruction, condition
         row.next_eval_at, row.expires_at, row.interval_seconds = next_at, expires_at, interval
         row.updated_at = iso(now)
-        if kind != "check":
+        if manual:
+            self._authorize(session, chat, row)
+        if kind != "check" and not manual and row.source_run_id and ident.run_id:
             source = session.get(tm.TeamRun, row.source_run_id)
             current = session.get(tm.TeamRun, ident.run_id)
             if source is not None and current is not None and desktop_host.bound_device(source) and (
@@ -415,7 +474,7 @@ class ChatWakeups:
                      "When no more checks are needed, use chat_wakeup_finish.\n")
         if reason == "expired":
             note += "The wait ended. Report clearly what happened and what remains open.\n"
-        source = session.get(tm.TeamRun, row.source_run_id)
+        source = session.get(tm.TeamRun, row.source_run_id) if row.source_run_id else None
         result = self.ctx.services["runs"].enqueue(
             session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
             trigger_source="chat_wakeup", originator_user_id=row.requester_id,
@@ -430,7 +489,7 @@ class ChatWakeups:
         if not result.get("run_id"):
             return False
         row.last_run_id = result["run_id"]
-        _copy_channel_delivery(session, row.source_run_id, row.last_run_id)
+        _copy_channel_delivery(session, source, row.last_run_id, require_bound_sender=row.source_message_id is None)
         return True
 
     def _changed_conditions(self, session: Session, keys: set[str]) -> list[tuple[str, str]]:
@@ -582,7 +641,10 @@ INPUT = {
     "condition": {"type": "object", "required": ["type"], "properties": {
         "type": {"enum": ["issue", "children_done", "run", "issue_reply", "pull_request"]},
         "issue_id": {"type": "string", "maxLength": 64}, "status": {"type": "string", "maxLength": 64},
-        "state": {"enum": sorted(STATES)}, "stage": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "state": {"enum": sorted(STATES)},
+        "next_transition": {"type": "boolean", "description": "For an issue status, wait for its next entry into "
+                            "the requested status, even if it is already there."},
+        "stage": {"type": "integer", "minimum": 1, "maximum": 1000},
         "run_id": {"type": "string", "maxLength": 64}, "author_id": {"type": "string", "maxLength": 64},
         "pull_request_id": {"type": "string", "maxLength": 64},
         "repo": {"type": "string", "maxLength": 512}, "number": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
@@ -598,6 +660,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.jobs.add_deadline("chat-wakeups", svc.tick, threaded=True)
 
     def issue_changed(session: Session, issue: tm.TeamIssue, prev: dict | None = None, **_: Any) -> None:
+        previous_status = (prev or {}).get("status")
+        if previous_status and previous_status != issue.status:
+            _record_status_transition(session, issue, previous_status)
         for issue_id in {issue.id, issue.parent_id, (prev or {}).get("parent_id")} - {None}:
             wake_job(session, "chat-wakeups", key=f"issue:{issue_id}")
 
@@ -640,6 +705,31 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"])
             return ok(svc.list(session, chat))
+
+    @router.post("/v1/chats/{chat_id}/wakeups")
+    def create(chat_id: str, args: dict[str, Any], user: dict = Depends(current_user)) -> Any:
+        from awb_cp.team.channel_engine import P2P
+
+        if args.keys() - INPUT.keys():
+            raise _invalid("unknown wakeup arguments")
+        with ctx.session() as session:
+            requester = user["id"]
+            chat = own_chat(session, chat_id, requester, for_update=True)
+            run_id = None
+            binding = _channel_binding(session, chat)
+            if binding is not None and binding.chat_type == P2P:
+                R, D, U = tm.TeamRun, tm.TeamChannelRunDelivery, tm.TeamChannelUserBinding
+                run_id = session.scalar(select(R.id).join(D, D.run_id == R.id).join(
+                    U, (U.installation_id == D.installation_id) & (U.external_user_id == D.sender_id),
+                ).where(
+                    R.chat_id == chat.id, R.originator_user_id == requester,
+                    R.context_json["generation"].as_string() == chat.generation,
+                    D.installation_id == binding.installation_id, D.chat_type == P2P, U.user_id == requester,
+                    D.external_chat_id == binding.external_chat_id, D.thread_id == binding.thread_id,
+                ).order_by(R.created_at.desc()).limit(1))
+            ident = RunIdentity(run_id=run_id, employee_id=requester, space_id=chat.space_id,
+                                issue_id=None, chat_id=chat.id, originator_user_id=requester, actor_type=ACTOR_MEMBER)
+            return ok(svc.save(session, chat, ident, args, manual=True))
 
     @router.post("/v1/chats/{chat_id}/wakeups/{wakeup_id}/cancel")
     def cancel(chat_id: str, wakeup_id: str, user: dict = Depends(current_user)) -> Any:

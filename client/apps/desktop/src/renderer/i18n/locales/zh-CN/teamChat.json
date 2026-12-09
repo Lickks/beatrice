@@ -122,7 +122,9 @@
     "label": "选择技能",
     "group": "技能"
   },
-  "personalWakeups": {
+  "conversationWakeups": {
+    "nextTransition": "等待下次进入该状态",
+    "loadSpacesFailed": "加载团队空间失败，请重新打开表单。",
     "new": "新建唤醒",
     "time": "在某个时间",
     "check": "定期检查",

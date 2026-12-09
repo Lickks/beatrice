@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import func, or_, select, update
 
 from awb_cp import models as cm
+from awb_cp.team.chat_wakeups import INPUT
 from awb_cp.team.core import TeamError, TeamNotFound, iso, now_dt
 
 REMINDER = "im_reminder"
@@ -20,9 +21,11 @@ TOOL_NAMES = frozenset({"solo_im_reminder_create", "solo_im_reminder_list", "sol
                         "solo_im_reminder_checkin"})
 TOOLS = (
     {"name": "solo_im_reminder_create", "category": "wakeup",
-     "description": "Schedule a reminder or recurring report for this personal IM private chat even when the desktop "
-                    "is offline. Use run_prompt=true only when the user asks Beatrice to perform work or read fresh data "
-                    "at that time. For a new task's outcome use issue_create.notify_in_im.",
+     "description": "Schedule a follow-up that reports to the user in this personal IM private chat, even when "
+                    "the desktop is offline. For 'tell me here when DEMO-42 enters review', pass its space, "
+                    "condition and text. The task's assignee is never started by this rule. "
+                    "For a time-only reminder that should perform work or read fresh data, set run_prompt=true. "
+                    "For a newly assigned task's outcome use issue_create.notify_in_im.",
      "input_schema": {"type": "object", "properties": {
          "at": {"type": "string", "description": "ISO 8601 date and time with UTC offset. Resolve the user's timezone first."},
          "text": {"type": "string", "maxLength": 3000},
@@ -30,8 +33,9 @@ TOOLS = (
          "expires_at": {"type": "string", "description": "Optional deadline for a condition or periodic check."},
          "run_prompt": {"type": "boolean", "description": "Run an instruction instead of sending the text verbatim."},
          "space": {"type": "string", "description": "Team space id, slug, or name for a condition."},
-         "condition": {"type": "object", "description": "Use Team conversation wakeup conditions: issue, children_done, "
-                       "issue_reply, run, or pull_request. With a condition, at is the deadline."},
+         "condition": {**INPUT["condition"], "description": "Conversation trigger. For task status use issue_id and "
+                       "state (e.g. in_review) or exact status. Set next_transition=true for the next entry. "
+                       "Use expires_at for the deadline."},
      }, "required": ["text"], "additionalProperties": False}},
     {"name": "solo_im_reminder_list", "category": "wakeup",
      "description": "List pending reminders for this personal IM private conversation.",
@@ -65,7 +69,7 @@ def wake_matching_conditions(session, keys: set[str], now_ms: int) -> None:
 
 def _view(row: cm.SoloImDelivery) -> dict[str, Any]:
     data = row.input_json
-    return {"id": row.id, "at": iso(datetime.fromtimestamp(row.received_at / 1000).astimezone()),
+    return {"id": row.id, "kind": data.get("kind") or "time", "reply_target": "current_private_chat", "at": iso(datetime.fromtimestamp(row.received_at / 1000).astimezone()),
             "expires_at": iso(datetime.fromtimestamp((data.get("deadline") or row.received_at) / 1000).astimezone()),
             "text": data["text"], "repeat_seconds": data["repeat_seconds"],
             "run_prompt": data.get("run_prompt", False)}

@@ -4974,6 +4974,12 @@ export function CCAgentSessionView({
               className="py-1"
             />
 
+            {sessionId && (session?.source === 'dingtalk' || session?.source === 'weaver') && (
+              <div className="mx-auto" style={{ width: inputWidth }}>
+                <ChatWakeupsPanel key={sessionId} chatId={sessionId} archived={session.status === 'archived'} personalIm />
+              </div>
+            )}
+
             <div
               className="mx-auto flex flex-col items-center gap-[10px]"
               style={{ width: inputWidth }}
@@ -5120,9 +5126,6 @@ export function CCAgentSessionView({
                     {awbWorkspaceReadOnlyMessage}
                   </div>
                 ) : null}
-                {sessionId && (session?.source === 'dingtalk' || session?.source === 'weaver') && (
-                  <ChatWakeupsPanel chatId={sessionId} archived={session.status === 'archived'} personalIm />
-                )}
                 <ChatInput
                   onSend={handleSend}
                   modelPickerOpenRequest={modelPickerOpenRequest}

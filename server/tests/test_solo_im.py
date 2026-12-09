@@ -287,6 +287,30 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
         "at": iso_after(120), "text": "汇报任务进展", "space": e.space,
         "condition": {"type": "issue", "issue_id": made["id"], "state": "done"},
     })
+    def set_status(issue_id, status):
+        response = client.patch(f"/team/v1/issues/{issue_id}", headers=user["headers"], json={"status": status})
+        assert response.status_code == 200, response.text
+
+    watched = e.ok(private, "issue_create", {"title": "任务再次进入待验收", "assignee": "Eve", "status": "backlog"})
+    set_status(watched["id"], "in_review")
+    reminder_tool = {tool["name"]: tool for tool in e.list_tools(private, "wakeup")["tools"]}
+    assert "next_transition" in reminder_tool["solo_im_reminder_create"]["input_schema"]["properties"]["condition"]["properties"]
+    assert {"employee_id", "wake_employee"} <= set(reminder_tool["issue_wakeup_create"]["input_schema"]["required"])
+    task_wakeup = {"issue_id": watched["id"], "instruction": "任务进待验收时在原私聊告诉我", "until_status": "in_review"}
+    denied = e.call(private, "issue_wakeup_create", task_wakeup)
+    assert denied.status_code == 400 and denied.json()["code"] == "solo_im_employee_wakeup_intent_required"
+    assert e.ok(private, "issue_wakeup_list", {"issue_id": watched["id"]}) == []
+    next_review = e.ok(private, "solo_im_reminder_create", {
+        "text": "再次进入待验收时在这个私聊告诉我", "space": e.space,
+        "condition": {"type": "issue", "issue_id": watched["id"], "state": "in_review", "next_transition": True},
+    })
+    assert next_review["reply_target"] == "current_private_chat" and next_review["kind"] == "condition"
+    explicit = e.ok(private, "issue_wakeup_create", {
+        **task_wakeup, "issue_id": revoked["id"], "employee_id": "Eve", "wake_employee": True,
+        "instruction": "到时由 Eve 跟进任务", "until_status": "blocked",
+    })
+    assert explicit["id"]
+
     blocked_condition = e.ok(private, "solo_im_reminder_create", {
         "at": iso_after(120), "text": "不要在撤权后汇报", "space": e.space,
         "condition": {"type": "issue", "issue_id": revoked["id"], "state": "done"},
@@ -323,7 +347,7 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
         "at": iso_after(120), "text": "等待重试的回报",
     }).json()["result"]["id"]
     rows = client.get(followups, headers=user["headers"]).json()["result"]
-    assert any(row["id"] == desktop_reminder and row["status"] == "active" for row in rows)
+    assert {desktop_reminder, next_review["id"]} <= {row["id"] for row in rows if row["status"] == "active"}
     assert client.get(followups, headers=e.bob["headers"]).json()["result"] == []
     assert client.post(f"{followups}/{desktop_reminder}/cancel", headers=e.bob["headers"]).status_code == 404
     assert client.post(f"{followups}/{desktop_reminder}/cancel", headers=user["headers"]).status_code == 200
@@ -338,6 +362,7 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
 
     reminder_runtime.send_reminders()
     with e.h.ctx.session() as session:
+        assert session.get(cm.SoloImDelivery, next_review["id"]).state == "im_reminder"
         assert session.get(cm.SoloImDelivery, condition["id"]).state == "im_reminder"
         session.get(tm.TeamIssue, made["id"]).status = "done"
         session.get(cm.SoloImDelivery, condition["id"]).received_at = 1
@@ -346,6 +371,37 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
         assert session.get(cm.SoloImDelivery, condition["id"]).state == "done"
         queued = session.scalars(select(cm.SoloImDelivery).where(cm.SoloImDelivery.state == "server_queued")).all()
         assert len(queued) == 1 and made["id"] in queued[0].input_json["context"]
+    set_status(watched["id"], "backlog")
+    e.h.ctx.services["chat_wakeups"].tick()
+    reminder_runtime.send_reminders()
+    with e.h.ctx.session() as session:
+        assert session.get(cm.SoloImDelivery, next_review["id"]).state == "im_reminder"
+        watched_runs = session.scalars(select(tm.TeamRun.id).where(tm.TeamRun.issue_id == watched["id"])).all()
+    set_status(watched["id"], "in_review")
+    set_status(watched["id"], "backlog")
+    e.h.ctx.services["chat_wakeups"].tick()
+    reminder_runtime.send_reminders()
+    reminder_runtime.send_reminders()
+    from awb_cp.solo_im_runner import RUNNING, RUNTIME
+
+    with e.h.ctx.session() as session:
+        followup, = session.scalars(select(cm.SoloImDelivery).where(
+            cm.SoloImDelivery.input_json["reminder_id"].as_string() == next_review["id"])).all()
+        assert followup.session_id == conversation_id and "in_review" in followup.input_json["context"]
+        assert session.scalars(select(tm.TeamRun.id).where(tm.TeamRun.issue_id == watched["id"])).all() == watched_runs
+        assert session.get(cm.SoloImDelivery, next_review["id"]).state == "done"
+        followup_id = followup.id
+        followup.state = RUNNING
+        followup.input_json = {**followup.input_json, RUNTIME: {"node_id": "test-node"}}
+    reminder_runtime.finish(followup_id, "已再次进入待验收", success=True)
+    assert (sent[-1][0], sent[-1][1].sender_id, sent[-1][1].text) == (
+        installation, "bound-user", "已再次进入待验收",
+    )
+    assert next(row for row in client.get(followups, headers=user["headers"]).json()["result"]
+                if row["id"] == next_review["id"])["report_state"] == "sent"
+    sent.pop()
+
+    with e.h.ctx.session() as session:
         session.delete(session.get(tm.TeamMember, (e.space, user["id"])))
         session.get(cm.SoloImDelivery, blocked_condition["id"]).received_at = 1
         session.get(tm.TeamIssue, cross_issue["id"]).status = "done"

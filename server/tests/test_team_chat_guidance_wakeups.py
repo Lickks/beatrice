@@ -142,6 +142,34 @@ def test_reminder_updated_in_a_run_without_a_device_cannot_reuse_the_old_desktop
         h.close()
 
 
+def test_desktop_creates_followup_in_an_owned_chat_without_needing_a_previous_turn():
+    h = TeamHarness()
+    try:
+        x = setup(h)
+        cid = new_chat(h, x, x.bob)["id"]
+        path = f"/v1/chats/{cid}/wakeups"
+        issue = api(h, "POST", "/v1/spaces/tsp/issues", x.bob, {"title": "Review", "status": "in_review"})
+        payload = {"title": "Get back to me", "instruction": "Summarize", "condition": {
+            "type": "issue", "issue_id": issue["id"], "state": "in_review", "next_transition": True,
+        }}
+        api(h, "POST", path, x.carol, payload, status=403)
+        created = api(h, "POST", path, x.bob, payload)
+        assert created["status"] == "active" and not created["source_message_id"]
+        h.ctx.services["chat_wakeups"].tick()
+        assert not poll(h)
+        for status in ("backlog", "in_review", "backlog"):
+            api(h, "PATCH", f"/v1/issues/{issue['id']}", x.bob, {"status": status})
+        h.ctx.services["chat_wakeups"].tick()
+        [run] = [c["run"] for c in poll(h) if c["type"] == "run"]
+        assert run["chat_id"] == cid and "in_review" in run["prompt"] and "Summarize" in run["prompt"]
+        [fired] = api(h, "GET", path, x.bob)
+        assert fired["id"] == created["id"] and fired["status"] == "fired"
+        api(h, "PATCH", f"/v1/chats/{cid}/archive", x.bob, {"archived": True})
+        api(h, "POST", path, x.bob, payload, status=409)
+    finally:
+        h.close()
+
+
 def test_condition_queues_in_same_chat_and_archive_cancels_follow_ups():
     h = TeamHarness()
     try:
