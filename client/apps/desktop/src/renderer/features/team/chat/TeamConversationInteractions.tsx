@@ -71,7 +71,7 @@ export function TeamConversationInteractions({ chatId, engine, onChanged, childr
   const request = (pending?.request.params ?? pending?.request) as Record<string, unknown> | undefined;
   const input = (request?.input ?? request?.arguments ?? request) as Record<string, unknown> | undefined;
   const questions = (input?.questions ?? []) as ComponentProps<typeof AskUserQuestionPrompt>['pending']['questions'];
-  return <div className="mb-2 flex flex-col gap-2">
+  return <div className="flex flex-col gap-2 has-[>_:not(:empty)]:mb-2">
     {error && <p className="text-13 text-[var(--text-secondary)]">{error}</p>}
     {pending && kind === 'ask_user_question' && <TeamQuestionPrompt
       key={`${chatId}:${pending.generation}:${pending.id}:${attempt}`}
