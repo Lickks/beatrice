@@ -12952,13 +12952,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             eq(messages.sessionId, record.session_id), eq(messages.clientId, assistantId),
           )).get();
           assertCurrent();
-          const agentMessage = previous?.content === content ? [] : await db.insert(messages).values({
-            id: createId(), clientId: assistantId, sessionId: record.session_id,
-            role: 'assistant', agentKind, content, createdAt: record.sync_at,
-          }).onConflictDoUpdate({
-            target: [messages.sessionId, messages.clientId],
-            set: { content, createdAt: record.sync_at },
-          }).returning();
+          let agentMessage: (typeof messages.$inferSelect)[] = [];
+          if (!previous) {
+            agentMessage = await db.insert(messages).values({
+              id: createId(), clientId: assistantId, sessionId: record.session_id,
+              role: 'assistant', agentKind, content, createdAt: record.sync_at,
+            }).onConflictDoNothing({ target: [messages.sessionId, messages.clientId] }).returning();
+          } else if (previous.content !== content) {
+            // A plain UPDATE lets the search trigger reuse its existing rowid mapping.
+            agentMessage = await db.update(messages).set({ content, createdAt: record.sync_at })
+              .where(eq(messages.id, previous.id)).returning();
+          }
           assertCurrent();
           for (const inserted of [...userMessage, ...answerRows, ...agentMessage]) {
             broadcastMessageRow(record.session_id, messageToCamel(inserted));
