@@ -957,7 +957,15 @@ class Router:
                 if inst is None or issue is None or not self._personal_issue_result_allowed(
                         session, inst, issue, out.sender_id, out.chat_type):
                     return
-            self._send_result(inst_id, out, files)
+            channel_runtime = self.ctx.services.get("solo_im_runtime")
+            conversation_id = issue.origin_id if issue.origin_type == "solo_im" else None
+            sent = False
+            try:
+                self._send_result(inst_id, out, files)
+                sent = True
+            finally:
+                if channel_runtime is not None and conversation_id:
+                    channel_runtime.record_notice(inst_id, conversation_id, out, sent)
         except Exception:
             log.warning("personal IM task result for %s failed", issue_id)
 

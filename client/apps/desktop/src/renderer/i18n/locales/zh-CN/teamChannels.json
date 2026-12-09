@@ -84,6 +84,7 @@
     "openConversation": "打开最近对话",
     "project": "默认项目",
     "device": "接收设备",
+    "serverPrivateChat": "新开的私聊由服务端处理",
     "thisDevice": "当前电脑",
     "otherDevice": "其他电脑",
     "online": "在线",

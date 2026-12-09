@@ -12882,10 +12882,75 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const [sessionId] = args;
     if (typeof sessionId !== 'string') return await sendToAgentAcceptedUnlocked(...args);
     await assertReviewExternalInputAllowed(sessionId);
-    return await withSendToSessionLock(sessionId, () => sendToAgentAcceptedUnlocked(...args));
+    return await withSendToSessionLock(sessionId, async () => {
+      const row = await getSessionRowSnapshotStrict(sessionId);
+      if (row?.imBotContextId === 'solo-im-runtime') {
+        throw new Error('请在原聊天工具继续这段个人 IM 对话。');
+      }
+      return await sendToAgentAcceptedUnlocked(...args);
+    });
   };
   setSoloImTurnHandler({
     busy: isSessionInTurn,
+    async sync(records, assertCurrent) {
+      for (const record of records) {
+        await withSendToSessionLock(record.session_id, async () => {
+          assertCurrent();
+          const db = getDbClient().drizzle;
+          const remoteHostId = deriveRemoteHostIdForWorkingDir(record.working_dir, undefined);
+          if (!remoteHostId) throw new Error('个人 IM 会话的项目不可用。');
+          const agentKind = makerToDbAgentKind(record.engine);
+          const row = await getSessionRowSnapshotStrict(record.session_id);
+          if (row && row.source !== record.channel_type) return;
+          assertCurrent();
+          if (!row) {
+            await db.insert(sessions).values({
+              ...sessionCreateToRow(record.session_id, {
+                workingDir: record.working_dir,
+                remoteHostId,
+                source: record.channel_type,
+                agentKind,
+                model: record.model ?? undefined,
+                permissionMode: permissionModeOrAsk(record.permission_mode),
+              }, record.received_at),
+              imBotContextId: record.server_managed ? 'solo-im-runtime' : undefined,
+              title: record.question.split('\n')[0]?.slice(0, 60) || (record.channel_type === 'weaver' ? '泛微会话' : '钉钉会话'),
+            }).onConflictDoNothing();
+            broadcastSessionCreated(record.session_id);
+          }
+          const steps = [...new Set((record.events ?? [])
+            .filter(event => event.type === 'tool_use' && event.tool)
+            .map(event => event.content || event.tool))];
+          const progress = steps.length ? `处理过程\n\n${steps.map(tool => `- ${tool}`).join('\n')}\n\n` : '';
+          let status = '';
+          if (record.delivery_state === 'running') {
+            status = record.waiting_for_approval ? '等待在原私聊里批准工具操作。' : '正在服务端处理。';
+          } else if (record.delivery_state === 'failed') {
+            status = '\n\n发回聊天工具失败。';
+          }
+          const userMessage = record.question ? await db.insert(messages).values({
+            id: createId(), clientId: `im-runtime:${record.id}:user`, sessionId: record.session_id,
+            role: 'user', agentKind, content: JSON.stringify(buildPersistedUserContent(record.question, [])),
+            createdAt: record.received_at,
+          }).onConflictDoNothing().returning() : [];
+          const assistantId = `im-runtime:${record.id}:assistant`;
+          const content = JSON.stringify(progress + record.text + status);
+          const previous = await db.select().from(messages).where(and(
+            eq(messages.sessionId, record.session_id), eq(messages.clientId, assistantId),
+          )).get();
+          const agentMessage = previous?.content === content ? [] : await db.insert(messages).values({
+            id: createId(), clientId: assistantId, sessionId: record.session_id,
+            role: 'assistant', agentKind, content, createdAt: record.sync_at,
+          }).onConflictDoUpdate({
+            target: [messages.sessionId, messages.clientId],
+            set: { content, createdAt: record.sync_at },
+          }).returning();
+          for (const inserted of [...userMessage, ...agentMessage]) {
+            broadcastMessageRow(record.session_id, messageToCamel(inserted));
+          }
+        });
+      }
+    },
     async run(input, signal) {
       const sessionId = input.session_id;
       const row = await getSessionRowSnapshotStrict(sessionId);

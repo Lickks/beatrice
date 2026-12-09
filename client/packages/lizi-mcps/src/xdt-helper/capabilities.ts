@@ -356,8 +356,9 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '入口是 Solo → 设置 → IM 机器人。管理员先开启聊天工具渠道。钉钉使用 Stream 企业机器人，泛微使用组织级机器人与 E10 桥接插件。',
       '在 IM 机器人首页选平台进入连接页，可在机器人详情选项目。项目与模型按项目设置模型、推理强度和权限，两个平台共用，未指定项目时使用对话行。未单独设置权限时，新开的 IM 会话默认使用完全访问。钉钉首次私聊会收到关联账号链接，用连接机器人的 Beatrice 账号登录。泛微从机器人详情复制绑定消息发到私聊。绑定链接及绑定消息的有效期均为 15 分钟。只有已关联的本人能触发，群里会公开回复。/new、/clear 开新上下文，/stop 停止当前回复。',
-      '连接所在桌面登录时接手消息，桌面离线时由控制面暂存。会话和审批都在 Solo 桌面，支持 Claude Code 和 Codex。',
+      '个人 IM 新开的 AWB 项目私聊由执行节点运行，支持 Claude Code 和 Codex。客户端的个人对话显示处理过程、回复和回传状态。等待权限时可以在原私聊用回执中的 /allow 或 /deny 作一次性审批。群聊不供给团队空间工具。SSH 项目和已有桌面会话由绑定设备处理。',
       '个人 IM 私聊的团队任务引用沿用 mention://issue，Beatrice 会按绑定账号的访问权限转换为任务链接。用户要求任务跑完后回报时，创建任务的 issue_create 传 notify_in_im=true，服务端会把首次运行的结果发回当前私聊。',
+      '在本人私聊用 solo_im_reminder_create / list / cancel 管理定时提醒，创建时填写带时区的 at 和 text，可按 repeat_seconds 重复。用户要求到点执行或查询新数据时传 run_prompt=true，结果回到原私聊。',
       '泛微回复可用 [文件名](xdt-file:///项目内绝对路径) 发送项目文件，单个不超过 5 MiB，每轮最多四个。凭证在桌面设置中填写。用 beatrice_team 的 solo_im_list 查询本人的连接状态。',
     ].join('\n'),
   },

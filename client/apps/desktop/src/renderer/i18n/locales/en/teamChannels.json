@@ -85,6 +85,7 @@
     "openConversation": "Open recent conversation",
     "project": "Default project",
     "device": "Receiving device",
+    "serverPrivateChat": "New private chats run on the server",
     "thisDevice": "This computer",
     "otherDevice": "Another computer",
     "online": "Online",

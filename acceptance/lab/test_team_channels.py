@@ -447,7 +447,7 @@ def test_solo_weaver_device_queue(cp: Cp, me: Node) -> None:
         assert token, "lab 已配置泛微桥接令牌，请用独立 lab 执行本用例"
         installation = must(team("POST", path, me, {
             "channel_type": "weaver", "config": {"robot_token": robot_token, "callback_secret": callback_secret},
-            "engine": "codex", "working_dir": "awb://default", "device_id": device,
+            "engine": "codex", "working_dir": "ssh://acc-legacy/opt/test", "device_id": device,
         }), "Solo 连接泛微")
         try:
             with FakeE10Plugin(token) as plugin:
@@ -485,3 +485,55 @@ def test_solo_weaver_device_queue(cp: Cp, me: Node) -> None:
                 assert not plugin.errors, plugin.errors
         finally:
             must(team("DELETE", f"{path}/{installation['id']}", me), "断开 Solo 泛微")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_solo_weaver_private_chat_runs_with_desktop_offline(cp: Cp, me: Node, engine: str) -> None:
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    path = "/me/im"
+    device = uuid4().hex * 2
+    callback_secret = acc_name("solo-runtime-secret")
+    robot_token = acc_name("solo-runtime-robot")
+    with platforms(cp, weaver=True) as token:
+        assert token, "lab 已配置泛微桥接令牌，请用独立 lab 执行本用例"
+        installation = must(team("POST", path, me, {
+            "channel_type": "weaver", "config": {"robot_token": robot_token, "callback_secret": callback_secret},
+            "engine": "claude-code" if engine == "claude" else "codex",
+            "working_dir": "awb://default", "device_id": device,
+        }), "连接个人泛微机器人")
+        try:
+            with FakeE10Plugin(token) as plugin:
+                pairing = must(team("POST", f"{path}/{installation['id']}/pairing", me,
+                                    {"device_id": device}), "生成绑定消息")
+                assert weaver_callback(callback_secret, event="7", text=pairing["message"], mid=acc_name("pair")).status == 200
+                plugin.sent("/send/sendSingleMsg", match=lambda p: "绑定成功" in p.get("txt", ""))
+
+                finished = acc_name("solo-runtime-reply")
+                reminder = acc_name("solo-runtime-reminder")
+                due = datetime.now(timezone.utc) + timedelta(seconds=45)
+                request = fake(
+                    {"tool": "space_list", "input": {}},
+                    {"tool": "solo_im_reminder_create", "input": {"at": due.isoformat(), "text": reminder}},
+                    {"text": finished},
+                )
+                assert weaver_callback(callback_secret, event="7", text=request, mid=acc_name("ask")).status == 200
+                sent = plugin.sent("/send/sendSingleMsg", RUN_TIMEOUT, match=lambda p: p.get("txt") == finished)
+                assert sent[-1]["reciver"] == {"cid": "acc-cid", "uid": "acc-uid"}
+                plugin.sent("/send/sendSingleMsg", RUN_TIMEOUT, match=lambda p: p.get("txt") == reminder)
+
+                # Read back what the desktop would import only after delivery, with no desktop worker running.
+                deadline = time.monotonic() + 15
+                while True:
+                    history = must(team("GET", f"{path}/runtime?device_id={device}", me), "同步个人 IM 历史")
+                    if {finished, reminder} <= {item["text"] for item in history}:
+                        break
+                    assert time.monotonic() < deadline, history
+                    time.sleep(.5)
+                assert len({item["session_id"] for item in history}) == 1
+                turn = next(item for item in history if item["text"] == finished)
+                assert turn["events"] and turn["server_managed"]
+                assert not plugin.errors, plugin.errors
+        finally:
+            must(team("DELETE", f"{path}/{installation['id']}", me), "断开个人泛微机器人")

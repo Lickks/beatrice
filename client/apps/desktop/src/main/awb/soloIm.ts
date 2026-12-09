@@ -29,10 +29,25 @@ export type SoloImTurn = Omit<Delivery, 'media'> & {
   attachments: (Media & { base64: string })[];
 };
 
+export type SoloImRuntimeRecord = SoloImProjectPreference & {
+  id: string;
+  session_id: string;
+  received_at: number;
+  sync_at: number;
+  channel_type: SoloImPlatform;
+  question: string;
+  text: string;
+  delivery_state: 'running' | 'sent' | 'failed';
+  waiting_for_approval: boolean;
+  server_managed: boolean;
+  events: { type: string; tool: string; call_id: string; content: string }[];
+};
+
 export class SoloImSessionBusy extends Error {}
 
 interface TurnHandler {
   busy(sessionId: string): boolean;
+  sync(records: SoloImRuntimeRecord[], assertCurrent: () => unknown): Promise<void>;
   run(input: SoloImTurn, signal: AbortSignal): Promise<string>;
 }
 
@@ -180,6 +195,8 @@ export function startSoloImWorker(): void {
     }
   };
 
+  let afterTime = 0;
+  let afterId = '';
   async function tick(): Promise<void> {
     if (signal.aborted) return;
     try {
@@ -199,6 +216,19 @@ export function startSoloImWorker(): void {
       }
       const turnHandler = handler;
       if (!turnHandler || signal.aborted) return;
+      const [records, running] = await Promise.all([
+        client.request<SoloImRuntimeRecord[]>(
+          'GET', `${PREFIX}/runtime?after_time=${afterTime}&after_id=${encodeURIComponent(afterId)}`, undefined, true,
+        ),
+        client.request<SoloImRuntimeRecord[]>('GET', `${PREFIX}/runtime?active=true`, undefined, true),
+      ]);
+      if (running.length) await turnHandler.sync(running, client.assertCurrent);
+      if (records.length) {
+        await turnHandler.sync(records, client.assertCurrent);
+        const last = records[records.length - 1];
+        afterTime = last.sync_at;
+        afterId = last.id;
+      }
       const offers = await client.request<Offer[]>('POST', `${PREFIX}/poll`);
       for (const offer of offers) {
         if (signal.aborted) break;

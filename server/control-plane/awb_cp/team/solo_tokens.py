@@ -58,6 +58,16 @@ def user_spaces(session: Session, user_id: str) -> list[tuple[tm.TeamSpace, str]
     return [(space, role) for space, role in rows]
 
 
+def _group_im_session(session: Session, user_id: str, session_id: str) -> bool:
+    return session.scalar(select(tm.TeamChannelChatBinding.id).join(
+        cm.SoloImConnection, cm.SoloImConnection.installation_id == tm.TeamChannelChatBinding.installation_id,
+    ).where(
+        cm.SoloImConnection.owner_id == user_id,
+        tm.TeamChannelChatBinding.chat_id == session_id,
+        tm.TeamChannelChatBinding.chat_type == "group",
+    ).limit(1)) is not None
+
+
 def revoke(session: Session, user_id: str, session_id: str | None = None) -> None:
     q = delete(tm.TeamSoloToken).where(tm.TeamSoloToken.user_id == user_id)
     if session_id:
@@ -70,7 +80,7 @@ def issue_token(session: Session, user_id: str, session_id: str) -> str | None:
         raise TeamError("session_id required", "INVALID_ARGS")
     # 同一用户的签发串行，首次签发也有稳定行可锁；不同用户仍能并发。
     session.execute(select(cm.User.id).where(cm.User.id == user_id).with_for_update())
-    if not solo_enabled(session, user_id):
+    if not solo_enabled(session, user_id) or _group_im_session(session, user_id, session_id):
         revoke(session, user_id, session_id)
         return None
     token = new_token("tst")
@@ -105,7 +115,7 @@ def _token_row(session: Session, token: str) -> tm.TeamSoloToken:
     expires = parse_iso(row.expires_at) if row else None
     user = session.get(cm.User, row.user_id) if row else None
     if row is None or (expires and expires < now_dt()) or user is None or not user.active \
-            or not solo_enabled(session, row.user_id):
+            or not solo_enabled(session, row.user_id) or _group_im_session(session, row.user_id, row.session_id):
         raise TeamForbidden("session token is not valid", "team_run_token_invalid")
     return row
 
@@ -149,6 +159,10 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
     token_row = _token_row(session, token)
     user_id = token_row.user_id
     args = dict(args)
+    from awb_cp import solo_im_reminders
+
+    if name in solo_im_reminders.TOOL_NAMES:
+        return solo_im_reminders.call(ctx, session, user_id, token_row.session_id, name, args)
     space = args.pop("space", None)
     origin = None
     if name == "issue_create" and "notify_in_im" in args:
@@ -169,6 +183,8 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
         result = spec.handler(session, ctx, ident, args)
     if origin is not None:
         origin.issue_id, origin.space_id = result["id"], ident.space_id
+        issue = session.get(tm.TeamIssue, origin.issue_id)
+        issue.origin_type, issue.origin_id = "solo_im", token_row.session_id
         session.add(origin)
         result["notify_in_im"] = True
     if name == "employee_subscription_usage":
@@ -200,6 +216,9 @@ def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]
             }}}
         out.append({"name": spec.name, "category": spec.category, "description": spec.description,
                     "input_schema": schema})
+    from awb_cp import solo_im_reminders
+
+    out.extend(solo_im_reminders.TOOLS)
     return out
 
 

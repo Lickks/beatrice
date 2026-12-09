@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
+from awb_cp.solo_im_runner import QUEUED as RUNTIME_QUEUED, RUNTIME, SoloImRunner
 from awb_cp.team import channel_engine as ce, channels, issues, models as tm, project_access
 from awb_cp.team.core import (
     ACTOR_MEMBER, TeamContext, TeamConflict, TeamError, TeamForbidden, TeamNotFound,
@@ -33,6 +34,8 @@ MAX_QUEUE = 100
 CLAIM_LEASE = 5 * 60
 RETENTION = 7 * 86400
 DEFAULT_PERMISSION_MODE = "bypassPermissions"
+APPROVAL_COMMAND = re.compile(r"/(allow|deny)[ \t]+([A-Za-z0-9_-]{1,64})")
+ANSWER_COMMAND = re.compile(r"/answer[ \t]+([A-Za-z0-9_-]{1,64})[ \t]+([\s\S]{1,3000})")
 PAIR_COMMAND = re.compile(r"/bind[ \t]+(sim_[A-Za-z0-9_-]{43})")
 ISSUE_MENTION = re.compile(r"\[([^\]\n]+)\]\(mention://issue/([A-Za-z0-9_-]{1,64})\)")
 
@@ -195,7 +198,7 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                 if exists:
                     return ce.Result(ce.DROPPED, "duplicate")
                 pending = session.scalar(select(func.count()).select_from(cm.SoloImDelivery).where(
-                    cm.SoloImDelivery.installation_id == inst.id, cm.SoloImDelivery.state.in_(("queued", "claimed", "running")),
+                    cm.SoloImDelivery.installation_id == inst.id, cm.SoloImDelivery.state.in_(("queued", "claimed", RUNTIME_QUEUED, "running")),
                 ))
                 now = int(time.time())
                 if pending >= MAX_QUEUE:
@@ -211,7 +214,44 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                     control = ce.parse_control_command(typed)
                     stop = typed.strip() in ("!stop", "/stop")
                     help_command = ce.is_help_command(typed)
-                    if help_command:
+                    approval = APPROVAL_COMMAND.fullmatch(typed.strip())
+                    answer = ANSWER_COMMAND.fullmatch(typed.strip())
+                    if (approval or answer) and msg.chat_type == ce.P2P:
+                        active = None
+                        if route is not None:
+                            active = session.scalar(select(cm.SoloImDelivery).where(
+                                cm.SoloImDelivery.installation_id == inst.id,
+                                cm.SoloImDelivery.session_id == route.chat_id,
+                                cm.SoloImDelivery.state == "running",
+                            ).with_for_update().limit(1))
+                        approval_code = approval.group(2) if approval else answer.group(1)
+                        runtime = active.input_json.get(RUNTIME, {}) if active is not None else {}
+                        request_id = next((key for key in (runtime.get("pending") or {})
+                                           if SoloImRunner.approval_code(active.id, key) == approval_code), None)
+                        if request_id is None:
+                            reply = "没有找到当前私聊中对应的待处理请求。"
+                        elif runtime.get("decision"):
+                            reply = "已有一条决定正在提交，请稍后再试。"
+                        else:
+                            pending = runtime["pending"][request_id]
+                            questions = pending.get("questions") or []
+                            if answer and questions:
+                                answers = answer.group(2).splitlines() if len(questions) > 1 else [answer.group(2)]
+                                if len(answers) != len(questions) or any(not item.strip() for item in answers):
+                                    reply = f"请按顺序回答 {len(questions)} 个问题，每个答案一行。"
+                                else:
+                                    active.input_json = {**active.input_json, RUNTIME: {**runtime, "decision": {
+                                        "id": request_id, "answers": dict(zip(questions, answers)),
+                                    }}}
+                                    reply = "已收到回答。"
+                            elif approval and not questions:
+                                active.input_json = {**active.input_json, RUNTIME: {**runtime, "decision": {
+                                    "id": request_id, "allow": approval.group(1) == "allow",
+                                }}}
+                                reply = "已收到审批决定。"
+                            else:
+                                reply = "请按提示使用对应的回复命令。"
+                    elif help_command:
                         reply = "发消息继续对话。用 /new 或 /clear 开始新的上下文，用 /stop 停止当前回复。"
                     elif stop and route is None:
                         reply = "当前没有正在处理的对话。"
@@ -226,11 +266,31 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                             ))
                         elif new_session:
                             route.chat_id, route.updated_at = session_id, iso()
+                        first = session.scalar(select(cm.SoloImDelivery).where(
+                            cm.SoloImDelivery.installation_id == inst.id,
+                            cm.SoloImDelivery.session_id == session_id,
+                            cm.SoloImDelivery.state != "done",
+                        ).order_by(cm.SoloImDelivery.received_at, cm.SoloImDelivery.id).limit(1))
+                        server_managed = (
+                            msg.chat_type == ce.P2P and connection.working_dir.startswith("awb://")
+                            and "solo_im_runtime" in ctx.services
+                            and (first is None or first.input_json.get("server_managed", False))
+                        )
                         if stop:
                             session.execute(update(cm.SoloImDelivery).where(
                                 cm.SoloImDelivery.installation_id == inst.id,
-                                cm.SoloImDelivery.session_id == session_id, cm.SoloImDelivery.state.in_(("queued", "claimed")),
+                                cm.SoloImDelivery.session_id == session_id,
+                                cm.SoloImDelivery.state.in_(("queued", "claimed", RUNTIME_QUEUED)),
                             ).values(state="cancelled"))
+                            if server_managed:
+                                active = session.scalars(select(cm.SoloImDelivery).where(
+                                    cm.SoloImDelivery.installation_id == inst.id, cm.SoloImDelivery.session_id == session_id,
+                                    cm.SoloImDelivery.state == "running",
+                                ).with_for_update()).all()
+                                for item in active:
+                                    if runtime := item.input_json.get(RUNTIME):
+                                        item.input_json = {**item.input_json, RUNTIME: {**runtime, "stop_requested": True}}
+                                reply = "已请求停止当前回复。" if active else "当前没有正在处理的对话。"
                         text = control[1] if control else msg.text
                         media = []
                         total = 0
@@ -244,19 +304,24 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                             total += len(item.data)
                             media.append({"name": item.filename, "mime": item.content_type, "index": index,
                                           "size": len(item.data)})
-                        state = "queued" if text or media or stop or msg.has_selected_context else "done"
+                        has_turn = bool(text or media or stop or msg.has_selected_context)
+                        if server_managed:
+                            state = RUNTIME_QUEUED if has_turn and not stop else "done"
+                        else:
+                            state = "queued" if has_turn else "done"
                         session.add(cm.SoloImDelivery(
                             id=delivery_id, installation_id=inst.id, external_id=message_id,
                             received_at=time.time_ns() // 1_000_000, state=state, session_id=session_id,
-                            input_json={"text": text, "context": msg.context, "media": media, "stop": stop},
+                            input_json={"text": text, "context": msg.context, "media": media, "stop": stop,
+                                        "server_managed": server_managed},
                             route_json={"chat_id": msg.chat_id, "chat_type": msg.chat_type, "thread_id": msg.thread_id,
                                         "reply_to": msg.message_id, "sender_id": msg.sender_id,
                                         "sender_name": msg.sender_name, "quote": visible[:ce.QUOTE_CHARS]},
                         ))
                         result = ce.Result(ce.INGESTED)
-                        if state == "done":
+                        if state == "done" and not reply:
                             reply = "已开始新对话。"
-                        elif now - connection.last_seen_at > 30:
+                        elif state == "queued" and now - connection.last_seen_at > 30:
                             reply = "消息已收到，接收设备上的 Beatrice 上线后会继续处理。"
     except Exception:
         for key in saved:
@@ -277,6 +342,9 @@ def _queued(now: int):
 
 def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
     user_dependency_fn = user_dependency(ctx)
+    runtime_runner = SoloImRunner(ctx, engine, _format_reply)
+    ctx.services["solo_im_runtime"] = runtime_runner
+    ctx.jobs.add("solo-im-runtime", 2, runtime_runner.tick, threaded=True)
 
     def owner(user: dict) -> str:
         if user.get("kind") == "ai":
@@ -441,7 +509,8 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             inst, _ = owned_installation(session, installation_id, owner(user), lock=True)
             inst.status, inst.revoked_at, inst.updated_at = "revoked", iso(), iso()
             session.execute(update(cm.SoloImDelivery).where(
-                cm.SoloImDelivery.installation_id == inst.id, cm.SoloImDelivery.state.in_(("queued", "claimed", "running")),
+                cm.SoloImDelivery.installation_id == inst.id,
+                cm.SoloImDelivery.state.in_(("queued", "claimed", RUNTIME_QUEUED, "running")),
             ).values(state="cancelled"))
             wake_job(session, "channel-supervisor")
         return ok({"disconnected": installation_id})
@@ -462,6 +531,39 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                 cm.SoloImDelivery.installation_id.in_(ids), _queued(now),
             ).order_by(cm.SoloImDelivery.received_at, cm.SoloImDelivery.id).limit(MAX_QUEUE)).all()
             return ok([{"id": row.id, "session_id": row.session_id, "stop": row.input_json["stop"]} for row in rows])
+
+    @router.get(PREFIX + "/runtime")
+    def runtime_history(device_id: DeviceId, after_time: int = 0, after_id: str = "",
+                        active: bool = False, user: dict = Depends(user_dependency_fn)):
+        sync_at = cm.SoloImDelivery.input_json[RUNTIME]["sync_at"].as_integer()
+        with ctx.session() as session:
+            query = select(cm.SoloImDelivery).join(
+                cm.SoloImConnection, cm.SoloImConnection.installation_id == cm.SoloImDelivery.installation_id,
+            ).where(
+                cm.SoloImConnection.owner_id == owner(user),
+                cm.SoloImConnection.device_id == device_id,
+                cm.SoloImDelivery.input_json[RUNTIME]["node_id"].as_string().is_not(None),
+            )
+            if active:
+                query = query.where(cm.SoloImDelivery.state == "running").order_by(cm.SoloImDelivery.received_at)
+            else:
+                query = query.where(cm.SoloImDelivery.state.in_(("sent", "failed")),
+                    or_(sync_at > after_time, (sync_at == after_time) & (cm.SoloImDelivery.id > after_id)),
+                ).order_by(sync_at, cm.SoloImDelivery.id)
+            rows = session.scalars(query.limit(20)).all()
+            records = []
+            for row in rows:
+                rt = row.input_json[RUNTIME]
+                records.append({
+                    "id": row.id, "session_id": row.session_id, "received_at": row.received_at,
+                    "question": row.input_json["text"], "delivery_state": row.state,
+                    "server_managed": row.input_json.get("server_managed", False),
+                    "text": rt.get("text") or "", "events": rt.get("events") or [],
+                    "sync_at": rt.get("sync_at") or row.received_at + 1,
+                    "waiting_for_approval": bool(rt.get("pending")),
+                    **{key: rt[key] for key in ("channel_type", "working_dir", "engine", "model", "effort", "permission_mode")},
+                })
+            return ok(records)
 
     @router.post(PREFIX + "/deliveries/{delivery_id}/claim")
     def claim(delivery_id: UUID, body: Claim, user: dict = Depends(user_dependency_fn)):
@@ -582,12 +684,21 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             session.execute(update(cm.SoloImDelivery).where(
                 cm.SoloImDelivery.state == "sending", cm.SoloImDelivery.claim_until < int(time.time()),
             ).values(state="failed"))
-            rows = session.scalars(select(cm.SoloImDelivery).where(cm.SoloImDelivery.received_at < cutoff).limit(100))
+            runtime_node = cm.SoloImDelivery.input_json[RUNTIME]["node_id"].as_string()
+            runtime_pruned = cm.SoloImDelivery.input_json[RUNTIME]["media_pruned"].as_boolean()
+            rows = session.scalars(select(cm.SoloImDelivery).where(
+                cm.SoloImDelivery.received_at < cutoff,
+                or_(runtime_node.is_(None), runtime_pruned.is_(None)),
+            ).limit(100))
             for row in rows:
                 for item in row.input_json["media"]:
                     ctx.objects.delete(_media_key(row.id, item["index"]))
                 for index in (row.input_json.get("reply_files") or {}):
                     ctx.objects.delete(_reply_key(row.id, int(index)))
-                session.delete(row)
+                if runtime := row.input_json.get(RUNTIME):
+                    row.input_json = {**row.input_json, "context": "", "media": [],
+                                      RUNTIME: {**runtime, "media_pruned": True}}
+                else:
+                    session.delete(row)
 
     ctx.jobs.add("solo-im-retention", 60, expire, threaded=True)

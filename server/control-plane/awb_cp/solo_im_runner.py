@@ -1,0 +1,336 @@
+"""Coordinate personal conversations on the user's execution node."""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import time
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from awb_cp import models as cm
+from awb_cp.solo_im_reminders import REMINDER
+from awb_cp.team import channel_engine as ce, models as tm, solo_tokens
+from awb_cp.team.core import TeamContext, sha256_hex
+
+log = logging.getLogger(__name__)
+QUEUED = "server_queued"
+RUNNING = "running"
+RUNTIME = "runtime"
+RUN_LIMIT_SECONDS = 2 * 3600
+START_LIMIT_SECONDS = 60
+
+
+class SoloImRunner:
+    def __init__(self, ctx: TeamContext, engine: ce.Router, format_reply: Any) -> None:
+        self.ctx = ctx
+        self.engine = engine
+        self.format_reply = format_reply
+
+    def _records(self, session, delivery_id: str):
+        row = session.get(cm.SoloImDelivery, delivery_id, with_for_update=True)
+        if row is None:
+            return None
+        connection = session.get(cm.SoloImConnection, row.installation_id)
+        inst = session.get(tm.TeamChannelInstallation, row.installation_id)
+        user = session.get(cm.User, connection.owner_id) if connection is not None else None
+        sender_id = row.route_json["sender_id"]
+        binding = session.get(tm.TeamChannelUserBinding, (row.installation_id, sender_id))
+        if (inst is None or inst.status != "active" or inst.channel_type not in ce.active_types(self.ctx)
+                or user is None or not user.active or binding is None or binding.user_id != user.id
+                or row.route_json["chat_type"] != ce.P2P):
+            row.state = "cancelled"
+            return None
+        return row, connection, inst, user
+
+    def _claim(self, delivery_id: str) -> None:
+        with self.ctx.session() as session:
+            records = self._records(session, delivery_id)
+            if records is None:
+                return
+            row, connection, inst, user = records
+            if row.state != QUEUED:
+                return
+            running = session.scalar(select(cm.SoloImDelivery.id).where(
+                cm.SoloImDelivery.installation_id == row.installation_id,
+                cm.SoloImDelivery.session_id == row.session_id,
+                cm.SoloImDelivery.state == RUNNING,
+            ).limit(1))
+            if running:
+                return
+            preference = session.get(cm.SoloImProjectPreference, (user.id, sha256_hex(connection.working_dir)))
+            routing = preference.preference_json if preference is not None else {
+                "working_dir": connection.working_dir, "engine": connection.engine,
+                "model": (inst.config_json or {}).get("solo_model"), "effort": None,
+                "permission_mode": "bypassPermissions",
+            }
+            if not routing["working_dir"].startswith("awb://"):
+                row.state = "queued"
+                return
+            assignment = self.ctx.store.get_user_assignment(user.id)
+            if assignment is None:
+                return
+            runtime = {"node_id": assignment["node_id"], "started_at": int(time.time()), "accepted": False,
+                       "channel_type": inst.channel_type, **routing}
+            row.input_json = {**row.input_json, RUNTIME: runtime}
+            row.state = RUNNING
+
+    @staticmethod
+    def is_tool_approval(request: dict[str, Any]) -> bool:
+        return request.get("kind") in {
+            "permission", "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+            "item/permissions/requestApproval", "plan_review",
+        }
+
+    @staticmethod
+    def approval_code(delivery_id: str, request_id: str) -> str:
+        return sha256_hex(f"{delivery_id}:{request_id}")[:24]
+
+    def _notify_approval(self, delivery_id: str, request_id: str, pending: dict[str, Any]) -> None:
+        with self.ctx.session() as session:
+            records = self._records(session, delivery_id)
+            if records is None:
+                return
+            row, _, _, _ = records
+            if row.state != RUNNING:
+                return
+            op = pending["operation"]
+            code = self.approval_code(delivery_id, request_id)
+            if pending.get("questions"):
+                text = f"需要你的回答：\n{op}\n\n发送 /answer {code} 后接答案。多个答案每行写一条。"
+            else:
+                text = f"等待批准：{op}\n\n发送 /allow {code} 确认本次操作，或 /deny {code} 拒绝。"
+            out = ce.OutboundMessage(**row.route_json, text=text, result="chat")
+            installation = row.installation_id
+        self.engine.supervisor.send(installation, out)
+
+    def _advance(self, delivery_id: str) -> None:
+        with self.ctx.session() as session:
+            records = self._records(session, delivery_id)
+            if records is None:
+                return
+            row, _, _, user = records
+            data = row.input_json
+            runtime = data.get(RUNTIME)
+            if row.state != RUNNING or not runtime:
+                return
+            user_id, conversation_id = user.id, row.session_id
+            assignment = self.ctx.store.get_user_assignment(user_id)
+            can_run = assignment is not None and assignment["node_id"] == runtime["node_id"]
+            token = None
+            if can_run and not runtime["accepted"]:
+                token = solo_tokens.issue_token(session, user_id, conversation_id)
+        if not can_run:
+            self.finish(delivery_id, "会话的执行节点已变更。请发 /new 后重试。", success=False)
+            return
+        elapsed = int(time.time()) - runtime["started_at"]
+        args = {"user_id": user_id, "delivery_id": delivery_id}
+        try:
+            if runtime.get("stop_requested"):
+                if runtime["accepted"]:
+                    self.ctx.node_call(runtime["node_id"], "solo_im_turn_stop", args, timeout=5)
+                self.finish(delivery_id, "已停止当前回复。", success=False)
+                return
+            if elapsed >= RUN_LIMIT_SECONDS:
+                self.ctx.node_call(runtime["node_id"], "solo_im_turn_stop", args, timeout=5)
+                self.finish(delivery_id, "这轮处理已超时。请在 Beatrice 查看记录后重试。", success=False)
+                return
+            if not runtime["accepted"]:
+                from awb_cp.solo_im import _media_key
+
+                media = [{"name": item["name"], "base64": base64.b64encode(
+                    self.ctx.objects.get_bytes(_media_key(delivery_id, item["index"]))).decode("ascii")}
+                         for item in data["media"]]
+                self.ctx.node_call(runtime["node_id"], "solo_im_turn_start", {
+                    **args, "conversation_id": conversation_id, "team_token": token or "",
+                    "workspace": runtime["working_dir"].removeprefix("awb://"),
+                    "engine": "claude" if runtime["engine"] == "claude-code" else runtime["engine"],
+                    "model": runtime["model"] or "", "effort": runtime["effort"] or "",
+                    "permission_mode": runtime["permission_mode"], "media": media,
+                    "prompt": "\n\n".join(part for part in (data["context"], data["text"]) if part)[:190_000],
+                }, timeout=5)
+                self._update_runtime(delivery_id, {"accepted": True})
+                return
+            status = self.ctx.node_call(runtime["node_id"], "solo_im_turn_status", args, timeout=5)
+            pending = {}
+            for request_id, request in status["pending"].items():
+                kind = request["kind"]
+                params = request["request"].get("params") or {}
+                if self.is_tool_approval(request):
+                    operation = json.dumps({**params, "kind": kind}, ensure_ascii=False)
+                    if len(operation) <= 1800:
+                        pending[request_id] = {"kind": kind, "operation": operation}
+                elif kind in ("ask_user_question", "item/tool/requestUserInput"):
+                    source = params.get("input") or params.get("arguments") or params
+                    raw_questions = source.get("questions") or []
+                    questions = [(q.get("id") or q.get("question"), q.get("question"))
+                                 for q in raw_questions[:3] if isinstance(q, dict) and isinstance(q.get("question"), str)]
+                    if questions:
+                        pending[request_id] = {"kind": kind, "questions": [key for key, _ in questions],
+                            "operation": "\n".join(f"{i}. {text[:400]}" for i, (_, text) in enumerate(questions, 1))}
+            self._update_runtime(delivery_id, {"events": status["events"], "pending": pending})
+            if decision := runtime.get("decision"):
+                if decision["id"] in pending:
+                    kind = pending[decision["id"]]["kind"]
+                    if "answers" in decision:
+                        answers = decision["answers"]
+                        if kind == "item/tool/requestUserInput":
+                            response = {"answers": {key: {"answers": [text]} for key, text in answers.items()}}
+                        else:
+                            response = {"kind": "ask_user_question", "answers": answers}
+                    else:
+                        allow = decision["allow"]
+                        if kind == "plan_review" or runtime["engine"] == "claude-code":
+                            response = {"kind": kind, "behavior": "allow" if allow else "deny"}
+                        else:
+                            response = {"decision": "accept" if allow else "decline"}
+                    self.ctx.node_call(runtime["node_id"], "solo_im_turn_reply", {
+                        **args, "request_id": decision["id"], "response": response,
+                    }, timeout=5)
+                self._update_runtime(delivery_id, {"decision": None})
+            notified = set(runtime.get("notified", []))
+            for request_id, request in pending.items():
+                if request_id not in notified and self.is_tool_approval(request):
+                    self._notify_approval(delivery_id, request_id, request)
+                    notified.add(request_id)
+                    self._update_runtime(delivery_id, {"notified": sorted(notified)})
+            if result := status["result"]:
+                ok = not result["failure_reason"] and not result["interrupted"]
+                text = result["output"] if ok else "这轮处理未完成。请在 Beatrice 查看后再试。"
+                self.finish(delivery_id, text, success=ok)
+        except Exception:
+            if elapsed >= RUN_LIMIT_SECONDS:
+                self.finish(delivery_id, "执行节点失联，这轮处理已超时。请检查任务状态后再试。", success=False)
+            elif not runtime["accepted"] and elapsed >= START_LIMIT_SECONDS:
+                self.finish(delivery_id, "执行节点暂时不可用。请稍后重试。", success=False)
+            else:
+                log.warning("personal IM runtime unavailable for %s", delivery_id)
+
+    def _update_runtime(self, delivery_id: str, patch: dict[str, Any]) -> None:
+        with self.ctx.session() as session:
+            row = session.get(cm.SoloImDelivery, delivery_id, with_for_update=True)
+            if row is not None and row.state == RUNNING:
+                data = row.input_json
+                row.input_json = {**data, RUNTIME: {**data[RUNTIME], **patch}}
+
+    def finish(self, delivery_id: str, text: str, *, success: bool) -> None:
+        with self.ctx.session() as session:
+            records = self._records(session, delivery_id)
+            if records is None:
+                return
+            row, _, _, user = records
+            if row.state != RUNNING or not row.input_json.get(RUNTIME):
+                return
+            row.state = "sending"
+            row.claim_until = int(time.time()) + 300
+            solo_tokens.revoke(session, user.id, row.session_id)
+            data = row.input_json
+            row.input_json = {**data, RUNTIME: {**data[RUNTIME], "text": text, "success": success, "pending": {}}}
+            out = ce.OutboundMessage(**row.route_json, text=self.format_reply(
+                session, text or "本轮没有文字回复。", user.id, private=True), result="chat")
+            installation_id = row.installation_id
+        sent = False
+        try:
+            self.engine.supervisor.send(installation_id, out)
+            sent = True
+        except Exception:
+            log.warning("personal IM result delivery failed for %s", delivery_id)
+        finally:
+            with self.ctx.session() as session:
+                row = session.get(cm.SoloImDelivery, delivery_id, with_for_update=True)
+                if row is not None and row.state == "sending":
+                    row.state = "sent" if sent else "failed"
+                    data = row.input_json
+                    row.input_json = {**data, RUNTIME: {**data[RUNTIME], "sync_at": time.time_ns() // 1_000_000}}
+
+    def record_notice(self, installation_id: str, conversation_id: str, out: ce.OutboundMessage, sent: bool) -> None:
+        now = time.time_ns() // 1_000_000
+        with self.ctx.session() as session:
+            inst = session.get(tm.TeamChannelInstallation, installation_id)
+            connection = session.get(cm.SoloImConnection, installation_id)
+            if inst is None or connection is None:
+                return
+            previous = session.scalar(select(cm.SoloImDelivery).where(
+                cm.SoloImDelivery.installation_id == installation_id, cm.SoloImDelivery.session_id == conversation_id,
+                cm.SoloImDelivery.input_json[RUNTIME]["node_id"].as_string().is_not(None),
+            ).order_by(cm.SoloImDelivery.received_at.desc()).limit(1))
+            runtime = previous.input_json[RUNTIME] if previous is not None else {
+                "node_id": "notice", "channel_type": inst.channel_type, "working_dir": connection.working_dir,
+                "engine": connection.engine, "model": (inst.config_json or {}).get("solo_model"),
+                "permission_mode": "bypassPermissions", "effort": None,
+            }
+            notice_id = str(uuid4())
+            state = "sent" if sent else "failed"
+            session.add(cm.SoloImDelivery(id=notice_id, external_id=notice_id, installation_id=installation_id,
+                session_id=conversation_id, state=state, received_at=now,
+                route_json={"chat_id": out.chat_id, "thread_id": out.thread_id, "chat_type": out.chat_type,
+                            "sender_id": out.sender_id, "sender_name": "", "reply_to": "", "quote": ""},
+                input_json={"text": "", "context": "", "stop": False, "media": [],
+                            "server_managed": bool(previous and previous.input_json.get("server_managed")),
+                            RUNTIME: {**runtime, "text": out.text, "events": [], "pending": {}, "sync_at": now}}))
+
+    def send_reminders(self) -> None:
+        now = int(time.time() * 1000)
+        with self.ctx.session() as session:
+            ids = list(session.scalars(select(cm.SoloImDelivery.id).where(
+                cm.SoloImDelivery.state == REMINDER, cm.SoloImDelivery.received_at <= now,
+            ).order_by(cm.SoloImDelivery.received_at).limit(32)))
+        for delivery_id in ids:
+            with self.ctx.session() as session:
+                records = self._records(session, delivery_id)
+                if records is None:
+                    continue
+                row, _, _, user = records
+                if row.state != REMINDER or row.received_at > now:
+                    continue
+                repeat = row.input_json["repeat_seconds"]
+                if repeat:
+                    interval = repeat * 1000
+                    row.received_at += ((now - row.received_at) // interval + 1) * interval
+                if row.input_json.get("run_prompt"):
+                    next_id = str(uuid4())
+                    session.add(cm.SoloImDelivery(id=next_id, installation_id=row.installation_id, external_id=next_id,
+                        received_at=now, state=QUEUED, session_id=row.session_id, route_json=row.route_json,
+                        input_json={"text": row.input_json["text"], "context": "This instruction was scheduled by the user.",
+                                    "server_managed": True, "media": [], "stop": False}))
+                    if not repeat:
+                        row.state = "done"
+                    continue
+                if not repeat:
+                    row.state = "sending"
+                    row.claim_until = int(time.time()) + 300
+                installation = row.installation_id
+                conversation_id = row.session_id
+                out = ce.OutboundMessage(**row.route_json, text=self.format_reply(
+                    session, row.input_json["text"], user.id, private=True), result="chat")
+            sent = False
+            try:
+                self.engine.supervisor.send(installation, out)
+                sent = True
+            except Exception:
+                log.warning("personal IM reminder delivery failed for %s", delivery_id)
+            self.record_notice(installation, conversation_id, out, sent)
+            if not repeat:
+                with self.ctx.session() as session:
+                    row = session.get(cm.SoloImDelivery, delivery_id, with_for_update=True)
+                    if row is not None and row.state == "sending":
+                        row.state = "sent" if sent else "failed"
+
+    def tick(self) -> None:
+        self.send_reminders()
+        with self.ctx.session() as session:
+            rows = session.execute(select(cm.SoloImDelivery.id, cm.SoloImDelivery.state).where(
+                (cm.SoloImDelivery.state == QUEUED) |
+                ((cm.SoloImDelivery.state == RUNNING) & cm.SoloImDelivery.input_json[RUNTIME]["node_id"].as_string().is_not(None)),
+            ).order_by(cm.SoloImDelivery.received_at, cm.SoloImDelivery.id).limit(32)).all()
+        for delivery_id, state in rows:
+            try:
+                if state == QUEUED:
+                    self._claim(delivery_id)
+                else:
+                    self._advance(delivery_id)
+            except Exception:
+                log.exception("could not advance personal IM delivery %s", delivery_id)

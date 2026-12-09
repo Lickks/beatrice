@@ -56,6 +56,7 @@ def test_solo_dingtalk_binds_from_private_chat_link(monkeypatch):
     owner = harness.add_user("solo-owner")
     visitor = harness.add_user("solo-visitor")
     router = harness.ctx.services["channels"]
+    harness.ctx.services.pop("solo_im_runtime")
     router.spawn = lambda fn: fn()
     sent = []
     monkeypatch.setattr(router.supervisor, "send", lambda installation_id, message: sent.append(message))
@@ -119,6 +120,7 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
     owner = harness.add_user("solo-owner")
     visitor = harness.add_user("solo-visitor")
     router = harness.ctx.services["channels"]
+    harness.ctx.services.pop("solo_im_runtime")
     router.spawn = lambda fn: fn()
     sent = []
     monkeypatch.setattr(router.supervisor, "send", lambda installation_id, message: sent.append(message))
@@ -237,6 +239,7 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
     monkeypatch.setitem(ce.VALIDATORS, "dingtalk", lambda _config: None)
     client, user = e.h.client, e.alice
     router = e.h.ctx.services["channels"]
+    reminder_runtime = e.h.ctx.services.pop("solo_im_runtime")
     router.spawn = lambda fn: fn()
     sent = []
     monkeypatch.setattr(router.supervisor, "send", lambda installation, out: sent.append((installation, out)))
@@ -269,14 +272,17 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
         return e.solo_token(session_id=offer["session_id"]), target, claim
 
     group, _, _ = start("group", ce.GROUP)
+    assert group is None
     args = {"title": "接入 LDAP", "assignee": "Eve", "notify_in_im": True}
-    refused = e.call(group, "issue_create", args)
-    assert refused.json()["code"] == "solo_im_followup_requires_private_turn"
 
     private, target, claim = start("direct", ce.P2P)
     made = e.ok(private, "issue_create", args)
     assert made["notify_in_im"] is True and made["assignee_id"] == e.emp
     revoked = e.ok(private, "issue_create", {**args, "title": "已撤权项目任务"})
+    reminder = e.ok(private, "solo_im_reminder_create", {"at": iso_after(120), "text": "记得检查 LDAP"})
+    repeat = e.ok(private, "solo_im_reminder_create", {"at": iso_after(120), "text": "重复", "repeat_seconds": 120})
+    assert {r["id"] for r in e.ok(private, "solo_im_reminder_list")["reminders"]} == {reminder["id"], repeat["id"]}
+    assert e.ok(private, "solo_im_reminder_cancel", {"id": repeat["id"]})["cancelled"] == repeat["id"]
     assert client.post(target + "/finish", headers=user["headers"], json={
         **claim, "text": "已派单", "success": True,
     }).status_code == 200
@@ -300,3 +306,100 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
         session.delete(session.get(tm.TeamMember, (e.space, user["id"])))
     complete(revoked["id"])
     assert len(sent) == 1
+
+    from awb_cp import models as cm
+
+    with e.h.ctx.session() as session:
+        session.get(cm.SoloImDelivery, reminder["id"]).received_at = 1
+    sent.clear()
+    reminder_runtime.send_reminders()
+    reminder_runtime.send_reminders()
+    assert [(inst, msg.sender_id, msg.text) for inst, msg in sent] == [
+        (installation, "bound-user", "记得检查 LDAP"),
+    ]
+
+
+@pytest.mark.parametrize("channel_type", ["weaver", "dingtalk"])
+def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, channel_type):
+    from awb_cp.team.core import iso
+
+    harness = TeamHarness()
+    monkeypatch.setattr(harness.service, "public_base_url", lambda: "https://beatrice.example")
+    monkeypatch.setitem(ce.VALIDATORS, "dingtalk", lambda _: None)
+    harness.service.set_channel_settings({channel_type: True, "weaver_bridge_token": "test-bridge-token"})
+    user = harness.add_user("solo-owner")
+    other = harness.add_user("another")
+    router = harness.ctx.services["channels"]
+    router.spawn = lambda fn: fn()
+    sent = []
+    monkeypatch.setattr(router.supervisor, "send", lambda installation, out: sent.append((installation, out)))
+    monkeypatch.setattr(router.supervisor, "call", lambda *args: None)
+    device = {"device_id": "e" * 64}
+    endpoint = "/team/v1/me/im"
+    config = ({"app_key": "solo-key", "app_secret": "solo-secret"} if channel_type == "dingtalk" else
+              {"robot_token": "solo-robot-token", "callback_secret": "solo-callback-secret"})
+    connected = harness.client.post(endpoint, headers=user["headers"], json={
+        **device, "channel_type": channel_type, "config": config, "working_dir": "awb://docs", "engine": "codex",
+    })
+    assert connected.status_code == 200, connected.text
+    installation = connected.json()["result"]["id"]
+    with harness.ctx.session() as session:
+        session.add(tm.TeamChannelUserBinding(installation_id=installation, external_user_id="bound-user",
+                                              user_id=user["id"], space_id="", created_at=iso()))
+
+    approved = False
+
+    def node(_node_id, method, args):
+        nonlocal approved
+        if method == "solo_im_turn_start":
+            assert args["user_id"] == user["id"]
+            assert args["workspace"] == "docs" and args["prompt"] == "查团队空间"
+            assert args["team_token"].startswith("tst_")
+            return {"accepted": True}
+        if method == "solo_im_turn_reply":
+            assert args["request_id"] == "request-1" and args["response"] == {"decision": "accept"}
+            approved = True
+            return {"accepted": True}
+        assert method == "solo_im_turn_status"
+        return {"events": [{"type": "tool_use", "tool": "beatrice_team", "call_id": "1", "content": ""}],
+                "pending": {} if approved else {"request-1": {
+                    "kind": "item/commandExecution/requestApproval",
+                    "request": {"params": {"command": "pwd", "cwd": "/workspace"}},
+                }},
+                "result": {"output": "查到了", "failure_reason": None, "interrupted": False} if approved else None}
+
+    harness.node_handler = node
+    assert router.handle(ce.InboundMessage(
+        installation_id=installation, message_id="direct", chat_id="direct", chat_type=ce.P2P,
+        sender_id="bound-user", text="查团队空间",
+    )).outcome == ce.INGESTED
+    runtime = harness.ctx.services["solo_im_runtime"]
+    for _ in range(4):
+        runtime.tick()
+    assert len(sent) == 1 and "等待批准" in sent[0][1].text
+    pending = harness.client.get(endpoint + "/runtime", headers=user["headers"],
+                                 params={**device, "active": True}).json()["result"]
+    assert len(pending) == 1 and pending[0]["waiting_for_approval"]
+    code = runtime.approval_code(pending[0]["id"], "request-1")
+    assert router.handle(ce.InboundMessage(
+        installation_id=installation, message_id="other-approval", chat_id="direct", chat_type=ce.P2P,
+        sender_id="intruder", text=f"/allow {code}",
+    )).outcome == ce.DROPPED
+    assert not approved
+    router.handle(ce.InboundMessage(
+        installation_id=installation, message_id="correct-approval", chat_id="direct", chat_type=ce.P2P,
+        sender_id="bound-user", text=f"/allow {code}",
+    ))
+    assert not approved
+    runtime.tick()
+    runtime.tick()
+    assert approved and (sent[-1][0], sent[-1][1].text) == (installation, "查到了")
+
+    assert harness.client.post(endpoint + "/poll", headers=user["headers"], json=device).json()["result"] == []
+    history = harness.client.get(endpoint + "/runtime", headers=user["headers"], params=device).json()["result"]
+    assert len(history) == 1 and history[0]["question"] == "查团队空间" and history[0]["text"] == "查到了"
+    assert history[0]["events"][0]["tool"] == "beatrice_team"
+    assert harness.client.get(endpoint + "/runtime", headers=other["headers"], params=device).json()["result"] == []
+    assert harness.client.get(endpoint + "/runtime", headers=user["headers"], params={
+        **device, "after_time": history[0]["sync_at"], "after_id": history[0]["id"],
+    }).json()["result"] == []

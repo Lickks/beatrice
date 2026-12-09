@@ -526,7 +526,9 @@ export function SoloImSection() {
               )}
             </FormField>
             <p className="text-13 text-muted-foreground">
-              {t(connection.this_device ? 'solo.thisDevice' : 'solo.otherDevice')} · {t(connection.device_online ? 'solo.online' : 'solo.offline')}
+              {connection.working_dir.startsWith('awb://')
+                ? t('solo.serverPrivateChat')
+                : `${t(connection.this_device ? 'solo.thisDevice' : 'solo.otherDevice')} · ${t(connection.device_online ? 'solo.online' : 'solo.offline')}`}
             </p>
             <div className="flex flex-wrap gap-2">
               {connection.recent_session_id && (
