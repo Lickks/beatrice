@@ -12916,6 +12916,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               imBotContextId: record.server_managed ? 'solo-im-runtime' : undefined,
               title: record.question.split('\n')[0]?.slice(0, 60) || (record.channel_type === 'weaver' ? '泛微会话' : '钉钉会话'),
             }).onConflictDoNothing();
+            assertCurrent();
             broadcastSessionCreated(record.session_id);
           }
           const steps = [...new Set((record.events ?? [])
@@ -12928,6 +12929,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           } else if (record.delivery_state === 'failed') {
             status = '\n\n发回聊天工具失败。';
           }
+          assertCurrent();
           const userMessage = record.question ? await db.insert(messages).values({
             id: createId(), clientId: `im-runtime:${record.id}:user`, sessionId: record.session_id,
             role: 'user', agentKind, content: JSON.stringify(buildPersistedUserContent(record.question, [])),
@@ -12938,6 +12940,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           const previous = await db.select().from(messages).where(and(
             eq(messages.sessionId, record.session_id), eq(messages.clientId, assistantId),
           )).get();
+          assertCurrent();
           const agentMessage = previous?.content === content ? [] : await db.insert(messages).values({
             id: createId(), clientId: assistantId, sessionId: record.session_id,
             role: 'assistant', agentKind, content, createdAt: record.sync_at,
@@ -12945,6 +12948,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             target: [messages.sessionId, messages.clientId],
             set: { content, createdAt: record.sync_at },
           }).returning();
+          assertCurrent();
           for (const inserted of [...userMessage, ...agentMessage]) {
             broadcastMessageRow(record.session_id, messageToCamel(inserted));
           }
