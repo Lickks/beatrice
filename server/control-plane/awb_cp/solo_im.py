@@ -629,7 +629,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             records = runtime_runner._records(session, row.id)
             if records is None or not runtime_runner._condition_allowed(session, row.input_json, user_id):
                 raise TeamForbidden("目前无法访问这条跟进。", "solo_im_followup_revoked")
-            out = ce.OutboundMessage(**row.route_json, text=row.input_json["last_report"], result="chat")
+            out = ce.OutboundMessage(**row.route_json, text=row.input_json["last_report"], result="")
             installation = row.installation_id
             row.input_json = {**row.input_json, "report_state": "pending"}
         sent = False

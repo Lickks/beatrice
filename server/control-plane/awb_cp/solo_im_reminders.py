@@ -16,7 +16,8 @@ REMINDER = "im_reminder"
 MIN_REPEAT_SECONDS = 60
 MAX_DELAY_SECONDS = 30 * 86400
 
-TOOL_NAMES = frozenset({"solo_im_reminder_create", "solo_im_reminder_list", "solo_im_reminder_cancel"})
+TOOL_NAMES = frozenset({"solo_im_reminder_create", "solo_im_reminder_list", "solo_im_reminder_cancel",
+                        "solo_im_reminder_checkin"})
 TOOLS = (
     {"name": "solo_im_reminder_create", "category": "wakeup",
      "description": "Schedule a reminder or recurring report for this personal IM private chat even when the desktop "
@@ -35,6 +36,11 @@ TOOLS = (
     {"name": "solo_im_reminder_list", "category": "wakeup",
      "description": "List pending reminders for this personal IM private conversation.",
      "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "solo_im_reminder_checkin", "category": "wakeup",
+     "description": "During a periodic check, keep this check quiet when there's no change to report. "
+                    "Set finished=true only if no more checks are needed.",
+     "input_schema": {"type": "object", "properties": {"finished": {"type": "boolean"}},
+                      "additionalProperties": False}},
     {"name": "solo_im_reminder_cancel", "category": "wakeup",
      "description": "Cancel a pending reminder in this personal IM private conversation.",
      "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"],
@@ -76,6 +82,26 @@ def call(ctx, session, user_id: str, conversation_id: str, name: str, args: dict
         cm.SoloImDelivery.route_json["chat_id"].as_string() == origin.external_chat_id,
         cm.SoloImDelivery.state == REMINDER,
     )
+    if name == "solo_im_reminder_checkin":
+        from awb_cp.solo_im_runner import RUNTIME, RUNNING
+
+        if set(args) - {"finished"} or type(args.get("finished", False)) is not bool:
+            raise TeamError("finished must be a boolean", "INVALID_ARGS")
+        current = session.scalar(select(cm.SoloImDelivery).where(
+            cm.SoloImDelivery.installation_id == origin.installation_id,
+            cm.SoloImDelivery.session_id == conversation_id, cm.SoloImDelivery.state == RUNNING,
+            cm.SoloImDelivery.input_json[RUNTIME]["node_id"].as_string().is_not(None),
+        ).with_for_update().limit(1))
+        data = current.input_json if current is not None else {}
+        parent_id = data.get("reminder_id")
+        parent = session.get(cm.SoloImDelivery, parent_id, with_for_update=True) if parent_id else None
+        if parent is None or parent.state != REMINDER or parent.input_json.get("kind") != "check":
+            raise TeamError("只有正在执行的定期检查可以登记静默结果。", "solo_im_checkin_not_available")
+        if args.get("finished"):
+            parent.state = "done"
+            return {"finished": True}
+        current.input_json = {**data, "quiet_report": True}
+        return {"quiet": True}
     if name == "solo_im_reminder_list":
         if args:
             raise TeamError("no arguments expected", "INVALID_ARGS")

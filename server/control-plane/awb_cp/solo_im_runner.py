@@ -272,18 +272,23 @@ class SoloImRunner:
             row.claim_until = int(time.time()) + 300
             solo_tokens.revoke(session, user.id, row.session_id)
             data = row.input_json
+            quiet = success and data.get("quiet_report", False)
+            if quiet:
+                text = "已检查，暂无新结果。"
             row.input_json = {**data, RUNTIME: {**data[RUNTIME], "text": text, "success": success, "pending": {}}}
             out = ce.OutboundMessage(**row.route_json, text=self.format_reply(
-                session, text or "本轮没有文字回复。", user.id, private=True), result="chat")
+                session, text or "本轮没有文字回复。", user.id, private=True),
+                result="" if data.get("reminder_id") else "chat")
             installation_id = row.installation_id
             node_id, channel_type, user_id = data[RUNTIME]["node_id"], inst.channel_type, user.id
         sent = False
         try:
-            public, files, contents = self._reply_files(node_id, user_id, delivery_id, out.text, channel_type)
-            if public:
-                self.engine.supervisor.send(installation_id, dataclasses.replace(out, text=public))
-            if files:
-                self.engine.supervisor.call(installation_id, "send_files", out, files, contents.__getitem__)
+            if not quiet:
+                public, files, contents = self._reply_files(node_id, user_id, delivery_id, out.text, channel_type)
+                if public:
+                    self.engine.supervisor.send(installation_id, dataclasses.replace(out, text=public))
+                if files:
+                    self.engine.supervisor.call(installation_id, "send_files", out, files, contents.__getitem__)
             sent = True
         except Exception:
             log.warning("personal IM result delivery failed for %s", delivery_id)
@@ -297,7 +302,7 @@ class SoloImRunner:
                     parent = session.get(cm.SoloImDelivery, data["reminder_id"]) if data.get("reminder_id") else None
                     if parent is not None:
                         parent.input_json = {**parent.input_json, "last_report": text if success else None,
-                                             "report_state": "sent" if sent and success else "failed"}
+                                             "report_state": "quiet" if quiet else ("sent" if sent and success else "failed")}
 
     def record_notice(self, installation_id: str, conversation_id: str, out: ce.OutboundMessage, sent: bool) -> None:
         now = time.time_ns() // 1_000_000
@@ -391,9 +396,13 @@ class SoloImRunner:
                     continue
                 data = row.input_json
                 repeat = data["repeat_seconds"]
-                if data.get("kind") == "check" and now >= data["deadline"]:
-                    repeat = None
-                    context = "The periodic conversation wakeup expired. Report the current situation."
+                if data.get("kind") == "check":
+                    if now >= data["deadline"]:
+                        repeat = None
+                        context = "The periodic conversation wakeup expired. Report the current situation."
+                    else:
+                        context = ("This is a periodic check requested by the user. Report meaningful changes. "
+                                   "When there is nothing new, call solo_im_reminder_checkin to keep the check quiet.")
                 if data.get("kind") == "check":
                     ongoing = session.scalar(select(cm.SoloImDelivery.id).where(
                         cm.SoloImDelivery.installation_id == row.installation_id,
@@ -428,7 +437,7 @@ class SoloImRunner:
                 installation = row.installation_id
                 conversation_id = row.session_id
                 out = ce.OutboundMessage(**row.route_json, text=self.format_reply(
-                    session, row.input_json["text"], user.id, private=True), result="chat")
+                    session, row.input_json["text"], user.id, private=True), result="")
             sent = False
             try:
                 self.engine.supervisor.send(installation, out)

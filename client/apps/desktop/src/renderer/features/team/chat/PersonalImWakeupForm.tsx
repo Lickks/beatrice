@@ -82,7 +82,7 @@ export function PersonalImWakeupForm({ endpoint, onClose, onCreated }: {
         </label>
         <label className="block">
           {t(kind === 'run' ? 'runId' : kind === 'pull_request' ? 'pullRequestId' : 'issueNumber')}
-          <Input maxLength={64} value={target} onChange={e => setTarget(e.target.value)} required />
+          <Input maxLength={64} value={target} onChange={setTarget} required />
         </label>
       </>}
       {kind === 'issue' && <label className="block">{t('status')}
@@ -98,14 +98,14 @@ export function PersonalImWakeupForm({ endpoint, onClose, onCreated }: {
         </select>
       </label>}
       {kind === 'check' && <label className="block">{t('interval')}
-        <Input type="number" min={10} max={10080} value={interval} required onChange={e => setInterval(Number(e.target.value))} />
+        <Input type="number" min={10} max={10080} value={String(interval)} required onChange={value => setInterval(Number(value))} />
       </label>}
       <label className="block">
         {t(kind === 'time' ? 'reminderTime' : 'deadline')}
-        <Input type="datetime-local" required={kind === 'time'} value={at} onChange={e => setAt(e.target.value)} />
+        <Input type="datetime-local" required={kind === 'time'} value={at} onChange={setAt} />
       </label>
       <label className="block">{t('instruction')}
-        <Textarea required maxLength={3000} value={instruction} onChange={e => setInstruction(e.target.value)} />
+        <Textarea required maxLength={3000} value={instruction} onChange={setInstruction} />
       </label>
       {error && <p role="alert" className="text-[var(--error-fg)]">{error}</p>}
       <div className="flex justify-end gap-2">

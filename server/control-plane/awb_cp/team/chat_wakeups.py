@@ -127,9 +127,9 @@ def normalize_condition(session: Session, ctx: TeamContext, ident: RunIdentity,
                 tm.TeamPullRequest.space_id == ident.space_id, tm.TeamPullRequest.repo == repo,
                 tm.TeamPullRequest.number == number,
             )) if pull_request_visible(session, row, principals)]
-            if len(matches) != 1:
+            if len(matches) > 1:
                 raise _invalid("choose a unique synced pull request using pull_request_id")
-            pr = matches[0]
+            pr = matches[0] if matches else None
         require_pull_request(session, pr, ident.space_id, principals)
         if pr.provider == "github" and event == "checks_finished":
             from awb_cp.team.github_vcs import can_refresh

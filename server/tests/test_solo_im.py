@@ -319,6 +319,9 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
     })
     assert created.status_code == 200, created.text
     desktop_reminder = created.json()["result"]["id"]
+    retry_reminder = client.post(followups, headers=user["headers"], json={
+        "at": iso_after(120), "text": "等待重试的回报",
+    }).json()["result"]["id"]
     rows = client.get(followups, headers=user["headers"]).json()["result"]
     assert any(row["id"] == desktop_reminder and row["status"] == "active" for row in rows)
     assert client.get(followups, headers=e.bob["headers"]).json()["result"] == []
@@ -361,6 +364,20 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
     assert [(inst, msg.sender_id, msg.text) for inst, msg in sent] == [
         (installation, "bound-user", "记得检查 LDAP"),
     ]
+
+    with e.h.ctx.session() as session:
+        session.get(cm.SoloImDelivery, retry_reminder).received_at = 1
+    with monkeypatch.context() as broken:
+        def offline(*_args):
+            raise RuntimeError("test platform unavailable")
+        broken.setattr(router.supervisor, "send", offline)
+        reminder_runtime.send_reminders()
+    retry_path = f"{followups}/{retry_reminder}/retry"
+    rows = client.get(followups, headers=user["headers"]).json()["result"]
+    assert next(row for row in rows if row["id"] == retry_reminder)["report_state"] == "failed"
+    assert client.post(retry_path, headers=user["headers"]).json()["result"] == {"sent": True}
+    assert sent[-1][1].text == "等待重试的回报"
+    assert client.post(retry_path, headers=user["headers"]).status_code == 404
 
 
 @pytest.mark.parametrize("channel_type", ["weaver", "dingtalk"])
