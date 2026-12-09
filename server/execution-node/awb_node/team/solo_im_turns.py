@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import logging
+import mimetypes
 import re
 import threading
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -27,6 +30,7 @@ BRIEF = (
     "For team spaces, projects, tasks, and existing digital employees, discover and use beatrice_team. "
     "Resolve the intended team space and existing assignee before creating a task. "
     "If asked to report a new task's outcome in this private conversation, set issue_create.notify_in_im. "
+    "To send an output file in Weaver, use [name](xdt-file:///absolute/path/in/the/current/workspace). "
     "Do not start an unrelated collaboration or create a worker to replace a team assignee."
 )
 
@@ -42,6 +46,7 @@ class Execution:
     stopped: bool = False
     result: TurnResult | None = None
     finished_at: float | None = None
+    cwd: str | None = None
 
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
                 input: Any = None, output: str = "") -> None:
@@ -176,6 +181,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
                 if job.stopped:
                     raise EngineError("stopped", "cancelled")
                 job.turn = turn
+                job.cwd = cwd
             result = turn.run()
             result.output = result.output[:190_000]
             if result.session_id:
@@ -254,5 +260,30 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
         except EngineError as exc:
             raise NodeOpsError(str(exc), exc.reason) from exc
 
+    def read_file(params: dict[str, Any]) -> dict[str, Any]:
+        from awb_node.team.chat_files import open_chat_file
+
+        job = lookup(params)
+        op = operator(params)
+        with job.lock:
+            path = params.get("path")
+            if (job.result is None or not job.cwd or not isinstance(path, str)
+                    or len(path) > 1024 or not Path(path).is_absolute()):
+                raise NodeOpsError("invalid delivery file", "bad_params")
+            root = Path(job.cwd)
+        limit = 5 << 20
+        try:
+            stream, size, filename = open_chat_file(root, path, owner_uid=op.unix_uid)
+            with stream:
+                if size > limit:
+                    raise ValueError("file exceeds size limit")
+                data = stream.read(limit + 1)
+                if len(data) > limit:
+                    raise ValueError("file exceeds size limit")
+        except (OSError, ValueError) as exc:
+            raise NodeOpsError("delivery file unavailable", "not_found") from exc
+        return {"name": filename, "mime": mimetypes.guess_type(filename)[0] or "application/octet-stream",
+                "size": len(data), "base64": base64.b64encode(data).decode("ascii")}
+
     return {"solo_im_turn_start": start, "solo_im_turn_status": status,
-            "solo_im_turn_stop": stop, "solo_im_turn_reply": reply}
+            "solo_im_turn_stop": stop, "solo_im_turn_reply": reply, "solo_im_turn_read_file": read_file}

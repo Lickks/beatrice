@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import logging
+import re
 import time
 from typing import Any
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -22,6 +25,7 @@ RUNNING = "running"
 RUNTIME = "runtime"
 RUN_LIMIT_SECONDS = 2 * 3600
 START_LIMIT_SECONDS = 60
+_FILE_REF = re.compile(r"\[([^\]\n]+)\]\((xdt-file://[^)\n]+)\)")
 
 
 class SoloImRunner:
@@ -218,12 +222,47 @@ class SoloImRunner:
                 data = row.input_json
                 row.input_json = {**data, RUNTIME: {**data[RUNTIME], **patch}}
 
+    def _reply_files(self, node_id: str, user_id: str, delivery_id: str, text: str,
+                     channel_type: str) -> tuple[str, list[ce.FileRef], dict[str, bytes]]:
+        files: list[ce.FileRef] = []
+        contents: dict[str, bytes] = {}
+        attempted: dict[str, bool] = {}
+
+        def replace(match: re.Match[str]) -> str:
+            label, url = match.groups()
+            if not ce.delivers_files(channel_type):
+                return label
+            if url not in attempted:
+                attempted[url] = False
+                try:
+                    parsed = urlsplit(url)
+                    if len(files) >= 4 or parsed.netloc or parsed.query or parsed.fragment:
+                        return label
+                    payload = self.ctx.node_call(node_id, "solo_im_turn_read_file", {
+                        "user_id": user_id, "delivery_id": delivery_id, "path": unquote(parsed.path),
+                    }, timeout=12)
+                    key = str(len(files))
+                    data = base64.b64decode(payload["base64"], validate=True)
+                    if len(data) != payload["size"] or len(data) > 5 << 20:
+                        return label
+                    files.append(ce.FileRef(key, payload["name"], payload["mime"], len(data)))
+                    contents[key] = data
+                    attempted[url] = True
+                except Exception:
+                    log.warning("personal IM reply attachment unavailable for %s", delivery_id)
+            return "" if attempted[url] else label
+
+        public = _FILE_REF.sub(replace, text).strip()
+        if any(not sent for sent in attempted.values()):
+            public = (public + "\n\n部分附件未能发送，请在 Beatrice 查看。").strip()
+        return public, files, contents
+
     def finish(self, delivery_id: str, text: str, *, success: bool) -> None:
         with self.ctx.session() as session:
             records = self._records(session, delivery_id)
             if records is None:
                 return
-            row, _, _, user = records
+            row, _, inst, user = records
             if row.state != RUNNING or not row.input_json.get(RUNTIME):
                 return
             row.state = "sending"
@@ -234,9 +273,14 @@ class SoloImRunner:
             out = ce.OutboundMessage(**row.route_json, text=self.format_reply(
                 session, text or "本轮没有文字回复。", user.id, private=True), result="chat")
             installation_id = row.installation_id
+            node_id, channel_type, user_id = data[RUNTIME]["node_id"], inst.channel_type, user.id
         sent = False
         try:
-            self.engine.supervisor.send(installation_id, out)
+            public, files, contents = self._reply_files(node_id, user_id, delivery_id, out.text, channel_type)
+            if public:
+                self.engine.supervisor.send(installation_id, dataclasses.replace(out, text=public))
+            if files:
+                self.engine.supervisor.call(installation_id, "send_files", out, files, contents.__getitem__)
             sent = True
         except Exception:
             log.warning("personal IM result delivery failed for %s", delivery_id)

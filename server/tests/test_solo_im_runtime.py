@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import os
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -13,10 +13,17 @@ from awb_node.team.engines import TurnResult
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_node_personal_turn_is_scoped_to_operator_and_resumes(monkeypatch, engine):
-    user = SimpleNamespace(id="op-a", active=True)
+def test_node_personal_turn_is_scoped_to_operator_and_resumes(monkeypatch, tmp_path, engine):
+    user = SimpleNamespace(id="op-a", active=True, unix_uid=os.getuid())
     other = SimpleNamespace(id="op-b", active=True)
-    workspace = SimpleNamespace(name="docs", path=Path("/operator/workspaces/docs"))
+    workdir = tmp_path / "docs"
+    workdir.mkdir()
+    workspace = SimpleNamespace(name="docs", path=workdir)
+    report = workdir / "report.txt"
+    report.write_bytes(b"OK")
+    secret = tmp_path / "outside.txt"
+    secret.write_bytes(b"outside")
+    (workdir / "shortcut").symlink_to(secret)
     sessions = {}
     created = []
     bindings = []
@@ -87,3 +94,12 @@ def test_node_personal_turn_is_scoped_to_operator_and_resumes(monkeypatch, engin
     assert all(request.permission_mode == "ask" for request in requests)
     assert all(("pathToClaudeCodeExecutable" in request.extra_options) == (engine == "claude")
                for request in requests)
+
+    get_file = methods["solo_im_turn_read_file"]
+    got = get_file({**args, "path": str(report)})
+    assert got == {"name": "report.txt", "mime": "text/plain", "size": 2, "base64": "T0s="}
+    for path in (secret, workdir / "shortcut"):
+        with pytest.raises(NodeOpsError):
+            get_file({**args, "path": str(path)})
+    with pytest.raises(NodeOpsError):
+        get_file({**args, "user_id": "bob", "path": str(report)})
