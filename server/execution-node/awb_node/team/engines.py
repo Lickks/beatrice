@@ -8,7 +8,7 @@ Claude 走 cc-mgr（每 operator 一个 daemon，NDJSON over unix socket），Co
     turn.interrupt()                                      # 停止
 
 节点直连 socket（不经桌面那条 WS 桥），所以桥上的几道闸在这里自己做：PATH 注入、
-Codex 订阅 token 续期代答、审批代答（数字员工不审批，照 Multica 一律放行）。
+Codex 订阅 token 续期代答、审批处理。数字员工使用完全访问，个人会话使用会话权限。
 额度闸与记账由调用方（runner）做。
 """
 
@@ -37,6 +37,10 @@ _CODEX_MCP_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 #: 一轮里发过插话后，result 之后再等这么久看有没有接着跑的事件（插话被排成下一轮时要接着收）
 STEER_TAIL_GRACE_SEC = 4.0
 TOOL_OUTPUT_MAX = 20000
+_FULL_ACCESS = "bypassPermissions"
+_PERMISSION_MODES = frozenset({"ask", "acceptEdits", "auto", _FULL_ACCESS})
+_CODEX_DECISION_REQUESTS = frozenset({"item/commandExecution/requestApproval", "item/fileChange/requestApproval"})
+_CODEX_PERMISSIONS_REQUEST = "item/permissions/requestApproval"
 #: 照 Multica 守护进程的默认值（daemon/config.go）：Codex 语义停滞跟空闲看门狗同一个窗口，2 小时没有有效输出
 #: （任何 ``item/*`` 通知、报错通知）就停掉这一轮；``turn/started`` 之后 60 秒内一条都没有，按「首轮没进展」同样处理
 CODEX_SEMANTIC_INACTIVITY_SEC = 2 * 3600
@@ -92,6 +96,13 @@ class TurnRequest:
     context_sources: list[dict[str, Any]] = field(default_factory=list)
     report_context: Callable[[dict[str, Any]], None] | None = None
     runtime_scope: TeamRuntimeScope | None = None
+    permission_mode: str = _FULL_ACCESS
+
+    def __post_init__(self) -> None:
+        if self.permission_mode not in _PERMISSION_MODES:
+            raise ValueError("invalid turn permission mode")
+        if self.permission_mode != _FULL_ACCESS and not self.chat_id:
+            raise ValueError("approval-enabled turns require a conversation")
 
 
 def with_selected_skill_content(prompt: str, skills: list[SelectedSkill]) -> str:
@@ -491,7 +502,8 @@ class ClaudeTurn(NativeConversation):
         if method == "approval/request":
             kind = params.get("kind") or "permission"
             self._raw(msg)
-            if self.req.chat_id and kind in ("ask_user_question", "plan_review"):
+            if self.req.chat_id and (kind in ("ask_user_question", "plan_review")
+                                     or self.req.permission_mode != _FULL_ACCESS):
                 self._hold(msg["id"], str(kind), msg)
                 return
             if kind == "ask_user_question":
@@ -510,6 +522,17 @@ class ClaudeTurn(NativeConversation):
         self._send(response)
         if method == "approval/request":
             self._raw(response, "outbound")
+
+    def _interaction_result(self, request: dict[str, Any], response: Any) -> Any:
+        if self.req.permission_mode == _FULL_ACCESS or request.get("method") != "approval/request":
+            return response
+        kind = (request.get("params") or {}).get("kind") or "permission"
+        if kind in ("ask_user_question", "plan_review"):
+            return response
+        behavior = response.get("behavior") if isinstance(response, dict) else None
+        if behavior not in ("allow", "deny"):
+            raise EngineError("invalid approval decision", "invalid_interaction_response")
+        return {"kind": kind, "behavior": behavior}
 
     def _diagnostic(self) -> str:
         """失败原因后面附上排查用的上下文：引擎版本、模型、会话号（不带任何报错原文，可能含凭据）。"""
@@ -664,16 +687,15 @@ class ClaudeTurn(NativeConversation):
             "model": self.req.model,
             "env": dict(self.req.env),
             "mcpServers": mcp,
-            # 照 Multica：数字员工不设权限档、执行不审批
-            "permissionMode": "bypassPermissions",
+            "permissionMode": "default" if self.req.permission_mode == "ask" else self.req.permission_mode,
             "systemPrompt": {"type": "preset", "preset": "claude_code", "append": self.req.brief},
             "extraOptions": {
-                "allowDangerouslySkipPermissions": True,
                 "settingSources": ["user", "project", "local"],
                 # 原生记忆照旧关（ADR-0008），记忆走 beatrice_memory
                 "settings": {"autoMemoryEnabled": False, "autoDreamEnabled": False},
                 **({"effort": self.req.effort} if self.req.effort else {}),
                 **self.req.extra_options,
+                "allowDangerouslySkipPermissions": self.req.permission_mode == _FULL_ACCESS,
             },
         }
         if self.req.runtime_scope is not None:
@@ -1261,13 +1283,17 @@ class CodexTurn(NativeConversation):
             except Exception as error:  # noqa: BLE001
                 self._send({"id": req_id, "error": {"code": -32000, "message": str(error)}})
             return
-        # 数字员工执行不审批（approvalPolicy=never 下本不该来）：一律放行
-        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
-            self._send({"id": req_id, "result": {"decision": "accept"}})
-            return
-        if method == "item/permissions/requestApproval":
-            self._send({"id": req_id,
-                        "result": {"permissions": params.get("permissions") or {}, "scope": "turn"}})
+        if method in _CODEX_DECISION_REQUESTS or method == _CODEX_PERMISSIONS_REQUEST:
+            full_access = self.req.permission_mode == _FULL_ACCESS
+            if not full_access and self._thread_id and params.get("threadId") == self._thread_id:
+                self._hold(req_id, method, {"id": req_id, "method": method, "params": params})
+                return
+            if method == _CODEX_PERMISSIONS_REQUEST:
+                permissions = (params.get("permissions") or {}) if full_access else {}
+                result = {"permissions": permissions, "scope": "turn"}
+            else:
+                result = {"decision": "accept" if full_access else "decline"}
+            self._send({"id": req_id, "result": result})
             return
         # MCP 服务器要人补填信息：员工用 approvalPolicy=never，这只会是 MCP 服务器自己发起的；对话界面没有这类表单，
         # 挂起就一直卡着，和无人值守一样直接拒绝，模型收到拒绝会自己跟用户说明
@@ -1335,9 +1361,8 @@ class CodexTurn(NativeConversation):
         config["shell_environment_policy"] = {"set": dict(self.shell_env)}
         params: dict[str, Any] = {
             "cwd": self.req.cwd,
-            # 照 Multica：数字员工不设权限档、执行不审批
-            "approvalPolicy": "never",
-            "sandbox": "danger-full-access",
+            "approvalPolicy": "never" if self.req.permission_mode == _FULL_ACCESS else "on-request",
+            "sandbox": "danger-full-access" if self.req.permission_mode == _FULL_ACCESS else "workspace-write",
             "config": config,
             "developerInstructions": self.req.brief,
         }
@@ -1347,7 +1372,16 @@ class CodexTurn(NativeConversation):
         return params
 
     def _interaction_result(self, request: dict[str, Any], response: Any) -> Any:
-        if request.get("method") != "item/tool/call" or not _codex_dynamic_question(request.get("params") or {}):
+        method = request.get("method")
+        if method in _CODEX_DECISION_REQUESTS or method == _CODEX_PERMISSIONS_REQUEST:
+            decision = response.get("decision") if isinstance(response, dict) else None
+            if decision not in ("accept", "decline"):
+                raise EngineError("invalid approval decision", "invalid_interaction_response")
+            if method == _CODEX_PERMISSIONS_REQUEST:
+                permissions = request["params"].get("permissions") or {}
+                return {"permissions": permissions if decision == "accept" else {}, "scope": "turn"}
+            return {"decision": decision}
+        if method != "item/tool/call" or not _codex_dynamic_question(request.get("params") or {}):
             return response
         if not isinstance(response, dict) or not isinstance(response.get("answers"), dict):
             raise EngineError("invalid question response", "invalid_interaction_response")

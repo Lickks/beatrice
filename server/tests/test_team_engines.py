@@ -131,6 +131,52 @@ def test_claude_turn_drives_ccmgr_and_collects_events() -> None:
     assert any(m.get("method") == "query/close" for m in fake.received)
 
 
+def test_personal_claude_holds_tool_approval_until_user_replies(monkeypatch) -> None:
+    turn = ClaudeTurn(ccmgr=None, operator=SimpleNamespace(id="op"),
+                      req=req(chat_id="personal", permission_mode="ask",
+                              extra_options={"allowDangerouslySkipPermissions": True}), sink=Sink())
+    calls, sends, pending = [], [], []
+    monkeypatch.setattr(turn, "_raw", lambda *_args: None)
+    monkeypatch.setattr(turn, "_call", lambda method, params, _timeout: calls.append((method, params)))
+    monkeypatch.setattr(turn, "_send", sends.append)
+    monkeypatch.setattr(turn.sink, "interaction", lambda *args, **opts: pending.append((args, opts)), raising=False)
+    turn._start_query()
+    _, options = calls[0]
+    assert options["permissionMode"] == "default"
+    assert options["extraOptions"]["allowDangerouslySkipPermissions"] is False
+    turn._answer_reverse({"id": 1, "method": "approval/request", "params": {"kind": "permission"}})
+    assert pending[-1][1]["status"] == "pending" and not sends
+    with pytest.raises(EngineError, match="invalid approval decision"):
+        turn.reply(1, {"behavior": "accept"})
+    turn.reply(1, {"behavior": "allow", "updatedInput": {"command": "changed"}})
+    assert sends == [{"id": 1, "type": "response", "result": {"kind": "permission", "behavior": "allow"}}]
+    assert pending[-1][1]["status"] == "resolved"
+
+
+def test_personal_codex_approves_only_requests_for_current_thread(monkeypatch) -> None:
+    turn = CodexTurn(codex=None, operator=SimpleNamespace(id="op"),
+                     req=req(chat_id="personal", permission_mode="ask"), sink=Sink(), shell_env={})
+    sends, pending = [], []
+    monkeypatch.setattr(turn, "_raw", lambda *_args: None)
+    monkeypatch.setattr(turn, "_send", sends.append)
+    monkeypatch.setattr(turn.sink, "interaction", lambda *args, **opts: pending.append((args, opts)), raising=False)
+    turn._thread_id = "current"
+    options = turn._thread_params()
+    assert options["approvalPolicy"] == "on-request" and options["sandbox"] == "workspace-write"
+
+    turn._answer_server_request(1, "item/commandExecution/requestApproval", {"threadId": "another"})
+    assert sends.pop() == {"id": 1, "result": {"decision": "decline"}}
+    requested = {"network": {"enabled": True}}
+    turn._answer_server_request(2, "item/permissions/requestApproval",
+                                {"threadId": "current", "permissions": requested})
+    assert pending[-1][1]["status"] == "pending" and not sends
+    with pytest.raises(EngineError, match="invalid approval decision"):
+        turn.reply(2, {"decision": "acceptForSession"})
+    turn.reply(2, {"decision": "accept", "permissions": {"fileSystem": {}}, "scope": "session"})
+    assert sends == [{"id": 2, "result": {"permissions": requested, "scope": "turn"}}]
+    assert pending[-1][1]["status"] == "resolved"
+
+
 def test_claude_chat_start_enables_partial_messages_and_preserves_stream_events() -> None:
     partials = [
         {"type": "stream_event", "uuid": "thinking-delta", "session_id": "sdk-123",
