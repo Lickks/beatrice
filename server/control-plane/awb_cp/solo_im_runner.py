@@ -419,6 +419,8 @@ class SoloImRunner:
                     row.input_json = {**row.input_json, "report_state": "pending"}
                     if not repeat:
                         row.state = "done"
+                        if data.get("kind") in ("condition", "check") and now >= data["deadline"]:
+                            row.input_json = {**row.input_json, "settled_as": "expired"}
                     continue
                 if not repeat:
                     row.state = "sending"

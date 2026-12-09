@@ -584,9 +584,9 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                                    .order_by(cm.SoloImDelivery.received_at.desc()).limit(100))
             return ok([{"id": row.id, "title": row.input_json["text"],
                         "status": "active" if row.state == REMINDER else (
-                            "cancelled" if row.state == "cancelled" else "fired"),
-                        "kind": "condition" if row.input_json.get("condition") else "time",
-                        "next_eval_at": _view(row)["at"], "expires_at": _view(row)["at"],
+                            "cancelled" if row.state == "cancelled" else row.input_json.get("settled_as", "fired")),
+                        "kind": row.input_json.get("kind") or "time",
+                        "next_eval_at": _view(row)["at"], "expires_at": _view(row)["expires_at"],
                         "last_run_status": {"pending": "queued", "failed": "failed"}.get(
                             row.input_json.get("report_state")),
                         "can_retry": bool(row.input_json.get("last_report")),

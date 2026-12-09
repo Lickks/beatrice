@@ -58,9 +58,11 @@ def wake_matching_conditions(session, keys: set[str], now_ms: int) -> None:
         ).values(received_at=now_ms))
 
 def _view(row: cm.SoloImDelivery) -> dict[str, Any]:
-    return {"id": row.id, "at": iso(datetime.fromtimestamp((row.input_json["deadline"] if row.input_json.get("condition") else row.received_at) / 1000).astimezone()),
-            "text": row.input_json["text"], "repeat_seconds": row.input_json["repeat_seconds"],
-            "run_prompt": row.input_json.get("run_prompt", False)}
+    data = row.input_json
+    return {"id": row.id, "at": iso(datetime.fromtimestamp(row.received_at / 1000).astimezone()),
+            "expires_at": iso(datetime.fromtimestamp((data.get("deadline") or row.received_at) / 1000).astimezone()),
+            "text": data["text"], "repeat_seconds": data["repeat_seconds"],
+            "run_prompt": data.get("run_prompt", False)}
 
 
 def call(ctx, session, user_id: str, conversation_id: str, name: str, args: dict[str, Any],

@@ -32,9 +32,15 @@ export function ChatWakeupsPanel({ chatId, archived, personalIm = false }: {
     refetchInterval: personalIm ? 5_000 : false,
   }, teamQueryClient);
   const action = useMutation({
-    mutationFn: ({ row, retry }: { row: FollowupRow; retry: boolean }) =>
-      personalIm ? teamApi.post(`${endpoint}/${encodeURIComponent(row.id)}/${retry ? 'retry' : 'cancel'}`, {})
-        : retry ? chatApi.retryWakeup(chatId, row.id) : chatApi.cancelWakeup(chatId, row.id),
+    mutationFn: async ({ row, retry }: { row: FollowupRow; retry: boolean }) => {
+      if (personalIm) {
+        await teamApi.post(`${endpoint}/${encodeURIComponent(row.id)}/${retry ? 'retry' : 'cancel'}`, {});
+      } else if (retry) {
+        await chatApi.retryWakeup(chatId, row.id);
+      } else {
+        await chatApi.cancelWakeup(chatId, row.id);
+      }
+    },
     onSuccess: () => teamQueryClient.invalidateQueries({ queryKey }),
   }, teamQueryClient);
   if ((!Array.isArray(data) || !data.length) && !personalIm) return null;
