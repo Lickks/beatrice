@@ -559,6 +559,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                     "question": row.input_json["text"], "delivery_state": row.state,
                     "server_managed": row.input_json.get("server_managed", False),
                     "text": rt.get("text") or "", "events": rt.get("events") or [],
+                    "failure_reason": rt.get("failure_reason"),
                     "sync_at": rt.get("sync_at") or row.received_at + 1,
                     "waiting_for_approval": bool(rt.get("pending")),
                     **{key: rt[key] for key in ("channel_type", "working_dir", "engine", "model", "effort", "permission_mode")},

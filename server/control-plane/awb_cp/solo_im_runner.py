@@ -199,6 +199,8 @@ class SoloImRunner:
                     self._update_runtime(delivery_id, {"notified": sorted(notified)})
             if result := status["result"]:
                 ok = not result["failure_reason"] and not result["interrupted"]
+                if result["failure_reason"]:
+                    self._update_runtime(delivery_id, {"failure_reason": result["failure_reason"]})
                 text = result["output"] if ok else "这轮处理未完成。请在 Beatrice 查看后再试。"
                 self.finish(delivery_id, text, success=ok)
         except Exception:

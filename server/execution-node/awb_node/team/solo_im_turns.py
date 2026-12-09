@@ -142,9 +142,12 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
             model = params["model"] or catalog.get("default_model") or next(iter(models), None)
             if model not in models:
                 raise EngineError("configured IM model is unavailable", "agent_error.model_not_found_or_unavailable")
-            effort = params["effort"] or models[model].get("default_effort") or ""
-            if effort and effort not in (models[model].get("efforts") or []):
-                raise EngineError("configured IM reasoning effort is unavailable", "environment_prepare_failed")
+            efforts = models[model].get("efforts") or []
+            effort = params["effort"]
+            if effort and effort not in efforts:
+                raise EngineError("configured IM reasoning effort is unavailable", "solo_im_effort_unavailable")
+            if not effort and models[model].get("default_effort") in efforts:
+                effort = models[model]["default_effort"]
             mcp = {}
             if params["team_token"]:
                 router.team_solo_attach(auth, {"session_id": params["conversation_id"], "token": params["team_token"]})
@@ -177,11 +180,14 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
             if result.session_id:
                 store.update_session(job.session_id, resume_id=result.session_id, operator_id=op.id)
         except EngineError as error:
+            log.warning("personal IM execution rejected for %s: %s", job.session_id, error.reason)
             result = TurnResult(failure_reason=error.reason)
         except Exception:
             # Provider and filesystem diagnostics go to node logs, not external conversations.
             log.exception("personal IM execution failed for %s", job.session_id)
         finally:
+            if result.failure_reason:
+                log.warning("personal IM execution ended for %s: %s", job.session_id, result.failure_reason)
             with job.lock:
                 job.result = result
                 job.finished_at = time.monotonic()
