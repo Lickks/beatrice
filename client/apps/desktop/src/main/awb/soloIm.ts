@@ -36,6 +36,7 @@ export type SoloImRuntimeRecord = SoloImProjectPreference & {
   sync_at: number;
   channel_type: SoloImPlatform;
   question: string;
+  answers?: { id: string; text: string; created_at: number }[];
   text: string;
   delivery_state: 'running' | 'sent' | 'failed';
   waiting_for_approval: boolean;

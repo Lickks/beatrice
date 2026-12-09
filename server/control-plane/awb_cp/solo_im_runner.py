@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from awb_cp import models as cm
 from awb_cp.solo_im_reminders import REMINDER
-from awb_cp.team import channel_engine as ce, models as tm, solo_tokens
+from awb_cp.team import channel_engine as ce, models as tm, project_access, solo_tokens
 from awb_cp.team.core import TeamContext, sha256_hex
 
 log = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ class SoloImRunner:
             op = pending["operation"]
             code = self.approval_code(delivery_id, request_id)
             if pending.get("questions"):
-                text = f"需要你的回答：\n{op}\n\n发送 /answer {code} 后接答案。多个答案每行写一条。"
+                text = f"需要你的回答：\n{op}\n\n直接在这里回复即可，多个答案每行一条。如果有多条追问同时等待，请在答案前加 /answer {code}。"
             else:
                 text = f"等待批准：{op}\n\n发送 /allow {code} 确认本次操作，或 /deny {code} 拒绝。"
             out = ce.OutboundMessage(**row.route_json, text=text, result="chat")
@@ -124,6 +124,9 @@ class SoloImRunner:
             user_id, conversation_id = user.id, row.session_id
             assignment = self.ctx.store.get_user_assignment(user_id)
             can_run = assignment is not None and assignment["node_id"] == runtime["node_id"]
+            if not runtime["accepted"] and not self._condition_allowed(session, data, user_id):
+                row.state = "cancelled"
+                return
             token = None
             if can_run and not runtime["accepted"]:
                 token = solo_tokens.issue_token(session, user_id, conversation_id)
@@ -197,7 +200,7 @@ class SoloImRunner:
                 self._update_runtime(delivery_id, {"decision": None})
             notified = set(runtime.get("notified", []))
             for request_id, request in pending.items():
-                if request_id not in notified and self.is_tool_approval(request):
+                if request_id not in notified:
                     self._notify_approval(delivery_id, request_id, request)
                     notified.add(request_id)
                     self._update_runtime(delivery_id, {"notified": sorted(notified)})
@@ -291,6 +294,10 @@ class SoloImRunner:
                     row.state = "sent" if sent else "failed"
                     data = row.input_json
                     row.input_json = {**data, RUNTIME: {**data[RUNTIME], "sync_at": time.time_ns() // 1_000_000}}
+                    parent = session.get(cm.SoloImDelivery, data["reminder_id"]) if data.get("reminder_id") else None
+                    if parent is not None:
+                        parent.input_json = {**parent.input_json, "last_report": text if success else None,
+                                             "report_state": "sent" if sent and success else "failed"}
 
     def record_notice(self, installation_id: str, conversation_id: str, out: ce.OutboundMessage, sent: bool) -> None:
         now = time.time_ns() // 1_000_000
@@ -316,7 +323,54 @@ class SoloImRunner:
                             "sender_id": out.sender_id, "sender_name": "", "reply_to": "", "quote": ""},
                 input_json={"text": "", "context": "", "stop": False, "media": [],
                             "server_managed": bool(previous and previous.input_json.get("server_managed")),
-                            RUNTIME: {**runtime, "text": out.text, "events": [], "pending": {}, "sync_at": now}}))
+                            RUNTIME: {**runtime, "text": out.text, "events": [], "pending": {}, "answers": [], "sync_at": now}}))
+
+    @staticmethod
+    def _condition_allowed(session, data: dict[str, Any], user_id: str) -> bool:
+        from awb_cp.team.core import member_role
+
+        condition = data.get("condition")
+        if not condition:
+            return True
+        space = data["space_id"]
+        principals = project_access.member(user_id)
+        issue = session.get(tm.TeamIssue, condition.get("issue_id")) if condition.get("issue_id") else None
+        run = session.get(tm.TeamRun, condition.get("run_id")) if condition.get("run_id") else None
+        pr = session.get(tm.TeamPullRequest, condition.get("pull_request_id")) if condition.get("pull_request_id") else None
+        allowed = member_role(session, space, user_id) is not None
+        if condition.get("issue_id"):
+            allowed = allowed and issue is not None and issue.space_id == space and project_access.allows(
+                session, space, issue.project_id, principals)
+        elif condition.get("run_id"):
+            allowed = allowed and run is not None and run.space_id == space and project_access.allows_run(
+                session, run, principals)
+        elif condition.get("pull_request_id"):
+            from awb_cp.team.chat_wakeups import require_pull_request
+            from awb_cp.team.core import TeamError
+
+            try:
+                require_pull_request(session, pr, space, principals)
+            except TeamError:
+                allowed = False
+        return allowed
+
+    def _condition_context(self, session, row, user_id: str, now: int) -> str | None:
+        from awb_cp.team.chat_wakeups import evaluate_condition
+
+        data = row.input_json
+        condition = data.get("condition")
+        if not condition:
+            return "This instruction was scheduled by the user."
+        if not self._condition_allowed(session, data, user_id):
+            row.state = "cancelled"
+            return None
+        if now >= data["deadline"]:
+            return "The conversation wakeup expired. Report the current state of " + json.dumps(condition, ensure_ascii=False)
+        met, observed = evaluate_condition(session, data["space_id"], condition, project_access.member(user_id), set())
+        if not met:
+            row.received_at = min(now + 30_000, data["deadline"])
+            return None
+        return "The conversation wakeup condition was satisfied. Metadata: " + json.dumps({key: value for key, value in observed.items() if key != "excerpt"}, ensure_ascii=False)
 
     def send_reminders(self) -> None:
         now = int(time.time() * 1000)
@@ -332,16 +386,37 @@ class SoloImRunner:
                 row, _, _, user = records
                 if row.state != REMINDER or row.received_at > now:
                     continue
-                repeat = row.input_json["repeat_seconds"]
+                context = self._condition_context(session, row, user.id, now)
+                if context is None:
+                    continue
+                data = row.input_json
+                repeat = data["repeat_seconds"]
+                if data.get("kind") == "check" and now >= data["deadline"]:
+                    repeat = None
+                    context = "The periodic conversation wakeup expired. Report the current situation."
+                if data.get("kind") == "check":
+                    ongoing = session.scalar(select(cm.SoloImDelivery.id).where(
+                        cm.SoloImDelivery.installation_id == row.installation_id,
+                        cm.SoloImDelivery.input_json["reminder_id"].as_string() == row.id,
+                        cm.SoloImDelivery.state.in_((QUEUED, RUNNING, "sending")),
+                    ).limit(1))
+                    if ongoing:
+                        row.received_at = now + 30_000
+                        continue
                 if repeat:
                     interval = repeat * 1000
                     row.received_at += ((now - row.received_at) // interval + 1) * interval
+                    if data.get("kind") == "check":
+                        row.received_at = min(row.received_at, data["deadline"])
                 if row.input_json.get("run_prompt"):
                     next_id = str(uuid4())
                     session.add(cm.SoloImDelivery(id=next_id, installation_id=row.installation_id, external_id=next_id,
                         received_at=now, state=QUEUED, session_id=row.session_id, route_json=row.route_json,
-                        input_json={"text": row.input_json["text"], "context": "This instruction was scheduled by the user.",
-                                    "server_managed": True, "media": [], "stop": False}))
+                        input_json={"text": row.input_json["text"], "context": context,
+                                    "server_managed": True, "media": [], "stop": False,
+                                    "condition": row.input_json.get("condition"), "space_id": row.input_json.get("space_id"),
+                                    "reminder_id": row.id}))
+                    row.input_json = {**row.input_json, "report_state": "pending"}
                     if not repeat:
                         row.state = "done"
                     continue
@@ -359,11 +434,12 @@ class SoloImRunner:
             except Exception:
                 log.warning("personal IM reminder delivery failed for %s", delivery_id)
             self.record_notice(installation, conversation_id, out, sent)
-            if not repeat:
-                with self.ctx.session() as session:
-                    row = session.get(cm.SoloImDelivery, delivery_id, with_for_update=True)
-                    if row is not None and row.state == "sending":
+            with self.ctx.session() as session:
+                row = session.get(cm.SoloImDelivery, delivery_id, with_for_update=True)
+                if row is not None:
+                    if not repeat and row.state == "sending":
                         row.state = "sent" if sent else "failed"
+                    row.input_json = {**row.input_json, "last_report": out.text, "report_state": "sent" if sent else "failed"}
 
     def tick(self) -> None:
         self.send_reminders()

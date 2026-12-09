@@ -283,6 +283,20 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
     repeat = e.ok(private, "solo_im_reminder_create", {"at": iso_after(120), "text": "重复", "repeat_seconds": 120})
     assert {r["id"] for r in e.ok(private, "solo_im_reminder_list")["reminders"]} == {reminder["id"], repeat["id"]}
     assert e.ok(private, "solo_im_reminder_cancel", {"id": repeat["id"]})["cancelled"] == repeat["id"]
+    condition = e.ok(private, "solo_im_reminder_create", {
+        "at": iso_after(120), "text": "汇报任务进展", "space": e.space,
+        "condition": {"type": "issue", "issue_id": made["id"], "state": "done"},
+    })
+    blocked_condition = e.ok(private, "solo_im_reminder_create", {
+        "at": iso_after(120), "text": "不要在撤权后汇报", "space": e.space,
+        "condition": {"type": "issue", "issue_id": revoked["id"], "state": "done"},
+    })
+    second_space = e.new_space("Other", "other", "OTH")
+    cross_issue = e.ok(private, "issue_create", {"title": "另一个空间的任务", "space": second_space})
+    cross_condition = e.ok(private, "solo_im_reminder_create", {
+        "at": iso_after(120), "text": "汇报另一个空间", "space": second_space,
+        "condition": {"type": "issue", "issue_id": cross_issue["id"], "state": "done"},
+    })
     assert client.post(target + "/finish", headers=user["headers"], json={
         **claim, "text": "已派单", "success": True,
     }).status_code == 200
@@ -294,6 +308,23 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
                 id=run.id, issue_id=issue_id, chat_id=None, status="completed", result_output="测试通过",
             ), "running")
 
+    from awb_cp import models as cm
+
+    with e.h.ctx.session() as session:
+        delivery_id = target.rsplit("/", 1)[-1]
+        conversation_id = session.get(cm.SoloImDelivery, delivery_id).session_id
+    followups = f"{endpoint}/runtime/{conversation_id}/followups"
+    created = client.post(followups, headers=user["headers"], json={
+        "at": iso_after(120), "text": "桌面发起的提醒",
+    })
+    assert created.status_code == 200, created.text
+    desktop_reminder = created.json()["result"]["id"]
+    rows = client.get(followups, headers=user["headers"]).json()["result"]
+    assert any(row["id"] == desktop_reminder and row["status"] == "active" for row in rows)
+    assert client.get(followups, headers=e.bob["headers"]).json()["result"] == []
+    assert client.post(f"{followups}/{desktop_reminder}/cancel", headers=e.bob["headers"]).status_code == 404
+    assert client.post(f"{followups}/{desktop_reminder}/cancel", headers=user["headers"]).status_code == 200
+
     sent.clear()
     complete(made["id"])
     complete(made["id"])
@@ -302,14 +333,27 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
     assert installation_id == installation and (out.chat_type, out.sender_id) == (ce.P2P, "bound-user")
     assert "测试通过" in out.text and made["id"] in out.text
 
+    reminder_runtime.send_reminders()
     with e.h.ctx.session() as session:
+        assert session.get(cm.SoloImDelivery, condition["id"]).state == "im_reminder"
+        session.get(tm.TeamIssue, made["id"]).status = "done"
+        session.get(cm.SoloImDelivery, condition["id"]).received_at = 1
+    reminder_runtime.send_reminders()
+    with e.h.ctx.session() as session:
+        assert session.get(cm.SoloImDelivery, condition["id"]).state == "done"
+        queued = session.scalars(select(cm.SoloImDelivery).where(cm.SoloImDelivery.state == "server_queued")).all()
+        assert len(queued) == 1 and made["id"] in queued[0].input_json["context"]
         session.delete(session.get(tm.TeamMember, (e.space, user["id"])))
+        session.get(cm.SoloImDelivery, blocked_condition["id"]).received_at = 1
+        session.get(tm.TeamIssue, cross_issue["id"]).status = "done"
+        session.get(cm.SoloImDelivery, cross_condition["id"]).received_at = 1
     complete(revoked["id"])
     assert len(sent) == 1
 
-    from awb_cp import models as cm
-
+    reminder_runtime.send_reminders()
     with e.h.ctx.session() as session:
+        assert session.get(cm.SoloImDelivery, blocked_condition["id"]).state == "cancelled"
+        assert session.get(cm.SoloImDelivery, cross_condition["id"]).state == "done"
         session.get(cm.SoloImDelivery, reminder["id"]).received_at = 1
     sent.clear()
     reminder_runtime.send_reminders()
@@ -320,7 +364,8 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
 
 
 @pytest.mark.parametrize("channel_type", ["weaver", "dingtalk"])
-def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, channel_type):
+@pytest.mark.parametrize("question", [False, True])
+def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, channel_type, question):
     from awb_cp.team.core import iso
 
     harness = TeamHarness()
@@ -348,6 +393,16 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
                                               user_id=user["id"], space_id="", created_at=iso()))
 
     approved = False
+    reply_text = "测试工程师" if question else None
+    expected = ({"kind": "ask_user_question", "answers": {"assignee": "测试工程师"}}
+                if question else {"decision": "accept"})
+    request = ({
+        "kind": "ask_user_question",
+        "request": {"params": {"arguments": {"questions": [{"id": "assignee", "question": "改派给谁？"}]}}},
+    } if question else {
+        "kind": "item/commandExecution/requestApproval",
+        "request": {"params": {"command": "pwd", "cwd": "/workspace"}},
+    })
 
     def node(_node_id, method, args):
         nonlocal approved
@@ -357,15 +412,12 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
             assert args["team_token"].startswith("tst_")
             return {"accepted": True}
         if method == "solo_im_turn_reply":
-            assert args["request_id"] == "request-1" and args["response"] == {"decision": "accept"}
+            assert args["request_id"] == "request-1" and args["response"] == expected
             approved = True
             return {"accepted": True}
         assert method == "solo_im_turn_status"
         return {"events": [{"type": "tool_use", "tool": "beatrice_team", "call_id": "1", "content": ""}],
-                "pending": {} if approved else {"request-1": {
-                    "kind": "item/commandExecution/requestApproval",
-                    "request": {"params": {"command": "pwd", "cwd": "/workspace"}},
-                }},
+                "pending": {} if approved else {"request-1": request},
                 "result": {"output": "查到了", "failure_reason": None, "interrupted": False} if approved else None}
 
     harness.node_handler = node
@@ -376,19 +428,19 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
     runtime = harness.ctx.services["solo_im_runtime"]
     for _ in range(4):
         runtime.tick()
-    assert len(sent) == 1 and "等待批准" in sent[0][1].text
+    assert len(sent) == 1 and ("直接在这里回复" if question else "等待批准") in sent[0][1].text
     pending = harness.client.get(endpoint + "/runtime", headers=user["headers"],
                                  params={**device, "active": True}).json()["result"]
     assert len(pending) == 1 and pending[0]["waiting_for_approval"]
     code = runtime.approval_code(pending[0]["id"], "request-1")
     assert router.handle(ce.InboundMessage(
         installation_id=installation, message_id="other-approval", chat_id="direct", chat_type=ce.P2P,
-        sender_id="intruder", text=f"/allow {code}",
+        sender_id="intruder", text=reply_text or f"/allow {code}",
     )).outcome == ce.DROPPED
     assert not approved
     router.handle(ce.InboundMessage(
         installation_id=installation, message_id="correct-approval", chat_id="direct", chat_type=ce.P2P,
-        sender_id="bound-user", text=f"/allow {code}",
+        sender_id="bound-user", text=reply_text or f"/allow {code}",
     ))
     assert not approved
     runtime.tick()
@@ -399,6 +451,7 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
     history = harness.client.get(endpoint + "/runtime", headers=user["headers"], params=device).json()["result"]
     assert len(history) == 1 and history[0]["question"] == "查团队空间" and history[0]["text"] == "查到了"
     assert history[0]["events"][0]["tool"] == "beatrice_team"
+    assert [row["text"] for row in history[0]["answers"]] == ([reply_text] if question else [])
     assert harness.client.get(endpoint + "/runtime", headers=other["headers"], params=device).json()["result"] == []
     assert harness.client.get(endpoint + "/runtime", headers=user["headers"], params={
         **device, "after_time": history[0]["sync_at"], "after_id": history[0]["id"],

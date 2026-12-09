@@ -9,7 +9,7 @@ import time
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
@@ -60,9 +60,10 @@ def _format_reply(session: Session, text: str, user_id: str, *, private: bool) -
     return ISSUE_MENTION.sub(replace, text)
 
 
-def task_followup_origin(session: Session, ctx: TeamContext, user_id: str, session_id: str) -> tm.TeamChannelIssueOrigin:
+def task_followup_origin(session: Session, ctx: TeamContext, user_id: str, session_id: str,
+                         *, require_running: bool = True) -> tm.TeamChannelIssueOrigin:
     """Resolve the reply target from the authenticated turn and its stored inbound route."""
-    rows = session.execute(select(cm.SoloImDelivery).join(
+    query = select(cm.SoloImDelivery).join(
         cm.SoloImConnection, cm.SoloImConnection.installation_id == cm.SoloImDelivery.installation_id,
     ).join(
         tm.TeamChannelInstallation, tm.TeamChannelInstallation.id == cm.SoloImDelivery.installation_id,
@@ -71,12 +72,17 @@ def task_followup_origin(session: Session, ctx: TeamContext, user_id: str, sessi
     ).where(
         cm.SoloImConnection.owner_id == user_id,
         cm.SoloImDelivery.session_id == session_id,
-        cm.SoloImDelivery.state == "running",
         tm.TeamChannelChatBinding.chat_id == session_id,
         tm.TeamChannelChatBinding.chat_type == ce.P2P,
         tm.TeamChannelInstallation.status == "active",
         tm.TeamChannelInstallation.channel_type.in_(ce.active_types(ctx)),
-    ).limit(2)).scalars().all()
+    )
+    if require_running:
+        query = query.where(cm.SoloImDelivery.state == "running").limit(2)
+    else:
+        query = (query.where(cm.SoloImDelivery.state.in_(("running", "sent", "failed")))
+                 .order_by(cm.SoloImDelivery.received_at.desc()).limit(1))
+    rows = session.scalars(query).all()
     if len(rows) != 1:
         raise TeamConflict("请在个人 IM 机器人私聊中请求任务回报。", "solo_im_followup_requires_private_turn")
     route = rows[0].route_json
@@ -216,16 +222,23 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                     help_command = ce.is_help_command(typed)
                     approval = APPROVAL_COMMAND.fullmatch(typed.strip())
                     answer = ANSWER_COMMAND.fullmatch(typed.strip())
-                    if (approval or answer) and msg.chat_type == ce.P2P:
-                        active = None
-                        if route is not None:
-                            active = session.scalar(select(cm.SoloImDelivery).where(
-                                cm.SoloImDelivery.installation_id == inst.id,
-                                cm.SoloImDelivery.session_id == route.chat_id,
-                                cm.SoloImDelivery.state == "running",
-                            ).with_for_update().limit(1))
-                        approval_code = approval.group(2) if approval else answer.group(1)
-                        runtime = active.input_json.get(RUNTIME, {}) if active is not None else {}
+                    active = None
+                    if route is not None and msg.chat_type == ce.P2P and (approval or answer or
+                            (typed.strip() and not typed.strip().startswith("/") and not msg.has_media and not stop and not control)):
+                        active = session.scalar(select(cm.SoloImDelivery).where(
+                            cm.SoloImDelivery.installation_id == inst.id,
+                            cm.SoloImDelivery.session_id == route.chat_id,
+                            cm.SoloImDelivery.state == "running",
+                        ).with_for_update().limit(1))
+                    runtime = active.input_json.get(RUNTIME, {}) if active is not None else {}
+                    questions_pending = [(key, item) for key, item in (runtime.get("pending") or {}).items()
+                                         if item.get("questions")]
+                    plain_answer = not approval and not answer and len(questions_pending) == 1
+                    if (approval or answer or plain_answer) and msg.chat_type == ce.P2P:
+                        if plain_answer:
+                            approval_code = SoloImRunner.approval_code(active.id, questions_pending[0][0])
+                        else:
+                            approval_code = approval.group(2) if approval else answer.group(1)
                         request_id = next((key for key in (runtime.get("pending") or {})
                                            if SoloImRunner.approval_code(active.id, key) == approval_code), None)
                         if request_id is None:
@@ -235,14 +248,35 @@ def handle_inbound(engine: ce.Router, msg: ce.InboundMessage, typed: str, visibl
                         else:
                             pending = runtime["pending"][request_id]
                             questions = pending.get("questions") or []
-                            if answer and questions:
-                                answers = answer.group(2).splitlines() if len(questions) > 1 else [answer.group(2)]
-                                if len(answers) != len(questions) or any(not item.strip() for item in answers):
+                            if plain_answer and typed.strip() == "取消":
+                                active.input_json = {**active.input_json, RUNTIME: {**runtime, "stop_requested": True}}
+                                session.add(cm.SoloImDelivery(
+                                    id=delivery_id, installation_id=inst.id, external_id=message_id,
+                                    received_at=time.time_ns() // 1_000_000, state="done", session_id=active.session_id,
+                                    input_json={"text": typed.strip(), "context": "", "stop": False, "media": []},
+                                    route_json=active.route_json,
+                                ))
+                                reply = "已请求取消这次操作。"
+                            elif (answer or plain_answer) and questions:
+                                answer_text = typed.strip() if plain_answer else answer.group(2)
+                                answers = answer_text.splitlines() if len(questions) > 1 else [answer_text]
+                                if len(answer_text) > 3000:
+                                    reply = "回答最多 3000 字，请缩短后再回复。"
+                                elif len(answers) != len(questions) or any(not item.strip() for item in answers):
                                     reply = f"请按顺序回答 {len(questions)} 个问题，每个答案一行。"
                                 else:
-                                    active.input_json = {**active.input_json, RUNTIME: {**runtime, "decision": {
-                                        "id": request_id, "answers": dict(zip(questions, answers)),
-                                    }}}
+                                    answered_at = time.time_ns() // 1_000_000
+                                    record = {"id": delivery_id, "text": answer_text, "created_at": answered_at}
+                                    active.input_json = {**active.input_json, RUNTIME: {**runtime,
+                                        "decision": {"id": request_id, "answers": dict(zip(questions, answers))},
+                                        "answers": [*runtime.get("answers", [])[-19:], record],
+                                    }}
+                                    session.add(cm.SoloImDelivery(
+                                        id=delivery_id, installation_id=inst.id, external_id=message_id,
+                                        received_at=answered_at, state="done", session_id=active.session_id,
+                                        input_json={"text": answer_text, "context": "", "stop": False, "media": []},
+                                        route_json=active.route_json,
+                                    ))
                                     reply = "已收到回答。"
                             elif approval and not questions:
                                 active.input_json = {**active.input_json, RUNTIME: {**runtime, "decision": {
@@ -532,6 +566,85 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             ).order_by(cm.SoloImDelivery.received_at, cm.SoloImDelivery.id).limit(MAX_QUEUE)).all()
             return ok([{"id": row.id, "session_id": row.session_id, "stop": row.input_json["stop"]} for row in rows])
 
+    def followup_query(user_id: str, session_id: str):
+        return select(cm.SoloImDelivery).join(
+            cm.SoloImConnection, cm.SoloImConnection.installation_id == cm.SoloImDelivery.installation_id,
+        ).where(
+            cm.SoloImConnection.owner_id == user_id,
+            cm.SoloImDelivery.session_id == session_id,
+            cm.SoloImDelivery.input_json["run_prompt"].as_boolean().is_not(None),
+        )
+
+    @router.get(PREFIX + "/runtime/{session_id}/followups")
+    def followups(session_id: UUID, user: dict = Depends(user_dependency_fn)):
+        from awb_cp.solo_im_reminders import REMINDER, _view
+
+        with ctx.session() as session:
+            rows = session.scalars(followup_query(owner(user), str(session_id))
+                                   .order_by(cm.SoloImDelivery.received_at.desc()).limit(100))
+            return ok([{"id": row.id, "title": row.input_json["text"],
+                        "status": "active" if row.state == REMINDER else (
+                            "cancelled" if row.state == "cancelled" else "fired"),
+                        "kind": "condition" if row.input_json.get("condition") else "time",
+                        "next_eval_at": _view(row)["at"], "expires_at": _view(row)["at"],
+                        "last_run_status": {"pending": "queued", "failed": "failed"}.get(
+                            row.input_json.get("report_state")),
+                        "can_retry": bool(row.input_json.get("last_report")),
+                        "report_state": row.input_json.get("report_state"),
+                        }
+                       for row in rows if "repeat_seconds" in row.input_json])
+
+    @router.post(PREFIX + "/runtime/{session_id}/followups")
+    def create_followup(session_id: UUID, args: dict[str, Any] = Body(...),
+                        user: dict = Depends(user_dependency_fn)):
+        from awb_cp.solo_im_reminders import call
+
+        with ctx.session() as session:
+            return ok(call(ctx, session, owner(user), str(session_id), "solo_im_reminder_create", args,
+                           require_running=False))
+
+    @router.post(PREFIX + "/runtime/{session_id}/followups/{followup_id}/cancel")
+    def cancel_followup(session_id: UUID, followup_id: UUID, user: dict = Depends(user_dependency_fn)):
+        from awb_cp.solo_im_reminders import REMINDER
+
+        with ctx.session() as session:
+            row = session.scalar(followup_query(owner(user), str(session_id)).where(
+                cm.SoloImDelivery.id == str(followup_id), cm.SoloImDelivery.state == REMINDER,
+            ).with_for_update())
+            if row is None or "repeat_seconds" not in row.input_json:
+                raise TeamNotFound("找不到待发送的跟进。", "solo_im_reminder_not_found")
+            row.state = "cancelled"
+        return ok({"cancelled": True})
+
+    @router.post(PREFIX + "/runtime/{session_id}/followups/{followup_id}/retry")
+    def retry_followup(session_id: UUID, followup_id: UUID, user: dict = Depends(user_dependency_fn)):
+        user_id = owner(user)
+        with ctx.session() as session:
+            row = session.scalar(followup_query(user_id, str(session_id)).where(
+                cm.SoloImDelivery.id == str(followup_id),
+            ).with_for_update())
+            if (row is None or row.state == "cancelled" or row.input_json.get("report_state") != "failed"
+                    or not row.input_json.get("last_report")):
+                raise TeamNotFound("找不到可重试的回报。", "solo_im_reminder_not_found")
+            records = runtime_runner._records(session, row.id)
+            if records is None or not runtime_runner._condition_allowed(session, row.input_json, user_id):
+                raise TeamForbidden("目前无法访问这条跟进。", "solo_im_followup_revoked")
+            out = ce.OutboundMessage(**row.route_json, text=row.input_json["last_report"], result="chat")
+            installation = row.installation_id
+            row.input_json = {**row.input_json, "report_state": "pending"}
+        sent = False
+        try:
+            engine.supervisor.send(installation, out)
+            sent = True
+        except Exception:
+            raise TeamError("回报未能发回私聊，请稍后重试。", "solo_im_followup_send_failed", status=502) from None
+        finally:
+            with ctx.session() as session:
+                row = session.get(cm.SoloImDelivery, str(followup_id), with_for_update=True)
+                if row is not None:
+                    row.input_json = {**row.input_json, "report_state": "sent" if sent else "failed"}
+        return ok({"sent": sent})
+
     @router.get(PREFIX + "/runtime")
     def runtime_history(device_id: DeviceId, after_time: int = 0, after_id: str = "",
                         active: bool = False, user: dict = Depends(user_dependency_fn)):
@@ -559,7 +672,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                     "question": row.input_json["text"], "delivery_state": row.state,
                     "server_managed": row.input_json.get("server_managed", False),
                     "text": rt.get("text") or "", "events": rt.get("events") or [],
-                    "failure_reason": rt.get("failure_reason"),
+                    "failure_reason": rt.get("failure_reason"), "answers": rt.get("answers") or [],
                     "sync_at": rt.get("sync_at") or row.received_at + 1,
                     "waiting_for_approval": bool(rt.get("pending")),
                     **{key: rt[key] for key in ("channel_type", "working_dir", "engine", "model", "effort", "permission_mode")},

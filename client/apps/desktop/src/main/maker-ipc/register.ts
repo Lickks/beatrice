@@ -12935,6 +12935,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             role: 'user', agentKind, content: JSON.stringify(buildPersistedUserContent(record.question, [])),
             createdAt: record.received_at,
           }).onConflictDoNothing().returning() : [];
+          const answers = record.answers ?? [];
+          assertCurrent();
+          const answerRows = answers.length ? await db.insert(messages).values(answers.map(answer => ({
+            id: createId(), clientId: `im-runtime:${answer.id}:answer`, sessionId: record.session_id,
+            role: 'user' as const, agentKind, content: JSON.stringify(buildPersistedUserContent(answer.text, [])),
+            createdAt: answer.created_at,
+          }))).onConflictDoNothing().returning() : [];
           const assistantId = `im-runtime:${record.id}:assistant`;
           const content = JSON.stringify(progress + record.text + status);
           const previous = await db.select().from(messages).where(and(
@@ -12949,7 +12956,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             set: { content, createdAt: record.sync_at },
           }).returning();
           assertCurrent();
-          for (const inserted of [...userMessage, ...agentMessage]) {
+          for (const inserted of [...userMessage, ...answerRows, ...agentMessage]) {
             broadcastMessageRow(record.session_id, messageToCamel(inserted));
           }
         });
@@ -13026,7 +13033,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const fileInstructions = input.channel_type === 'weaver'
         ? '[渠道说明] 如需给用户发送项目里的文件，请在答复中用 [文件名](xdt-file:///文件绝对路径) 引用它。此说明由 Beatrice 添加。'
         : '';
-      const prompt = [input.context, input.text, fileInstructions].filter(Boolean).join('\n\n');
+      const imInstructions = '[渠道说明] 用户从聊天工具与你对话，只能收到这一轮结束后的正文。需要补充信息或确认意图时，请用普通文字问，并结束这一轮等待对方回复。不要调用只在桌面上可见的提问或计划审批工具。此说明由 Beatrice 添加。';
+      const prompt = [imInstructions, input.context, input.text, fileInstructions].filter(Boolean).join('\n\n');
       const content = [
         ...(prompt ? [{ type: 'text', text: prompt }] : []),
         ...input.attachments.map(file => ({

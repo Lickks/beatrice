@@ -52,7 +52,7 @@ def _seconds(value: Any, name: str, lo: int, hi: int) -> int:
     return value
 
 
-def _schedule(args: dict[str, Any], now: datetime) -> tuple[str, str, str, int | None]:
+def normalize_schedule(args: dict[str, Any], now: datetime) -> tuple[str, str, str, int | None]:
     choices = sum(args.get(k) is not None for k in ("condition", "at", "after_seconds", "interval_seconds"))
     if choices != 1:
         raise _invalid("choose a condition, a reminder time or a check interval")
@@ -94,8 +94,8 @@ def _watched_run(session: Session, chat: tm.TeamChat, requester: str, run_id: st
     return run
 
 
-def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: RunIdentity,
-               value: Any, now: datetime) -> dict[str, Any]:
+def normalize_condition(session: Session, ctx: TeamContext, ident: RunIdentity,
+                        value: Any, now: datetime, *, chat: tm.TeamChat | None = None) -> dict[str, Any]:
     from awb_cp.team.tools import _issue
 
     if not isinstance(value, dict):
@@ -104,7 +104,14 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
     kind = value.get("type")
     if kind == "run":
         run_id = _str(value.get("run_id"), "run_id", 64, required=True)
-        if _watched_run(session, chat, ident.originator_user_id or "", run_id, principals) is None or run_id == ident.run_id:
+        if chat is not None:
+            run = _watched_run(session, chat, ident.originator_user_id or "", run_id, principals)
+        else:
+            run = session.get(tm.TeamRun, run_id)
+            if (run is None or run.space_id != ident.space_id or run.issue_id is None
+                    or not access.allows_run(session, run, principals)):
+                run = None
+        if run is None or run_id == ident.run_id:
             raise _invalid("choose a known run other than the current run")
         return {"type": kind, "run_id": run_id}
     if kind == "pull_request":
@@ -117,13 +124,13 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
             repo = _str(value.get("repo"), "repo", 512, required=True)
             number = _seconds(value.get("number"), "number", 1, 2**31 - 1)
             matches = [row for row in session.scalars(select(tm.TeamPullRequest).where(
-                tm.TeamPullRequest.space_id == chat.space_id, tm.TeamPullRequest.repo == repo,
+                tm.TeamPullRequest.space_id == ident.space_id, tm.TeamPullRequest.repo == repo,
                 tm.TeamPullRequest.number == number,
             )) if pull_request_visible(session, row, principals)]
             if len(matches) != 1:
                 raise _invalid("choose a unique synced pull request using pull_request_id")
             pr = matches[0]
-        require_pull_request(session, pr, chat.space_id, principals)
+        require_pull_request(session, pr, ident.space_id, principals)
         if pr.provider == "github" and event == "checks_finished":
             from awb_cp.team.github_vcs import can_refresh
 
@@ -145,7 +152,7 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
             condition["state"] = state
         else:
             status = _str(status, "status", 64, required=True)
-            if status_category(session, chat.space_id, status) is None:
+            if status_category(session, ident.space_id, status) is None:
                 raise _invalid("unknown issue status")
             condition["status"] = status
     elif kind == "children_done" and value.get("stage") is not None:
@@ -153,7 +160,7 @@ def _normalize(session: Session, ctx: TeamContext, chat: tm.TeamChat, ident: Run
     elif kind == "issue_reply":
         author = _str(value.get("author_id"), "author_id", 64)
         if author:
-            require_member(session, chat.space_id, author)
+            require_member(session, ident.space_id, author)
         condition.update(author_id=author, since=iso(now))
     return condition
 
@@ -164,9 +171,8 @@ def _pr_check(pr: tm.TeamPullRequest) -> str:
     return ""
 
 
-def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
-               principals: access.Principals, project_ids: set[str]) -> tuple[bool, dict[str, Any]]:
-    c = row.condition_json or {}
+def evaluate_condition(session: Session, space_id: str, c: dict[str, Any],
+                       principals: access.Principals, project_ids: set[str]) -> tuple[bool, dict[str, Any]]:
     kind = c["type"]
     if kind == "run":
         run = session.get(tm.TeamRun, c["run_id"])
@@ -191,7 +197,7 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
         return status in TERMINAL, {"run_id": c["run_id"], "status": status}
     if kind == "pull_request":
         pr = session.get(tm.TeamPullRequest, c["pull_request_id"])
-        if pr is None or pr.space_id != chat.space_id:
+        if pr is None or pr.space_id != space_id:
             return False, {}
         from awb_cp.team.github_vcs import can_refresh
 
@@ -203,7 +209,7 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
                event != "checks_finished" else bool(checks and checks != c["baseline"]))
         return met, {"repo": pr.repo, "number": pr.number, "state": pr.state, "checks": pr.ci_state}
     issue = session.get(tm.TeamIssue, c["issue_id"])
-    if issue is None or issue.space_id != chat.space_id:
+    if issue is None or issue.space_id != space_id:
         return True, {"issue_id": c["issue_id"], "deleted": True}
     if kind == "issue":
         actual = issue.status
@@ -213,8 +219,8 @@ def _condition(session: Session, chat: tm.TeamChat, row: tm.TeamChatWakeup,
         return (actual == c["status"] if "status" in c else met[c["state"]]), {"issue_id": issue.id, "status": actual}
     if kind == "children_done":
         query = select(tm.TeamIssue.stage, tm.TeamIssue.status, tm.TeamIssue.project_id).where(
-            tm.TeamIssue.space_id == chat.space_id, tm.TeamIssue.parent_id == issue.id,
-            access.project_reference(chat.space_id, tm.TeamIssue.project_id, principals),
+            tm.TeamIssue.space_id == space_id, tm.TeamIssue.parent_id == issue.id,
+            access.project_reference(space_id, tm.TeamIssue.project_id, principals),
         )
         stage = c.get("stage")
         if stage is not None:
@@ -344,8 +350,8 @@ class ChatWakeups:
         now = now_dt()
         title = _str(args.get("title"), "title", 120, required=True)
         instruction = _str(args.get("instruction"), "instruction", 4000, required=True)
-        kind, next_at, expires_at, interval = _schedule(args, now)
-        condition = _normalize(session, self.ctx, chat, ident, args["condition"], now) if kind == "condition" else None
+        kind, next_at, expires_at, interval = normalize_schedule(args, now)
+        condition = normalize_condition(session, self.ctx, ident, args["condition"], now, chat=chat) if kind == "condition" else None
         if row is None:
             # Serialize per-requester capacity checks across their conversations.
             session.scalar(select(tm.TeamSpace.id).where(tm.TeamSpace.id == chat.space_id).with_for_update())
@@ -457,6 +463,10 @@ class ChatWakeups:
         now = now_dt()
         changed = self.ctx.jobs.take_keys("chat-wakeups")
         with self.ctx.session() as session:
+            if changed:
+                from awb_cp.solo_im_reminders import wake_matching_conditions
+
+                wake_matching_conditions(session, changed, int(now.timestamp() * 1000))
             W = tm.TeamChatWakeup
             forced = set(self._changed_conditions(session, changed))
             due = session.execute(select(W.id, W.chat_id).where(
@@ -506,7 +516,7 @@ class ChatWakeups:
             if now >= deadline or (row.kind == "check" and row.check_count >= MAX_CHECKS):
                 reason = "expired"
             elif row.kind == "condition":
-                met, observed = _condition(session, chat, row, principals, project_ids)
+                met, observed = evaluate_condition(session, chat.space_id, row.condition_json or {}, principals, project_ids)
                 if not met:
                     row.next_eval_at = iso(deadline)
                     return

@@ -1,4 +1,5 @@
 // Modified by the Beatrice project.
+import { ChatWakeupsPanel } from '../team/chat/ChatWakeupsPanel';
 import { isDialogueSession } from '@/lib/sessionKind';
 import { findErrorTailMessage } from '@/lib/errorTailMessage';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
@@ -5119,6 +5120,9 @@ export function CCAgentSessionView({
                     {awbWorkspaceReadOnlyMessage}
                   </div>
                 ) : null}
+                {sessionId && (session?.source === 'dingtalk' || session?.source === 'weaver') && (
+                  <ChatWakeupsPanel chatId={sessionId} archived={session.status === 'archived'} personalIm />
+                )}
                 <ChatInput
                   onSend={handleSend}
                   modelPickerOpenRequest={modelPickerOpenRequest}
