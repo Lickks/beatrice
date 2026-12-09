@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from awb_cp.team import channel_engine as ce, models as tm
 from awb_cp.team.channels import redeem_binding
-from awb_cp.team.core import TeamError, iso_after, sha256_hex
+from awb_cp.team.core import TeamError, iso_after, parse_iso, sha256_hex
 from team_harness import TeamHarness
 
 import pytest
@@ -230,6 +230,8 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
 def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_type):
     from types import SimpleNamespace
 
+    from awb_common.solo_im_prompt import FOLLOWUP_INSTRUCTIONS
+
     from awb_cp.team.core import iso
     from test_team_solo_tools import SoloEnv
 
@@ -258,31 +260,53 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
         session.add(tm.TeamChannelUserBinding(installation_id=installation, external_user_id="bound-user",
                                               user_id=user["id"], space_id="", created_at=iso()))
 
-    def start(message_id, chat_type):
+    def start(message_id, chat_type, text="做完告诉我"):
         assert router.handle(ce.InboundMessage(
             installation_id=installation, message_id=message_id, chat_id=chat_type,
-            chat_type=chat_type, addressed_to_bot=chat_type == ce.GROUP, sender_id="bound-user", text="做完告诉我",
+            chat_type=chat_type, addressed_to_bot=chat_type == ce.GROUP, sender_id="bound-user", text=text,
+            context="这轮的聊天上下文",
         )).outcome == ce.INGESTED
         offer, = client.post(endpoint + "/poll", headers=user["headers"], json=device).json()["result"]
         target = f"{endpoint}/deliveries/{offer['id']}"
         claim = {**device, "claim_id": offer["id"]}
-        for action in ("claim", "start"):
-            response = client.post(target + "/" + action, headers=user["headers"], json=claim)
-            assert response.status_code == 200, response.text
-        return e.solo_token(session_id=offer["session_id"]), target, claim
+        response = client.post(target + "/claim", headers=user["headers"], json=claim)
+        assert response.status_code == 200, response.text
+        delivery = response.json()["result"]
+        assert delivery["text"] == text and delivery["context"].endswith("这轮的聊天上下文")
+        assert (FOLLOWUP_INSTRUCTIONS in delivery["context"]) == (chat_type == ce.P2P)
+        assert client.post(target + "/start", headers=user["headers"], json=claim).status_code == 200
+        return e.solo_token(session_id=offer["session_id"]), target, claim, offer["session_id"]
 
-    group, _, _ = start("group", ce.GROUP)
+    group, _, _, _ = start("group", ce.GROUP)
     assert group is None
     args = {"title": "接入 LDAP", "assignee": "Eve", "notify_in_im": True}
 
-    private, target, claim = start("direct", ce.P2P)
+    _, old_target, old_claim, old_session = start("direct-before-upgrade", ce.P2P)
+    assert client.post(old_target + "/finish", headers=user["headers"], json={
+        **old_claim, "text": "旧会话中的上一次回复", "success": True,
+    }).status_code == 200
+    # An existing desktop-delivered chat remains in the same conversation after the server runtime is enabled.
+    e.h.ctx.services["solo_im_runtime"] = reminder_runtime
+    private, target, claim, conversation_id = start(
+        "direct-continued", ce.P2P, "任务下次进入待验收时在这里告诉我，最多等一小时",
+    )
+    assert conversation_id == old_session
     made = e.ok(private, "issue_create", args)
     assert made["notify_in_im"] is True and made["assignee_id"] == e.emp
     revoked = e.ok(private, "issue_create", {**args, "title": "已撤权项目任务"})
     reminder = e.ok(private, "solo_im_reminder_create", {"at": iso_after(120), "text": "记得检查 LDAP"})
-    repeat = e.ok(private, "solo_im_reminder_create", {"at": iso_after(120), "text": "重复", "repeat_seconds": 120})
-    assert {r["id"] for r in e.ok(private, "solo_im_reminder_list")["reminders"]} == {reminder["id"], repeat["id"]}
-    assert e.ok(private, "solo_im_reminder_cancel", {"id": repeat["id"]})["cancelled"] == repeat["id"]
+    rejected_repeat = e.call(private, "solo_im_reminder_create", {
+        "at": iso_after(120), "text": "每三分钟查任务状态", "repeat_seconds": 180, "run_prompt": True,
+    })
+    assert rejected_repeat.status_code == 400
+    assert rejected_repeat.json()["code"] == "solo_im_repeat_requires_schedule"
+    assert {r["id"] for r in e.ok(private, "solo_im_reminder_list")["reminders"]} == {reminder["id"]}
+    check = e.ok(private, "solo_im_reminder_create", {
+        "interval_seconds": 600, "expires_in_seconds": 3600, "text": "限时定期检查",
+    })
+    assert check["kind"] == "check" and check["repeat_seconds"] == 600
+    assert (parse_iso(check["expires_at"]) - parse_iso(check["at"])).total_seconds() == 3000
+    assert e.ok(private, "solo_im_reminder_cancel", {"id": check["id"]})["cancelled"] == check["id"]
     condition = e.ok(private, "solo_im_reminder_create", {
         "at": iso_after(120), "text": "汇报任务进展", "space": e.space,
         "condition": {"type": "issue", "issue_id": made["id"], "state": "done"},
@@ -301,10 +325,11 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
     assert denied.status_code == 400 and denied.json()["code"] == "solo_im_employee_wakeup_intent_required"
     assert e.ok(private, "issue_wakeup_list", {"issue_id": watched["id"]}) == []
     next_review = e.ok(private, "solo_im_reminder_create", {
-        "text": "再次进入待验收时在这个私聊告诉我", "space": e.space,
+        "text": "再次进入待验收时在这个私聊告诉我", "space": e.space, "expires_in_seconds": 3600,
         "condition": {"type": "issue", "issue_id": watched["id"], "state": "in_review", "next_transition": True},
     })
     assert next_review["reply_target"] == "current_private_chat" and next_review["kind"] == "condition"
+    assert (parse_iso(next_review["expires_at"]) - parse_iso(next_review["at"])).total_seconds() == 3600
     explicit = e.ok(private, "issue_wakeup_create", {
         **task_wakeup, "issue_id": revoked["id"], "employee_id": "Eve", "wake_employee": True,
         "instruction": "到时由 Eve 跟进任务", "until_status": "blocked",
@@ -334,9 +359,6 @@ def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_
 
     from awb_cp import models as cm
 
-    with e.h.ctx.session() as session:
-        delivery_id = target.rsplit("/", 1)[-1]
-        conversation_id = session.get(cm.SoloImDelivery, delivery_id).session_id
     followups = f"{endpoint}/runtime/{conversation_id}/followups"
     created = client.post(followups, headers=user["headers"], json={
         "at": iso_after(120), "text": "桌面发起的提醒",

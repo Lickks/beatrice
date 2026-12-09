@@ -358,7 +358,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '在 IM 机器人首页选平台进入连接页，可在机器人详情选项目。项目与模型按项目设置模型、推理强度和权限，两个平台共用，未指定项目时使用对话行。未单独设置权限时，新开的 IM 会话默认使用完全访问。钉钉首次私聊会收到关联账号链接，用连接机器人的 Beatrice 账号登录。泛微从机器人详情复制绑定消息发到私聊。绑定链接及绑定消息的有效期均为 15 分钟。只有已关联的本人能触发，群里会公开回复。/new、/clear 开新上下文，/stop 停止当前回复。',
       '个人 IM 新开的 AWB 项目私聊由执行节点运行，支持 Claude Code 和 Codex。客户端的个人对话显示处理过程、回复和回传状态。等待权限时可以在原私聊用回执中的 /allow 或 /deny 作一次性审批。群聊不供给团队空间工具。SSH 项目和已有桌面会话由绑定设备处理。',
       '个人 IM 私聊的团队任务引用沿用 mention://issue，Beatrice 会按绑定账号的访问权限转换为任务链接。用户要求任务跑完后回报时，创建任务的 issue_create 传 notify_in_im=true，服务端会把首次运行的结果发回当前私聊。',
-      '个人 IM 用 solo_im_reminder_create / list / cancel 管理原私聊的对话跟进。支持到点提醒、有限期定期检查，或指定团队空间与任务状态、评论、子任务、运行、合并请求条件。任务下次进入指定状态用 condition.next_transition=true。当前私聊需要回报时用对话跟进。明确要求届时运行某个数字员工时，才用 issue_wakeup_create，并传该员工与 wake_employee=true。',
+      '个人 IM 用 solo_im_reminder_create / list / cancel 管理原私聊的对话跟进。支持到点提醒、有限期定期检查，或指定团队空间与任务状态、评论、子任务、运行、合并请求条件。任务下次进入指定状态用 condition.next_transition=true，等待时长用 expires_in_seconds。状态由服务端监控，用户明确要求定期检查时才用 interval_seconds。明确要求届时运行某个数字员工时，才用 issue_wakeup_create，并传该员工与 wake_employee=true。',
       '泛微回复可用 [文件名](xdt-file:///项目内绝对路径) 发送项目文件，单个不超过 5 MiB，每轮最多四个。凭证在桌面设置中填写。用 beatrice_team 的 solo_im_list 查询本人的连接状态。',
     ].join('\n'),
   },

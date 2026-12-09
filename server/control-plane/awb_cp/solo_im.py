@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from awb_common.solo_im_prompt import FOLLOWUP_INSTRUCTIONS
+
 from awb_cp import models as cm
 from awb_cp.solo_im_runner import QUEUED as RUNTIME_QUEUED, RUNTIME, SoloImRunner
 from awb_cp.team import channel_engine as ce, channels, issues, models as tm, project_access
@@ -696,7 +698,13 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                 "working_dir": connection.working_dir, "engine": connection.engine,
                 "model": (inst.config_json or {}).get("solo_model"), "permission_mode": DEFAULT_PERMISSION_MODE, "effort": None,
             }
-            return ok({"session_id": row.session_id, "channel_type": inst.channel_type, **routing, **row.input_json})
+            payload = {"session_id": row.session_id, "channel_type": inst.channel_type, **routing, **row.input_json}
+            # Desktop IM turns supply context to the model. With user text, only that text appears in history.
+            if row.route_json["chat_type"] == ce.P2P and payload["text"] and not payload["stop"]:
+                payload["context"] = "\n\n".join(filter(None, (
+                    "[Beatrice personal IM] " + FOLLOWUP_INSTRUCTIONS, payload["context"],
+                )))
+            return ok(payload)
 
     @router.post(PREFIX + "/deliveries/{delivery_id}/defer")
     def defer(delivery_id: UUID, body: Claim, user: dict = Depends(user_dependency_fn)):

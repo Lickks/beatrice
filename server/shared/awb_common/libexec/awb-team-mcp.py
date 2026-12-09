@@ -73,7 +73,8 @@ if SOLO:
         " In a personal IM private chat, set issue_create.notify_in_im when the user asks to get the outcome there."
         ' In a personal IM private chat, "tell me here when DEMO-42 enters review" (进待验收时在这里告诉我) '
         ' is a conversation wakeup. Discover solo_im_reminder_create under wakeup and pass space, condition and text.'
-        ' Use condition.next_transition=true if the user asks for the next entry into a task status.'
+        ' Use condition.next_transition=true for the next entry and expires_in_seconds for a relative deadline.'
+        ' The server watches task changes. Polling is for explicitly requested periodic checks.'
         ' Use issue_wakeup_create only when the user explicitly asks to start a digital employee on the task.'
         ' A task’s assignee is not the recipient of a personal reminder.'
         " A team space owner can grant or revoke standing full employee workspace access for an administrator "

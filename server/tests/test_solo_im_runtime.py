@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from awb_common.node_ops import NodeOpsError
+from awb_common.solo_im_prompt import FOLLOWUP_INSTRUCTIONS
 from awb_node.team import solo_im_turns
 from awb_node.team.engines import TurnResult
 
@@ -91,6 +92,7 @@ def test_node_personal_turn_is_scoped_to_operator_and_resumes(monkeypatch, tmp_p
     assert attested == [(user, conversation), (user, conversation)]
     assert len(created) == 1 and len(bindings) == 2
     assert [request.resume_id for request in requests] == [None, "native"]
+    assert all(FOLLOWUP_INSTRUCTIONS in request.brief for request in requests)
     assert all(request.permission_mode == "ask" for request in requests)
     assert all(("pathToClaudeCodeExecutable" in request.extra_options) == (engine == "claude")
                for request in requests)

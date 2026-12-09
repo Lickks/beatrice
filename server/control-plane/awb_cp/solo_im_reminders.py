@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -10,27 +9,28 @@ from uuid import uuid4
 from sqlalchemy import func, or_, select, update
 
 from awb_cp import models as cm
-from awb_cp.team.chat_wakeups import INPUT
-from awb_cp.team.core import TeamError, TeamNotFound, iso, now_dt
+from awb_cp.team.chat_wakeups import INPUT, MAX_PER_CHAT, MAX_PER_REQUESTER, normalize_condition, normalize_schedule
+from awb_cp.team.core import TeamError, TeamNotFound, iso, now_dt, parse_iso
 
 REMINDER = "im_reminder"
-MIN_REPEAT_SECONDS = 60
-MAX_DELAY_SECONDS = 30 * 86400
 
 TOOL_NAMES = frozenset({"solo_im_reminder_create", "solo_im_reminder_list", "solo_im_reminder_cancel",
                         "solo_im_reminder_checkin"})
 TOOLS = (
     {"name": "solo_im_reminder_create", "category": "wakeup",
      "description": "Schedule a follow-up that reports to the user in this personal IM private chat, even when "
-                    "the desktop is offline. For 'tell me here when DEMO-42 enters review', pass its space, "
-                    "condition and text. The task's assignee is never started by this rule. "
-                    "For a time-only reminder that should perform work or read fresh data, set run_prompt=true. "
-                    "For a newly assigned task's outcome use issue_create.notify_in_im.",
+                    "the desktop is offline. Choose a trigger: condition for a task or run event, at for one "
+                    "reminder, or interval_seconds for an explicitly requested periodic check. Task status "
+                    "conditions are evaluated by the server and do not start the assignee. For its next entry "
+                    "into a status, use condition.next_transition=true. For a one-time reminder that should do work "
+                    "or read fresh data, set run_prompt=true. For a new task's outcome use issue_create.notify_in_im.",
      "input_schema": {"type": "object", "properties": {
          "at": {"type": "string", "description": "ISO 8601 date and time with UTC offset. Resolve the user's timezone first."},
          "text": {"type": "string", "maxLength": 3000},
-         "interval_seconds": {"type": "integer", "description": "Bounded periodic check, with the same limits as Team."},
-         "expires_at": {"type": "string", "description": "Optional deadline for a condition or periodic check."},
+         "interval_seconds": {**INPUT["interval_seconds"], "description": "Only for an explicitly requested periodic check."},
+         "expires_at": {**INPUT["expires_at"], "description": "Deadline for a condition or periodic check."},
+         "expires_in_seconds": {**INPUT["expires_in_seconds"], "description": "Wait this many seconds from now. "
+                                "Use this or expires_at to set the deadline for a condition or periodic check."},
          "run_prompt": {"type": "boolean", "description": "Run an instruction instead of sending the text verbatim."},
          "space": {"type": "string", "description": "Team space id, slug, or name for a condition."},
          "condition": {**INPUT["condition"], "description": "Conversation trigger. For task status use issue_id and "
@@ -118,58 +118,39 @@ def call(ctx, session, user_id: str, conversation_id: str, name: str, args: dict
             raise TeamNotFound("找不到当前私聊中待发送的提醒。", "solo_im_reminder_not_found")
         row.state = "cancelled"
         return {"cancelled": row.id}
-    if set(args) - {"at", "text", "repeat_seconds", "run_prompt", "condition", "space", "interval_seconds", "expires_at"}:
+    if "repeat_seconds" in args:
+        raise TeamError(
+            "跟进任务状态请传 space、condition 和等待期限。定期检查请传 interval_seconds 和等待期限。",
+            "solo_im_repeat_requires_schedule",
+        )
+    if set(args) - {"text", "run_prompt", "space", "at", "condition", "interval_seconds", "expires_at",
+                    "expires_in_seconds"}:
         raise TeamError("unknown reminder arguments", "INVALID_ARGS")
     content = args.get("text")
-    raw_at = args.get("at")
-    repeat = args.get("repeat_seconds")
+    if not isinstance(content, str) or not (0 < len(content.strip()) <= 3000):
+        raise TeamError("提醒内容必须为 1 至 3000 字。", "INVALID_ARGS")
     run_prompt = args.get("run_prompt", False)
-    if not isinstance(run_prompt, bool):
+    if type(run_prompt) is not bool:
         raise TeamError("run_prompt must be a boolean", "INVALID_ARGS")
-    condition = None
-    space_id = None
-    kind = None
-    next_at = None
-    expires_at = None
-    if "condition" in args or "interval_seconds" in args:
-        from awb_cp.team.chat_wakeups import normalize_schedule
-
-        if repeat is not None:
-            raise TeamError("请选择一种跟进规则。", "INVALID_ARGS")
-        schedule = {key: args[key] for key in ("condition", "interval_seconds", "expires_at") if key in args}
-        if "condition" in args and raw_at is not None and "expires_at" not in schedule:
-            schedule["expires_at"] = raw_at
-        kind, next_at, expires_at, repeat = normalize_schedule(schedule, now_dt())
-        raw_at = expires_at
-        run_prompt = True
-    if "condition" in args:
-        from awb_cp.team.chat_wakeups import MAX_WAIT_SECONDS, normalize_condition
+    schedule = {key: args[key] for key in ("condition", "at", "interval_seconds", "expires_at", "expires_in_seconds")
+                if key in args}
+    if (schedule.get("condition") is not None and schedule.get("at") is not None
+            and schedule.get("expires_at") is None and schedule.get("expires_in_seconds") is None):
+        schedule["expires_at"] = schedule.pop("at")
+    now = now_dt()
+    kind, next_at, expires_at, repeat = normalize_schedule(schedule, now)
+    run_prompt = run_prompt or kind != "time"
+    condition, space_id = None, None
+    if kind == "condition":
         from awb_cp.team.solo_tokens import identity
 
-        if repeat is not None:
-            raise TeamError("条件唤醒无需重复间隔。", "INVALID_ARGS")
         ident = identity(session, user_id, {"space": args.get("space")})
         space_id = ident.space_id
-        condition = normalize_condition(session, ctx, ident, args["condition"], now_dt())
-        run_prompt = True
+        condition = normalize_condition(session, ctx, ident, args["condition"], now)
     if run_prompt:
         connection = session.get(cm.SoloImConnection, origin.installation_id)
         if not connection.working_dir.startswith("awb://"):
             raise TeamError("定时运行需要使用 AWB 项目。", "solo_im_reminder_workspace_required")
-    if not isinstance(content, str) or not (0 < len(content.strip()) <= 3000):
-        raise TeamError("提醒内容必须为 1 至 3000 字。", "INVALID_ARGS")
-    try:
-        if not isinstance(raw_at, str) or len(raw_at) > 48:
-            raise ValueError()
-        due = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
-        limit = MAX_WAIT_SECONDS if condition is not None else MAX_DELAY_SECONDS
-        if due.tzinfo is None or not 0 < due.timestamp() - time.time() <= limit:
-            raise ValueError()
-    except (ValueError, OverflowError, OSError) as exc:
-        raise TeamError("请提供有效的未来时间，条件唤醒最长等待 7 天，时间提醒最长等待 30 天。", "INVALID_ARGS") from exc
-    if repeat is not None and (type(repeat) is not int or not MIN_REPEAT_SECONDS <= repeat <= MAX_DELAY_SECONDS):
-        raise TeamError("重复间隔须为 60 至 2592000 秒。", "INVALID_ARGS")
-    from awb_cp.team.chat_wakeups import MAX_PER_CHAT, MAX_PER_REQUESTER
 
     session.get(cm.User, user_id, with_for_update=True)
     active = select(func.count()).select_from(cm.SoloImDelivery).join(
@@ -180,11 +161,10 @@ def call(ctx, session, user_id: str, conversation_id: str, name: str, args: dict
         raise TeamError("待处理的跟进已满，请取消旧跟进后再试。", "solo_im_reminder_limit")
     reminder_id = str(uuid4())
     row = cm.SoloImDelivery(id=reminder_id, installation_id=origin.installation_id, external_id=reminder_id,
-        received_at=int(datetime.fromisoformat(next_at.replace("Z", "+00:00")).timestamp() * 1000)
-                    if next_at else int(due.timestamp() * 1000),
+        received_at=int(parse_iso(next_at).timestamp() * 1000),
         state=REMINDER, session_id=conversation_id,
         input_json={"text": content.strip(), "repeat_seconds": repeat, "run_prompt": run_prompt,
-                    "condition": condition, "space_id": space_id, "deadline": int(due.timestamp() * 1000),
+                    "condition": condition, "space_id": space_id, "deadline": int(parse_iso(expires_at).timestamp() * 1000),
                     "kind": kind,
                     "media": [], "stop": False},
         route_json={"chat_id": origin.external_chat_id, "thread_id": origin.thread_id, "reply_to": "",
