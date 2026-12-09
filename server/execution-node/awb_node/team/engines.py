@@ -51,6 +51,13 @@ IDLE_WATCHDOG_SEC = 2 * 3600
 IDLE_WATCHDOG = "idle_watchdog"
 
 
+def claude_executable_options() -> dict[str, str]:
+    """Point the bundled SDK at the Claude CLI installed by the execution node."""
+    from awb_common.engine.models import _resolve_absolute
+
+    return {"pathToClaudeCodeExecutable": _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"}
+
+
 class TurnSink(Protocol):
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
                 input: Any = None, output: str = "") -> None: ...

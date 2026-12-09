@@ -2354,10 +2354,9 @@ class TeamRunner:
 
     @staticmethod
     def _claude_options() -> dict[str, Any]:
-        # 打包进 cc-mgr 的 SDK 找不到本平台的 claude 原生 CLI，要显式给路径（桌面同样从 agent_capabilities 取）
-        from awb_common.engine.models import _resolve_absolute
+        from awb_node.team.engines import claude_executable_options
 
-        return {"pathToClaudeCodeExecutable": _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"}
+        return claude_executable_options()
 
     def resolve_model(self, op: Any, engine: str, model: str) -> str:
         """没选模型用 Server 模型目录给这个引擎的默认（按它的模型分组过滤）；选了但整份目录里都没有（下架、隐藏、

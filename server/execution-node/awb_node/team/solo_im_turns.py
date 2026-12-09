@@ -15,7 +15,7 @@ from awb_common.engine.models import list_models
 from awb_common.node_ops import NodeOpsError
 from awb_common.store.types import AuthContext
 from awb_node.team.employee_ops import node_router
-from awb_node.team.engines import EngineError, TurnRequest, TurnResult, make_turn
+from awb_node.team.engines import EngineError, TurnRequest, TurnResult, claude_executable_options, make_turn
 
 log = logging.getLogger(__name__)
 SESSION_NAMESPACE = UUID("92da6b06-e8c0-41a4-8671-d45238ac57c6")
@@ -167,7 +167,8 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
             req = TurnRequest(session_key=job.session_id, awb_session_id=job.session_id, cwd=cwd, model=model,
                               prompt=prompt, brief=BRIEF, env={}, mcp_servers=mcp,
                               resume_id=session["resume_id"], chat_id=params["conversation_id"],
-                              effort=effort, permission_mode=params["permission_mode"])
+                              effort=effort, permission_mode=params["permission_mode"],
+                              extra_options=claude_executable_options() if engine == "claude" else {})
             job.on_session = lambda native_id: store.bind_usage_session(op, job.session_id, native_id, engine=engine)
             turn = make_turn(engine, ccmgr=node_ops.ccmgr, codex=node_ops.codex, operator=op,
                              req=req, sink=job, shell_env={})
