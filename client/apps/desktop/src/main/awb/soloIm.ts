@@ -40,6 +40,7 @@ export type SoloImRuntimeRecord = SoloImProjectPreference & {
   text: string;
   delivery_state: 'running' | 'sent' | 'failed';
   waiting_for_approval: boolean;
+  pending_question?: string | null;
   server_managed: boolean;
   events: { type: string; tool: string; call_id: string; content: string }[];
 };

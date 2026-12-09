@@ -107,7 +107,7 @@ class SoloImRunner:
                 text = f"需要你的回答：\n{op}\n\n直接在这里回复即可，多个答案每行一条。如果有多条追问同时等待，请在答案前加 /answer {code}。"
             else:
                 text = f"等待批准：{op}\n\n发送 /allow {code} 确认本次操作，或 /deny {code} 拒绝。"
-            out = ce.OutboundMessage(**row.route_json, text=text, result="chat")
+            out = ce.OutboundMessage(**row.route_json, text=text, result="")
             installation = row.installation_id
         self.engine.supervisor.send(installation, out)
 

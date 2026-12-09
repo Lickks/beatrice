@@ -12925,7 +12925,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           const progress = steps.length ? `处理过程\n\n${steps.map(tool => `- ${tool}`).join('\n')}\n\n` : '';
           let status = '';
           if (record.delivery_state === 'running') {
-            status = record.waiting_for_approval ? '等待在原私聊里批准工具操作。' : '正在服务端处理。';
+            if (record.pending_question) {
+              status = `${record.pending_question}\n\n等待你在原私聊回复。`;
+            } else {
+              status = record.waiting_for_approval ? '等待在原私聊里批准工具操作。' : '正在服务端处理。';
+            }
           } else if (record.delivery_state === 'failed') {
             status = '\n\n发回聊天工具失败。';
           }

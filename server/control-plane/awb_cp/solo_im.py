@@ -674,7 +674,9 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
                     "text": rt.get("text") or "", "events": rt.get("events") or [],
                     "failure_reason": rt.get("failure_reason"), "answers": rt.get("answers") or [],
                     "sync_at": rt.get("sync_at") or row.received_at + 1,
-                    "waiting_for_approval": bool(rt.get("pending")),
+                    "waiting_for_approval": any(not item.get("questions") for item in (rt.get("pending") or {}).values()),
+                    "pending_question": next((item["operation"] for item in (rt.get("pending") or {}).values()
+                                              if item.get("questions")), None),
                     **{key: rt[key] for key in ("channel_type", "working_dir", "engine", "model", "effort", "permission_mode")},
                 })
             return ok(records)

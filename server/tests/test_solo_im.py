@@ -448,7 +448,9 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
     assert len(sent) == 1 and ("直接在这里回复" if question else "等待批准") in sent[0][1].text
     pending = harness.client.get(endpoint + "/runtime", headers=user["headers"],
                                  params={**device, "active": True}).json()["result"]
-    assert len(pending) == 1 and pending[0]["waiting_for_approval"]
+    assert len(pending) == 1
+    assert pending[0]["waiting_for_approval"] is (not question)
+    assert bool(pending[0]["pending_question"]) is question
     code = runtime.approval_code(pending[0]["id"], "request-1")
     assert router.handle(ce.InboundMessage(
         installation_id=installation, message_id="other-approval", chat_id="direct", chat_type=ce.P2P,
