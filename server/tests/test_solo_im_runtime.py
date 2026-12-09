@@ -70,6 +70,7 @@ def test_node_personal_turn_is_scoped_to_operator_and_resumes(monkeypatch, tmp_p
     monkeypatch.setattr(solo_im_turns, "make_turn", make_turn)
     methods = solo_im_turns.admin_handlers(SimpleNamespace(store=store, ccmgr=None, codex=None, settings=None))
     conversation = str(uuid4())
+    assert methods["solo_im_turn_status"]({"user_id": "alice", "delivery_id": str(uuid4())}) == {"lost": True}
 
     for _ in range(2):
         delivery = str(uuid4())

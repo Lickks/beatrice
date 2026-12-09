@@ -116,14 +116,20 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise NodeOpsError(f"invalid {name}", "bad_params") from exc
 
-    def lookup(params: dict[str, Any]) -> Execution:
+    def find_execution(params: dict[str, Any]) -> Execution | None:
         op = operator(params)
         delivery_id = key(params, "delivery_id")
         with guard:
             job = jobs.get(delivery_id)
-            if job is None or job.operator_id != op.id:
+            if job is not None and job.operator_id != op.id:
                 raise NodeOpsError("personal IM delivery not found", "not_found")
             return job
+
+    def lookup(params: dict[str, Any]) -> Execution:
+        job = find_execution(params)
+        if job is None:
+            raise NodeOpsError("personal IM delivery not found", "not_found")
+        return job
 
     def run(job: Execution, op: Any, params: dict[str, Any]) -> None:
         result = TurnResult(failure_reason="environment_prepare_failed")
@@ -245,7 +251,8 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
         return {"accepted": True}
 
     def status(params: dict[str, Any]) -> dict[str, Any]:
-        return lookup(params).snapshot()
+        job = find_execution(params)
+        return job.snapshot() if job is not None else {"lost": True}
 
     def stop(params: dict[str, Any]) -> dict[str, Any]:
         job = lookup(params)

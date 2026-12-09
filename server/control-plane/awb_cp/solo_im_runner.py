@@ -162,6 +162,11 @@ class SoloImRunner:
                 self._update_runtime(delivery_id, {"accepted": True})
                 return
             status = self.ctx.node_call(runtime["node_id"], "solo_im_turn_status", args, timeout=5)
+            if status.get("lost") is True:
+                self._update_runtime(delivery_id, {"failure_reason": "solo_im_runtime_lost"})
+                self.finish(delivery_id, "执行节点上的本轮运行已结束，未能取回结果。请重新发送请求。",
+                            success=False, send_reply=not data.get("reminder_id"))
+                return
             pending = {}
             for request_id, request in status["pending"].items():
                 kind = request["kind"]
@@ -260,7 +265,7 @@ class SoloImRunner:
             public = (public + "\n\n部分附件未能发送，请在 Beatrice 查看。").strip()
         return public, files, contents
 
-    def finish(self, delivery_id: str, text: str, *, success: bool) -> None:
+    def finish(self, delivery_id: str, text: str, *, success: bool, send_reply: bool = True) -> None:
         with self.ctx.session() as session:
             records = self._records(session, delivery_id)
             if records is None:
@@ -270,7 +275,9 @@ class SoloImRunner:
                 return
             row.state = "sending"
             row.claim_until = int(time.time()) + 300
-            solo_tokens.revoke(session, user.id, row.session_id)
+            # A missing runtime may predate a desktop turn that refreshed the same conversation token.
+            if send_reply:
+                solo_tokens.revoke(session, user.id, row.session_id)
             data = row.input_json
             quiet = success and data.get("quiet_report", False)
             if quiet:
@@ -283,13 +290,13 @@ class SoloImRunner:
             node_id, channel_type, user_id = data[RUNTIME]["node_id"], inst.channel_type, user.id
         sent = False
         try:
-            if not quiet:
+            if send_reply and not quiet:
                 public, files, contents = self._reply_files(node_id, user_id, delivery_id, out.text, channel_type)
                 if public:
                     self.engine.supervisor.send(installation_id, dataclasses.replace(out, text=public))
                 if files:
                     self.engine.supervisor.call(installation_id, "send_files", out, files, contents.__getitem__)
-            sent = True
+            sent = send_reply
         except Exception:
             log.warning("personal IM result delivery failed for %s", delivery_id)
         finally:

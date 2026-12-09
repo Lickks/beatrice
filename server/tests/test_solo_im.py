@@ -488,6 +488,7 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
                                               user_id=user["id"], space_id="", created_at=iso()))
 
     approved = False
+    node_restarted = False
     reply_text = "测试工程师" if question else None
     expected = ({"kind": "ask_user_question", "answers": {"assignee": "测试工程师"}}
                 if question else {"decision": "accept"})
@@ -503,7 +504,7 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
         nonlocal approved
         if method == "solo_im_turn_start":
             assert args["user_id"] == user["id"]
-            assert args["workspace"] == "docs" and args["prompt"] == "查团队空间"
+            assert args["workspace"] == "docs" and args["prompt"].endswith("查团队空间")
             assert args["team_token"].startswith("tst_")
             return {"accepted": True}
         if method == "solo_im_turn_reply":
@@ -511,6 +512,8 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
             approved = True
             return {"accepted": True}
         assert method == "solo_im_turn_status"
+        if node_restarted:
+            return {"lost": True}
         return {"events": [{"type": "tool_use", "tool": "beatrice_team", "call_id": "1", "content": ""}],
                 "pending": {} if approved else {"request-1": request},
                 "result": {"output": "查到了", "failure_reason": None, "interrupted": False} if approved else None}
@@ -553,3 +556,28 @@ def test_personal_private_im_runs_on_node_without_polling_desktop(monkeypatch, c
     assert harness.client.get(endpoint + "/runtime", headers=user["headers"], params={
         **device, "after_time": history[0]["sync_at"], "after_id": history[0]["id"],
     }).json()["result"] == []
+
+    from awb_cp import models as cm
+
+    path = endpoint + f"/runtime/{history[0]['session_id']}/followups"
+    response = harness.client.post(path, headers=user["headers"], json={
+        "at": iso_after(120), "text": "查团队空间", "run_prompt": True,
+    })
+    assert response.status_code == 200, response.text
+    reminder_id = response.json()["result"]["id"]
+    with harness.ctx.session() as session:
+        session.get(cm.SoloImDelivery, reminder_id).received_at = 1
+    runtime.tick()
+    runtime.tick()
+    node_restarted = True
+    sent.clear()
+    runtime.tick()
+    assert not sent
+    assert harness.client.get(endpoint + "/runtime", headers=user["headers"],
+                              params={**device, "active": True}).json()["result"] == []
+    completed = harness.client.get(endpoint + "/runtime", headers=user["headers"], params=device).json()["result"]
+    lost = next(record for record in completed if record["id"] != history[0]["id"])
+    assert lost["session_id"] == history[0]["session_id"]
+    assert lost["delivery_state"] == "failed" and lost["failure_reason"] == "solo_im_runtime_lost"
+    [reminder] = harness.client.get(path, headers=user["headers"]).json()["result"]
+    assert reminder["id"] == reminder_id and reminder["report_state"] == "failed"
