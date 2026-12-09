@@ -767,6 +767,7 @@ export interface SessionRowSnapshot {
   clearedAt?: number | null;
   /** Review 任务由来源任务管理生命周期,定时输入不恢复它。 */
   source?: string | null;
+  imBotContextId?: string | null;
 }
 
 async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot | null> {
@@ -788,6 +789,7 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
       agentKind: sessions.agentKind,
       model: sessions.model,
       source: sessions.source,
+      imBotContextId: sessions.imBotContextId,
     })
     .from(sessions)
     .where(eq(sessions.id, id))
