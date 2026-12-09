@@ -57,6 +57,37 @@ def _format_reply(session: Session, text: str, user_id: str, *, private: bool) -
     return ISSUE_MENTION.sub(replace, text)
 
 
+def task_followup_origin(session: Session, ctx: TeamContext, user_id: str, session_id: str) -> tm.TeamChannelIssueOrigin:
+    """Resolve the reply target from the authenticated turn and its stored inbound route."""
+    rows = session.execute(select(cm.SoloImDelivery).join(
+        cm.SoloImConnection, cm.SoloImConnection.installation_id == cm.SoloImDelivery.installation_id,
+    ).join(
+        tm.TeamChannelInstallation, tm.TeamChannelInstallation.id == cm.SoloImDelivery.installation_id,
+    ).join(
+        tm.TeamChannelChatBinding, tm.TeamChannelChatBinding.installation_id == cm.SoloImDelivery.installation_id,
+    ).where(
+        cm.SoloImConnection.owner_id == user_id,
+        cm.SoloImDelivery.session_id == session_id,
+        cm.SoloImDelivery.state == "running",
+        tm.TeamChannelChatBinding.chat_id == session_id,
+        tm.TeamChannelChatBinding.chat_type == ce.P2P,
+        tm.TeamChannelInstallation.status == "active",
+        tm.TeamChannelInstallation.channel_type.in_(ce.active_types(ctx)),
+    ).limit(2)).scalars().all()
+    if len(rows) != 1:
+        raise TeamConflict("请在个人 IM 机器人私聊中请求任务回报。", "solo_im_followup_requires_private_turn")
+    route = rows[0].route_json
+    if (rows[0].input_json["stop"] or route["chat_type"] != ce.P2P or not route["sender_id"]
+            or any(len(route[key]) > 128 for key in ("chat_id", "thread_id", "sender_id"))):
+        raise TeamConflict("请在个人 IM 机器人私聊中请求任务回报。", "solo_im_followup_requires_private_turn")
+    binding = session.get(tm.TeamChannelUserBinding, (rows[0].installation_id, route["sender_id"]))
+    if binding is None or binding.user_id != user_id:
+        raise TeamForbidden("个人 IM 机器人账号关联已变更。", "solo_im_followup_binding_changed")
+    return tm.TeamChannelIssueOrigin(installation_id=rows[0].installation_id,
+        external_chat_id=route["chat_id"], chat_type=ce.P2P, thread_id=route["thread_id"],
+        sender_id=route["sender_id"], sender_name=route["sender_name"][:128], created_at=iso())
+
+
 class Routing(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

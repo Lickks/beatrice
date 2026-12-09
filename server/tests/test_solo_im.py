@@ -222,3 +222,81 @@ def test_solo_im_owner_device_and_conversation_boundaries(monkeypatch):
     with harness.ctx.session() as session:
         assert session.scalar(select(tm.TeamChannelInstallation.status).where(
             tm.TeamChannelInstallation.id == installation_id)) == "revoked"
+
+
+@pytest.mark.parametrize("channel_type", ["weaver", "dingtalk"])
+def test_personal_im_task_followup_uses_bound_private_chat(monkeypatch, channel_type):
+    from types import SimpleNamespace
+
+    from awb_cp.team.core import iso
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    monkeypatch.setattr(e.h.service, "public_base_url", lambda: "https://beatrice.example")
+    e.h.service.set_channel_settings({channel_type: True, "weaver_bridge_token": "test-bridge-token"})
+    monkeypatch.setitem(ce.VALIDATORS, "dingtalk", lambda _config: None)
+    client, user = e.h.client, e.alice
+    router = e.h.ctx.services["channels"]
+    router.spawn = lambda fn: fn()
+    sent = []
+    monkeypatch.setattr(router.supervisor, "send", lambda installation, out: sent.append((installation, out)))
+    monkeypatch.setattr(router.supervisor, "call", lambda *args: None)
+
+    config = ({"app_key": "solo-key", "app_secret": "solo-secret"} if channel_type == "dingtalk" else
+              {"robot_token": "solo-robot-token", "callback_secret": "solo-callback-secret"})
+    device = {"device_id": "a" * 64}
+    endpoint = "/team/v1/me/im"
+    connected = client.post(endpoint, headers=user["headers"], json={
+        **device, "channel_type": channel_type, "config": config, "working_dir": "awb://docs", "engine": "codex",
+    })
+    assert connected.status_code == 200, connected.text
+    installation = connected.json()["result"]["id"]
+    with e.h.ctx.session() as session:
+        session.add(tm.TeamChannelUserBinding(installation_id=installation, external_user_id="bound-user",
+                                              user_id=user["id"], space_id="", created_at=iso()))
+
+    def start(message_id, chat_type):
+        assert router.handle(ce.InboundMessage(
+            installation_id=installation, message_id=message_id, chat_id=chat_type,
+            chat_type=chat_type, addressed_to_bot=chat_type == ce.GROUP, sender_id="bound-user", text="做完告诉我",
+        )).outcome == ce.INGESTED
+        offer, = client.post(endpoint + "/poll", headers=user["headers"], json=device).json()["result"]
+        target = f"{endpoint}/deliveries/{offer['id']}"
+        claim = {**device, "claim_id": offer["id"]}
+        for action in ("claim", "start"):
+            response = client.post(target + "/" + action, headers=user["headers"], json=claim)
+            assert response.status_code == 200, response.text
+        return e.solo_token(session_id=offer["session_id"]), target, claim
+
+    group, _, _ = start("group", ce.GROUP)
+    args = {"title": "接入 LDAP", "assignee": "Eve", "notify_in_im": True}
+    refused = e.call(group, "issue_create", args)
+    assert refused.json()["code"] == "solo_im_followup_requires_private_turn"
+
+    private, target, claim = start("direct", ce.P2P)
+    made = e.ok(private, "issue_create", args)
+    assert made["notify_in_im"] is True and made["assignee_id"] == e.emp
+    revoked = e.ok(private, "issue_create", {**args, "title": "已撤权项目任务"})
+    assert client.post(target + "/finish", headers=user["headers"], json={
+        **claim, "text": "已派单", "success": True,
+    }).status_code == 200
+
+    def complete(issue_id):
+        with e.h.ctx.session() as session:
+            run = session.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id))
+            router.on_run_status_changed(session, SimpleNamespace(
+                id=run.id, issue_id=issue_id, chat_id=None, status="completed", result_output="测试通过",
+            ), "running")
+
+    sent.clear()
+    complete(made["id"])
+    complete(made["id"])
+    assert len(sent) == 1
+    installation_id, out = sent[0]
+    assert installation_id == installation and (out.chat_type, out.sender_id) == (ce.P2P, "bound-user")
+    assert "测试通过" in out.text and made["id"] in out.text
+
+    with e.h.ctx.session() as session:
+        session.delete(session.get(tm.TeamMember, (e.space, user["id"])))
+    complete(revoked["id"])
+    assert len(sent) == 1

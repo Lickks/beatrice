@@ -2141,8 +2141,7 @@ class TeamChannelGroupPresence(ControlBase):
 
 
 class TeamChannelIssueOrigin(ControlBase):
-    """渠道里 ``/issue`` 建的任务来自哪个平台会话：适配器支持时，这个任务每跑完一次都把结果发回去
-    （multica fork 泛微 issue_result.go，它记在 issue.origin_id 指向的会话绑定上）。"""
+    """团队机器人 /issue 或个人 IM 派单的回报目标。个人 IM 只回报一次终态。"""
 
     __tablename__ = "team_channel_issue_origins"
     __table_args__ = {**_TABLE_ARGS}

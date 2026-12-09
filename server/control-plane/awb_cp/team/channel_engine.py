@@ -30,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
-from awb_cp.team import models as tm
+from awb_cp.team import models as tm, project_access
 from awb_cp.team.blobs import read_blob, save_blob
 from awb_cp.team.chat import _publish_chat
 from awb_cp.team.issues import create_issue, identifier
@@ -897,12 +897,17 @@ class Router:
         after_commit(session, lambda: self.spawn(lambda: self._deliver(run_id, inst_id, out, completed, reply_run)))
 
     def _issue_result(self, session: Session, run: tm.TeamRun) -> None:
-        """渠道里 /issue 建的任务跑完一次：这次运行最后一条评论（或失败原因）连同评论的文件发回原会话；
-        没留评论的不出声（multica fork 泛微 deliverIssueResult）。"""
-        origin = session.get(tm.TeamChannelIssueOrigin, run.issue_id)
+        """把渠道任务的运行结果发回原会话。个人 IM 只回报一次，团队 /issue 按次回报。"""
+        origin = session.get(tm.TeamChannelIssueOrigin, run.issue_id, with_for_update=True)
         inst = session.get(tm.TeamChannelInstallation, origin.installation_id) if origin is not None else None
         issue = session.get(tm.TeamIssue, run.issue_id)
-        if inst is None or inst.status != "active" or issue is None or not delivers_issue_results(inst.channel_type):
+        if inst is None or inst.status != "active" or issue is None:
+            return
+        personal = not inst.employee_id
+        if personal:
+            if not self._personal_issue_result_allowed(session, inst, issue, origin.sender_id, origin.chat_type):
+                return
+        elif not delivers_issue_results(inst.channel_type):
             return
         comment = None
         if run.status == "failed":
@@ -913,9 +918,9 @@ class Router:
                 tm.TeamComment.author_type == "employee", tm.TeamComment.type == "comment",
                 tm.TeamComment.deleted_at.is_(None))
                 .order_by(tm.TeamComment.created_at.desc(), tm.TeamComment.id.desc())).first()
-            if comment is None:
+            if comment is None and not personal:
                 return
-            body = comment.content
+            body = comment.content if comment is not None else (run.result_output or "执行已完成，详情见任务。")
             if len(body) > ISSUE_RESULT_CHARS:
                 body = body[:ISSUE_RESULT_CHARS] + "…\n\n（内容较长，完整结果见任务链接）"
         else:
@@ -926,7 +931,35 @@ class Router:
                               sender_name=origin.sender_name, result="issue")
         files = _file_refs(session, tm.TeamAttachment.comment_id == comment.id) if comment is not None else []
         inst_id = inst.id
-        after_commit(session, lambda: self.spawn(lambda: self._send_result(inst_id, out, files)))
+        if personal:
+            issue_id = issue.id
+            session.delete(origin)
+            after_commit(session, lambda: self.spawn(lambda: self._send_personal_issue_result(inst_id, issue_id, out, files)))
+        else:
+            after_commit(session, lambda: self.spawn(lambda: self._send_result(inst_id, out, files)))
+
+    def _personal_issue_result_allowed(self, session: Session, inst: tm.TeamChannelInstallation,
+                                       issue: tm.TeamIssue, sender_id: str, chat_type: str) -> bool:
+        connection = session.get(cm.SoloImConnection, inst.id)
+        binding = session.get(tm.TeamChannelUserBinding, (inst.id, sender_id))
+        user = session.get(cm.User, connection.owner_id) if connection is not None else None
+        return bool(chat_type == P2P and inst.status == "active"
+                    and inst.channel_type in active_types(self.ctx)
+                    and user is not None and user.active and binding is not None and binding.user_id == user.id
+                    and member_role(session, issue.space_id, user.id) is not None
+                    and project_access.allows(session, issue.space_id, issue.project_id, project_access.member(user.id)))
+
+    def _send_personal_issue_result(self, inst_id: str, issue_id: str, out: OutboundMessage, files: list[FileRef]) -> None:
+        try:
+            with self.ctx.session() as session:
+                inst = session.get(tm.TeamChannelInstallation, inst_id)
+                issue = session.get(tm.TeamIssue, issue_id)
+                if inst is None or issue is None or not self._personal_issue_result_allowed(
+                        session, inst, issue, out.sender_id, out.chat_type):
+                    return
+            self._send_result(inst_id, out, files)
+        except Exception:
+            log.warning("personal IM task result for %s failed", issue_id)
 
     def _deliver(self, run_id: str, inst_id: str, out: OutboundMessage, completed: bool, reply_run: str) -> None:
         if not out.text.strip():  # 停掉的、空回复：没东西发，回执照样收掉

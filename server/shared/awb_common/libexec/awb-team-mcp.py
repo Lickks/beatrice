@@ -70,6 +70,7 @@ if SOLO:
     LIST_TOOLS_DESC += (
         " Use this for Beatrice team-space requests from Solo conversations. To assign a new task to an existing "
         " digital employee, use the space category for space_list, employee for employee_list, and issue for issue_create."
+        " In a personal IM private chat, set issue_create.notify_in_im when the user asks to get the outcome there."
         " A team space owner can grant or revoke standing full employee workspace access for an administrator "
         "with the space category's space_member_employee_full_access_set tool."
     )

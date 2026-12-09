@@ -99,7 +99,7 @@ def _expire_tokens(ctx: TeamContext) -> float | None:
         return deadline_delay(session.scalar(select(func.min(token.expires_at))))
 
 
-def resolve(session: Session, token: str) -> str:
+def _token_row(session: Session, token: str) -> tm.TeamSoloToken:
     """令牌 → 用户 id。用户被停用、关了开关、令牌过期或已吊销都拒绝。"""
     row = session.get(tm.TeamSoloToken, sha256_hex(token or ""))
     expires = parse_iso(row.expires_at) if row else None
@@ -107,7 +107,11 @@ def resolve(session: Session, token: str) -> str:
     if row is None or (expires and expires < now_dt()) or user is None or not user.active \
             or not solo_enabled(session, row.user_id):
         raise TeamForbidden("session token is not valid", "team_run_token_invalid")
-    return row.user_id
+    return row
+
+
+def resolve(session: Session, token: str) -> str:
+    return _token_row(session, token).user_id
 
 
 def _space_of(session: Session, user_id: str, ref: Any) -> tm.TeamSpace:
@@ -142,9 +146,19 @@ def identity(session: Session, user_id: str, args: dict[str, Any], *, needs_spac
 
 
 def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[str, Any]) -> Any:
-    user_id = resolve(session, token)
+    token_row = _token_row(session, token)
+    user_id = token_row.user_id
     args = dict(args)
     space = args.pop("space", None)
+    origin = None
+    if name == "issue_create" and "notify_in_im" in args:
+        from awb_cp.solo_im import task_followup_origin
+
+        notify = args.pop("notify_in_im")
+        if not isinstance(notify, bool):
+            raise TeamError("notify_in_im must be a boolean", "INVALID_ARGS")
+        if notify:
+            origin = task_followup_origin(session, ctx, user_id, token_row.session_id)
     ident = identity(session, user_id, {"space": space}, needs_space=name not in SPACELESS_TOOLS)
     spec = ctx.tools.get(name)
     if spec is None or not ctx.tools.is_visible(spec, session, ident):
@@ -153,6 +167,10 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
     # resolve() authenticated the complete token, including its optional device suffix.
     with desktop_host.restore_device(user_id, token.partition(".")[2]):
         result = spec.handler(session, ctx, ident, args)
+    if origin is not None:
+        origin.issue_id, origin.space_id = result["id"], ident.space_id
+        session.add(origin)
+        result["notify_in_im"] = True
     if name == "employee_subscription_usage":
         # This call releases its transaction before node I/O. Read the actual
         # authentication token again before returning the node's response.
@@ -174,6 +192,12 @@ def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]
         if spec.name not in SPACELESS_TOOLS:
             schema = {**schema, "properties": {**schema.get("properties", {}), "space": {
                 "type": "string", "description": "Team space id, slug or name; optional when you are in one space"}}}
+        if spec.name == "issue_create":
+            schema = {**schema, "properties": {**schema["properties"], "notify_in_im": {
+                "type": "boolean",
+                "description": "Set true when the user asks to receive the task result in the current personal "
+                               "DingTalk or Weaver private chat. Only available during an incoming private IM turn.",
+            }}}
         out.append({"name": spec.name, "category": spec.category, "description": spec.description,
                     "input_schema": schema})
     return out
