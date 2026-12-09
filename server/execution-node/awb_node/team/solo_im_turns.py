@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid5
@@ -31,6 +32,8 @@ BRIEF = (
     "Resolve the intended team space and existing assignee before creating a task. "
     "If asked to report a new task's outcome in this private conversation, set issue_create.notify_in_im. "
     "To send an output file in Weaver, use [name](xdt-file:///absolute/path/in/the/current/workspace). "
+    "For a relative reminder time such as tomorrow morning, use the current time below and the user's "
+    "timezone from user_profile_get. If the intended timezone is unclear, ask before scheduling. "
     "Do not start an unrelated collaboration or create a worker to replace a team assignee."
 )
 
@@ -169,8 +172,9 @@ def admin_handlers(node_ops: Any) -> dict[str, Any]:
             prompt = params["prompt"]
             if attachments:
                 prompt += "\n\nFiles supplied with this message in the current workspace:\n" + "\n".join(attachments)
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             req = TurnRequest(session_key=job.session_id, awb_session_id=job.session_id, cwd=cwd, model=model,
-                              prompt=prompt, brief=BRIEF, env={}, mcp_servers=mcp,
+                              prompt=prompt, brief=f"{BRIEF} Current UTC time: {now}.", env={}, mcp_servers=mcp,
                               resume_id=session["resume_id"], chat_id=params["conversation_id"],
                               effort=effort, permission_mode=params["permission_mode"],
                               extra_options=claude_executable_options() if engine == "claude" else {})
