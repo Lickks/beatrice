@@ -443,7 +443,7 @@ def test_weaver_autopilot_sends_once_to_each_selected_group(cp: Cp, me: Node, en
     def answer(command: dict[str, Any]) -> dict[str, Any]:
         if command.get("url") == "/group/syncGroupInfo":
             return im_ok({"datas": [{"groupinfo": {"group_id": group, "name": name}}
-                                    for group, name in zip(groups, ["acc 进展群", "acc 协作群"], strict=True)]})
+                                    for group, name in zip(groups, ["acc 进展群", "acc 协作群"])]})
         return im_ok()
 
     with weaver_employee(cp, me, answer, engine=engine) as (sid, employee, secret, plugin):
