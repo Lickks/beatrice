@@ -26,6 +26,7 @@ _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mysql-1.7.0" / "init-
 _FIXTURE_SHA256 = "bbd56d5c6afa79fd33f410f88d8adae62b21318583ac81b8e07c3cba004fa988"
 _ALTER = _SQL_DIR / "alter-control-1.7.1-to-2.0.0.sql"
 _ALTER_2_1_TO_2_2 = _SQL_DIR / "alter-control-2.1.0-to-2.2.0.sql"
+_ALTER_2_2_TO_2_3 = _SQL_DIR / "alter-control-2.2.0-to-2.3.0.sql"
 
 
 def test_frozen_1_7_0_schema_matches_release() -> None:
@@ -92,6 +93,11 @@ def test_1_7_0_database_upgrades_to_current_schema(monkeypatch: pytest.MonkeyPat
         _run_sql_file(old, _ALTER)
         _run_sql_file(old, _ALTER)  # 可重入
         _run_sql_file(old, _ALTER_2_1_TO_2_2)
+        _run_sql_file(old, _ALTER_2_2_TO_2_3)
+        _run_sql_file(old, _ALTER_2_2_TO_2_3)  # 可重入
+        assert _fetch_all(old, "SELECT version FROM schema_meta WHERE component='control-plane'") == [
+            {"version": 14},
+        ]
         _run_sql_file(now, _SQL_DIR / "init-schema-control.sql")
 
         got, want = _shape(old), _shape(now)

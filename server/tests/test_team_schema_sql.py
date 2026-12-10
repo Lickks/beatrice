@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from awb_cp.team.schema_sql import (
-    BEGIN, END, SQL_DIR, TARGETS, TEAM_UPGRADE_TARGET, github_vcs_upgrade, image_sizes_upgrade, issue_requester_upgrade, issue_unread_upgrade,
+    BEGIN, END, GITHUB_UPGRADE_TARGET, SQL_DIR, TARGETS, TEAM_UPGRADE_TARGET, github_vcs_upgrade, image_sizes_upgrade, issue_requester_upgrade, issue_unread_upgrade,
     project_access_upgrade, render,
 )
 
@@ -20,7 +20,8 @@ def test_generated_team_tables_match_orm() -> None:
     assert image_sizes_upgrade() in upgrade
     assert project_access_upgrade() in upgrade
     assert issue_unread_upgrade() in upgrade
-    assert github_vcs_upgrade() in upgrade
+    github_upgrade = (SQL_DIR / GITHUB_UPGRADE_TARGET).read_text(encoding="utf-8")
+    assert github_vcs_upgrade() in github_upgrade
 
 
 def test_startup_retains_existing_automation_runs_with_unknown_project_scope() -> None:

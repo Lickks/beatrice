@@ -387,6 +387,7 @@ def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
                 "users",
                 "user_node_assignments",
                 "operator_migrations",
+                "operator_migration_batches",
                 "node_credentials",
                 "node_registrations",
                 "platform_settings",
@@ -394,6 +395,9 @@ def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
                 "token_quota_resets",
                 "solo_webhooks",
                 "solo_webhook_deliveries",
+                "solo_im_connections",
+                "solo_im_deliveries",
+                "solo_im_project_preferences",
                 "feedback_updates",
             }
             assert "models" not in _table_names(config)

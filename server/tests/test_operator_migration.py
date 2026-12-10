@@ -494,7 +494,9 @@ def test_production_sql_matches_python_migration_schema() -> None:
     assert "CREATE TABLE IF NOT EXISTS operator_migrations" in init_sql
     assert "session_epoch" in init_sql
     assert "control_sessions" not in init_sql, "v10 起不再有会话表"
-    assert f"'control-plane', {SCHEMA_VERSION}," in init_sql
+    # 初始化 SQL 先标记 v14，控制面启动时回填工位索引并标记 v15。
+    assert "'control-plane', 14," in init_sql
+    assert "CREATE TABLE IF NOT EXISTS team_run_workspace_facts" in init_sql
 
     alter = sql_dir / "alter-control-1.1.0-to-1.2.0.sql"
     assert alter.is_file(), "新增迁移作业表必须配一份 ALTER 脚本"

@@ -26,6 +26,7 @@ END = "-- END TEAM TABLES"
 SQL_DIR = Path(__file__).resolve().parents[4] / "deploy" / "production" / "sql"
 TARGETS = ("init-schema-control.sql",)
 TEAM_UPGRADE_TARGET = "alter-control-1.7.1-to-2.0.0.sql"
+GITHUB_UPGRADE_TARGET = "alter-control-2.2.0-to-2.3.0.sql"
 
 
 def render() -> str:
@@ -224,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         (TEAM_UPGRADE_TARGET, "TEAM PROJECT ACCESS", project_access_upgrade()),
         (TEAM_UPGRADE_TARGET, "TEAM IMAGE SIZES", image_sizes_upgrade()),
         (TEAM_UPGRADE_TARGET, "TEAM ISSUE UNREAD RUN", issue_unread_upgrade()),
-        (TEAM_UPGRADE_TARGET, "TEAM GITHUB VCS", github_vcs_upgrade()),
+        (GITHUB_UPGRADE_TARGET, "TEAM GITHUB VCS", github_vcs_upgrade()),
     ):
         upgrade = SQL_DIR / name
         contents = upgrade.read_text(encoding="utf-8")

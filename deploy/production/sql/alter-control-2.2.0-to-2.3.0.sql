@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS operator_migration_batches (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 团队代码托管和 GitHub 合并请求。
+-- BEGIN TEAM GITHUB VCS
+
 SET @db := DATABASE();
 
 SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'provider'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN provider VARCHAR(16) NOT NULL DEFAULT ''gitlab''');
@@ -68,6 +70,8 @@ CREATE TABLE IF NOT EXISTS team_github_deliveries (
 	PRIMARY KEY (id),
 	KEY idx_team_github_delivery_due (next_attempt_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- END TEAM GITHUB VCS
 
 -- GitHub 仓库自助连接。已有 GitHub App 安装和 PR 关联照常使用。
 
