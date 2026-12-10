@@ -11,6 +11,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { TabBar } from '@/features/right-sidebar/TabBar';
+import { SidebarTabOverview } from '@/features/right-sidebar/TabOverview';
 import { commentDrafts, draftKeys } from '../comments/drafts';
 import type { ChatComposerHandle } from './ChatComposer';
 import type { TeamEmployee } from '../employees/types';
@@ -174,7 +175,18 @@ export function ChatSidePane({
     setState((current) => ({ tabs: [...current.tabs, tab], activeId: tab.id }));
   };
 
+  const activate = (id: string) => setState((current) => ({
+    activeId: id,
+    tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, unread: false } : tab),
+  }));
+
   const label = t('rightSidebar.tabs.kinds.sideChat');
+  const tabPresentation = (tab: SideTab) => ({
+    title: tab.chat?.title?.trim() || label,
+    icon: tab.running ? <Spinner size={13} /> : tab.unread
+      ? <span className="inline-block size-2 rounded-full bg-[var(--accent-cta-bg)]" />
+      : <MessagesSquare size={13} />,
+  });
   const isMac = window.electronAPI?.platform === 'darwin';
   return (
     <aside
@@ -216,9 +228,7 @@ export function ChatSidePane({
       <TabBar
         tabs={state.tabs.map((tab) => ({ id: tab.id, kind: 'side-chat', state: tab }))}
         activeTabId={state.activeId}
-        onActivate={(id) => setState((current) => ({
-          activeId: id, tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, unread: false } : tab),
-        }))}
+        onActivate={activate}
         onClose={(id) => closeTabs(new Set([id]))}
         onCloseOthers={(id) => closeTabs(new Set(state.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id)))}
         onCloseAll={() => closeTabs(new Set(state.tabs.map((tab) => tab.id)))}
@@ -227,15 +237,22 @@ export function ChatSidePane({
         }))}
         onAdd={add}
         onAddDirect={add}
-        getPresentation={({ state: raw }) => {
-          const tab = raw as SideTab;
-          return {
-            title: tab.chat?.title?.trim() || label,
-            icon: tab.running ? <Spinner size={13} /> : tab.unread
-              ? <span className="inline-block size-2 rounded-full bg-[var(--accent-cta-bg)]" />
-              : <MessagesSquare size={13} />,
-          };
-        }}
+        getPresentation={({ state: tab }) => tabPresentation(tab as SideTab)}
+        overview={state.tabs.length > 0 && (
+          <SidebarTabOverview items={state.tabs.map((tab) => {
+            const { title, icon } = tabPresentation(tab);
+            return {
+              id: tab.id,
+              title,
+              icon,
+              searchText: title,
+              active: state.activeId === tab.id,
+              openedAt: null,
+              onActivate: () => activate(tab.id),
+              onClose: () => closeTabs(new Set([tab.id])),
+            };
+          })} />
+        )}
         showWindowControls
         chromeWindowDrag={false}
         isMaximized={expanded}

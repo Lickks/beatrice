@@ -213,6 +213,11 @@ for (const engine of ['claude', 'codex']) {
     await tabBar.getByRole('button', { name: '添加标签', exact: true }).click();
     const tabTriggers = side.locator('.right-sidebar-tab-sortable-row [data-title-fade]');
     assert.equal(await tabTriggers.count(), 2);
+    await tabBar.getByRole('button', { name: '查看全部页签', exact: true }).click();
+    const overviewRows = page.getByTestId('sidebar-tab-overview-row');
+    await overviewRows.nth(1).waitFor();
+    assert.equal(await overviewRows.count(), 2);
+    await page.keyboard.press('Escape');
     await sideInput.fill('独立的第二条草稿');
     await tabTriggers.nth(0).click();
     assert.equal((await sideInput.innerText()).trim(), '');

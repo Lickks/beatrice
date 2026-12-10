@@ -986,8 +986,13 @@ describe('ChatPage', () => {
     const second = within(pane).getByRole('textbox', { name: 'input.label' }) as Box;
     expect(boxText(second)).toBe('');
     typeIn(second, 'second tab');
-    const firstTab = within(pane).getAllByRole('button', { name: 'rightSidebar.tabs.kinds.sideChat' })[0];
-    fireEvent.click(firstTab);
+    const overviewTrigger = within(tabBar).getByRole('button', { name: 'rightSidebar.tabs.overview.aria' });
+    vi.spyOn(overviewTrigger.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 50, 28, 30));
+    fireEvent.click(overviewTrigger);
+    const overviewRows = await screen.findAllByTestId('sidebar-tab-overview-row');
+    expect(overviewRows).toHaveLength(2);
+    expect(overviewRows[1].hasAttribute('data-active')).toBe(true);
+    fireEvent.click(within(overviewRows[0]).getByRole('button', { name: 'rightSidebar.tabs.kinds.sideChat' }));
     expect(boxText(within(pane).getByRole('textbox', { name: 'input.label' }) as Box)).toBe('can type before lookup completes');
     fireEvent.click(collapse);
     expect(screen.queryByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' })).toBeNull();

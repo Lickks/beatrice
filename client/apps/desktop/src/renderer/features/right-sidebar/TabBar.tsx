@@ -372,6 +372,11 @@ export function TabStrip({
   const reducedMotion = useReducedMotion();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const closeDropdown = useCallback(() => setDropdownOpen(false), []);
+  const addTriggerClassName = cn(
+    'inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors',
+    addButtonClassName,
+  );
+  const addTriggerIdleClassName = 'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const addButtonWrapperRef = useRef<HTMLDivElement | null>(null);
   const existingKinds = useMemo(() => new Set<TabKindId>(tabs.map((t) => t.kind)), [tabs]);
@@ -543,7 +548,7 @@ export function TabStrip({
           >
             {onAddDirect ? (
               <button type="button" aria-label={t('rightSidebar.tabs.addAria')} onClick={onAddDirect}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)]">
+                className={cn(addTriggerClassName, addTriggerIdleClassName)}>
                 <Plus size={13} />
               </button>
             ) : <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen} modal={false}>
@@ -552,11 +557,10 @@ export function TabStrip({
                   type="button"
                   aria-label={t('rightSidebar.tabs.addAria')}
                   className={cn(
-                    'inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors',
-                    addButtonClassName,
+                    addTriggerClassName,
                     dropdownOpen
                       ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
-                      : 'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+                      : addTriggerIdleClassName,
                   )}
                 >
                   <Plus size={13} />
