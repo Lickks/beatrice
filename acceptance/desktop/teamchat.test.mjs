@@ -266,12 +266,20 @@ for (const engine of ['claude', 'codex']) {
     assert.match(await main.innerText(), /左边草稿/);
 
     await tabTriggers.nth(1).click();
-    const secondReply = accName('second-side-reply');
-    await sideInput.fill(fake({ text: secondReply }));
+    const secondPrompt = `这条是单独支线。只回复 ${accName('second-side')}。`;
+    await sideInput.fill(secondPrompt);
     await side.getByRole('button', { name: '发送', exact: true }).click();
-    await side.getByText(secondReply, { exact: true }).waitFor({ timeout: 90_000 });
-    assert.equal((await api('GET', `${chatPath}/side-chats`)).length, 2, '同一主对话没有两条独立分支');
+    const secondChat = await until(async () =>
+      (await api('GET', `${chatPath}/side-chats`)).find((item) => item.id !== child.id),
+      '第二个页签没有创建独立分支', 65_000);
+    await until(async () => {
+      const history = await api('GET', `/team/v1/chats/${secondChat.id}/messages`);
+      return history.messages.some((message) => message.role === 'user' && message.content === secondPrompt);
+    }, '第二条消息没有发到自己的支线');
     assert.equal(await answer.filter({ visible: true }).count(), 0, '第二页签显示了第一条支线的回复');
+    await save.click();
+    await side.getByText('已保存到左侧栏', { exact: true }).waitFor();
+    await page.locator(`[data-chat-id="${secondChat.id}"]`).waitFor();
     await tabTriggers.nth(0).click();
     assert.match(await sideInput.innerText(), /右边草稿/);
 
