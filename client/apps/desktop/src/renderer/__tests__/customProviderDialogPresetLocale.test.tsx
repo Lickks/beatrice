@@ -145,9 +145,11 @@ describe('CustomProviderDialog preset locale ownership', () => {
     fireEvent.click(trigger);
     expect(await screen.findByRole('option', { name: '繁體供應商' })).not.toBeNull();
 
+    const nameInput = screen.getByPlaceholderText('settings.providers.custom.fields.namePlaceholder');
+    fireEvent.change(nameInput, { target: { value: 'Unsaved provider' } });
     const scrim = container.firstElementChild as Element;
     fireEvent.pointerDown(scrim);
-    expect(screen.getByRole('option', { name: '繁體供應商' })).not.toBeNull();
+    expect(screen.getByDisplayValue('Unsaved provider')).not.toBeNull();
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(scrim);

@@ -9,7 +9,10 @@ const api = vi.hoisted(() => ({ get: vi.fn(), command: vi.fn(), emit: (_event: u
 const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: toasts }));
 vi.mock('../../api', () => ({ teamApi: { get: api.get }, decodeTeamError: (error: Error) => error }));
-vi.mock('../conversationCommands', () => ({ conversationCommand: api.command }));
+vi.mock('../conversationCommands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../conversationCommands')>()),
+  conversationCommand: api.command,
+}));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof api.emit) => { api.emit = handler; } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }), initReactI18next: { type: '3rdParty', init: () => {} } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: async () => true }), useConfirmDialog: () => ({ confirm: async () => true }) }));

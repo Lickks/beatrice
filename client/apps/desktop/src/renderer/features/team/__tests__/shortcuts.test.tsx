@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { PageHistoryProvider } from '@/components/layout/PageHistory';
 
 import {
   resetFloatingChatForTest,
@@ -104,8 +106,17 @@ describe('useTeamGlobalShortcuts', () => {
     expect(where()).toBe('/team/s1/issues/i1');
   });
 
-  it('Ctrl+[ / Ctrl+] 后退前进', () => {
-    renderAt(['/team/s1/chat', '/team/s1/projects']);
+  it('Ctrl+[ / Ctrl+] 后退前进', async () => {
+    const router: ReturnType<typeof createMemoryRouter> = createMemoryRouter([{
+      path: '*',
+      element: (
+        <PageHistoryProvider subscribe={(listener) => router.subscribe(listener)}>
+          <Shell />
+        </PageHistoryProvider>
+      ),
+    }], { initialEntries: ['/team/s1/chat'] });
+    render(<RouterProvider router={router} />);
+    await act(async () => { await router.navigate('/team/s1/projects'); });
     fireEvent.keyDown(window, { key: '[', code: 'BracketLeft', ctrlKey: true });
     expect(where()).toBe('/team/s1/chat');
     fireEvent.keyDown(window, { key: ']', code: 'BracketRight', ctrlKey: true });

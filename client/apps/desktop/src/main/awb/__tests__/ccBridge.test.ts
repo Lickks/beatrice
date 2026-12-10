@@ -375,11 +375,11 @@ describe('openAwbCcCallbackBridge releases bridges whose attach failed', () => {
     const { openAwbCcCallbackBridge } = await import('../ccBridge.js');
     const handle = await openAwbCcCallbackBridge(callbackOpts() as never);
 
-    // openAwbCcBridge 里有动态 import,光推假时钟等不到它,每步让出一次真实事件循环。
+    // 等桥接的动态 import 和回调落定，再推动下一段假时钟。
     const advance = async (ms: number): Promise<void> => {
       for (let elapsed = 0; elapsed < ms; elapsed += 500) {
         await vi.advanceTimersByTimeAsync(500);
-        await new Promise((resolve) => setImmediate(resolve));
+        await vi.dynamicImportSettled();
       }
     };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

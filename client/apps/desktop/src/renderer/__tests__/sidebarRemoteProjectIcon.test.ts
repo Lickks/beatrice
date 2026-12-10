@@ -21,6 +21,11 @@ const folderPickerSource = readFileSync(
   'utf8',
 );
 
+const pickerListSource = readFileSync(
+  resolve(rendererDir, 'components', 'new-chat', 'ProjectPickerList.tsx'),
+  'utf8',
+);
+
 describe('project kind icons', () => {
   it('wraps the SSH project name and icon with the ZCode connection tooltip', () => {
     expect(projectNodeSource).toContain(
@@ -50,7 +55,8 @@ describe('project kind icons', () => {
   });
 
   it('marks SSH rows in the project picker with the cloud icon', () => {
-    expect(folderPickerSource).toMatch(/\{project\.sshProject \? \(\s*<Cloud/);
+    expect(folderPickerSource).toContain('<ProjectPickerLabel project={project}');
+    expect(pickerListSource).toContain('const Icon = project.sshProject ? Cloud : Folder;');
   });
 
   it('renders a disconnected device-link state through the shared remote icon', () => {

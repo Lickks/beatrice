@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // 侧栏会话行的归档两步确认：第一下出红色「归档」胶囊，4 秒不操作自动撤回；第二下才归档。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
@@ -38,6 +39,7 @@ function renderRow(onAction = vi.fn()) {
       onRename={vi.fn()}
       onTogglePin={vi.fn()}
     />,
+    { wrapper: MemoryRouter },
   );
   return onAction;
 }
@@ -88,6 +90,7 @@ describe('侧栏会话行的归档确认', () => {
         onRename={vi.fn()}
         onTogglePin={vi.fn()}
       />,
+      { wrapper: MemoryRouter },
     );
     expect(pill()).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '取消归档' }));

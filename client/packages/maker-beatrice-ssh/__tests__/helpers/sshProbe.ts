@@ -177,7 +177,10 @@ export async function startSshProbe(): Promise<SshProbe> {
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(home, { recursive: true, force: true });
-      if (peerErrors.length) throw new AggregateError(peerErrors, 'SSH test peer emitted unexpected errors');
+      if (peerErrors.length) {
+        const details = peerErrors.map((error) => error.message).join(', ');
+        throw new AggregateError(peerErrors, `SSH test peer emitted unexpected errors: ${details}`);
+      }
     },
   };
 

@@ -125,6 +125,7 @@ describe('automation-generated sessions', () => {
       'discord',
       'wechat',
       'dingtalk',
+      'weaver',
       'wecom',
       'scheduler',
       'learn',
@@ -147,6 +148,7 @@ describe('automation-generated sessions', () => {
     expect(normalizeSessionSource('telegram')).toBe('telegram');
     expect(normalizeSessionSource('discord')).toBe('discord');
     expect(normalizeSessionSource('dingtalk')).toBe('dingtalk');
+    expect(normalizeSessionSource('weaver')).toBe('weaver');
     expect(normalizeSessionSource('wecom')).toBe('wecom');
     expect(normalizeSessionSource('plugin')).toBe('plugin');
     expect(normalizeSessionSource(null)).toBe('desktop');
