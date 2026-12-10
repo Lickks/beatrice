@@ -175,6 +175,7 @@ def test_workspace_facts_rebuilds_legacy_private_scope_and_tracks_run_updates() 
         store = ControlStore(engine=engine)
         with store._session() as session:
             assert private_workspace_scope(session, "e") == (frozenset({"legacydir", "LegacyDir"}), True)
+            assert session.scalar(text("SELECT version FROM schema_meta WHERE component='control-plane'")) == 15
     with store._session() as session:
         run = session.get(TeamRun, "old")
         run.work_dir = "/data/e/workspaces/team-chat-new"

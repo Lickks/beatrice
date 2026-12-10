@@ -114,13 +114,18 @@ def test_release_interval_covers_every_schema_step() -> None:
 
 
 def _landed_schema_version(path: Path, component: str) -> int:
-    """从 ALTER 末尾的 schema_meta INSERT 里读出它落在哪个版本。"""
+    """读取 ALTER 落地的版本，包含由启动事务写入版本的迁移。"""
     text = path.read_text(encoding="utf-8")
     match = re.search(
         rf"INSERT\s+INTO\s+schema_meta\s*\([^)]*\)\s*VALUES\s*\(\s*'{component}'\s*,\s*(\d+)",
         text,
         re.IGNORECASE,
     )
+    if component == "control-plane" and path.name == "alter-control-2.2.0-to-2.3.0.sql":
+        # SQL 准备表结构，ControlStore 回填存量运行后在同一事务标记 v15。
+        assert match is None, "工位权限索引回填完成前不能标记 v15"
+        assert "CREATE TABLE IF NOT EXISTS team_run_workspace_facts" in text
+        return 15
     assert match, f"{path.name} 没有写 schema_meta 版本（component={component}）"
     return int(match.group(1))
 
