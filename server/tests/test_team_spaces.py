@@ -344,6 +344,13 @@ def test_delete_space_removes_rows_and_notifies(object_store) -> None:
                                 created_at="t", updated_at="t"))
         session.add(tm.TeamChatEventBatch(chat_id="tch_1", first_seq=1, last_seq=1, run_id="run_1", first_run_seq=1,
                                           last_run_seq=1, object_key="acc-batch-1", created_at="t"))
+        for run_id, space_id in (("run_1", sid), ("run_keep", keep)):
+            session.add(tm.TeamRun(id=run_id, space_id=space_id, employee_id="emp",
+                                   engine="codex", status="completed", created_at="t"))
+        session.flush()
+        for run_id in ("run_1", "run_keep"):
+            session.add(tm.TeamRunWorkspaceFact(run_id=run_id, employee_id="emp",
+                                               kind="workspace", value=b"workspace"))
     object_store.put_bytes("acc-batch-1", b"[]")
     assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
     with h.ctx.session() as session:
@@ -351,6 +358,7 @@ def test_delete_space_removes_rows_and_notifies(object_store) -> None:
             assert session.scalar(select(func.count()).select_from(model).where(model.space_id == sid)) == 0
         assert session.get(tm.TeamSkillFile, "tsf_1") is None
         assert session.scalar(select(func.count()).select_from(tm.TeamChatEventBatch)) == 0
+        assert list(session.scalars(select(tm.TeamRunWorkspaceFact.run_id))) == ["run_keep"]
         assert session.get(tm.TeamSpace, sid) is None
         assert session.scalar(select(func.count()).select_from(tm.TeamStatus)
                               .where(tm.TeamStatus.space_id == keep)) == 7
@@ -506,19 +514,28 @@ def test_existing_users_table_gets_avatar_column() -> None:
         assert conn.scalar(text("SELECT avatar FROM users WHERE username = 'old'")) is None
 
 
-# 没有 space_id 列、也不随空间删除的全局表
-# team_chat_event_trash：合并掉的旧对象，不分空间，10 分钟后自己删掉
-_GLOBAL_TABLES = {"team_chat_event_trash", "team_solo_tokens", "team_spaces", "team_templates", "team_user_profiles"}
+# 没有 space_id 列、也不随空间删除的全局表。
+# team_chat_event_trash 和 team_github_deliveries 由各自的过期清理处理。
+_GLOBAL_TABLES = {
+    "team_chat_event_trash", "team_github_deliveries", "team_solo_tokens",
+    "team_spaces", "team_templates", "team_user_profiles",
+}
 
 
 def test_every_space_scoped_table_is_cleared_on_space_delete() -> None:
-    """新增 team_ 表时：要么带 space_id，要么登记进 _CHILD_TABLES，要么明确是全局表。"""
+    """核对团队空间删除时，显式删除或由空间内父表级联删除的表。"""
     from awb_cp.team.spaces import _CHILD_TABLES
 
     covered = {child.__tablename__ for child, *_ in _CHILD_TABLES}
-    missing = [t.name for t in tm.ControlBase.metadata.sorted_tables
-               if t.name.startswith("team_") and "space_id" not in t.c
-               and t.name not in covered and t.name not in _GLOBAL_TABLES]
+    tables = [table for table in tm.ControlBase.metadata.sorted_tables if table.name.startswith("team_")]
+    scoped = {table for table in tables if "space_id" in table.c}
+    cascaded = {
+        table.name for table in tables
+        if any(key.ondelete == "CASCADE" and not key.parent.nullable and key.column.table in scoped
+               for key in table.foreign_keys)
+    }
+    missing = [table.name for table in tables
+               if table not in scoped and table.name not in covered | cascaded | _GLOBAL_TABLES]
     assert missing == []
 
 
