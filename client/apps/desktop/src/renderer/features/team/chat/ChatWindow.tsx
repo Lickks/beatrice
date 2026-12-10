@@ -33,7 +33,7 @@ import { applyConversationRunMetadata, chatMetadataIndex, completedNativeWorkDet
 import { ChatWakeupsPanel } from './ChatWakeupsPanel';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
-import { commandAnchor, conversationCommand } from './conversationCommands';
+import { commandAnchor, conversationCommand, latestFinishedReplyAnchor } from './conversationCommands';
 import { ShareSelectionBar } from '@/components/chat/ShareSelectionBar';
 import { useShareSelectionActive, shareSelectionStore } from '@/components/chat/shareSelectionStore';
 import { TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
@@ -695,10 +695,10 @@ export function ChatWindow({
     ? () => onOpenSideChat(async () => {
         const existing = await chatApi.sideChat(chatId);
         if (existing) return existing;
-        const finished = new Set(native.replyFinishedRunIds);
-        const anchor = native.anchors.findLast((entry) =>
-          entry.kind === 'assistant' && finished.has(entry.runId) && entry.sessionId &&
-          (entry.engine === 'claude' ? entry.assistantUuid : entry.turnId || entry.threadStart));
+        const replies = new Set((native.state?.messages ?? [])
+          .filter((message) => message.role === 'assistant' && message.content.trim())
+          .map((message) => message.clientId));
+        const anchor = latestFinishedReplyAnchor(native.anchors, native.replyFinishedRunIds, replies);
         if (!anchor) return null;
         const result = await conversationCommand(chatId, {
           type: 'fork', side_chat: true, expected_revision: native.revision, anchor: commandAnchor(anchor),

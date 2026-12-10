@@ -11,6 +11,19 @@ export interface ConversationCommandResult {
   error?: unknown;
 }
 
+export function latestFinishedReplyAnchor(
+  anchors: readonly TeamConversationAnchor[],
+  finishedRunIds: readonly string[],
+  replyIds: ReadonlySet<string>,
+) {
+  const finished = new Set(finishedRunIds);
+  // Native completion markers and tool events also carry anchors. The fork needs a reply event.
+  return anchors.findLast((anchor) =>
+    anchor.kind === 'assistant' && anchor.clientId && replyIds.has(anchor.clientId) &&
+    finished.has(anchor.runId) && anchor.sessionId &&
+    (anchor.engine === 'claude' ? anchor.assistantUuid : anchor.turnId || anchor.threadStart));
+}
+
 export function commandAnchor(anchor: TeamConversationAnchor) {
   return {
     kind: anchor.kind,

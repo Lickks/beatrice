@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TeamConversationEvent, TeamConversationReplayResult } from '../../../../../shared/teamConversation';
+import type { TeamConversationAnchor, TeamConversationEvent, TeamConversationReplayResult } from '../../../../../shared/teamConversation';
 const bus = vi.hoisted(() => ({ emit: (_event: unknown) => {} }));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof bus.emit) => { bus.emit = handler; } }));
 import { createInitialState, reduceConversationEvent } from '@/lib/makerChatStore';
 import { __resetComposerTypingActivityForTest, markComposerTypingActivity } from '@/lib/composerTypingActivity';
 import { completedNativeWorkDetails, conversationMessages, conversationTurnChangeSets, nativeWorkTranscript, useTeamConversation, useConversationRunMetadata } from '../useTeamConversation';
 import type { ChatMessage } from '../model';
+import { latestFinishedReplyAnchor } from '../conversationCommands';
 import { teamQueryClient } from '../../query/client';
 const runApi = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../../api', () => ({ teamApi: runApi }));
@@ -18,6 +19,20 @@ const replay = vi.fn();
 beforeEach(() => { replay.mockReset(); window.electronAPI = { team: { replayConversation: replay } } as never; });
 
 describe('Team raw conversation projection', () => {
+  it.each(['claude', 'codex'] as const)('forks a side chat from the completed reply, not an adjacent native event (%s)', (engine) => {
+    const reply: TeamConversationAnchor = {
+      kind: 'assistant', runId: 'previous', seq: 4, generation: 'g1', engine, clientId: 'reply',
+      sessionId: 'session', assistantUuid: 'assistant', turnId: 'turn',
+    };
+    const anchors = [
+      reply,
+      { ...reply, clientId: undefined, seq: 5 },
+      { ...reply, clientId: 'done', seq: 6 },
+      { ...reply, clientId: 'still-streaming', runId: 'current', seq: 10 },
+    ];
+    expect(latestFinishedReplyAnchor(anchors, ['previous'], new Set(['reply', 'still-streaming']))).toBe(reply);
+  });
+
   it('opens native work details only after successful completion and keeps a stopped run out of the next transcript', () => {
     const messages = [
       { clientId: 'other', role: 'assistant', content: 'old stopped run' },
