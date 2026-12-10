@@ -124,8 +124,11 @@ export function ChatSidePane({
     });
   }, [request]);
 
-  const update = useCallback((id: string, patch: Partial<SideTab>) => {
-    setState((current) => ({ ...current, tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, ...patch } : tab) }));
+  const update = useCallback((id: string, patch: Partial<SideTab> | ((tab: SideTab) => Partial<SideTab>)) => {
+    setState((current) => ({
+      ...current,
+      tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, ...(typeof patch === 'function' ? patch(tab) : patch) } : tab),
+    }));
   }, []);
 
   const closeTabs = (ids: ReadonlySet<string>) => {
@@ -153,7 +156,13 @@ export function ChatSidePane({
       const chat = event.payload?.chat as TeamChat | undefined;
       if (!chat || chat.id !== tab.chat.id) return;
       if (chat.side_parent_id !== parent.id || chat.status === 'archived') closeTabs(new Set([tab.id]));
-      else update(tab.id, { chat: { ...chat, side_can_save: tab.chat.side_can_save || chat.side_can_save } });
+      else update(tab.id, (current) => ({
+        chat: {
+          ...chat,
+          side_can_save: current.chat?.side_can_save || chat.side_can_save,
+          side_saved: current.chat?.side_saved || chat.side_saved,
+        },
+      }));
     }
     if (event.type === 'chat:done') {
       update(tab.id, { running: false, unread: Boolean(event.payload?.message && (!visible || tab.id !== state.activeId)) });

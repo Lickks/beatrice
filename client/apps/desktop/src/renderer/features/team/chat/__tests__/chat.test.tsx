@@ -1049,6 +1049,9 @@ describe('ChatPage', () => {
       await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/side1/side-chat/save', {}));
       await within(pane).findByText('rightSidebar.tabs.sideChat.saved');
       await within(screen.getByTestId('chat-list-pane')).findByText(child.title);
+      emit('chat:session_updated', { space_id: 's1', chat_id: child.id, chat: child });
+      expect(within(pane).getByText('rightSidebar.tabs.sideChat.saved')).toBeTruthy();
+      expect(within(screen.getByTestId('chat-list-pane')).getByText(child.title)).toBeTruthy();
     } finally {
       bounds.mockRestore();
       rects.mockRestore();
