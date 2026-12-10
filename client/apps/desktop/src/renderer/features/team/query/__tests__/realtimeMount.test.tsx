@@ -32,8 +32,14 @@ function sources(dir: string): string[] {
   });
 }
 
-const filesUsing = (pattern: RegExp) =>
-  sources(RENDERER).filter((f) => pattern.test(readFileSync(f, 'utf8'))).map((f) => relative(RENDERER, f)).sort();
+const hookCalls: string[] = [];
+const realtimeMounts: string[] = [];
+for (const file of sources(RENDERER)) {
+  const source = readFileSync(file, 'utf8');
+  const name = relative(RENDERER, file);
+  if (/(?<!function )\buseTeamRealtimeSync\(\)/.test(source)) hookCalls.push(name);
+  if (/<TeamRealtimeSync\b/.test(source)) realtimeMounts.push(name);
+}
 
 const handlers = new Set<(frame: unknown) => void>();
 
@@ -105,7 +111,7 @@ describe('Team 实时同步挂在登录区的根', () => {
   });
 
   it('只有 TeamRealtimeSync 调 useTeamRealtimeSync，也只有 ProtectedRoute 挂 TeamRealtimeSync', () => {
-    expect(filesUsing(/(?<!function )\buseTeamRealtimeSync\(\)/)).toEqual(['features/team/query/TeamQueryProvider.tsx']);
-    expect(filesUsing(/<TeamRealtimeSync\b/)).toEqual(['components/auth/ProtectedRoute.tsx']);
+    expect(hookCalls.sort()).toEqual(['features/team/query/TeamQueryProvider.tsx']);
+    expect(realtimeMounts.sort()).toEqual(['components/auth/ProtectedRoute.tsx']);
   });
 });

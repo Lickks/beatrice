@@ -78,7 +78,7 @@ const entry = (over: Partial<TeamComment>) => toCommentEntry(raw(over));
 beforeEach(() => {
   localStorage.clear();
   resetThreadFoldForTest();
-  post.mockReset();
+  post.mockReset().mockResolvedValue({ employees: [], blocked: [] });
   del.mockReset();
   patch.mockReset();
   toastError.mockReset();

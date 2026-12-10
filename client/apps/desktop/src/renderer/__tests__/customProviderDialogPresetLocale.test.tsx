@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Modified by the Beatrice project.
 
-import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -196,7 +196,9 @@ describe('CustomProviderDialog preset locale ownership', () => {
     fireEvent.click(await screen.findByRole('option', { name: '繁體供應商' }));
 
     fireEvent.click(screen.getByRole('tab', { name: 'settings.providers.custom.protocol.codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'settings.providers.custom.fetch.button' }));
+    const fetchButton = screen.getByRole<HTMLButtonElement>('button', { name: 'settings.providers.custom.fetch.button' });
+    await waitFor(() => expect(fetchButton.disabled).toBe(false));
+    await act(async () => { fireEvent.click(fetchButton); });
     expect(
       await screen.findByRole('heading', {
         name: 'settings.providers.custom.fetch.pickerTitle',
@@ -235,7 +237,9 @@ describe('CustomProviderDialog preset locale ownership', () => {
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('option', { name: '繁體供應商' }));
     fireEvent.click(screen.getByRole('tab', { name: 'settings.providers.custom.protocol.codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'settings.providers.custom.fetch.button' }));
+    const fetchButton = screen.getByRole<HTMLButtonElement>('button', { name: 'settings.providers.custom.fetch.button' });
+    await waitFor(() => expect(fetchButton.disabled).toBe(false));
+    await act(async () => { fireEvent.click(fetchButton); });
 
     const pickerHeading = await screen.findByRole('heading', {
       name: 'settings.providers.custom.fetch.pickerTitle',

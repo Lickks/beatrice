@@ -83,8 +83,9 @@ export async function startSshProbe(): Promise<SshProbe> {
 
   const server = new Server({ hostKeys: [HOST_KEY.private] }, (client) => {
     client.on('error', (error: NodeJS.ErrnoException) => {
-      // The pool may reset a blackholed connection before probe teardown.
-      if (error.code === 'ECONNRESET' && (closing || blackholedPeers.has(client))) return;
+      // A write racing a disconnect driven by the fixture can hit a closed peer.
+      const disconnected = error.code === 'ECONNRESET' || error.code === 'EPIPE';
+      if (disconnected && (closing || blackholedPeers.has(client))) return;
       peerErrors.push(error);
     });
     client.on('authentication', (ctx) => ctx.accept());
