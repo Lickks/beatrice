@@ -46,12 +46,9 @@ type TooltipMeasure = {
   height: number;
 };
 
-interface SlashCommandPaletteProps {
-  /** Query string — everything after the `/` trigger up to the cursor. */
-  query: string;
-  /** Merged list of available commands (desktop + agent-builtin + agent-skill). */
-  commands: UnifiedCommand[];
-  /** Currently focused row index within the filtered list. */
+interface SlashCommandMenuProps {
+  commands: readonly UnifiedCommand[];
+  /** Currently focused row index within the displayed list. */
   focusedIndex: number;
   onFocusedIndexChange: (i: number) => void;
   /** Called when the user picks a command (Enter / click). */
@@ -62,6 +59,15 @@ interface SlashCommandPaletteProps {
   onTooltipHoverChange?: (hovered: boolean) => void;
   /** Panel max-height in px. Defaults to 400 (chat view); NewMaker passes a smaller value so the popover doesn't cover the logo. */
   maxHeight?: number;
+  placement?: 'above' | 'below';
+  listLabel?: string;
+  showSkillScope?: boolean;
+}
+
+interface SlashCommandPaletteProps extends SlashCommandMenuProps {
+  /** Query string — everything after the `/` trigger up to the cursor. */
+  query: string;
+  commands: UnifiedCommand[];
 }
 
 /** 右侧小标签：技能区分个人/工作区；分组标题已说明 App/Agent/插件，行内不再刷 source 噪音。 */
@@ -73,8 +79,12 @@ function metaLabel(cmd: UnifiedCommand, t: (key: string) => string): string | nu
   return null;
 }
 
-export function SlashCommandPalette({
-  query,
+export function SlashCommandPalette({ query, commands, ...menu }: SlashCommandPaletteProps) {
+  const filtered = useMemo(() => filterSlashCommands(commands, query), [commands, query]);
+  return <SlashCommandMenu {...menu} commands={filtered} />;
+}
+
+export function SlashCommandMenu({
   commands,
   focusedIndex,
   onFocusedIndexChange,
@@ -82,10 +92,12 @@ export function SlashCommandPalette({
   onClose,
   onTooltipHoverChange,
   maxHeight = 400,
-}: SlashCommandPaletteProps) {
+  placement = 'above',
+  listLabel,
+  showSkillScope = true,
+}: SlashCommandMenuProps) {
   const { t } = useTranslation();
-  const filtered = useMemo(() => filterSlashCommands(commands, query), [commands, query]);
-  const groups = useMemo(() => groupSlashCommands(filtered), [filtered]);
+  const groups = useMemo(() => groupSlashCommands(commands), [commands]);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   // Glide highlight on the focused index; arrow keys are pressed in the editor.
@@ -105,15 +117,15 @@ export function SlashCommandPalette({
     height: TOOLTIP_FALLBACK_H,
   });
 
-  // Clamp focusedIndex to filtered length (query may have shrunk the list
+  // Clamp focusedIndex to commands length (query may have shrunk the list
   // below the current focus). This is the only piece of derived state we
   // own; everything else is driven by props.
   useEffect(() => {
-    if (filtered.length === 0) return;
-    if (focusedIndex < 0 || focusedIndex >= filtered.length) {
+    if (commands.length === 0) return;
+    if (focusedIndex < 0 || focusedIndex >= commands.length) {
       onFocusedIndexChange(0);
     }
-  }, [filtered.length, focusedIndex, onFocusedIndexChange]);
+  }, [commands.length, focusedIndex, onFocusedIndexChange]);
 
   // Dismiss on outside click — the hosting component (ChatInput) already
   // exposes the palette via its own state machine, but a mouse click
@@ -140,7 +152,7 @@ export function SlashCommandPalette({
     focusedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [focusedIndex]);
 
-  const focusedCmd = filtered[focusedIndex];
+  const focusedCmd = commands[focusedIndex];
   const tooltipKey = focusedCmd
     ? `${focusedCmd.kind}:${focusedCmd.name}:${focusedCmd.description ?? ''}`
     : null;
@@ -192,7 +204,7 @@ export function SlashCommandPalette({
       window.removeEventListener('resize', handle);
       window.removeEventListener('scroll', handle, true);
     };
-  }, [focusedCmd, focusedIndex, panelScroll, filtered.length, maxHeight, tooltipHeight]);
+  }, [focusedCmd, focusedIndex, panelScroll, commands.length, maxHeight, tooltipHeight]);
 
   const tooltipVisible = !!focusedCmd && !!tooltipPos;
   useEffect(() => {
@@ -223,28 +235,32 @@ export function SlashCommandPalette({
     <div
       ref={rootRef}
       className={cn(
-        'pointer-events-auto absolute left-0 bottom-full mb-2 z-50',
+        'pointer-events-auto absolute left-0 z-50 w-[320px] max-w-full',
+        placement === 'below' ? 'top-full mt-2' : 'bottom-full mb-2',
       )}
     >
       {/* Panel */}
       <div
         ref={highlightPanelRef}
+        role={listLabel ? 'listbox' : undefined}
+        aria-label={listLabel}
         onScroll={(e) => setPanelScroll(e.currentTarget.scrollTop)}
         {...menuPanelAttrs}
         className={cn(
-          'relative w-[320px] overflow-y-auto',
+          'relative w-full overflow-y-auto',
           'rounded-[12px] border p-[6px]',
           'bg-[var(--cmd-palette-bg)]',
           'border-[var(--cmd-palette-border)]',
           // mount-only 入场:面板锚在输入框上方,从左下角轻长出(DESIGN.md
           // §14.4 轻浮层原型);输入过滤只重渲不重挂,动画不会重放。
-          'origin-bottom-left animate-float-in',
+          'animate-float-in',
+          placement === 'below' ? 'origin-top-left' : 'origin-bottom-left',
         )}
         // Registered floating-layer shadow, as on the shared menus (DESIGN §4 / §6).
         style={{ boxShadow: 'var(--shadow-menu)', maxHeight }}
       >
         <MenuHighlightLayer />
-        {filtered.length === 0 ? (
+        {commands.length === 0 ? (
           <div
             className={cn(
               'flex items-center justify-center',
@@ -265,7 +281,12 @@ export function SlashCommandPalette({
                     ? t('commandPalette.groupApp')
                     : t('commandPalette.groupAgent');
             return (
-              <div key={group.id} className="mb-[4px] last:mb-0">
+              <div
+                key={group.id}
+                role={listLabel ? 'group' : undefined}
+                aria-label={listLabel ? groupTitle : undefined}
+                className="mb-[4px] last:mb-0"
+              >
                 <div
                   className={cn(
                     'px-[10px] pt-[6px] pb-[4px]',
@@ -278,12 +299,14 @@ export function SlashCommandPalette({
                 {group.items.map(({ command: cmd, index: idx }) => {
                   const focused = idx === focusedIndex;
                   const unavailable = isSlashCommandUnavailable(cmd);
-                  const meta = metaLabel(cmd, t);
+                  const meta = showSkillScope ? metaLabel(cmd, t) : null;
                   return (
                     <button
                       key={`${cmd.kind}:${cmd.name}`}
                       ref={focused ? focusedRef : undefined}
                       type="button"
+                      role={listLabel ? 'option' : undefined}
+                      aria-selected={listLabel ? focused : undefined}
                       aria-disabled={unavailable}
                       aria-label={
                         unavailable

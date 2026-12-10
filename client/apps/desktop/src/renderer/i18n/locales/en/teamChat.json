@@ -119,8 +119,7 @@
     "steerFailed": "Steer is unavailable. Refreshing the queue."
   },
   "slash": {
-    "label": "Choose a skill",
-    "group": "Skills"
+    "label": "Slash commands"
   },
   "conversationWakeups": {
     "nextTransition": "Wait for the next entry into this status",

@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { Maximize2, MessagesSquare, Minimize2, PanelRightClose } from 'lucide-react';
+import { MessagesSquare } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
+import { RightSidebarToggle } from '@/components/layout/RightSidebarToggle';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
@@ -10,7 +10,7 @@ import type { ChatQuote } from '@/lib/chatQuotes';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { TabStrip } from '@/features/right-sidebar/TabBar';
+import { TabBar } from '@/features/right-sidebar/TabBar';
 import { commentDrafts, draftKeys } from '../comments/drafts';
 import type { ChatComposerHandle } from './ChatComposer';
 import type { TeamEmployee } from '../employees/types';
@@ -175,6 +175,7 @@ export function ChatSidePane({
   };
 
   const label = t('rightSidebar.tabs.kinds.sideChat');
+  const isMac = window.electronAPI?.platform === 'darwin';
   return (
     <aside
       ref={pane}
@@ -201,45 +202,45 @@ export function ChatSidePane({
           <div className="h-full w-px bg-transparent transition-colors group-hover:bg-[var(--settings-section-desc)]" />
         </div>
       )}
-      <header
-        className={cn('relative flex h-12 shrink-0 items-end gap-1 border-b border-[var(--border-default)] px-2',
-          window.electronAPI?.platform !== 'darwin' && 'pr-36')}
+      <div
+        className={cn('flex h-[46px] shrink-0 items-center justify-end border-b border-[var(--border-default)]',
+          isMac ? 'pr-2' : 'pr-[98px]')}
         style={WINDOW_DRAG_STYLE}
       >
-        <TabStrip
-          tabs={state.tabs.map((tab) => ({ id: tab.id, kind: 'side-chat', state: tab }))}
-          activeTabId={state.activeId}
-          onActivate={(id) => setState((current) => ({
-            activeId: id, tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, unread: false } : tab),
-          }))}
-          onClose={(id) => closeTabs(new Set([id]))}
-          onCloseOthers={(id) => closeTabs(new Set(state.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id)))}
-          onCloseAll={() => closeTabs(new Set(state.tabs.map((tab) => tab.id)))}
-          onReorder={(ids) => setState((current) => ({
-            ...current, tabs: ids.flatMap((id) => current.tabs.filter((tab) => tab.id === id)),
-          }))}
-          onAdd={add}
-          onAddDirect={add}
-          getPresentation={({ state: raw }) => {
-            const tab = raw as SideTab;
-            return {
-              title: tab.chat?.title?.trim() || label,
-              icon: tab.running ? <Spinner size={13} /> : tab.unread
-                ? <span className="inline-block size-2 rounded-full bg-[var(--accent-cta-bg)]" />
-                : <MessagesSquare size={13} />,
-            };
-          }}
-        />
-        <div className="flex h-full shrink-0 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE}>
-          <ChromeIconButton aria-label={t(expanded ? 'rightSidebar.tabs.controls.restoreAria' : 'rightSidebar.tabs.controls.maximizeAria')}
-            onClick={() => setExpanded((current) => !current)}>
-            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          </ChromeIconButton>
-          <ChromeIconButton aria-label={t('rightSidebar.tabs.sideChat.close')} onClick={onCollapse}>
-            <PanelRightClose size={14} />
-          </ChromeIconButton>
+        {/* TeamLayout owns the three caption buttons. Leave 88px for them, 8px
+            at the window edge, and the 2px gap used by the Solo toolbar. */}
+        <div style={WINDOW_NO_DRAG_STYLE}>
+          <RightSidebarToggle size="toolbar" captionSpacing={!isMac} collapsed={false} onToggle={onCollapse} />
         </div>
-      </header>
+      </div>
+      <TabBar
+        tabs={state.tabs.map((tab) => ({ id: tab.id, kind: 'side-chat', state: tab }))}
+        activeTabId={state.activeId}
+        onActivate={(id) => setState((current) => ({
+          activeId: id, tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, unread: false } : tab),
+        }))}
+        onClose={(id) => closeTabs(new Set([id]))}
+        onCloseOthers={(id) => closeTabs(new Set(state.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id)))}
+        onCloseAll={() => closeTabs(new Set(state.tabs.map((tab) => tab.id)))}
+        onReorder={(ids) => setState((current) => ({
+          ...current, tabs: ids.flatMap((id) => current.tabs.filter((tab) => tab.id === id)),
+        }))}
+        onAdd={add}
+        onAddDirect={add}
+        getPresentation={({ state: raw }) => {
+          const tab = raw as SideTab;
+          return {
+            title: tab.chat?.title?.trim() || label,
+            icon: tab.running ? <Spinner size={13} /> : tab.unread
+              ? <span className="inline-block size-2 rounded-full bg-[var(--accent-cta-bg)]" />
+              : <MessagesSquare size={13} />,
+          };
+        }}
+        showWindowControls
+        chromeWindowDrag={false}
+        isMaximized={expanded}
+        onMaximize={() => setExpanded((current) => !current)}
+      />
       {state.tabs.map((tab) => (
         <div key={tab.id} hidden={tab.id !== state.activeId}
           className={cn('min-h-0 min-w-0 flex-1', tab.id === state.activeId && 'flex')}>

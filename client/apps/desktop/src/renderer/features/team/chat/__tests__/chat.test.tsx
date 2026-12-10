@@ -484,7 +484,7 @@ describe('ChatPage', () => {
     typeIn(box, '/re');
     const list = await screen.findByRole('listbox', { name: 'slash.label' });
     expect(within(list).getAllByRole('option')).toEqual([within(list).getByRole('option', { name: 'review' })]);
-    expect(within(list).getByText('Review code')).toBeTruthy();
+    expect(screen.getByText('Review code')).toBeTruthy();
     fireEvent.mouseDown(within(list).getByRole('option'));
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'slash.label' })).toBeNull());
     await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
@@ -932,19 +932,30 @@ describe('ChatPage', () => {
   });
 
   it('highlights the hovered slash option and omits the already typed slash from all labels', () => {
+    const openSide = vi.fn();
     const { result } = renderHook(() => useSkillSlash({
       editor: { current: null },
-      onSideChat: vi.fn(),
-      skills: [{ id: 'review', name: '代码评审', description: '', enabled: true }],
+      onSideChat: openSide,
+      skills: [{ id: 'review', name: '代码评审', description: 'side effects', enabled: true }],
     }));
     act(() => result.current.onTrigger({ char: '/', query: '', from: 1, to: 2 }));
     const view = testingRender(result.current.popup);
     const first = screen.getByRole('option', { name: /^side\b/ });
     const skill = screen.getByRole('option', { name: '代码评审' });
-    fireEvent.mouseEnter(skill);
-    view.rerender(result.current.popup);
-    expect(first.getAttribute('aria-selected')).toBe('false');
     expect(skill.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('group', { name: 'commandPalette.groupSkills' }).contains(skill)).toBe(true);
+    expect(screen.getByRole('group', { name: 'commandPalette.groupApp' }).contains(first)).toBe(true);
+    fireEvent.mouseEnter(first);
+    view.rerender(result.current.popup);
+    expect(first.getAttribute('aria-selected')).toBe('true');
+    expect(skill.getAttribute('aria-selected')).toBe('false');
+
+    act(() => result.current.onTrigger({ char: '/', query: 'side', from: 1, to: 6 }));
+    view.rerender(result.current.popup);
+    expect(screen.getByRole('option', { name: 'side' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('option', { name: '代码评审' })).toBeTruthy();
+    act(() => expect(result.current.onKeyDown(new KeyboardEvent('keydown', { key: 'Enter' }))).toBe(true));
+    expect(openSide).toHaveBeenCalledOnce();
   });
 
   it('lets the user draft in the side chat while its lookup is still pending', async () => {
@@ -966,7 +977,11 @@ describe('ChatPage', () => {
     expect(within(pane).getByRole('separator')).toBeTruthy();
     expect(nonReadPosts()).toEqual([]);
     await act(async () => existing.resolve([]));
-    const add = within(pane).getByRole('button', { name: 'rightSidebar.tabs.addAria' });
+    const tabBar = within(pane).getByTestId('right-sidebar-tab-bar');
+    const add = within(tabBar).getByRole('button', { name: 'rightSidebar.tabs.addAria' });
+    expect(within(tabBar).getByRole('button', { name: 'rightSidebar.tabs.controls.maximizeAria' })).toBeTruthy();
+    const collapse = within(pane).getByRole('button', { name: 'contentHeader.collapsePanel' });
+    expect(tabBar.contains(collapse)).toBe(false);
     fireEvent.click(add);
     const second = within(pane).getByRole('textbox', { name: 'input.label' }) as Box;
     expect(boxText(second)).toBe('');
@@ -974,7 +989,7 @@ describe('ChatPage', () => {
     const firstTab = within(pane).getAllByRole('button', { name: 'rightSidebar.tabs.kinds.sideChat' })[0];
     fireEvent.click(firstTab);
     expect(boxText(within(pane).getByRole('textbox', { name: 'input.label' }) as Box)).toBe('can type before lookup completes');
-    fireEvent.click(within(pane).getByRole('button', { name: 'rightSidebar.tabs.sideChat.close' }));
+    fireEvent.click(collapse);
     expect(screen.queryByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' })).toBeNull();
     const host = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(host, '/side');

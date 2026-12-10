@@ -119,8 +119,7 @@
     "steerFailed": "暫時無法引導，正在重新整理佇列。"
   },
   "slash": {
-    "label": "選擇技能",
-    "group": "技能"
+    "label": "斜線指令"
   },
   "conversationWakeups": {
     "nextTransition": "等待下次進入該狀態",

@@ -119,8 +119,7 @@
     "steerFailed": "暂时无法引导，正在刷新队列。"
   },
   "slash": {
-    "label": "选择技能",
-    "group": "技能"
+    "label": "斜杠命令"
   },
   "conversationWakeups": {
     "nextTransition": "等待下次进入该状态",

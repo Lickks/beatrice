@@ -6,14 +6,14 @@
  *   <CommentEditor onTrigger={(t) => { picker.onTrigger(t); slash.onTrigger(t); }} onKeyDown={(e) => picker.onKeyDown(e) || slash.onKeyDown(e)} />
  *   {slash.popup}
  */
-import { MessagesSquare, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useMemo, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { cn } from '@/lib/utils';
+import { SlashCommandMenu } from '@/components/new-chat/SlashCommandPalette';
+import { addSideChatComposerCommand } from '@/components/new-chat/sideChatComposerCommand';
+import type { UnifiedCommand } from '@/lib/slashCommands';
 
 import type { CommentEditorHandle, ComposerTrigger } from '../comments/CommentEditor';
-import { scrollPickerRowIntoView } from '../components/pickerKeys';
 import { filterSkills } from '../skills/skills';
 import { isImeComposing } from '../issues/detail/mentionOptions';
 import { mentionMarkdown } from '../issues/mentions';
@@ -34,79 +34,76 @@ export function useSkillSlash({
 }) {
   const { t } = useTranslation(['teamChat', 'common']);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState<number | null>(null);
   const slash = trigger?.char === '/' ? trigger : null;
-  const matches = useMemo(() => (slash ? filterSkills(skills.filter((s) => s.enabled), slash.query) : []), [slash, skills]);
-  const showSide = Boolean(onSideChat && slash && 'side'.startsWith(slash.query.toLowerCase()));
-  const items = showSide ? [null, ...matches] : matches;
-  const sideDescription = t('rightSidebar.tabs.sideChat.commandDescription', { ns: 'common' });
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => scrollPickerRowIntoView(listRef.current), [active]);
+  const sideDescription = onSideChat ? t('rightSidebar.tabs.sideChat.commandDescription', { ns: 'common' }) : null;
+  const options = useMemo(() => {
+    const query = slash?.query;
+    if (query === undefined) return [];
+    const side = addSideChatComposerCommand([], sideDescription)
+      .filter((cmd) => cmd.name.startsWith(query.toLowerCase()));
+    const matches = filterSkills(skills.filter((skill) => skill.enabled), query);
+    return [
+      ...matches.map((skill) => ({
+        command: { kind: 'agent-skill', source: 'skill', name: skill.name, description: skill.description } satisfies UnifiedCommand,
+        skill,
+      })),
+      ...side.map((command) => ({ command, skill: null })),
+    ];
+  }, [slash?.query, skills, sideDescription]);
+  const commands = useMemo(() => options.map(({ command }) => command), [options]);
+  // /side is an app shortcut even when a Skill description also matches "side".
+  const last = commands.at(-1);
+  const exactSide = last?.kind === 'desktop' && last.name === slash?.query.toLowerCase();
+  const focused = Math.min(active ?? (exactSide ? commands.length - 1 : 0), commands.length - 1);
+  const close = useCallback(() => setTrigger(null), []);
 
-  const insert = (s: SlashSkill | null) => {
+  const insert = ({ skill }: (typeof options)[number]) => {
     if (!slash) return;
-    if (!s) {
+    if (!skill) {
       editor.current?.replace(slash.from, slash.to, '');
-      setTrigger(null);
+      close();
       onSideChat?.();
       return;
     }
-    editor.current?.replace(slash.from, slash.to, `${mentionMarkdown('skill', s.id, s.name)} `);
+    editor.current?.replace(slash.from, slash.to, `${mentionMarkdown('skill', skill.id, skill.name)} `);
   };
   const onTrigger = (next: ComposerTrigger | null) => {
     setTrigger(next);
-    setActive(0);
+    setActive(null);
   };
   /** 弹层开着时吃掉上下 / Enter / Tab / Esc；返回 true 表示处理掉了 */
   const onKeyDown = (e: KeyboardEvent): boolean => {
-    if (!items.length || isImeComposing(e)) return false;
+    if (!options.length || isImeComposing(e)) return false;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
+      setActive((focused + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length);
       return true;
     }
     if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
-      insert(items[Math.min(active, items.length - 1)]);
+      insert(options[focused]);
       return true;
     }
     if (e.key === 'Escape') {
-      setTrigger(null);
+      close();
       return true;
     }
     return false;
   };
 
-  const popup = items.length ? (
-    <div
-      ref={listRef}
-      role="listbox"
-      aria-label={t('slash.label')}
-      className={cn(
-        'absolute left-2 z-[10001] max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]',
-        placement === 'above' ? 'bottom-full mb-1' : 'top-full mt-1',
-      )}
-    >
-      {!showSide && <div className="px-2 pb-0.5 pt-1 text-xs text-[var(--text-tertiary)]">{t('slash.group')}</div>}
-      {items.map((s, i) => (
-        <button
-          key={s?.id ?? 'side'}
-          type="button"
-          role="option"
-          aria-label={s?.name ?? 'side'}
-          aria-selected={i === active}
-          title={s ? [s.name, s.description].filter(Boolean).join(" · ") : sideDescription}
-          className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
-          onMouseEnter={() => setActive(i)}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            insert(s);
-          }}
-        >
-          {s ? <Sparkles className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" /> : <MessagesSquare className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />}
-          <span className="max-w-[60%] shrink-0 truncate">{s?.name ?? 'side'}</span>
-          {(s?.description || !s) && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{s ? s.description : sideDescription}</span>}
-        </button>
-      ))}
-    </div>
+  const popup = commands.length ? (
+    <SlashCommandMenu
+      commands={commands}
+      focusedIndex={focused}
+      onFocusedIndexChange={setActive}
+      onSelect={(command) => {
+        const option = options.find((entry) => entry.command === command);
+        if (option) insert(option);
+      }}
+      onClose={close}
+      placement={placement}
+      listLabel={t('slash.label')}
+      showSkillScope={false}
+    />
   ) : null;
 
   return { onTrigger, onKeyDown, popup };

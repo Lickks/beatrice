@@ -936,7 +936,7 @@ export function ChatWindow({
     <div className="flex h-full min-w-0 flex-1 flex-col [container-type:size]">
       {!hideHeader && <header
         className={cn(
-          'flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
+          'flex h-[46px] shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
           windowChrome && window.electronAPI?.platform !== 'darwin' && 'pr-36',
         )}
         style={windowChrome ? WINDOW_DRAG_STYLE : undefined}

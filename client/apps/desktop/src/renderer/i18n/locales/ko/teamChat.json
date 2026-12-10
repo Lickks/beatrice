@@ -119,8 +119,7 @@
     "steerFailed": "지금은 개입할 수 없습니다. 대기열을 새로 고치는 중입니다."
   },
   "slash": {
-    "label": "스킬 선택",
-    "group": "스킬"
+    "label": "슬래시 명령"
   },
   "wakeups": {
     "heading": "후속 확인 (진행 중 {{count}}개)",

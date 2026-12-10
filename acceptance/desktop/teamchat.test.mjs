@@ -174,7 +174,8 @@ for (const engine of ['claude', 'codex']) {
     const side = page.getByRole('complementary', { name: '辅助对话' });
     await main.fill('');
     await main.pressSequentially('/side');
-    await page.getByRole('option', { name: /^side\b/ }).click();
+    await page.getByRole('listbox', { name: '斜杠命令' }).getByRole('group', { name: '应用' })
+      .getByRole('option', { name: 'side', exact: true }).click();
     const sideInput = side.getByRole('textbox', { name: '消息', exact: true });
     await sideInput.waitFor({ timeout: 5_000 });
     await until(() => sideInput.evaluate((el) => document.activeElement === el), '辅助输入框未聚焦');
@@ -183,6 +184,12 @@ for (const engine of ['claude', 'codex']) {
     await divider.dblclick();
     await until(async () => (await side.boundingBox()).width === 395, '辅助栏默认宽度未恢复');
     const sideRect = await side.boundingBox();
+    const tabBar = side.getByTestId('right-sidebar-tab-bar');
+    const tabsRect = await tabBar.boundingBox();
+    const collapseRect = await side.getByRole('button', { name: '收起', exact: true }).boundingBox();
+    assert.equal(tabsRect.y - sideRect.y, 46, '辅助页签应位于窗口顶栏下方');
+    assert.equal(tabsRect.height, 36, '辅助页签行高应与 Solo 一致');
+    assert.ok(collapseRect.y + collapseRect.height <= tabsRect.y, '收起按钮应位于窗口顶栏');
     const composers = await page.locator('[data-chat-composer]').all();
     const [mainRect, childRect] = await Promise.all(composers.map((editor) => editor.boundingBox()));
     assert.ok(sideRect.x - (mainRect.x + mainRect.width) >= 15, '主输入框贴着分栏线');
@@ -198,12 +205,12 @@ for (const engine of ['claude', 'codex']) {
     await until(async () => (await side.boundingBox()).width > sideRect.width + 50, '拖动分隔线后辅助对话宽度未增加');
     await divider.dblclick();
     await until(async () => (await side.boundingBox()).width === sideRect.width, '双击后辅助对话宽度未复位');
-    await side.getByRole('button', { name: '最大化侧栏', exact: true }).click();
+    await tabBar.getByRole('button', { name: '最大化侧栏', exact: true }).click();
     await until(async () => (await side.boundingBox()).width > sideRect.width + 100, '辅助栏没有最大化');
-    await side.getByRole('button', { name: '退出最大化', exact: true }).click();
+    await tabBar.getByRole('button', { name: '退出最大化', exact: true }).click();
     await until(async () => (await side.boundingBox()).width === sideRect.width, '辅助栏未恢复原宽度');
 
-    await side.getByRole('button', { name: '添加标签', exact: true }).click();
+    await tabBar.getByRole('button', { name: '添加标签', exact: true }).click();
     const tabTriggers = side.locator('.right-sidebar-tab-sortable-row [data-title-fade]');
     assert.equal(await tabTriggers.count(), 2);
     await sideInput.fill('独立的第二条草稿');

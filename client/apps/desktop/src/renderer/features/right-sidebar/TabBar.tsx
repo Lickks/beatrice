@@ -81,6 +81,8 @@ interface TabBarProps extends TabWindowMenuProps {
   onClose: (id: string) => void;
   onReorder: (orderedIds: string[]) => void;
   onAdd: (kind: TabKindId) => void;
+  onAddDirect?: () => void;
+  getPresentation?: TabStripProps['getPresentation'];
   /**
    * 是否在 TabBar 右端渲染 maximize + 折叠按钮。
    * - Mac false:控件走 MainLayout 浮层
@@ -250,6 +252,8 @@ export function TabBar({
   onClose,
   onReorder,
   onAdd,
+  onAddDirect,
+  getPresentation,
   showWindowControls,
   onMaximize,
   onCloseSidebar,
@@ -284,6 +288,8 @@ export function TabBar({
         onClose={onClose}
         onReorder={onReorder}
         onAdd={onAdd}
+        onAddDirect={onAddDirect}
+        getPresentation={getPresentation}
         onCloseOthers={onCloseOthers}
         onCloseAll={onCloseAll}
         onDetachTab={onDetachTab}

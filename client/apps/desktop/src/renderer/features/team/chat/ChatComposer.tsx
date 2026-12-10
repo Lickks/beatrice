@@ -436,6 +436,7 @@ export function ChatComposer({
       data-chat-composer
       {...drop.dropZoneProps}
     >
+      {slash.popup}
       {drop.isDragOver && <FileDropOverlay />}
       {annotationHeader}
       {running && !empty && !disabled && !uploading && canSupplement !== undefined && (
@@ -474,7 +475,6 @@ export function ChatComposer({
           onPasteText={pasteText}
         />
         {picker.popup}
-        {slash.popup}
         {shownPrediction && (
           <div
             className="pointer-events-none absolute left-0 top-0 inline-flex max-w-full min-w-0 items-center py-[3px] text-15 leading-[1.467] font-normal text-[var(--chat-input-placeholder-subtle)]"
