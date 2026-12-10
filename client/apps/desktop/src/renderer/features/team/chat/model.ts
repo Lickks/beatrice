@@ -133,7 +133,7 @@ export const chatApi = {
   create: (spaceId: string, body: { employee_id: string; title?: string; project_id?: string | null }) =>
     teamApi.post<TeamChat>(`/team/v1/spaces/${spaceId}/chats`, body),
   get: (id: string) => teamApi.get<TeamChat>(`/team/v1/chats/${id}`),
-  sideChat: (id: string) => teamApi.get<TeamChat | null>(`/team/v1/chats/${id}/side-chat`),
+  sideChats: (id: string) => teamApi.get<TeamChat[]>(`/team/v1/chats/${id}/side-chats`),
   saveSideChat: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/side-chat/save`, {}),
   update: (id: string, body: { title: string } | { project_id: string | null }) =>
     teamApi.patch<TeamChat>(`/team/v1/chats/${id}`, body),

@@ -254,33 +254,39 @@ def test_side_chat_reuses_private_fork_and_appears_in_list_only_after_save(engin
     path = f"/v1/chats/{chat['id']}"
     list_path = "/v1/spaces/tsp/chats"
     body = {
-        "type": "fork", "side_chat": True, "request_id": "side", "expected_revision": 1,
+        "type": "fork", "side_chat": True, "target_chat_id": "tchat_" + "a" * 32, "request_id": "side", "expected_revision": 1,
         "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "sdk-real",
                    "run_id": rid, "seq": seqs[0], **engine_anchor},
     }
-    assert api(h, "GET", f"{path}/side-chat", x.alice) is None
+    assert api(h, "GET", f"{path}/side-chats", x.alice) == []
     command = api(h, "POST", f"{path}/commands", x.alice, body)
     assert api(h, "POST", f"{path}/commands", x.alice, {**body, "request_id": "concurrent"}) == command
-    assert api(h, "GET", f"{path}/side-chat", x.alice) is None
-    sent = next(c for c in poll(h, [rid]) if c["type"] == "chat_command")
-    target = sent["command"]["target_chat_id"]
+    assert api(h, "GET", f"{path}/side-chats", x.alice) == []
+    other_id = "tchat_" + "b" * 32
+    other = api(h, "POST", f"{path}/commands", x.alice, {**body, "request_id": "other", "target_chat_id": other_id})
+    targets = {c["command"]["target_chat_id"] for c in poll(h, [rid]) if c["type"] == "chat_command"}
+    target = body["target_chat_id"]
+    assert targets == {target, other_id}
+    ack_command(h, other, {"session_id": "sdk-other", "target_chat_id": other_id})
     ack_command(h, command, {"session_id": "sdk-fork", "target_chat_id": target})
     original = api(h, "GET", f"{path}/events", x.alice)
     assert original["revision"] == 1 and original["generation"] == dispatch["generation"]
-    side = api(h, "GET", f"{path}/side-chat", x.alice)
+    children = {item["id"]: item for item in api(h, "GET", f"{path}/side-chats", x.alice)}
+    assert set(children) == {target, other_id}
+    side = children[target]
     assert side["id"] == target and side["side_parent_id"] == chat["id"]
     copied = api(h, "GET", f"/v1/chats/{target}/events", x.alice)
     assert side["side_inherited_run_ids"] == [copied["events"][0]["run_id"]]
     assert rid not in side["side_inherited_run_ids"]
     assert not side["side_can_save"]
     assert [c["id"] for c in api(h, "GET", list_path, x.alice)] == [chat["id"]]
-    api(h, "GET", f"{path}/side-chat", x.carol, status=403)
+    api(h, "GET", f"{path}/side-chats", x.carol, status=403)
     api(h, "GET", f"/v1/chats/{target}", x.carol, status=403)
     api(h, "POST", f"/v1/chats/{target}/side-chat/save", x.carol, status=403)
     api(h, "POST", f"/v1/chats/{target}/side-chat/save", x.alice, status=409)
 
     api(h, "POST", f"/v1/chats/{target}/messages", x.alice, {"content": "follow-up", "request_id": "first-side-message"})
-    assert api(h, "GET", f"{path}/side-chat", x.alice)["side_can_save"]
+    assert next(item for item in api(h, "GET", f"{path}/side-chats", x.alice) if item["id"] == target)["side_can_save"]
     saved = api(h, "POST", f"/v1/chats/{target}/side-chat/save", x.alice)
     assert saved["id"] == target and saved["side_saved"]
     assert saved["side_inherited_run_ids"] == side["side_inherited_run_ids"]
@@ -289,6 +295,7 @@ def test_side_chat_reuses_private_fork_and_appears_in_list_only_after_save(engin
     assert api(h, "GET", list_path, x.carol) == []
     api(h, "DELETE", path, x.alice)
     assert api(h, "GET", f"/v1/chats/{target}", x.alice)["side_parent_id"] is None
+    api(h, "GET", f"/v1/chats/{other_id}", x.alice, status=404)
 
 
 def test_edit_dual_uuid_and_fresh_ack_dispatch_only_enqueues_new_run():

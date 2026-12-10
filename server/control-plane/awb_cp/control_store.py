@@ -818,6 +818,8 @@ class ControlStore:
                 if not table.name.startswith("team_") or table.name not in tables:
                     continue
                 have = {row["name"] for row in inspector.get_indexes(table.name)}
+                if table.name == "team_chats" and "idx_team_chats_side_parent" in have:
+                    session.execute(text("ALTER TABLE team_chats DROP INDEX idx_team_chats_side_parent"))
                 for index in table.indexes:
                     if index.name in have:
                         continue

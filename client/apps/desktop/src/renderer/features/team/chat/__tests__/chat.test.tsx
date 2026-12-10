@@ -948,10 +948,10 @@ describe('ChatPage', () => {
   });
 
   it('lets the user draft in the side chat while its lookup is still pending', async () => {
-    const existing = Promise.withResolvers<TeamChat | null>();
+    const existing = Promise.withResolvers<TeamChat[]>();
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
-      '/team/v1/chats/c1/side-chat': existing.promise,
+      '/team/v1/chats/c1/side-chats': existing.promise,
       '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
     });
     renderAt('/team/s1/chat?session=c1');
@@ -965,15 +965,30 @@ describe('ChatPage', () => {
     expect(pane.className).toContain('bg-[var(--panel-bg)]');
     expect(within(pane).getByRole('separator')).toBeTruthy();
     expect(nonReadPosts()).toEqual([]);
-    await act(async () => existing.resolve(null));
-    expect(boxText(auxiliary)).toBe('can type before lookup completes');
+    await act(async () => existing.resolve([]));
+    const add = within(pane).getByRole('button', { name: 'rightSidebar.tabs.addAria' });
+    fireEvent.click(add);
+    const second = within(pane).getByRole('textbox', { name: 'input.label' }) as Box;
+    expect(boxText(second)).toBe('');
+    typeIn(second, 'second tab');
+    const firstTab = within(pane).getAllByRole('button', { name: 'rightSidebar.tabs.kinds.sideChat' })[0];
+    fireEvent.click(firstTab);
+    expect(boxText(within(pane).getByRole('textbox', { name: 'input.label' }) as Box)).toBe('can type before lookup completes');
+    fireEvent.click(within(pane).getByRole('button', { name: 'rightSidebar.tabs.sideChat.close' }));
+    expect(screen.queryByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' })).toBeNull();
+    const host = screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(host, '/side');
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'side' }));
+    const restored = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
+    expect(boxText(within(restored).getByRole('textbox', { name: 'input.label' }) as Box)).toBe('can type before lookup completes');
+    expect(nonReadPosts()).toEqual([]);
   });
 
   it('opens a private side chat with /side, quotes a selection into either draft, and saves the same chat', async () => {
     const child = chat('side1', { side_parent_id: 'c1', side_can_save: true, side_inherited_run_ids: ['copied-run'] });
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
-      '/team/v1/chats/c1/side-chat': child,
+      '/team/v1/chats/c1/side-chats': [child],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('host-reply', 'assistant', 'Host reply', null)], has_more: false, next_cursor: null,
       },
@@ -1044,7 +1059,7 @@ describe('ChatPage', () => {
   it('opens the side draft from the main selection without sending it', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
-      '/team/v1/chats/c1/side-chat': null,
+      '/team/v1/chats/c1/side-chats': [],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('reply-1', 'assistant', 'Original line', 'r0')], has_more: false, next_cursor: null,
       },

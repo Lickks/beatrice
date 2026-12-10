@@ -626,7 +626,7 @@ CREATE TABLE IF NOT EXISTS team_chats (
 	created_at VARCHAR(40) NOT NULL,
 	updated_at VARCHAR(40) NOT NULL,
 	PRIMARY KEY (id),
-	UNIQUE KEY idx_team_chats_side_parent (side_parent_id),
+	KEY idx_team_chats_parent (side_parent_id),
 	KEY idx_team_chats_user (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

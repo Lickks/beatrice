@@ -692,15 +692,19 @@ class NativeChatService:
                 raise TeamConflict("request_id was used for a different command", "team_chat_command_conflict")
             return command_view(prior, chat)
         is_side = body.get("side_chat") is True
-        if "side_chat" in body and (not is_side or body.get("type") != "fork" or "target_chat_id" in body):
+        if "side_chat" in body and (not is_side or body.get("type") != "fork"):
             raise TeamError("invalid side chat command")
         if is_side:
-            from awb_cp.team.chat import side_chat
-
+            target_id = body.get("target_chat_id")
+            if not isinstance(target_id, str) or not re.fullmatch(r"tchat_[a-f0-9]{32}", target_id):
+                raise TeamError("invalid side chat target")
             if chat.side_parent_id and not chat.side_saved:
                 raise TeamConflict("side chats cannot open another side chat", "team_chat_not_side_chat_host")
-            child = side_chat(session, chat, lock=True)
+            child = session.get(tm.TeamChat, target_id)
             if child is not None:
+                if (child.side_parent_id != chat.id or child.user_id != chat.user_id or
+                        child.space_id != chat.space_id or child.employee_id != chat.employee_id):
+                    raise TeamConflict("target chat already exists", "team_chat_fork_target_exists")
                 fork = session.scalar(select(tm.TeamChatCommand).where(
                     tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.type == "fork",
                     tm.TeamChatCommand.status.in_(("pending", "completed")),
@@ -726,8 +730,13 @@ class NativeChatService:
                 raise TeamError("invalid turn change command", "team_turn_change_invalid")
         blocking_commands = ("edit_resend", "rollback", "turn_change") if kind == "reply" else (
             "edit_resend", "rollback", "turn_change", "fork")
-        if session.scalar(select(tm.TeamChatCommand.id).where(tm.TeamChatCommand.chat_id == chat.id,
-                tm.TeamChatCommand.status == "pending", tm.TeamChatCommand.type.in_(blocking_commands))):
+        pending_control = select(tm.TeamChatCommand.id).where(
+            tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.status == "pending",
+            tm.TeamChatCommand.type.in_(blocking_commands))
+        if is_side:
+            pending_control = pending_control.where(or_(
+                tm.TeamChatCommand.type != "fork", tm.TeamChatCommand.body_json["side_chat"].as_boolean().is_not(True)))
+        if session.scalar(pending_control.limit(1)):
             raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
         if kind == "reply":
             interaction = session.get(tm.TeamChatInteraction, body.get("interaction_id"))

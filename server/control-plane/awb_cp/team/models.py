@@ -1080,7 +1080,7 @@ class TeamChat(ControlBase):
     __tablename__ = "team_chats"
     __table_args__ = (
         Index("idx_team_chats_user", "space_id", "user_id"),
-        Index("idx_team_chats_side_parent", "side_parent_id", unique=True),
+        Index("idx_team_chats_parent", "side_parent_id"),
         {**_TABLE_ARGS},
     )
 

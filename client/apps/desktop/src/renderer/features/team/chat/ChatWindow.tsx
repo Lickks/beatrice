@@ -187,6 +187,8 @@ export function ChatWindow({
   headerTitle,
   headerActions,
   headerBelow,
+  hideHeader = false,
+  viewActive = true,
   focusMessageClientId,
   constrainComposer = false,
   startFocused = false,
@@ -227,10 +229,12 @@ export function ChatWindow({
   /** 头部最右侧的附加按钮（分栏的在对话页打开 / 关闭） */
   headerActions?: ReactNode;
   headerBelow?: ReactNode;
+  hideHeader?: boolean;
+  viewActive?: boolean;
   focusMessageClientId?: string;
   constrainComposer?: boolean;
   startFocused?: boolean;
-  onOpenSideChat?: (create: () => Promise<TeamChat>, quoteToMain: (quote: ChatQuote) => void, quote?: ChatQuote) => void;
+  onOpenSideChat?: (create: (targetId: string) => Promise<TeamChat>, quoteToMain: (quote: ChatQuote) => void, quote?: ChatQuote) => void;
   onQuoteToMain?: (quote: ChatQuote) => void;
   incomingQuote?: ChatQuote;
   composerRef?: RefObject<ChatComposerHandle | null>;
@@ -239,7 +243,7 @@ export function ChatWindow({
   const { t } = useTranslation('teamChat');
   const navigate = useNavigate();
   const chatId = chat?.id ?? null;
-  const foreground = useTeamWindowForeground();
+  const foreground = useTeamWindowForeground() && viewActive;
   const messagesQuery = useQuery(chatMessagesOptions(chatId ?? ''), teamQueryClient);
   const pendingQuery = useQuery(chatPendingOptions(chatId ?? ''), teamQueryClient);
   const restoresQuery = useQuery(chatRestoresOptions(chatId ?? ''), teamQueryClient);
@@ -717,7 +721,7 @@ export function ChatWindow({
     insertQuote(incomingQuote);
   }, [incomingQuote, insertQuote]);
   const openSideChat = useMemo(() => onOpenSideChat && chat && chatId && !blocked && (!chat.side_parent_id || chat.side_saved)
-    ? (quote?: ChatQuote) => onOpenSideChat(async () => {
+    ? (quote?: ChatQuote) => onOpenSideChat(async (targetId) => {
         const current = latestNative.current;
         const replies = new Set((current.state?.messages ?? [])
           .filter((message) => message.role === 'assistant' && message.content.trim())
@@ -725,7 +729,7 @@ export function ChatWindow({
         const anchor = latestFinishedReplyAnchor(current.anchors, current.replyFinishedRunIds, replies);
         if (!anchor) throw new Error(t('rightSidebar.tabs.sideChat.needsCompletedTurn', { ns: 'common' }));
         const result = await conversationCommand(chatId, {
-          type: 'fork', side_chat: true, expected_revision: current.revision, anchor: commandAnchor(anchor),
+          type: 'fork', side_chat: true, target_chat_id: targetId, expected_revision: current.revision, anchor: commandAnchor(anchor),
         });
         if (!result.result?.target_chat_id) throw new Error('Side chat fork did not return a conversation');
         return chatApi.get(result.result.target_chat_id);
@@ -930,7 +934,7 @@ export function ChatWindow({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col [container-type:size]">
-      <header
+      {!hideHeader && <header
         className={cn(
           'flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
           windowChrome && window.electronAPI?.platform !== 'darwin' && 'pr-36',
@@ -1072,7 +1076,7 @@ export function ChatWindow({
             {headerActions}
           </div>
         )}
-      </header>
+      </header>}
       {headerBelow}
 
       {empty && empId && !onQuoteToMain ? (

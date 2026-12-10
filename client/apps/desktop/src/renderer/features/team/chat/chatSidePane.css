@@ -27,3 +27,11 @@ html[data-wallpaper-active='true'] .team-chat-side-pane {
     backdrop-filter: none;
   }
 }
+
+.team-chat-side-pane[data-expanded='true'] {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  width: 100%;
+  box-shadow: none;
+}

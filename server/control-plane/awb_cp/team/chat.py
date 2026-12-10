@@ -388,12 +388,13 @@ def listed_chat():
     return or_(tm.TeamChat.side_parent_id.is_(None), tm.TeamChat.side_saved.is_(True))
 
 
-def side_chat(session: Session, parent: tm.TeamChat, *, lock: bool = False) -> tm.TeamChat | None:
+def side_chats(session: Session, parent: tm.TeamChat, *, lock: bool = False) -> list[tm.TeamChat]:
     query = select(tm.TeamChat).where(
         tm.TeamChat.side_parent_id == parent.id, tm.TeamChat.space_id == parent.space_id,
         tm.TeamChat.user_id == parent.user_id, tm.TeamChat.employee_id == parent.employee_id,
     )
-    return session.scalar(query.with_for_update() if lock else query)
+    query = query.order_by(tm.TeamChat.created_at, tm.TeamChat.id)
+    return list(session.scalars(query.with_for_update() if lock else query))
 
 
 def chat_views(session: Session, chats: list[tm.TeamChat],
@@ -1242,8 +1243,7 @@ class ChatService:
         return {"run_id": target.id, "active_run_id": active.id}
 
     def delete(self, session: Session, chat: tm.TeamChat, user_id: str) -> None:
-        child = side_chat(session, chat, lock=True)
-        if child is not None:
+        for child in side_chats(session, chat, lock=True):
             if child.side_saved:
                 child.side_parent_id = None
                 _publish_chat(session, child, "chat:session_updated")
@@ -1480,12 +1480,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             return ok(chat_view(session, own_chat(session, chat_id, user["id"])))
 
-    @router.get("/v1/chats/{chat_id}/side-chat")
-    def get_side_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
+    @router.get("/v1/chats/{chat_id}/side-chats")
+    def get_side_chats(chat_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             parent = own_chat(session, chat_id, user["id"])
-            child = side_chat(session, parent)
-            return ok(chat_view(session, child) if child is not None and child.session_id else None)
+            return ok(chat_views(session, [child for child in side_chats(session, parent)
+                                           if child.session_id and child.status == "active"]))
 
     @router.post("/v1/chats/{chat_id}/side-chat/save")
     def save_side_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:

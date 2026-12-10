@@ -121,6 +121,8 @@ interface TabStripProps extends TabWindowMenuProps {
   onClose: (id: string) => void;
   onReorder: (orderedIds: string[]) => void;
   onAdd: (kind: TabKindId) => void;
+  onAddDirect?: () => void;
+  getPresentation?: (tab: TabState) => { title: string; icon?: React.ReactNode };
   onCloseOthers?: (keepTabId: string) => void;
   onCloseAll?: () => void;
   className?: string;
@@ -345,6 +347,8 @@ export function TabStrip({
   onClose,
   onReorder,
   onAdd,
+  onAddDirect,
+  getPresentation,
   onCloseOthers,
   onCloseAll,
   onDetachTab,
@@ -503,6 +507,7 @@ export function TabStrip({
             renderItem={(tab) => (
               <TabPill
                 tab={tab}
+                presentation={getPresentation?.(tab)}
                 active={tab.id === activeTabId}
                 pillVariant={pillVariant}
                 sessionId={sessionId}
@@ -530,7 +535,12 @@ export function TabStrip({
             className={cn('relative flex shrink-0 items-center', addButtonWrapperClassName)}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen} modal={false}>
+            {onAddDirect ? (
+              <button type="button" aria-label={t('rightSidebar.tabs.addAria')} onClick={onAddDirect}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)]">
+                <Plus size={13} />
+              </button>
+            ) : <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen} modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -554,7 +564,7 @@ export function TabStrip({
                 existingKinds={existingKinds}
                 hiddenKinds={hiddenAddKinds}
               />
-            </DropdownMenu>
+            </DropdownMenu>}
           </div>
         </div>
       </div>
@@ -684,6 +694,7 @@ export function TabTitleLabel({ tab, sessionId }: { tab: TabState; sessionId: st
 
 function TabPill({
   tab,
+  presentation,
   active,
   pillVariant,
   sessionId,
@@ -696,6 +707,7 @@ function TabPill({
   closeAriaLabel,
 }: {
   tab: TabState;
+  presentation?: { title: string; icon?: React.ReactNode };
   active: boolean;
   /** 见 TabStripProps.pillVariant:flush = 贴底三边框 tab,chip = 居中四边框 chip。 */
   pillVariant: 'flush' | 'chip';
@@ -733,13 +745,13 @@ function TabPill({
       // 判据，弹性槽位一改，pill 跟着走。
       className="w-full min-w-0 max-w-none"
       icon={
-        IconNode ? (
+        presentation?.icon ?? (IconNode ? (
           <IconNode state={hydratedState} sessionId={sessionId} active={active} />
         ) : (
           <FallbackIcon size={13} />
-        )
+        ))
       }
-      title={TitleNode ? <TitleNode state={hydratedState} sessionId={sessionId} active={active} t={t} /> : fallbackLabel}
+      title={presentation?.title ?? (TitleNode ? <TitleNode state={hydratedState} sessionId={sessionId} active={active} t={t} /> : fallbackLabel)}
       onActivate={onActivate}
       onClose={onClose}
       onContextMenu={onContextMenu}

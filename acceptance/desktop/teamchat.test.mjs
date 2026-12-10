@@ -188,7 +188,7 @@ for (const engine of ['claude', 'codex']) {
     assert.ok(sideRect.x - (mainRect.x + mainRect.width) >= 15, '主输入框贴着分栏线');
     assert.ok(sideRect.y + sideRect.height - childRect.y - childRect.height >= 23, '辅助输入框贴底');
     assert.ok(Math.abs(mainRect.y + mainRect.height - childRect.y - childRect.height) <= 1, '两边输入框底部不齐');
-    assert.equal(await api('GET', `${chatPath}/side-chat`), null, '打开面板时提前创建了辅助对话');
+    assert.deepEqual(await api('GET', `${chatPath}/side-chats`), [], '打开面板时提前创建了辅助对话');
     assert.equal(await side.getByText('仅自己可见', { exact: true }).count(), 0);
     const handle = await divider.boundingBox();
     await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
@@ -198,11 +198,25 @@ for (const engine of ['claude', 'codex']) {
     await until(async () => (await side.boundingBox()).width > sideRect.width + 50, '拖动分隔线后辅助对话宽度未增加');
     await divider.dblclick();
     await until(async () => (await side.boundingBox()).width === sideRect.width, '双击后辅助对话宽度未复位');
+    await side.getByRole('button', { name: '最大化侧栏', exact: true }).click();
+    await until(async () => (await side.boundingBox()).width > sideRect.width + 100, '辅助栏没有最大化');
+    await side.getByRole('button', { name: '退出最大化', exact: true }).click();
+    await until(async () => (await side.boundingBox()).width === sideRect.width, '辅助栏未恢复原宽度');
+
+    await side.getByRole('button', { name: '添加标签', exact: true }).click();
+    const tabTriggers = side.locator('.right-sidebar-tab-sortable-row [data-title-fade]');
+    assert.equal(await tabTriggers.count(), 2);
+    await sideInput.fill('独立的第二条草稿');
+    await tabTriggers.nth(0).click();
+    assert.equal(await sideInput.innerText(), '');
+    await tabTriggers.nth(1).click();
+    assert.match(await sideInput.innerText(), /独立的第二条草稿/);
+    await tabTriggers.nth(0).click();
     const save = side.getByRole('button', { name: '保存到左侧栏', exact: true });
     assert.equal(await save.count(), 0);
     await sideInput.fill('请只回复上次记住的暗号，加上前缀「暗号是」和冒号。');
     await side.getByRole('button', { name: '发送', exact: true }).click();
-    const child = await until(() => api('GET', `${chatPath}/side-chat`), '首发时未创建辅助对话', 65_000);
+    const child = await until(async () => (await api('GET', `${chatPath}/side-chats`))[0], '首发时未创建辅助对话', 65_000);
     assert.notEqual(child.id, chat.id);
     assert.ok(!(await chatsOf(space)).some((row) => row.id === child.id));
     const answer = side.getByText(new RegExp(`暗号是[：:]\\s*${marker}`)).last();
@@ -250,6 +264,16 @@ for (const engine of ['claude', 'codex']) {
     await main.locator('[data-composer-quote]').waitFor();
     assert.deepEqual(await main.locator('[data-composer-quote]').allTextContents(), [marker]);
     assert.match(await main.innerText(), /左边草稿/);
+
+    await tabTriggers.nth(1).click();
+    const secondReply = accName('second-side-reply');
+    await sideInput.fill(fake({ text: secondReply }));
+    await side.getByRole('button', { name: '发送', exact: true }).click();
+    await side.getByText(secondReply, { exact: true }).waitFor({ timeout: 90_000 });
+    assert.equal((await api('GET', `${chatPath}/side-chats`)).length, 2, '同一主对话没有两条独立分支');
+    assert.equal(await answer.filter({ visible: true }).count(), 0, '第二页签显示了第一条支线的回复');
+    await tabTriggers.nth(0).click();
+    assert.match(await sideInput.innerText(), /右边草稿/);
 
     await save.click();
     await side.getByText('已保存到左侧栏', { exact: true }).waitFor();

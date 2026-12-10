@@ -122,6 +122,7 @@ export function ChatPage() {
   };
 
   const [sideChat, setSideChat] = useState<SideChatRequest | null>(null);
+  const [sideVisible, setSideVisible] = useState(false);
   const openSideChat = active && sideChat?.parentId === active.id ? sideChat : null;
   const activeId = active?.id;
   useEffect(() => {
@@ -189,11 +190,10 @@ export function ChatPage() {
             key={windowKey}
             spaceId={spaceId}
             chat={active}
-            constrainComposer={Boolean(openSideChat)}
+            constrainComposer={Boolean(openSideChat && sideVisible)}
             onOpenSideChat={active ? (create, quoteToMain, quote) => {
-              setSideChat((current) => current?.parentId === active.id
-                ? (quote ? { ...current, quote } : current)
-                : { parentId: active.id, create, quoteToMain, quote });
+              setSideChat({ parentId: active.id, create, quoteToMain, quote });
+              setSideVisible(true);
             } : undefined}
             focusMessageClientId={params.get('message') ?? undefined}
             employee={employee}
@@ -226,7 +226,8 @@ export function ChatPage() {
               employee={employee}
               employees={employees}
               projects={projects}
-              onClose={() => setSideChat(null)}
+              visible={sideVisible}
+              onCollapse={() => setSideVisible(false)}
               onPickEmployee={startNew}
               onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
               onSaved={(chat) => {
