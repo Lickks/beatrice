@@ -29,9 +29,9 @@ export const ROUTER_REL_PATH = 'apps/desktop/src/renderer/router.tsx';
  * 逼人做一次决策，而不是被静默丢掉。
  */
 const LAYOUT_ROUTE_COMPONENTS = new Set([
+  'AppPageHistory',
   'GuestRoute',
   'ProtectedRoute',
-  'LocalDbGate',
   'MainLayout',
   'CCAgentFeatureLayout',
   'SkillhubFeatureLayout',

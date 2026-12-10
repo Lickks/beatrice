@@ -66,6 +66,7 @@ export function renderGlossaryDoc(glossary) {
 
   const lines = [];
 
+  lines.push('<!-- Modified by the Beatrice project. -->');
   lines.push('<!-- 本文件由 scripts/generate-glossary-doc.mjs 自动生成，请勿手改。 -->');
   lines.push('<!-- 修改术语请编辑 i18n/glossary.json，然后运行 bun run i18n:glossary-doc。 -->');
   lines.push('');

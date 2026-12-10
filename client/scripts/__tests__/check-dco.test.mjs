@@ -346,7 +346,7 @@ test('classifyHook never marks a changed hook as safe to overwrite', () => {
   }
 
   // 旧版本 hook 与「被本人改过」在磁盘上分辨不出来，一律 modified 而非可覆盖状态。
-  assert.equal(classifyHook(`${source.split('\n').slice(0, 2).join('\n')}\nold body\n`), 'modified');
+  assert.equal(classifyHook(`#!/bin/sh\n# ${HOOK_MARKER}\nold body\n`), 'modified');
 });
 
 test('legacy hooks-path fallback resolves against the caller cwd', () => {

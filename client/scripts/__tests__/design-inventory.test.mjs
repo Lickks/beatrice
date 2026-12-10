@@ -143,7 +143,7 @@ test('extractRouterFacts: 真实 router.tsx 的三类去向逐条钉死', () => 
   ]);
 
   assert.deepEqual(layouts.map((row) => `${row.path} ${row.component}`), [
-    '/ LocalDbGate',
+    '/ AppPageHistory',
     '/ MainLayout',
     '/ ProtectedRoute',
     '/cc-agent CCAgentFeatureLayout',
