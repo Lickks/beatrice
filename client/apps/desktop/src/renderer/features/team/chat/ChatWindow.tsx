@@ -46,7 +46,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
 import { toast } from '@/lib/toast';
-import { formatQuoteForSend, type ChatQuote } from '@/lib/chatQuotes';
+import type { ChatQuote } from '@/lib/chatQuotes';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
@@ -708,7 +708,7 @@ export function ChatWindow({
   const sharing = useShareSelectionActive(shareScope);
   const issueRefRevision = useIssueRefRevision();
   const insertQuote = useCallback((quote: ChatQuote) => {
-    setInsertRequest({ markdown: formatQuoteForSend(quote), at: 'end' });
+    setInsertRequest({ quote });
   }, []);
   const appliedQuote = useRef<ChatQuote | undefined>(undefined);
   useEffect(() => {

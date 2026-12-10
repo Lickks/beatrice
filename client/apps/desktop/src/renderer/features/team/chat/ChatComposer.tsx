@@ -12,6 +12,7 @@
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
+import type { ChatQuote } from '@/lib/chatQuotes';
 import { isSideChatComposerCommandText } from '@/components/new-chat/sideChatComposerCommand';
 import {
   ChevronDown,
@@ -141,7 +142,7 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
   );
 }
 
-export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' };
+export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' } | { quote: ChatQuote };
 export interface ChatComposerHandle {
   prepareSend: () => boolean;
   flushDraft: () => void;
@@ -270,7 +271,9 @@ export function ChatComposer({
     if (!insertRequest) return;
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
+      if (cancelled) return;
+      if ('quote' in insertRequest) editor.current?.insertQuote(insertRequest.quote);
+      else editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
     });
     return () => { cancelled = true; };
   }, [editor, insertRequest]);

@@ -55,6 +55,8 @@ import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { issueAutolink, type IssueRefResolver } from './issueAutolink';
 import { MentionChip } from './MentionChip';
 import { useLinkHoverCard } from './MentionHoverCard';
+import { COMPOSER_QUOTE_NODE_TYPE } from '@/lib/composerQuoteDocument';
+import type { ChatQuote } from '@/lib/chatQuotes';
 import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, richToMarkdown } from './richMarkdown';
 import { attachmentRef } from './attachmentImage';
 import { taskItemEnter } from './richNodes';
@@ -94,6 +96,7 @@ export interface CommentEditorHandle {
   insertText(text: string): void;
   /** 插入一段 Markdown 并聚焦，光标落到它后面：`cursor` 放在上次的光标处（没聚焦过就接在末尾），`end` 接在末尾 */
   insertMarkdown(markdown: string, at: 'cursor' | 'end'): void;
+  insertQuote(quote: ChatQuote): void;
   focus(): void;
   /** 收起光标：页面快捷键不再被编辑器吞掉（发完评论 / 回复后用） */
   blur(): void;
@@ -582,6 +585,12 @@ export const CommentEditor = forwardRef<
           const { $to } = editor.state.selection;
           editor.chain().focus().insertContentAt($to.after($to.depth > 0 ? 1 : 0), { type: 'fileCard', attrs: { id: blob.id, name: blob.filename } }).run();
         }
+      },
+      insertQuote(quote) {
+        if (!editor || !lists) return;
+        selectEnd(editor.view);
+        editor.commands.insertContent({ type: COMPOSER_QUOTE_NODE_TYPE, attrs: quote });
+        editor.view.focus();
       },
       insertMarkdown(md, at) {
         if (!editor) return;

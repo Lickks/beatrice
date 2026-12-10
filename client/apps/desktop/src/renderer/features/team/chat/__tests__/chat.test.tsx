@@ -1075,6 +1075,9 @@ describe('ChatPage', () => {
       const pane = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
       const auxiliary = within(pane).getByRole('textbox', { name: 'input.label' });
       await waitFor(() => expect(auxiliary.querySelector('[data-composer-quote]')?.textContent).toBe('Original line'));
+      expect(auxiliary.querySelectorAll(':scope > p')).toHaveLength(1);
+      act(() => (auxiliary as Box).editor.commands.insertContent('追问'));
+      expect(auxiliary.querySelector(':scope > p')?.textContent).toBe('Original line追问');
       expect(input.querySelector('[data-composer-quote]')).toBeNull();
       expect(nonReadPosts()).toEqual([]);
     } finally {
