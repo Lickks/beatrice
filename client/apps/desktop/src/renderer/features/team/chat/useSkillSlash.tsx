@@ -32,14 +32,14 @@ export function useSkillSlash({
   placement?: 'above' | 'below';
   onSideChat?: () => void;
 }) {
-  const { t } = useTranslation(['teamChat', 'translation']);
+  const { t } = useTranslation(['teamChat', 'common']);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [active, setActive] = useState(0);
   const slash = trigger?.char === '/' ? trigger : null;
   const matches = useMemo(() => (slash ? filterSkills(skills.filter((s) => s.enabled), slash.query) : []), [slash, skills]);
   const showSide = Boolean(onSideChat && slash && 'side'.startsWith(slash.query.toLowerCase()));
   const items = showSide ? [null, ...matches] : matches;
-  const sideDescription = t('rightSidebar.tabs.sideChat.commandDescription', { ns: 'translation' });
+  const sideDescription = t('rightSidebar.tabs.sideChat.commandDescription', { ns: 'common' });
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => scrollPickerRowIntoView(listRef.current), [active]);
 
@@ -91,16 +91,18 @@ export function useSkillSlash({
           key={s?.id ?? 'side'}
           type="button"
           role="option"
+          aria-label={s?.name ?? 'side'}
           aria-selected={i === active}
           title={s ? [s.name, s.description].filter(Boolean).join(" · ") : sideDescription}
           className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
+          onMouseEnter={() => setActive(i)}
           onMouseDown={(e) => {
             e.preventDefault();
             insert(s);
           }}
         >
           {s ? <Sparkles className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" /> : <MessagesSquare className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />}
-          <span className="max-w-[60%] shrink-0 truncate">/{s?.name ?? 'side'}</span>
+          <span className="max-w-[60%] shrink-0 truncate">{s?.name ?? 'side'}</span>
           {(s?.description || !s) && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{s ? s.description : sideDescription}</span>}
         </button>
       ))}

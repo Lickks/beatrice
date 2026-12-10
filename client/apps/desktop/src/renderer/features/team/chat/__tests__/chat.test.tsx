@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as testingRender, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { Tooltip } from '@/components/ui/tooltip';
 const render = (ui: ReactNode) => testingRender(<Tooltip.Provider>{ui}</Tooltip.Provider>);
@@ -55,6 +55,7 @@ import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../../comme
 import { SpaceCatalogProvider } from '../../issues/catalog';
 import { ChatPage } from '../../pages/ChatPage';
 import { issueChatLayout } from '../../pages/IssueDetailPage';
+import { useSkillSlash } from '../useSkillSlash';
 import { IssueChatDock } from '../IssueChatDock';
 import { parseRawError } from '../../issues/detail/RunFailureNotice';
 import { formatChatTime, formatTeamReplyTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
@@ -929,6 +930,22 @@ describe('ChatPage', () => {
     }
   });
 
+  it('highlights the hovered slash option and omits the already typed slash from all labels', () => {
+    const { result } = renderHook(() => useSkillSlash({
+      editor: { current: null },
+      onSideChat: vi.fn(),
+      skills: [{ id: 'review', name: '代码评审', description: '', enabled: true }],
+    }));
+    act(() => result.current.onTrigger({ char: '/', query: '', from: 1, to: 2 }));
+    const view = testingRender(result.current.popup);
+    const first = screen.getByRole('option', { name: /^side\b/ });
+    const skill = screen.getByRole('option', { name: '代码评审' });
+    fireEvent.mouseEnter(skill);
+    view.rerender(result.current.popup);
+    expect(first.getAttribute('aria-selected')).toBe('false');
+    expect(skill.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('opens a private side chat with /side, quotes a selection into either draft, and saves the same chat', async () => {
     const child = chat('side1', { side_parent_id: 'c1', side_can_save: true });
     serve({
@@ -954,7 +971,7 @@ describe('ChatPage', () => {
       renderAt('/team/s1/chat?session=c1');
       const main = await screen.findByRole('textbox', { name: 'input.label' }) as Box;
       typeIn(main, '/side');
-      await screen.findByRole('option', { name: /^\/side/ });
+      await screen.findByRole('option', { name: /^side\b/ });
       fireEvent.keyDown(main, { key: 'Enter' });
       const pane = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
       const auxiliary = await within(pane).findByRole('textbox', { name: 'input.label' }) as Box;

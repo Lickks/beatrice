@@ -169,7 +169,7 @@ for (const engine of ['claude', 'codex']) {
     const side = page.getByRole('complementary', { name: '辅助对话' });
     await main.fill('');
     await main.pressSequentially('/side');
-    await page.getByRole('option', { name: /^\/side/ }).click();
+    await page.getByRole('option', { name: /^side\b/ }).click();
     const sideInput = side.getByRole('textbox', { name: '消息', exact: true });
     await sideInput.waitFor({ timeout: 65_000 });
     await until(() => sideInput.evaluate((el) => document.activeElement === el), '辅助输入框未聚焦');

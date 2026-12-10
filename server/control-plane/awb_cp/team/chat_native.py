@@ -862,8 +862,14 @@ class NativeChatService:
                 continue
             command = {key: value for key, value in row.body_json.items()
                        if key not in ("_desktop_host", "legacy_native_history", "side_chat")}
-            command["run"] = {**(run.context_json or {})["chat_dispatch"],
-                              "generation": row.generation, "chat_revision": row.revision}
+            dispatch = (run.context_json or {})["chat_dispatch"]
+            # A retained run may predate desktop tools. Preserve its grants and supply
+            # the disabled values for capabilities it never received.
+            command["run"] = {**dispatch, "generation": row.generation, "chat_revision": row.revision,
+                              "builtin_tools": {
+                                  "ssh": False, "docs": False, "host": False, "browser": False,
+                                  **dispatch.get("builtin_tools", {}),
+                              }}
             if row.type != "reply":
                 if chat.id not in histories:
                     histories[chat.id] = _History(all_events(self.ctx, session, chat.id))

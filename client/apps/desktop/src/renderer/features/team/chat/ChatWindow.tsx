@@ -1224,7 +1224,7 @@ export function ChatWindow({
           </div>
         </>
       )}
-      {turnReview && chatId && <div role="dialog" aria-label={t('chat.turnChanges.review', { ns: 'translation' })} className="absolute inset-4 z-50 flex flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
+      {turnReview && chatId && <div role="dialog" aria-label={t('chat.turnChanges.review', { ns: 'common' })} className="absolute inset-4 z-50 flex flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
         <button type="button" className="self-end p-2" onClick={() => setTurnReview(null)} aria-label={t('queue.remove')}><X size={16} /></button>
         <ReviewTabBody state={turnReview} memoryTurnChangeSets={turnChangeSets} ctx={{ tabId: 'team-turn-review', sessionId: chatId, workdir: '', remoteHostId: null, patchState: (patch) => setTurnReview((current) => current ? { ...current, ...(patch as Partial<ReviewState>) } : null), onVisibilityChange: () => {}, setCloseInterceptor: () => () => {} }} />
       </div>}

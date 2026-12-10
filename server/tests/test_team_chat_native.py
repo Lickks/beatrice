@@ -207,14 +207,26 @@ def test_pending_fork_does_not_block_source_interaction_reply():
         fork["command_id"], reply["command_id"]}
 
 
-def test_fork_copies_history_and_can_fork_again_without_changing_source_generation():
+@pytest.mark.parametrize("historical_tools", [None, {"ssh": True, "docs": False}])
+def test_fork_copies_history_and_can_fork_again_without_changing_source_generation(historical_tools):
     h, x, chat, rid, dispatch = native_setup()
     report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk-real"})
+    # Retained dispatches recorded before desktop tools existed only carry node tools.
+    with h.ctx.session() as session:
+        run = session.get(tm.TeamRun, rid)
+        legacy_dispatch = {**run.context_json["chat_dispatch"]}
+        legacy_dispatch.pop("builtin_tools")
+        if historical_tools is not None:
+            legacy_dispatch["builtin_tools"] = historical_tools
+        run.context_json = {**run.context_json, "chat_dispatch": legacy_dispatch}
     seqs = report_control_history(h, chat, rid, dispatch, [envelope(chat, rid, dispatch)])
     command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
         "type": "fork", "request_id": "fork1", "expected_revision": 1,
         "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "sdk-real", "run_id": rid, "seq": seqs[0], "assistant_uuid": "a1"}})
     sent = next(c for c in poll(h, [rid]) if c["type"] == "chat_command")
+    assert sent["command"]["run"]["builtin_tools"] == {
+        "ssh": historical_tools is not None, "docs": False, "host": False, "browser": False,
+    }
     target = sent["command"]["target_chat_id"]
     ack_command(h, command, {"session_id": "sdk-fork", "target_chat_id": target})
     original = api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice)
