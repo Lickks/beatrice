@@ -35,8 +35,11 @@
 - Linux x64 完成 DEB 与 tar.gz 打包，成品数据库迁移冒烟通过。
   - `release/2.3.0/client/linux-x64/beatrice-2.3.0-linux-x64.tar.gz`（255,231,245 字节），SHA256 为 `88cbc80f7fece7586a464bc2ae8a6cb2466df710b0bfd5398dbefb0ba7c3dec7`。
   - `release/2.3.0/client/linux-x64/beatrice-2.3.0-amd64.deb`（203,423,056 字节），SHA256 为 `79de562ec64fc5aea24435215af61f48f97f0fe1bf0a29349e873a6a99836bc0`。
-- macOS arm64 待可用的私有构建仓库。内网交付目录为 `D:\Beatrice-Releases\2.3.0`。
-- 客户端全量工作区测试、417 条发布工具测试和类型检查在 `656efe4be9` 通过，见 [GitLab 作业 2474](http://gitlab.bgintech.local/marcus/beatrice/-/jobs/2474)。两平台成品数据库版本为 122。
+- macOS arm64 使用临时签名，成品启动及数据库迁移冒烟通过。[GitHub Actions 构建](https://github.com/Lickks/beatrice/actions/runs/48572450706)。
+  - `release/2.3.0/client/darwin-arm64/beatrice-2.3.0-macos-arm64.app.zip`（250,178,577 字节），SHA256 为 `460c8c6951566bbec7db489201f5b5c712ef49f6dd2db62e031b67c6a8b4946c`。
+  - `release/2.3.0/client/darwin-arm64/beatrice-2.3.0-arm64-hotfix.zip`（250,178,577 字节），SHA256 为 `460c8c6951566bbec7db489201f5b5c712ef49f6dd2db62e031b67c6a8b4946c`。
+- 内网交付目录为 `D:\Beatrice-Releases\2.3.0`。
+- 客户端全量工作区测试、417 条发布工具测试和类型检查在 `656efe4be9` 通过，见 [GitLab 作业 2474](http://gitlab.bgintech.local/marcus/beatrice/-/jobs/2474)。三平台成品数据库版本为 122。
 - 服务端全量在 `1d16e8f4ce` 通过 4,714 条、跳过 7 条，通过数含普通用户及 root 补测，见 [GitLab 作业 2469](http://gitlab.bgintech.local/marcus/beatrice/-/jobs/2469)。最终提交仅调整四个客户端测试文件，沿用服务端结果。按发版申请跳过端到端测试。
 
 ## 2.2.0
