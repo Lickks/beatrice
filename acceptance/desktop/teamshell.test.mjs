@@ -337,6 +337,20 @@ test(acc.case('D-2354', '从团队逐级返回个人会话时恢复阅读位置�
   }
   const before = await readPosition();
   assert.ok(before > 100 && before < height - 100, `滚动后应停在回复中段，实际 ${before}/${height}`);
+  const readingAnchor = () => stream.evaluate((el) => {
+    const viewport = el.getBoundingClientRect();
+    for (const p of el.querySelectorAll('p')) {
+      const text = p.textContent?.trim() ?? '';
+      if (!/^第 [0-9]+ 段验收文本。$/.test(text)) continue;
+      const rect = p.getBoundingClientRect();
+      if (rect.top >= viewport.top && rect.bottom <= viewport.bottom) {
+        return { text, offset: Math.round(rect.top - viewport.top) };
+      }
+    }
+    return null;
+  });
+  const anchor = await readingAnchor();
+  assert.ok(anchor, '回复中至少有一个可见的阅读锚点');
 
   await enterSpace(space);
   await teamNav().getByRole('link', { name: '项目', exact: true }).click();
@@ -347,11 +361,15 @@ test(acc.case('D-2354', '从团队逐级返回个人会话时恢复阅读位置�
   await waitHash((h) => h === `#/cc-agent/${id}`, '没有返回原个人会话');
   await editor.getByText(draft, { exact: true }).waitFor();
   await stream.waitFor();
-  for (let attempt = 0; attempt < 40 && Math.abs(await readPosition() - before) > 5; attempt += 1) {
+  const restoredOffset = () => stream.getByText(anchor.text, { exact: true }).evaluate((p) => {
+    const viewport = p.closest('[data-scroll-container]').getBoundingClientRect();
+    return Math.round(p.getBoundingClientRect().top - viewport.top);
+  });
+  for (let attempt = 0; attempt < 40 && Math.abs(await restoredOffset() - anchor.offset) > 5; attempt += 1) {
     await page.waitForTimeout(100);
   }
-  const restored = await readPosition();
-  assert.ok(Math.abs(restored - before) <= 5, `原阅读位置未恢复，离开时 ${before}，返回后 ${restored}`);
+  const restored = await restoredOffset();
+  assert.ok(Math.abs(restored - anchor.offset) <= 5, `原段落位置未恢复，离开时 ${anchor.offset}，返回后 ${restored}`);
   await page.getByRole('button', { name: '前进', exact: true }).click();
   await waitHash((h) => h === `#/team/${space.id}/inbox`, '前进没有回到原收件箱');
 });
