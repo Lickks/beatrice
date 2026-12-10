@@ -78,5 +78,36 @@
     "offline": "E10 브리지가 오프라인입니다. 관리자에게 문의하세요.",
     "reconfigure": "인증 정보 수정",
     "save": "저장"
-  }
+  },
+  "groupDelivery": {
+      "label": "그룹 채팅에 보내기",
+      "add": "그룹 추가",
+      "search": "그룹 검색",
+      "retry": "불러오지 못했습니다. 다시 시도",
+      "loading": "그룹을 불러오는 중…",
+      "noMatches": "일치하는 그룹 없음",
+      "empty": "선택할 그룹이 없습니다. 대상 그룹에서 먼저 이 디지털 직원의 봇을 멘션하세요.",
+      "selectedCount": "{{count}}개 선택됨",
+      "limit": "최대 {{count}}개까지 선택할 수 있습니다.",
+      "done": "완료",
+      "remove": "{{name}} 제거",
+      "history": "그룹 전송",
+      "platform": {
+        "weaver": "위버",
+        "dingtalk": "딩톡"
+      },
+      "state": {
+        "sent": "전송됨",
+        "failed": "전송 실패",
+        "unconfirmed": "전송 결과 미확인",
+        "sending": "전송 중"
+      },
+      "reason": {
+        "destination_unavailable": "봇 연결 또는 대상 그룹을 사용할 수 없습니다.",
+        "bridge_offline": "위버 브리지가 오프라인이어서 메시지를 전송하지 못했습니다.",
+        "platform_rejected": "플랫폼에서 메시지 전송을 거부했습니다.",
+        "receipt_unconfirmed": "플랫폼에서 전송 결과를 확인하지 못했습니다. 다시 보내기 전에 그룹을 확인하세요.",
+        "partial_delivery": "일부가 전송되었을 수 있습니다. 다시 보내기 전에 그룹을 확인하세요."
+      }
+    }
 }

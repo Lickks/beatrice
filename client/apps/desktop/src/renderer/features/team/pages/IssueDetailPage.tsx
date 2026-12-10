@@ -20,6 +20,7 @@
  * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
  *   小地图、滚动恢复和「私聊」，置顶只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
+import { GroupDestinationPicker, groupDestinationRefs } from '../channels/GroupDelivery';
 import { useQuery } from '@tanstack/react-query';
 import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -747,6 +748,11 @@ export function IssueDetailBody({
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
             <PreviewSequenceProvider items={attachmentSequence}>
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
+            <GroupDestinationPicker spaceId={spaceId}
+              employeeId={issue.assignee_type === 'employee' ? issue.assignee_id : issue.assignee_type === 'squad'
+                ? catalog.squads.find((squad) => squad.id === issue.assignee_id)?.leader_id : undefined}
+              value={issue.group_targets ?? []}
+              onChange={(groups) => void change({ group_targets: groupDestinationRefs(groups), expected_revision: issue.revision })} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
             <IssueDiscussion timeline actions={<SubscribeButton issueId={issue.id} />}>
               {detail.olderError ? <LoadFailed onRetry={detail.loadOlder} /> : detail.hasOlder && (

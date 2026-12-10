@@ -7,6 +7,7 @@
  *
  * 新建表单从团队字典取数字员工与成员（字典挂在团队外壳上）。
  */
+import { GroupDeliverySummary, GroupDestinationPicker, GroupNames, groupDestinationRefs, type GroupDestination } from '../channels/GroupDelivery';
 import { Bell, ChevronRight, CircleDot, Clock3, GitPullRequest, Link2, ListChecks, Play } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
@@ -77,6 +78,8 @@ export function InstructionEditor({
   const [draft, setDraft] = useState<string | null>(
     startEditing ? (wakeup.instruction ?? '') : null,
   );
+  const spaceId = useTeamSpaceId();
+  const [groups, setGroups] = useState<GroupDestination[]>(wakeup.group_targets ?? []);
   const [base, setBase] = useState({ instruction: wakeup.instruction ?? '', revision: wakeup.revision });
   const [busy, setBusy] = useState(false);
   if (draft === null) {
@@ -87,11 +90,13 @@ export function InstructionEditor({
           <Button size="xxs" variant="secondary" compact onClick={() => {
             setBase({ instruction: wakeup.instruction ?? '', revision: wakeup.revision });
             setDraft(wakeup.instruction ?? '');
+            setGroups(wakeup.group_targets ?? []);
           }}>
             {t('edit_instruction')}
           </Button>
         </div>
         <p className="whitespace-pre-wrap break-words text-12">{wakeup.instruction}</p>
+        {!!wakeup.group_targets?.length && <div className="flex flex-wrap gap-x-3"><GroupNames groups={wakeup.group_targets} /></div>}
       </>
     );
   }
@@ -101,6 +106,7 @@ export function InstructionEditor({
       await teamApi.patch(`${wakeupPath(wakeup.issue_id, wakeup.id)}/instruction`, {
         instruction: draft,
         expected_instruction: base.instruction,
+        ...(groups.length || wakeup.group_targets?.length ? { group_targets: groupDestinationRefs(groups) } : {}),
         revision: base.revision,
       });
       setDraft(null);
@@ -133,6 +139,8 @@ export function InstructionEditor({
           {t('create.instruction_too_long')}
         </p>
       )}
+      <GroupDestinationPicker spaceId={spaceId} employeeId={wakeup.employee_id}
+        value={groups} onChange={setGroups} disabled={busy} />
       <p className="text-11 text-[var(--text-tertiary)]">{t('instruction_effect')}</p>
       <div className="flex justify-end gap-1">
         <Button
@@ -176,6 +184,7 @@ function History({ wakeup }: { wakeup: Wakeup }) {
                     ? t('detail.run_commented', { state: t(`run_states.${run.status}`) })
                     : t(`run_states.${run.status}`)}
               </span>
+              {!!run.group_delivery?.length && <div className="col-span-full py-1"><GroupDeliverySummary groups={run.group_delivery} /></div>}
             </li>
           ))}
         </ul>

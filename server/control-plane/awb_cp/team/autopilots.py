@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session, defer
 from awb_common import json_codec
 from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
+from awb_cp.team import group_delivery
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -584,6 +585,7 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         "description": ap.description,
         "assignee_type": ap.assignee_type,
         "assignee_id": ap.assignee_id,
+        "group_targets": group_delivery.targets(ap),
         "assignee_name": _assignee_name(session, ap.assignee_type, ap.assignee_id),
         "status": ap.status,
         "pause_reason": ap.pause_reason,
@@ -694,6 +696,7 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "issue_title": issue.title if issue is not None else None,
         "run_id": row.run_id,
         "run_status": task.status if task is not None else None,
+        "group_delivery": group_delivery.results(session, attempts[-1] if attempts else task) if task is not None else [],
         "result": (task.result_output or None) if task is not None and row.issue_id is None else None,
         "planned_at": row.planned_at,
         "dedupe_key": row.dedupe_key,
@@ -895,6 +898,11 @@ class AutopilotService:
             subscriber_ids_json=self._validate_people(session, space_id, body.get("subscriber_ids"), "subscriber_ids"),
             collaborator_ids_json=[], created_by=user_id, created_at=now, updated_at=now,
         )
+        if "group_targets" in body:
+            group_delivery.configure(
+                session, self.ctx, ap, body["group_targets"], user_id=user_id if not via_employee else None,
+                project_id=ap.project_id, employee_id=group_delivery.executor_id(session, space_id, a_type, a_id),
+            )
         session.add(ap)
         session.flush()
         created = [self.add_trigger(session, ap, user_id, t, publish_event=False) for t in body.get("triggers") or []]
@@ -918,6 +926,7 @@ class AutopilotService:
             # 项目归档先锁项目、再暂停规则。先验证目标项目，避免刷新规则时倒过来拿锁。
             next_project = self._validate_project(session, ap.space_id, next_project, user_id, history_principals)
         before = {k: getattr(ap, k) for k in VERSIONED}
+        old_location = (ap.assignee_type, ap.assignee_id, ap.project_id)
         if "title" in body:
             title = str(body["title"] or "").strip()
             if not title:
@@ -953,6 +962,13 @@ class AutopilotService:
                 if ap.status == "active":  # 恢复后时间表从现在算起，不补暂停期间的
                     for t in _triggers(session, ap.id):
                         t.next_run_at = next_run(t)
+        if "group_targets" in body:
+            group_delivery.configure(
+                session, self.ctx, ap, body["group_targets"], user_id=user_id, project_id=ap.project_id,
+                employee_id=group_delivery.executor_id(session, ap.space_id, ap.assignee_type, ap.assignee_id),
+            )
+        elif old_location != (ap.assignee_type, ap.assignee_id, ap.project_id):
+            ap.group_delivery_json = None
         changed = [k for k in VERSIONED if getattr(ap, k) != before[k]]
         if changed:
             _record_version(session, ap, user_id, changed)
@@ -1228,7 +1244,7 @@ class AutopilotService:
         # 私有数字员工也能接自动化的活；任务本身的触发照常（suppress_run，入队已在这里做了）
         queued = runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="autopilot",
                               is_leader=squad_id is not None, squad_id=squad_id, originator_user_id=principal,
-                              priority=0, context={"trigger_summary": title})
+                              priority=0, context={"trigger_summary": title, "group_delivery_autopilot_id": ap.id})
         if not queued.get("run_id"):
             return f"assignee unavailable: {queued.get('reason') or 'blocked'}"
         issue = issues.create_issue(
@@ -1263,7 +1279,8 @@ class AutopilotService:
         result = runs.enqueue(session, employee_id=emp.user_id, kind="autopilot", trigger_source="autopilot",
                               autopilot_run_id=row.id, is_leader=squad_id is not None, squad_id=squad_id,
                               originator_user_id=principal, priority=0,
-                              context={"trigger_summary": render_title(ap, row.triggered_at, tz)})
+                              context={"trigger_summary": render_title(ap, row.triggered_at, tz),
+                                       "group_delivery_autopilot_id": ap.id})
         if not result.get("run_id"):
             return f"assignee unavailable: {result.get('reason') or 'blocked'}"
         row.run_id = result["run_id"]

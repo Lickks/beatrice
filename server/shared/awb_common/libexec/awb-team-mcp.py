@@ -499,6 +499,11 @@ def list_tools(arguments: dict) -> dict:
                 "Use this for Claude Code and Codex subscription quota, not for personal token budgets or run history. "
                 "Unavailable windows do not imply zero usage."
             )
+        if "channel_send_to_groups" in names:
+            result.setdefault("rules", {})["group-delivery"] = (
+                "Send only the final text intended for the user-selected recipients. One call fans out to all selected "
+                "groups. Report failed or unconfirmed destinations individually; do not send another copy after a timeout."
+            )
         if "chat_thread" in names:
             result.setdefault("rules", {})["chat-attachments"] = (
                 "Use a chat message's attachments list to find images and call attachment_download to read them. "

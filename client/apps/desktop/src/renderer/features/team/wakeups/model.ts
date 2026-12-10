@@ -1,3 +1,4 @@
+import type { GroupDestination, GroupDeliveryResult } from '../channels/GroupDelivery';
 /**
  * 事件唤醒（第 19 项）的接口形状、文案拼装与新建表单的映射。接口见 server/control-plane/awb_cp/team/wakeups.py。
  * 行为照 Multica issues/components/wakeup-presentation.ts、wakeup-draft.ts。
@@ -20,6 +21,7 @@ export type WakeupCondition =
   | { type: 'other_issue'; issue_id: string; state: 'done' | 'ended' | 'in_review' | 'blocked'; identifier?: string };
 
 export interface Wakeup {
+  group_targets?: GroupDestination[];
   id: string;
   space_id: string;
   issue_id: string;
@@ -65,6 +67,7 @@ export interface Wakeup {
 }
 
 export interface WakeupRunRow {
+  group_delivery?: GroupDeliveryResult[];
   id: string;
   status: string;
   created_at: string;

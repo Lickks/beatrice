@@ -27,6 +27,7 @@
  * 打开时取来源预览（detail/SourceContext 的预览卡片），两种模式都提交到 `comments/{id}/sub-issues`，带上预览的 token；
  * 来源在预览后变了服务端回 409，这里重取预览、提示再提交一次。
  */
+import { GroupDestinationPicker, groupDestinationRefs, type GroupDestination } from '../channels/GroupDelivery';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
@@ -83,6 +84,7 @@ export interface IssueDraft {
   due_date: string | null;
   label_ids: string[];
   properties?: Record<string, unknown>;
+  group_targets?: GroupDestination[];
 }
 
 const EMPTY: IssueDraft = {
@@ -722,6 +724,7 @@ export function CreateIssueDialog({
     try {
       const body: Record<string, unknown> = {
         ...draft,
+        ...(draft.group_targets?.length ? { group_targets: groupDestinationRefs(draft.group_targets) } : { group_targets: undefined }),
         title: draft.title.trim(),
         stage: draft.parent_id ? draft.stage : null,
         ...attachmentIds(draft.description),
@@ -988,6 +991,12 @@ export function CreateIssueDialog({
                   resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
                 />
               </Suspense>
+              {!anchorCommentId && (
+                <GroupDestinationPicker spaceId={spaceId}
+                  employeeId={draft.assignee_type === 'employee' ? draft.assignee_id : draft.assignee_type === 'squad'
+                    ? catalog.squads.find((squad) => squad.id === draft.assignee_id)?.leader_id : undefined}
+                  value={draft.group_targets ?? []} onChange={(group_targets) => update({ group_targets })} disabled={busy} />
+              )}
               {catalog.properties.filter((property) => !property.archived_at && Object.hasOwn(draft.properties ?? {}, property.id)).map((property) => (
                 <div key={property.id} className="flex min-h-7 items-center gap-2 text-xs">
                   <TruncatedTooltip content={property.name} focusable>
@@ -1054,7 +1063,7 @@ export function CreateIssueDialog({
                     if (type === draft.assignee_type && id === draft.assignee_id) return;
                     assigneePickVersion.current += 1;
                     manualAssignee.current = type && id ? `${type}:${id}` : undefined;
-                    update({ assignee_type: type, assignee_id: id });
+                    update({ assignee_type: type, assignee_id: id, group_targets: [] });
                   }}
                   defaultOpen={defaultOpen('assignee')}
                 />

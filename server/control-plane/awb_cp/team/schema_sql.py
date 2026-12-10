@@ -54,7 +54,7 @@ def render() -> str:
             rendered = "\n".join(line.rstrip() if table.name != "team_pull_requests"
                                  or line.lstrip().startswith(("provider ", "github_")) else line
                                  for line in rendered.splitlines())
-        parts.append(rendered)
+        parts.append(rendered.replace("group_delivery_json JSON, ", "group_delivery_json JSON,"))
     parts.append(END)
     return "\n\n".join(parts) + "\n"
 

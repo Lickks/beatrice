@@ -115,3 +115,27 @@ SET @stmt := IF(EXISTS (
 PREPARE stmt FROM @stmt;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issues' AND COLUMN_NAME = 'group_delivery_json'
+), 'DO 0', 'ALTER TABLE team_issues ADD COLUMN group_delivery_json JSON NULL');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_autopilots' AND COLUMN_NAME = 'group_delivery_json'
+), 'DO 0', 'ALTER TABLE team_autopilots ADD COLUMN group_delivery_json JSON NULL');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_wakeups' AND COLUMN_NAME = 'group_delivery_json'
+), 'DO 0', 'ALTER TABLE team_wakeups ADD COLUMN group_delivery_json JSON NULL');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

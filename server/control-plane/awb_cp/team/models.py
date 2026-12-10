@@ -389,6 +389,7 @@ class TeamIssue(ControlBase):
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
+    group_delivery_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     number: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     #: Markdown，提及是 [@名字](mention://<type>/<id>)
@@ -1297,6 +1298,7 @@ class TeamAutopilot(ControlBase):
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
+    group_delivery_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     #: Runbook
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -1405,6 +1407,7 @@ class TeamWakeup(ControlBase):
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
+    group_delivery_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     issue_id: Mapped[str] = _id()
     #: 目标数字员工（系统规则 child_done 为空，触发时按父任务负责人定）
     employee_id: Mapped[str | None] = _id(nullable=True)

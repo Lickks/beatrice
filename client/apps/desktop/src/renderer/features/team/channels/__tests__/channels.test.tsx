@@ -20,6 +20,7 @@ vi.mock('../../avatar/ActorAvatar', () => ({
 
 import { teamQueryClient } from '../../query/client';
 import { DingTalkBotGroups, DingTalkConnectionLabel } from '../DingTalkParts';
+import { GroupDestinationPicker } from '../GroupDelivery';
 import { EmployeeChannelsTab } from '../EmployeeChannelsTab';
 import { ChannelsSettings } from '../../pages/settings/ChannelsSettings';
 
@@ -209,5 +210,25 @@ describe('员工详情 · 集成 · 连接状态', () => {
     await waitFor(() => expect(screen.getByText('noneConnected')).toBeTruthy());
     expect(screen.queryByTestId('channel-installation')).toBeNull();
     expect(confirm).toHaveBeenCalledOnce();
+  });
+});
+
+describe('运行发送到群聊', () => {
+  it('可以搜索并同时勾选钉钉和泛微，点击完成后保存目标', async () => {
+    const ding = { platform: 'dingtalk', installation_id: 'd1', group_id: 'a', name: '进度群', bot_name: '小钉' };
+    const weaver = { platform: 'weaver', installation_id: 'w1', group_id: 'b', name: '催办群', bot_name: '小微' };
+    api.get.mockImplementation((path: string) => Promise.resolve(
+      path === '/team/v1/channels/config' ? CONFIG : [ding, weaver],
+    ));
+    const onChange = vi.fn();
+    render(<GroupDestinationPicker spaceId="s1" employeeId="e1" value={[]} onChange={onChange} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'groupDelivery.add' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /进度群/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'groupDelivery.search' }), { target: { value: '催办' } });
+    expect(screen.queryByRole('checkbox', { name: /进度群/ })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: /催办群/ }));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'groupDelivery.done' }));
+    expect(onChange).toHaveBeenCalledWith([ding, weaver]);
   });
 });

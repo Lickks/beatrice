@@ -78,5 +78,36 @@
     "offline": "E10 ブリッジがオフラインです。管理者に連絡してください。",
     "reconfigure": "認証情報を編集",
     "save": "保存"
-  }
+  },
+  "groupDelivery": {
+      "label": "グループチャットに送信",
+      "add": "グループを追加",
+      "search": "グループを検索",
+      "retry": "読み込めませんでした。再試行",
+      "loading": "グループを読み込み中…",
+      "noMatches": "一致するグループがありません",
+      "empty": "選択できるグループがありません。先に対象グループでデジタル社員のボットをメンションしてください。",
+      "selectedCount": "{{count}} 件選択済み",
+      "limit": "最大 {{count}} 件まで選択できます",
+      "done": "完了",
+      "remove": "{{name}} を削除",
+      "history": "グループへの配信",
+      "platform": {
+        "weaver": "泛微",
+        "dingtalk": "DingTalk"
+      },
+      "state": {
+        "sent": "送信済み",
+        "failed": "送信失敗",
+        "unconfirmed": "配信未確認",
+        "sending": "送信中"
+      },
+      "reason": {
+        "destination_unavailable": "ボット接続または対象グループを利用できません。",
+        "bridge_offline": "泛微ブリッジがオフラインのため、送信されませんでした。",
+        "platform_rejected": "プラットフォームが送信を拒否しました。",
+        "receipt_unconfirmed": "配信が確認できませんでした。再送前にグループを確認してください。",
+        "partial_delivery": "一部送信された可能性があります。再送前にグループを確認してください。"
+      }
+    }
 }

@@ -20,6 +20,7 @@
  * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
+import { GroupDeliverySummary } from '../channels/GroupDelivery';
 import { toggleAtScrollAnchor } from '../components/scrollAnchorToggle';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Ban, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
@@ -514,7 +515,7 @@ export function AutopilotDetailPage() {
                     const reason = running ? '' : reasonText(r);
                     // 失败的、重试过的、Webhook 带事件内容的可以展开；窄窗口没有原因列，有原因的也能展开看
                     const payload = r.source === 'webhook' && r.trigger_payload != null;
-                    const expandable = failed || attempts.length > 1 || payload || (narrow && Boolean(reason));
+                    const expandable = failed || attempts.length > 1 || payload || Boolean(r.group_delivery?.length) || (narrow && Boolean(reason));
                     const open = expandable && expanded === r.id;
                     const status = running ? 'running' : r.status;
                     const fix = failed ? repoFix(ap, r.failure_code) : null;
@@ -601,6 +602,7 @@ export function AutopilotDetailPage() {
                       open && (
                         <tr key={`${r.id}:detail`} className="border-b border-[var(--settings-theme-card-border)] last:border-b-0">
                           <td colSpan={cols} className="px-3 pb-3">
+                            <GroupDeliverySummary groups={r.group_delivery} />
                             {/* 先给中文结论和建议，英文原始输出收在「错误详情」里 */}
                             {failed ? (
                               <ErrorNotice

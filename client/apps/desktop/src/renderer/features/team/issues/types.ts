@@ -1,3 +1,4 @@
+import type { GroupDestination, GroupDeliveryResult } from '../channels/GroupDelivery';
 /** 任务、评论、运行的接口形状（与控制面 awb_cp/team/issues.py、comments.py、runs.py 一致）。 */
 import type { IssueUnblock } from './unblock';
 import type { GoalStatus } from '../goals/model';
@@ -93,6 +94,7 @@ export interface TeamReaction {
 }
 
 export interface TeamIssue {
+  group_targets?: GroupDestination[];
   id: string;
   space_id: string;
   number: number;
@@ -332,6 +334,7 @@ export interface TeamRunContextReceipt {
 }
 
 export interface TeamRun {
+  group_delivery?: GroupDeliveryResult[];
   id: string;
   usage_squad_id?: string | null;
   restricted?: boolean;

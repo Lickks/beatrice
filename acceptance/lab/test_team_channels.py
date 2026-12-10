@@ -1,4 +1,4 @@
-"""Team · 聊天工具渠道（ADR-0043）：W-1152 ~ W-1155、W-1161 ~ W-1164。
+"""Team · 聊天工具渠道（ADR-0043）：W-1152 ~ W-1155、W-1161 ~ W-1164、W-1202。
 
 钉钉、泛微由管理端「聊天工具渠道」开关打开（用例经管理端接口打开，收尾还原）。
 lab 的控制面配了 AWB_CHANNEL_TEST=1，另有一个测试渠道，用公开入口 ``/team/hooks/channel-test/{连接}`` 塞入站消息、读机器人发出去的消息，
@@ -432,6 +432,54 @@ def test_weaver_issue_results_go_back(cp: Cp, me: Node, engine: str) -> None:
             f"@acc 张三 📋 任务 {ident}：acc 结果回发"))[0]
         assert "acc-pong" in result["txt"] and result["groupId"] == group, result
         assert result["atUsers"] == [{"cid": "acc-cid", "uid": "acc-uid"}] and "rMsgId" not in result
+
+
+@pytest.mark.case("W-1202")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_weaver_autopilot_sends_once_to_each_selected_group(cp: Cp, me: Node, engine: str) -> None:
+    groups = [acc_name("g"), acc_name("g")]
+    announcement = acc_name("announcement")
+
+    def answer(command: dict[str, Any]) -> dict[str, Any]:
+        if command.get("url") == "/group/syncGroupInfo":
+            return im_ok({"datas": [{"groupinfo": {"group_id": group, "name": name}}
+                                    for group, name in zip(groups, ["acc 进展群", "acc 协作群"], strict=True)]})
+        return im_ok()
+
+    with weaver_employee(cp, me, answer, engine=engine) as (sid, employee, secret, plugin):
+        for group in groups:
+            message = "@acc机器人 " + fake({"text": "acc 群已连接"})
+            callback = weaver_callback(secret, event="8", text=message, mid=acc_name("m"), group=group)
+            assert callback.status == 200
+            plugin.sent("/send/sendGroupMsg", RUN_TIMEOUT, match=lambda p: p["groupId"] == group
+                        and "acc 群已连接" in p["txt"])
+
+        dest = must(team("GET", f"/spaces/{sid}/employees/{employee['id']}/group-destinations", me), "列可选群")
+        assert {item["group_id"] for item in dest} == set(groups), dest
+        assert {item["name"] for item in dest} == {"acc 进展群", "acc 协作群"}, dest
+        tool = {"tool": "channel_send_to_groups", "input": {"text": announcement}}
+        automation = must(team("POST", f"/spaces/{sid}/autopilots", me, {
+            "title": acc_name("多群通知"), "description": fake(tool, tool, {"text": "已发送"}),
+            "assignee_type": "employee", "assignee_id": employee["id"], "execution_mode": "run_only",
+            "group_targets": [{k: item[k] for k in ("installation_id", "group_id")} for item in dest],
+        }), "保存双群自动化")
+        started = must(team("POST", f"/autopilots/{automation['id']}/trigger", me), "触发双群自动化")
+        deadline = time.monotonic() + RUN_TIMEOUT
+        execution = started
+        while time.monotonic() < deadline:
+            rows = must(team("GET", f"/autopilots/{automation['id']}/runs", me), "查询逐群投递")
+            execution = next(row for row in rows if row["id"] == started["id"])
+            if execution["status"] in ("completed", "failed"):
+                break
+            time.sleep(2)
+        assert execution["status"] == "completed", execution
+        assert {row["group_id"]: row["state"] for row in execution["group_delivery"]} == {
+            group: "sent" for group in groups
+        }, execution
+        sent = [command["param"] for command in plugin.commands if command.get("url") == "/send/sendGroupMsg"
+                and command["param"]["txt"] == announcement]
+        assert sorted(params["groupId"] for params in sent) == sorted(groups), sent
+        assert all("atUsers" not in params and "rMsgId" not in params for params in sent), sent
 
 
 @pytest.mark.case("W-1201")

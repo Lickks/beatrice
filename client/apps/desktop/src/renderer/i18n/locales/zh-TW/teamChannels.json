@@ -119,5 +119,36 @@
     "offline": "E10 橋接外掛離線，請聯絡管理員。",
     "reconfigure": "重新設定",
     "save": "儲存"
-  }
+  },
+  "groupDelivery": {
+      "label": "傳送到群組",
+      "add": "新增群組",
+      "search": "搜尋群組",
+      "retry": "載入失敗，點擊重試",
+      "loading": "正在載入群組…",
+      "noMatches": "沒有符合的群組",
+      "empty": "目前沒有可選的群組。請先在目標群組中 @ 這位員工的機器人。",
+      "selectedCount": "已選 {{count}} 個群組",
+      "limit": "最多選擇 {{count}} 個群組",
+      "done": "完成",
+      "remove": "移除 {{name}}",
+      "history": "群組投遞",
+      "platform": {
+        "weaver": "泛微",
+        "dingtalk": "釘釘"
+      },
+      "state": {
+        "sent": "已傳送",
+        "failed": "傳送失敗",
+        "unconfirmed": "投遞結果未確認",
+        "sending": "傳送中"
+      },
+      "reason": {
+        "destination_unavailable": "機器人連線或目標群組已無法使用。",
+        "bridge_offline": "泛微橋接離線，訊息尚未傳送。",
+        "platform_rejected": "平台拒絕這次傳送。",
+        "receipt_unconfirmed": "尚未確認平台回覆，請先到群組查看。",
+        "partial_delivery": "部分訊息可能已傳送，請先到群組查看。"
+      }
+    }
 }

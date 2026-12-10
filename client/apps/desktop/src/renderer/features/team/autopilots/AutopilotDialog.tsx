@@ -11,6 +11,7 @@
  * 编辑时右栏也有时间表（照 Multica）：恰好一条时间表就地改、保存时一起写；没有就写「还没有时间表」加「添加时间表」；
  * 两条以上请去详情页「触发器」逐条改。Webhook 触发器的增删改在详情页。
  */
+import { GroupDestinationPicker, groupDestinationRefs, type GroupDestination } from '../channels/GroupDelivery';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -137,7 +138,7 @@ export function TemplateGrid({ onPick, className, large = false }: {
 
 export interface PickerData {
   employees: TeamEmployeeLite[];
-  squads: { id: string; name: string }[];
+  squads: { id: string; name: string; leader_id?: string }[];
   projects: { id: string; title: string }[];
   members: SpaceMember[];
   spaceName: string;
@@ -159,6 +160,7 @@ type TriggerKind = 'schedule' | 'webhook';
 const TRIGGER_WIDTH = 'w-[var(--radix-popover-trigger-width)]';
 
 interface Form {
+  groups: GroupDestination[];
   title: string;
   runbook: string;
   assignee: string;
@@ -171,7 +173,7 @@ interface Form {
 }
 
 const blank = (): Form => ({
-  title: '', runbook: '', assignee: '', projectId: '', mode: 'create_issue', titleTemplate: '', subscribers: [],
+  groups: [], title: '', runbook: '', assignee: '', projectId: '', mode: 'create_issue', titleTemplate: '', subscribers: [],
   kind: 'schedule', schedule: { cron: '0 9 * * *', timezone: localTimezone() },
 });
 
@@ -242,6 +244,7 @@ export function AutopilotDialog({
         ...blank(),
         title: editing.title,
         runbook: editing.description,
+        groups: editing.group_targets ?? [],
         assignee: `${editing.assignee_type}:${editing.assignee_id}`,
         projectId: editing.project_id ?? '',
         mode: editing.execution_mode,
@@ -309,6 +312,7 @@ export function AutopilotDialog({
     const [assigneeType, assigneeId] = form.assignee.split(':');
     const body: Record<string, unknown> = {
       title: form.title.trim(), description: form.runbook, assignee_type: assigneeType, assignee_id: assigneeId,
+      ...(form.groups.length || editing?.group_targets?.length ? { group_targets: groupDestinationRefs(form.groups) } : {}),
       project_id: form.projectId || null, execution_mode: form.mode, issue_title_template: form.titleTemplate,
       // 已不在空间成员里的人服务端会拒绝（400），只发还在的
       // 已离开空间的成员服务端会拒；成员名单还没取到时原样提交，别把订阅人清空
@@ -428,6 +432,9 @@ export function AutopilotDialog({
                       <RunbookEditor key={editorKey} spaceId={spaceId} initial={form.runbook} onChange={(md) => set('runbook', md)} />
                     </Suspense>
                   </div>
+                  <GroupDestinationPicker className="pt-3" spaceId={spaceId}
+                    employeeId={aType === 'employee' ? aId : data.squads.find((s) => s.id === aId)?.leader_id}
+                    value={form.groups} onChange={(groups) => set('groups', groups)} disabled={busy} />
                 </div>
               </div>
 
@@ -437,7 +444,7 @@ export function AutopilotDialog({
                 <div className="pt-5">
                   <GroupLabel sticky>{t('dialog.assignee')}</GroupLabel>
                   <OptionsPicker ariaLabel={t('dialog.assignee')} options={assigneeOptions} selected={[form.assignee]}
-                    width={TRIGGER_WIDTH} onSelect={(v) => set('assignee', v)}
+                    width={TRIGGER_WIDTH} onSelect={(v) => setForm((current) => v === current.assignee ? current : { ...current, assignee: v, groups: [] })}
                     trigger={
                       <FieldButton placeholder={!assigneeName}
                         icon={aType === 'squad' ? <ActorFace name={assigneeName ?? ''} type="squad" id={aId} />
@@ -453,7 +460,10 @@ export function AutopilotDialog({
                   <GroupLabel sticky>{t('dialog.project')}</GroupLabel>
                   <OptionsPicker ariaLabel={t('dialog.project')} width={TRIGGER_WIDTH} wrapLabels selected={[form.projectId || 'none']}
                     options={[{ value: 'none', label: t('dialog.noProject') }, ...data.projects.map((p) => ({ value: p.id, label: p.title }))]}
-                    onSelect={(v) => set('projectId', v === 'none' ? '' : v)}
+                    onSelect={(v) => {
+                      const projectId = v === 'none' ? '' : v;
+                      setForm((current) => projectId === current.projectId ? current : { ...current, projectId, groups: [] });
+                    }}
                     trigger={<FieldButton ref={projectRef} placeholder={!project} icon={<FolderKanban size={14} />}
                       label={project?.title ?? t('dialog.noProject')} />} />
                 </div>

@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS team_autopilot_triggers (
 CREATE TABLE IF NOT EXISTS team_autopilots (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
+	group_delivery_json JSON,
 	title VARCHAR(256) NOT NULL, 
 	description TEXT NOT NULL, 
 	assignee_type VARCHAR(16) NOT NULL, 
@@ -988,6 +989,7 @@ CREATE TABLE IF NOT EXISTS team_issue_views (
 CREATE TABLE IF NOT EXISTS team_issues (
 	id VARCHAR(64) NOT NULL,
 	space_id VARCHAR(64) NOT NULL,
+	group_delivery_json JSON,
 	number INTEGER NOT NULL,
 	title VARCHAR(512) NOT NULL,
 	description TEXT NOT NULL,
@@ -1663,6 +1665,7 @@ CREATE TABLE IF NOT EXISTS team_wakeup_receipts (
 CREATE TABLE IF NOT EXISTS team_wakeups (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
+	group_delivery_json JSON,
 	issue_id VARCHAR(64) NOT NULL, 
 	employee_id VARCHAR(64), 
 	created_by VARCHAR(64), 

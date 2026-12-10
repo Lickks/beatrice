@@ -488,6 +488,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',
       '项目可归档或恢复，归档后保留任务和文件历史，并暂停向该项目建任务的自动化。项目列表支持批量归档和恢复，归档时有影响提示及撤销入口。project_set_archived 返回本次暂停的 paused_autopilot_ids；恢复项目后自动化继续保持暂停，需手动恢复。批量任务更新可以改项目、父任务、标签、日期、子任务阶段和自定义属性，并返回逐条结果。Team 批量工具栏直接提供标签、项目和截止日期，其余操作在「更多操作」。工具 issue_batch_update 支持 validate_only 预检字段。',
       'Solo 可以在团队空间管理自己的保存视图。永久删除任务前，可用 issue_delete 的 dry_run 预检准确范围并取得用户确认，执行后逐条返回删除与跳过结果。',
+      '团队自动化、数字员工任务和任务提醒可以在说明下面点「＋ 添加群聊」，从该员工已连接的钉钉和泛微中同时勾选多个群。运行中的 Team 工具 channel_send_to_groups 只接收最终正文，按用户保存的群逐个发，运行记录分别显示成功、失败或投递结果未确认。',
       '任务时间线按页加载，重复打开长评论时复用 Markdown 解析和代码高亮，Ctrl+F 可查找展开讨论里的历史评论和未发布为评论的运行输出，旧讨论加载失败可重试；任务详情和侧边预览可跳到最新活动。父任务的执行记录可查看子任务运行并显示来源，issue_runs 支持 include_descendants，wait_reason 区分等待数字员工并发名额和等待节点内存。',
       '补建或重开子任务只更新阶段进度。阶段完成时，系统唤醒父任务的负责数字员工，或给负责人发通知。任务详情右侧「产物」显示评论交付的最近 3 张图片和 4 个其他文件。点「查看全部」打开全窗口产物总览，按来源评论分组，可按图片、文档、视频、其他筛选、预览文件或定位回评论。总览卡片显示文件后缀和大小，支持解码的视频可在卡片上显示首帧。从总览打开的预览叠在总览上，关闭时保留原筛选和滚动位置。',
       '任务右栏的合并请求卡片显示 GitHub PR 和 GitLab MR 的改动文件数和合并状态。空间所有者或管理员可在设置 → 代码用只读令牌和仓库 Webhook 连接 GitHub；GitHub App 连接支持完整 CI 检查。beatrice_team 的 issue_pull_requests 返回 provider、changed_files 和 merge_status。',

@@ -3,6 +3,8 @@
  * 选择映射成与数字员工登记时同样的配置（model.ts buildWakeupInput）。
  * 任务侧栏里是挂在「+」旁边的侧边浮层（Ctrl/⌘+Enter 创建），不盖住任务；表单本体 WakeupCreateForm 也给空间清单的新建用。
  */
+import { useTeamSpaceId } from '../nav';
+import { GroupDestinationPicker, groupDestinationRefs, type GroupDestination } from '../channels/GroupDelivery';
 import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -49,6 +51,8 @@ export function WakeupCreateForm({
   const { t } = useTranslation('teamWakeups');
   const catalog = useIssueCatalog();
   const timezone = teamTimezone();
+  const spaceId = useTeamSpaceId();
+  const [groups, setGroups] = useState<GroupDestination[]>([]);
   const [draft, setDraft] = useState<WakeupDraft>(() => emptyDraft(defaultEmployeeId, timezone));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -81,7 +85,7 @@ export function WakeupCreateForm({
     }
     setBusy(true);
     try {
-      await teamApi.post(wakeupsPath(issueId), built.input);
+      await teamApi.post(wakeupsPath(issueId), { ...built.input, ...(groups.length ? { group_targets: groupDestinationRefs(groups) } : {}) });
       onClose();
       onCreated?.();
     } catch (e) {
@@ -250,7 +254,7 @@ export function WakeupCreateForm({
             ariaLabel={t('create.wake')}
             placeholder={t('create.choose_agent')}
             value={draft.employeeId}
-            onChange={(v) => set({ employeeId: v })}
+            onChange={(v) => { if (v !== draft.employeeId) setGroups([]); set({ employeeId: v }); }}
             options={employees.map((e) => actorOption('employee', e.id, e.name, e.id))}
           />
         </Row>
@@ -270,6 +274,8 @@ export function WakeupCreateForm({
           onChange={(value) => { set({ instruction: value }); setInstructionError(''); }}
         />
         {instructionError && <p role="alert" className="text-12 text-[var(--error-fg)]">{instructionError}</p>}
+        <GroupDestinationPicker spaceId={spaceId} employeeId={draft.employeeId}
+          value={groups} onChange={setGroups} disabled={busy} />
 
         {isEventCondition(draft.condition) && (
           <>

@@ -1,3 +1,4 @@
+import { GroupDeliverySummary } from '../../channels/GroupDelivery';
 import { AlertCircle, Ban, Check, ChevronDown, ChevronRight, Clock, ScrollText } from 'lucide-react';
 import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -69,6 +70,7 @@ function RunDetails({ row, id }: { row: TimelineRun; id: string }) {
   ];
   return (
     <div id={id} data-run-details className="grid gap-4 rounded-b-md bg-[var(--surface-hover)] px-3 py-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-6 lg:pl-[4.375rem]">
+      {!!run.group_delivery?.length && <div className="col-span-full"><GroupDeliverySummary groups={run.group_delivery} /></div>}
       <section className="min-w-0">
         <h3 className="mb-2 font-medium">{t('history.breakdown')}</h3>
         {row.priced && usage ? (

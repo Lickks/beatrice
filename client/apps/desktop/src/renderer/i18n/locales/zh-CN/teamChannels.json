@@ -119,5 +119,36 @@
     "offline": "E10 桥接插件离线，请联系管理员。",
     "reconfigure": "重新配置",
     "save": "保存"
-  }
+  },
+  "groupDelivery": {
+      "label": "发送到群聊",
+      "add": "添加群聊",
+      "search": "搜索群聊",
+      "retry": "加载失败，点击重试",
+      "loading": "正在加载群聊…",
+      "noMatches": "没有匹配的群聊",
+      "empty": "还没有可选的群聊。先在目标群里 @ 一次这名员工的机器人。",
+      "selectedCount": "已选 {{count}} 个群",
+      "limit": "最多选择 {{count}} 个群",
+      "done": "完成",
+      "remove": "移除 {{name}}",
+      "history": "群聊投递",
+      "platform": {
+        "weaver": "泛微",
+        "dingtalk": "钉钉"
+      },
+      "state": {
+        "sent": "已发送",
+        "failed": "发送失败",
+        "unconfirmed": "投递结果未确认",
+        "sending": "发送中"
+      },
+      "reason": {
+        "destination_unavailable": "机器人连接或目标群已不可用。",
+        "bridge_offline": "泛微桥接离线，消息未发出。",
+        "platform_rejected": "平台拒绝了这次发送。",
+        "receipt_unconfirmed": "平台回执未确认，请先到群里查看。",
+        "partial_delivery": "部分消息可能已发出，请先到群里查看。"
+      }
+    }
 }

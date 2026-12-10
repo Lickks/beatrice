@@ -120,5 +120,36 @@
     "offline": "The E10 bridge is offline. Contact your administrator.",
     "reconfigure": "Edit credentials",
     "save": "Save"
-  }
+  },
+  "groupDelivery": {
+      "label": "Send to group chats",
+      "add": "Add groups",
+      "search": "Search groups",
+      "retry": "Could not load groups. Try again.",
+      "loading": "Loading groups…",
+      "noMatches": "No matching groups",
+      "empty": "No groups are available yet. Mention this employee’s bot in the group first.",
+      "selectedCount": "{{count}} selected",
+      "limit": "Select up to {{count}} groups",
+      "done": "Done",
+      "remove": "Remove {{name}}",
+      "history": "Group delivery",
+      "platform": {
+        "weaver": "Weaver",
+        "dingtalk": "DingTalk"
+      },
+      "state": {
+        "sent": "Sent",
+        "failed": "Failed",
+        "unconfirmed": "Delivery unconfirmed",
+        "sending": "Sending"
+      },
+      "reason": {
+        "destination_unavailable": "The bot connection or group is no longer available.",
+        "bridge_offline": "The Weaver bridge was offline. The message was not sent.",
+        "platform_rejected": "The platform rejected the message.",
+        "receipt_unconfirmed": "The platform did not confirm delivery. Check the group before sending again.",
+        "partial_delivery": "Part of the message may have been sent. Check the group before sending again."
+      }
+    }
 }

@@ -36,6 +36,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_common import json_codec
+from awb_cp.team import group_delivery
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -284,6 +285,7 @@ def wakeup_view(session: Session, w: tm.TeamWakeup, *, instruction: bool = True)
     out = {
         "id": w.id, "space_id": w.space_id, "issue_id": w.issue_id,
         "employee_id": w.employee_id, "employee_name": _employee_name(session, w.employee_id),
+        "group_targets": group_delivery.targets(w),
         "created_by": w.created_by, "created_by_name": display_name(session, w.created_by),
         "created_by_employee": bool(w.source_run_id), "source_run_id": w.source_run_id,
         "source_employee_id": source_emp, "source_employee_name": _employee_name(session, source_emp),
@@ -732,10 +734,18 @@ class WakeupService:
             session.add(w)
         for key, value in fields.items():
             setattr(w, key, value)
+        previous_employee = w.employee_id
         w.employee_id, w.created_by, w.source_run_id = emp.user_id, principal, source_run_id
         w.enabled, w.disabled_at, w.timed_out_at, w.paused_reason = True, None, None, None
         w.fire_count, w.condition_state, w.last_run_id, w.last_error = 0, "", None, None
         w.updated_at = stamp
+        if "group_targets" in body:
+            group_delivery.configure(
+                session, self.ctx, w, body["group_targets"], user_id=principal if not source_run_id else None,
+                project_id=issue.project_id, employee_id=emp.user_id,
+            )
+        elif previous_employee != emp.user_id:
+            w.group_delivery_json = None
         source = self._continuation_source(session, w)
         if (source is not None and source.employee_id == w.employee_id and w.mode == "once"
                 and desktop_host.bound_device(source)):
@@ -835,6 +845,12 @@ class WakeupService:
             raise _forbidden()
         if int(w.revision) != revision or w.instruction != str(body.get("expected_instruction") or ""):
             raise TeamConflict("wakeup changed; refresh and retry", "team_wakeup_conflict")
+        if "group_targets" in body:
+            old = w.group_delivery_json
+            group_delivery.configure(session, self.ctx, w, body["group_targets"], user_id=principal,
+                                     project_id=issue.project_id, employee_id=w.employee_id)
+            if old != w.group_delivery_json:
+                w.revision = int(w.revision) + 1
         w.instruction, w.updated_at = instruction, iso()
         _publish(session, "wakeup:updated", w)
 
@@ -875,6 +891,7 @@ class WakeupService:
             out.append({"id": run.id, "status": run.status, "employee_id": run.employee_id,
                         "created_at": run.created_at, "started_at": run.started_at,
                         "completed_at": run.completed_at,
+                        "group_delivery": group_delivery.results(session, run),
                         "checkin_note": (c.get("wakeup_checkin") or {}).get("note", "")
                         if isinstance(c.get("wakeup_checkin"), dict) else "",
                         "triggers": sorted({f.get("event_type") for f in facts if f.get("event_type")}),
@@ -1594,6 +1611,8 @@ class WakeupService:
 
     def _can_join(self, session: Session, w: tm.TeamWakeup, run: tm.TeamRun,
                   receipts: list[tm.TeamWakeupReceipt]) -> bool:
+        if w.group_delivery_json:
+            return False
         source = self._continuation_source(session, w)
         if source is None:
             return True

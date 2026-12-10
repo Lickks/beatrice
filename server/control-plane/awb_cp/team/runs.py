@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from awb_cp import models as cm
+from awb_cp.team import group_delivery
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.beatrice import compose_instructions
 from awb_cp.team.core import (
@@ -364,6 +365,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "autopilot_run_id": run.autopilot_run_id,
         "status": run.status,
         "trigger_source": run.trigger_source,
+        "group_delivery": group_delivery.results(session, run),
         "employee_full_access": run_has_full_employee_workspace_access(run),
         "trigger_comment_id": run.trigger_comment_id,
         "coalesced_comment_ids": list(run.coalesced_comment_ids_json or []),
@@ -2666,7 +2668,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if token.startswith(SOLO_TOKEN_PREFIX):
                 result = solo_tokens.call(ctx, session, token, name, args)
                 return result if isinstance(result, Response) else ok(result)
-            ident = service.resolve_token(session, token, node_id=node_id if name in {"attachment_download", "project_file_download"} else None)
+            ident = service.resolve_token(session, token, node_id=node_id if name in {"attachment_download", "project_file_download", group_delivery.TOOL} else None)
             spec = ctx.tools.get(name)
             if spec is None or not ctx.tools.is_visible(spec, session, ident):
                 raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",

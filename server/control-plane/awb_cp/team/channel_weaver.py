@@ -496,10 +496,10 @@ class GroupDirectory:
     def __init__(self) -> None:
         self._names: dict[str, str] = {}
 
-    def lookup(self, group_ids: list[str]) -> dict[str, str]:
+    def lookup(self, group_ids: list[str], *, fetch_missing: bool = True) -> dict[str, str]:
         """认得的群名；没缓存的从 E10 读，读不到（插件离线）就只回缓存里有的。"""
         missing = [g for g in group_ids if g not in self._names]
-        if missing:
+        if missing and fetch_missing:
             try:
                 data = _read(BRIDGE, IM_GROUP_INFO, {"type": 0, "groups": [{"group_id": g, "client_uc": 0} for g in missing]})
                 for d in data.get("datas") or []:

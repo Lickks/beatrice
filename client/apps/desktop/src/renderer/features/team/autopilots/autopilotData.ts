@@ -1,3 +1,4 @@
+import type { GroupDestination, GroupDeliveryResult } from '../channels/GroupDelivery';
 /**
  * 自动化页面共用的数据：控制面 `awb_cp/team/autopilots.py` 的视图类型、路径、模板、
  * webhook 地址（token 只在创建 / 重新生成时返回一次，本次打开期间记在内存里），以及错误文案。
@@ -56,6 +57,7 @@ export interface Person {
 }
 
 export interface Autopilot {
+  group_targets?: GroupDestination[];
   id: string;
   space_id: string;
   title: string;
@@ -93,6 +95,7 @@ export interface Autopilot {
 }
 
 export interface AutopilotRun {
+  group_delivery?: GroupDeliveryResult[];
   id: string;
   autopilot_id: string;
   trigger_id: string | null;

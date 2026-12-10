@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session, load_only
 from awb_common import json_codec
 from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
+from awb_cp.team import group_delivery
 from awb_cp.team import models as tm, project_access as access
 from awb_common.team_attachments import MAX_BLOB_BYTES
 from awb_cp.team.issue_attachment_refs import validate_description_attachments
@@ -341,7 +342,7 @@ def live_duplicate_of(issue: tm.TeamIssue) -> str | None:
 
 
 def issue_view(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any]:
-    return issue_views(session, [issue], principals)[0]
+    return {**issue_views(session, [issue], principals)[0], "group_targets": group_delivery.targets(issue)}
 
 
 def issue_detail(session: Session, issue: tm.TeamIssue, principals: access.Principals = None) -> dict[str, Any]:
@@ -1130,10 +1131,18 @@ def create_issue(
     _workflow_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     inline_attachments = f.pop("inline_attachment_ids", None)
+    group_targets = f.pop("group_targets", None)
+    has_group_targets = "group_targets" in fields
     _goal_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     if isinstance(f.get("unblock"), dict) and f["unblock"].get("issue_ids"):
         _lock_stage_write(session, space_id, f.get("project_id"))
     _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if has_group_targets:
+        group_delivery.configure(
+            session, ctx, issue, group_targets, user_id=actor_id if actor_type == ACTOR_MEMBER else None,
+            project_id=issue.project_id,
+            employee_id=group_delivery.executor_id(session, issue.space_id, issue.assignee_type, issue.assignee_id),
+        )
     if not allow_duplicate:  # 字段（含负责人权限）都校验过再查，照 Multica 的先后
         reject_active_duplicate(session, space_id, issue.project_id, issue.parent_id, issue.title)
     if f.get("position") is None:
@@ -1284,7 +1293,7 @@ def update_issue(
             for status in (issue.status, str(fields["status"] or "")))
     if stage_write:
         _lock_stage_write(session, issue.space_id, fields.get("project_id"))
-    if stage_write or expected_revision is not None:
+    if stage_write or expected_revision is not None or "group_targets" in fields:
         session.refresh(issue, with_for_update=True)
         access.require_issue(session, issue, principals)
     if expected_revision is not None:
@@ -1296,10 +1305,23 @@ def update_issue(
                    stop_previous_assignee_runs=stop_previous_assignee_runs)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     inline_attachments = f.pop("inline_attachment_ids", None)
+    group_targets = f.pop("group_targets", None)
+    has_group_targets = "group_targets" in fields
     prev = _snapshot(session, issue)
     goal_changed = _goal_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id,
                               run_id=run_id)
     changes = _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    old_delivery = issue.group_delivery_json
+    if has_group_targets:
+        group_delivery.configure(
+            session, ctx, issue, group_targets, user_id=actor_id if actor_type == ACTOR_MEMBER else None,
+            project_id=issue.project_id,
+            employee_id=group_delivery.executor_id(session, issue.space_id, issue.assignee_type, issue.assignee_id),
+        )
+    elif changes & {"assignee_type", "assignee_id", "project_id"}:
+        issue.group_delivery_json = None
+    if issue.group_delivery_json != old_delivery:
+        changes.add("group_targets")
     if goal_changed:
         changes.add("goal_id")
     if duplicate_of and issue.status == "cancelled" and issue.duplicate_of_issue_id != duplicate_of:
@@ -2435,7 +2457,7 @@ def edit_property(session: Session, row: tm.TeamProperty, body: dict[str, Any], 
 
 
 def _issue_body(body: dict[str, Any]) -> dict[str, Any]:
-    return {k: body[k] for k in ISSUE_FIELDS if k in body}
+    return {k: body[k] for k in (*ISSUE_FIELDS, "group_targets") if k in body}
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
