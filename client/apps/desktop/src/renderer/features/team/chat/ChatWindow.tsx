@@ -192,6 +192,7 @@ export function ChatWindow({
   startFocused = false,
   onOpenSideChat,
   onQuoteToMain,
+  incomingQuote,
   composerRef,
   onSendStart,
 }: {
@@ -229,8 +230,9 @@ export function ChatWindow({
   focusMessageClientId?: string;
   constrainComposer?: boolean;
   startFocused?: boolean;
-  onOpenSideChat?: (create: () => Promise<TeamChat>, quoteToMain: (quote: ChatQuote) => void) => void;
+  onOpenSideChat?: (create: () => Promise<TeamChat>, quoteToMain: (quote: ChatQuote) => void, quote?: ChatQuote) => void;
   onQuoteToMain?: (quote: ChatQuote) => void;
+  incomingQuote?: ChatQuote;
   composerRef?: RefObject<ChatComposerHandle | null>;
   onSendStart?: () => void;
 }) {
@@ -699,8 +701,14 @@ export function ChatWindow({
   const insertQuote = useCallback((quote: ChatQuote) => {
     setInsertRequest({ markdown: quote.text.split('\n').map((line) => '> ' + line).join('\n'), at: 'end' });
   }, []);
-  const openSideChat = onOpenSideChat && chat && chatId && !blocked && (!chat.side_parent_id || chat.side_saved)
-    ? () => onOpenSideChat(async () => {
+  const appliedQuote = useRef<ChatQuote | undefined>(undefined);
+  useEffect(() => {
+    if (!incomingQuote || incomingQuote === appliedQuote.current) return;
+    appliedQuote.current = incomingQuote;
+    insertQuote(incomingQuote);
+  }, [incomingQuote, insertQuote]);
+  const openSideChat = useMemo(() => onOpenSideChat && chat && chatId && !blocked && (!chat.side_parent_id || chat.side_saved)
+    ? (quote?: ChatQuote) => onOpenSideChat(async () => {
         const current = latestNative.current;
         const replies = new Set((current.state?.messages ?? [])
           .filter((message) => message.role === 'assistant' && message.content.trim())
@@ -712,8 +720,8 @@ export function ChatWindow({
         });
         if (!result.result?.target_chat_id) throw new Error('Side chat fork did not return a conversation');
         return chatApi.get(result.result.target_chat_id);
-      }, insertQuote)
-    : undefined;
+      }, insertQuote, quote)
+    : undefined, [onOpenSideChat, chat, chatId, blocked, t, insertQuote]);
   const conversation = useMemo<ConversationStreamContract>(() => ({
     shareScope,
     actions,
@@ -726,7 +734,7 @@ export function ChatWindow({
     // 照 Solo appendQuoteToDraft：引用块接在正文末尾，光标放到它后面
     quote: insertQuote,
     quoteToMain: onQuoteToMain,
-    prepareAnnotation: annotation.prepareAnnotation,
+    askInSideChat: openSideChat,
     annotationSourceId,
     attachImage: chatId && !blocked && !sharing ? async (file, signal) => {
       if (!mounted.current || draftKeyRef.current !== draftKey || signal.aborted) return false;
@@ -812,7 +820,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, insertQuote, onQuoteToMain, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId, completedWorkDetails, openNativeDetails, openDetails, t]);
+  }), [shareScope, actions, insertQuote, onQuoteToMain, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, openSideChat, annotationSourceId, completedWorkDetails, openNativeDetails, openDetails, t]);
 
   const loadAroundRef = useRef(conversation.loadAround);
   loadAroundRef.current = conversation.loadAround;

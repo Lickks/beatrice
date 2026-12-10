@@ -232,16 +232,6 @@ export function useCommentAnnotations({
     window.getSelection()?.removeAllRanges();
   }, [limitError, t]);
 
-  const prepareAnnotation = useCallback((selected: Selection): (() => void) | null => {
-    if (!enabled || !cardRef.current) return null;
-    const captured = captureCommentSelection(cardRef.current, selected);
-    if (!captured || !sourcesRef.current.some((source) => source.id === captured.sourceCommentId)) return null;
-    return () => {
-      setSelection(captured);
-      add(captured);
-    };
-  }, [add, enabled]);
-
   const confirmNote = (sendDraft = false) => {
     if (!editor || !editor.annotation.note.trim()) return;
     if (editor.existing) commentDrafts.updateAnnotation(draftKey, editor.annotation.id, editor.annotation.note);
@@ -380,7 +370,6 @@ export function useCommentAnnotations({
   return {
     cardRef,
     editAnnotation,
-    prepareAnnotation,
     popup,
     captureProps: {
       'data-annotation-thread': draftKey,

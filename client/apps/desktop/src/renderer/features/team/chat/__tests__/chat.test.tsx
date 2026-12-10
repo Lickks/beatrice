@@ -1037,9 +1037,10 @@ describe('ChatPage', () => {
     }
   });
 
-  it('adds a note to a selected completed reply and sends it as the next message', async () => {
+  it('opens the side draft from the main selection without sending it', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/side-chat': null,
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('reply-1', 'assistant', 'Original line', 'r0')], has_more: false, next_cursor: null,
       },
@@ -1064,14 +1065,14 @@ describe('ChatPage', () => {
       window.getSelection()?.addRange(range);
       expect(window.getSelection()?.toString()).toBe('Original line');
       fireEvent.mouseUp(text);
-      await screen.findByRole('button', { name: 'chat.quote.addToConversation' });
-      fireEvent.click(await screen.findByRole('button', { name: 'annotation.add' }));
-      fireEvent.change(await screen.findByRole('textbox', { name: 'annotation.noteLabel' }), { target: { value: 'Expand this' } });
-      fireEvent.click(screen.getByRole('button', { name: 'annotation.confirmAdd' }));
-      fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
-      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages',
-        expect.objectContaining({ content: '> Original line\n\nExpand this' })));
-      await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).annotations).toEqual([]));
+      await screen.findByRole('button', { name: 'chat.quote.addToChat' });
+      expect(screen.queryByRole('button', { name: 'annotation.add' })).toBeNull();
+      fireEvent.click(await screen.findByRole('button', { name: 'chat.quote.askInSideChat' }));
+      const pane = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
+      const auxiliary = within(pane).getByRole('textbox', { name: 'input.label' });
+      await waitFor(() => expect(auxiliary.querySelector('blockquote')?.textContent).toBe('Original line'));
+      expect(input.querySelector('blockquote')).toBeNull();
+      expect(nonReadPosts()).toEqual([]);
     } finally {
       bounds.mockRestore();
       rects.mockRestore();

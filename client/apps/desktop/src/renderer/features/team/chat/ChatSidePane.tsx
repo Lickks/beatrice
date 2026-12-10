@@ -17,6 +17,7 @@ import { chatApi, type ChatProject, type TeamChat } from './model';
 export interface SideChatRequest {
   parentId: string;
   create: () => Promise<TeamChat>;
+  quote?: ChatQuote;
   quoteToMain: (quote: ChatQuote) => void;
 }
 
@@ -146,6 +147,7 @@ export function ChatSidePane({
         projects={chat ? projects : []}
         onPickEmployee={onPickEmployee}
         composerRef={composer}
+        incomingQuote={request.quote}
         onSendStart={() => { sendStarted.current = true; }}
         newDraftId={draftId}
         onCreate={async () => {

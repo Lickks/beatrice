@@ -18,8 +18,7 @@ export interface ConversationMessageBackend {
   actions: (clientId: string) => ConversationMessageActions;
   quote: (quote: ChatQuote) => void;
   quoteToMain?: (quote: ChatQuote) => void;
-  /** Team 对话可对已完成的回复做选区批注。 */
-  prepareAnnotation?: (selection: Selection) => (() => void) | null;
+  askInSideChat?: (quote: ChatQuote) => void;
   annotationSourceId?: (clientId: string) => string | undefined;
   /** 看图层「发送到对话」：图片作为附件放进这个对话的输入框 */
   attachImage?: (file: File, signal: AbortSignal) => void | Promise<boolean>;

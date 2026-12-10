@@ -25,7 +25,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { createPortal } from 'react-dom';
-import { MessageSquarePlus, MessagesSquare, PencilLine } from 'lucide-react';
+import { MessageSquarePlus, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { ChatQuote } from '@/lib/chatQuotes';
@@ -54,7 +54,6 @@ interface SelectionAnchor {
   x: number;
   y: number;
   placement: 'above' | 'below';
-  annotate?: () => void;
 }
 
 const BUTTON_GAP_PX = 8;
@@ -310,7 +309,8 @@ export function SelectionQuoteButton({
   const sideChatHostSessionId = useSidebarHostSessionId() ?? sessionId;
   const isSideChatSession = useIsSideChatSession();
   const canAskInSideChat =
-    !backend && !isSideChatSession && !isProjectDraftRightSidebarSessionId(sideChatHostSessionId);
+    Boolean(backend?.askInSideChat) ||
+    (!backend && !isSideChatSession && !isProjectDraftRightSidebarSessionId(sideChatHostSessionId));
 
   const buildQuote = useCallback((selectionAnchor: SelectionAnchor): ChatQuote => {
     const text =
@@ -337,10 +337,14 @@ export function SelectionQuoteButton({
 
   const askInSideChat = (selectionAnchor: SelectionAnchor) => {
     const quote = buildQuote(selectionAnchor);
-    const open = () => openSideChatTab(sideChatHostSessionId, { quote });
-    void (navigateForSidebar ? navigateForSidebar().then(open) : open()).catch(
-      (err) => log.error('open side chat from selection failed', err),
-    );
+    if (backend?.askInSideChat) {
+      backend.askInSideChat(quote);
+    } else {
+      const open = () => openSideChatTab(sideChatHostSessionId, { quote });
+      void (navigateForSidebar ? navigateForSidebar().then(open) : open()).catch(
+        (err) => log.error('open side chat from selection failed', err),
+      );
+    }
     window.getSelection()?.removeAllRanges();
     setAnchor(null);
   };
@@ -373,7 +377,7 @@ export function SelectionQuoteButton({
       const floatingAnchor = getFloatingAnchor(sel, range);
       if (!floatingAnchor) return null;
 
-      return { text, ...floatingAnchor, annotate: backend?.prepareAnnotation?.(sel) ?? undefined };
+      return { text, ...floatingAnchor };
     };
 
     const onMouseUp = () => {
@@ -389,8 +393,8 @@ export function SelectionQuoteButton({
       if (anchorRef.current) setAnchor(null);
     };
     const container = containerRef.current;
-    // 值告诉右键菜单这是团队对话（叫「添加到当前对话」）还是 Solo 任务
-    const quoteContext = backend ? 'conversation' : 'task';
+    // 右键与选区浮条共用当前输入框动作的名称。
+    const quoteContext = backend && !backend.askInSideChat && !backend.quoteToMain ? 'conversation' : 'task';
     if (container) container.dataset.selectionQuoteContext = quoteContext;
     const unsubscribeAddToChat = window.electronAPI.onSelectionContextMenuAddToChat(() => {
       const currentSelection = readSelectionInStream();
@@ -415,7 +419,7 @@ export function SelectionQuoteButton({
 
   if (!anchor) return null;
 
-  const sideMenu = Boolean(backend?.quoteToMain);
+  const sideMenu = Boolean(backend?.quoteToMain || backend?.askInSideChat);
   const sideInset = menuSize.width / 2 + VIEWPORT_INSET_PX;
   const left = sideMenu
     ? clamp(anchor.x, sideInset, window.innerWidth - sideInset)
@@ -453,18 +457,12 @@ export function SelectionQuoteButton({
     >
       <button type="button" className={buttonCls} onClick={() => commitQuote(anchor)}>
         <MessageSquarePlus className="h-3.5 w-3.5" />
-        {t(backend && !backend.quoteToMain ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
+        {t(backend && !backend.askInSideChat && !backend.quoteToMain ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
       </button>
       {backend?.quoteToMain && (
         <button type="button" className={buttonCls} onClick={() => quoteToMain(anchor)}>
           <MessageSquarePlus className="h-3.5 w-3.5" />
           {t('chat.quote.addToMainConversation')}
-        </button>
-      )}
-      {anchor.annotate && (
-        <button type="button" className={buttonCls} onClick={() => { anchor.annotate?.(); setAnchor(null); }}>
-          <PencilLine className="h-3.5 w-3.5" />
-          {t('annotation.add', { ns: 'teamIssues' })}
         </button>
       )}
       {canAskInSideChat ? (
