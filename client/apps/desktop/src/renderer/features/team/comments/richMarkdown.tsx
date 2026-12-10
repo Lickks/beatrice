@@ -29,6 +29,11 @@ import { CodeBlock, splitFenceInfo } from './richCode';
 import { INLINE_MATH_SOURCE, RICH_MATH_EXTENSIONS } from './richMath';
 import { RICH_NODE_EXTENSIONS } from './richNodes';
 
+import { formatQuoteForSend, parseChatQuoteSegments, stripChatQuoteMarkerLines } from '@/lib/chatQuotes';
+import { COMPOSER_QUOTE_NODE_TYPE, composerQuoteAttrsToChatQuote, quoteSegmentsToComposerDocument, type ComposerQuoteAttrs } from '@/lib/composerQuoteDocument';
+
+import { ComposerQuoteNode } from '@/components/new-chat/ComposerQuoteNode';
+
 const MENTION_NODE = 'teamMention';
 const FULL_MENTION = new RegExp(`^${MENTION_RE.source}$`);
 const FULL_SLASH_SKILL = new RegExp(`^${SLASH_SKILL_RE.source}$`);
@@ -95,6 +100,7 @@ const STARTER_KIT = StarterKit.configure({
 // Highlight：`==文字==` 输入规则、⌘⇧H；Typography：`->` 变 →、弯引号等（代码块、行内代码里 tiptap 的输入规则本来就不跑）；
 // `^2` 变 ²、`1/2` 变 ½ 关掉，否则 `$x^2$`、`$1/2$` 这类公式源码打出来就被改坏
 export const RICH_EXTENSIONS = [
+  ComposerQuoteNode,
   STARTER_KIT,
   TableKit.configure({ table: { resizable: false } }),
   Highlight.configure({ multicolor: false }),
@@ -332,6 +338,9 @@ function blocks(tokens: Token[]): JSONContent[] {
         attrs: { level: h.depth },
         ...(h.tokens.length ? { content: inline(h.tokens) } : {}),
       });
+    } else if (tok.type === 'blockquote' && tok.raw !== stripChatQuoteMarkerLines(tok.raw)) {
+      const quote = quoteSegmentsToComposerDocument(parseChatQuoteSegments(tok.raw.trimEnd()));
+      if (quote?.content) out.push(...quote.content);
     } else if (tok.type === 'blockquote') {
       const content = blocks((tok as Tokens.Blockquote).tokens);
       out.push({ type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] });
@@ -488,7 +497,22 @@ function serializeInline(nodes: PMNode[], level: number, br: string): string {
 function inlineMarkdown(node: PMNode, br = '  \n'): string {
   const kids: PMNode[] = [];
   node.forEach((c) => kids.push(c));
-  return serializeInline(kids, 0, br);
+  if (!kids.some((child) => child.type.name === COMPOSER_QUOTE_NODE_TYPE)) {
+    return serializeInline(kids, 0, br);
+  }
+  const blocks: string[] = [];
+  let words: PMNode[] = [];
+  for (const child of kids) {
+    if (child.type.name !== COMPOSER_QUOTE_NODE_TYPE) {
+      words.push(child);
+      continue;
+    }
+    if (words.length) blocks.push(serializeInline(words, 0, br));
+    blocks.push(formatQuoteForSend(composerQuoteAttrsToChatQuote(child.attrs as ComposerQuoteAttrs)));
+    words = [];
+  }
+  if (words.length) blocks.push(serializeInline(words, 0, br));
+  return blocks.filter(Boolean).join('\n\n');
 }
 
 const isList = (n: PMNode) => n.type.name === 'bulletList' || n.type.name === 'orderedList';

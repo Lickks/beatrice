@@ -438,6 +438,13 @@ def chat_views(session: Session, chats: list[tm.TeamChat],
             M.chat_id.in_(chat_ids), M.role == "assistant",
             or_(C.last_read_at.is_(None), M.created_at > C.last_read_at)).group_by(M.chat_id)).all()
     unread = {chat_id: int(count) for chat_id, count in unread_rows}
+    side_ids = [chat.id for chat in chats if chat.side_parent_id or chat.side_saved]
+    inherited: dict[str, list[str]] = {}
+    if side_ids:
+        R = tm.TeamRun
+        for side_id, run_id in session.execute(select(R.chat_id, R.id).where(
+                R.chat_id.in_(side_ids), R.context_json["ancestry_run_id"].as_string().is_not(None))):
+            inherited.setdefault(side_id, []).append(run_id)
     unsaved_ids = [chat.id for chat in chats if chat.side_parent_id and not chat.side_saved]
     side_submitted = set(session.scalars(select(tm.TeamChatSubmission.chat_id).where(
         tm.TeamChatSubmission.chat_id.in_(unsaved_ids)).distinct())) if unsaved_ids else set()
@@ -462,6 +469,7 @@ def chat_views(session: Session, chats: list[tm.TeamChat],
             "side_parent_id": chat.side_parent_id,
             "side_saved": chat.side_saved,
             "side_can_save": chat.id in side_submitted,
+            "side_inherited_run_ids": inherited.get(chat.id, []),
             "revision": chat.revision,
             "high_watermark": int(chat.high_watermark or 0),
             "issue_id": leading_issue_id(first.content if first else None),

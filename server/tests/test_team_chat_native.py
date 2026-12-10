@@ -269,6 +269,9 @@ def test_side_chat_reuses_private_fork_and_appears_in_list_only_after_save(engin
     assert original["revision"] == 1 and original["generation"] == dispatch["generation"]
     side = api(h, "GET", f"{path}/side-chat", x.alice)
     assert side["id"] == target and side["side_parent_id"] == chat["id"]
+    copied = api(h, "GET", f"/v1/chats/{target}/events", x.alice)
+    assert side["side_inherited_run_ids"] == [copied["events"][0]["run_id"]]
+    assert rid not in side["side_inherited_run_ids"]
     assert not side["side_can_save"]
     assert [c["id"] for c in api(h, "GET", list_path, x.alice)] == [chat["id"]]
     api(h, "GET", f"{path}/side-chat", x.carol, status=403)
@@ -280,6 +283,7 @@ def test_side_chat_reuses_private_fork_and_appears_in_list_only_after_save(engin
     assert api(h, "GET", f"{path}/side-chat", x.alice)["side_can_save"]
     saved = api(h, "POST", f"/v1/chats/{target}/side-chat/save", x.alice)
     assert saved["id"] == target and saved["side_saved"]
+    assert saved["side_inherited_run_ids"] == side["side_inherited_run_ids"]
     assert api(h, "POST", f"/v1/chats/{target}/side-chat/save", x.alice) == saved
     assert {c["id"] for c in api(h, "GET", list_path, x.alice)} == {chat["id"], target}
     assert api(h, "GET", list_path, x.carol) == []

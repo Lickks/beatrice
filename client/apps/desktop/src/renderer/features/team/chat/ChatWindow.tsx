@@ -46,7 +46,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
 import { toast } from '@/lib/toast';
-import type { ChatQuote } from '@/lib/chatQuotes';
+import { formatQuoteForSend, type ChatQuote } from '@/lib/chatQuotes';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
@@ -243,8 +243,13 @@ export function ChatWindow({
   const messagesQuery = useQuery(chatMessagesOptions(chatId ?? ''), teamQueryClient);
   const pendingQuery = useQuery(chatPendingOptions(chatId ?? ''), teamQueryClient);
   const restoresQuery = useQuery(chatRestoresOptions(chatId ?? ''), teamQueryClient);
-  const messages = messagesQuery.data?.messages ?? NO_MESSAGES;
-  const cursor = messagesQuery.data?.cursor ?? null;
+  const fetchedMessages = messagesQuery.data?.messages ?? NO_MESSAGES;
+  const inheritedRuns = useMemo(() => new Set(chat?.side_inherited_run_ids), [chat?.side_inherited_run_ids]);
+  const messages = useMemo(() => inheritedRuns.size
+    ? fetchedMessages.filter((message) => !message.run_id || !inheritedRuns.has(message.run_id))
+    : fetchedMessages, [fetchedMessages, inheritedRuns]);
+  const reachedInheritedHistory = messages.length !== fetchedMessages.length;
+  const cursor = reachedInheritedHistory ? null : messagesQuery.data?.cursor ?? null;
   const pending: ChatPending | null = (chatId ? pendingQuery.data : null) ?? null;
   // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
   const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? (newDraftId ?? 'new:dock') : 'new'));
@@ -630,14 +635,18 @@ export function ChatWindow({
   }, [recoveringHistory, loadingOlder, olderError, loadOlder]);
   // CP 消息行先按 id 建表，消息关联和用量回填都只查表，不再逐条 find
   const messagesById = useMemo(() => messagesByIdMap(messages), [messages]);
-  const displayedRunIds = useMemo(() => [...new Set(projectedMessages.flatMap((message) => {
+  const visibleMessages = useMemo(() => inheritedRuns.size ? projectedMessages.filter((message) => {
+    const runId = native.messageRuns[message.clientId] ?? messagesById.get(message.clientId)?.run_id;
+    return !runId || !inheritedRuns.has(runId);
+  }) : projectedMessages, [projectedMessages, native.messageRuns, messagesById, inheritedRuns]);
+  const displayedRunIds = useMemo(() => [...new Set(visibleMessages.flatMap((message) => {
     const runId = native.messageRuns[message.clientId] ?? messagesById.get(message.clientId)?.run_id;
     return runId ? [runId] : [];
-  }))], [projectedMessages, native.messageRuns, messagesById]);
+  }))], [visibleMessages, native.messageRuns, messagesById]);
   const runMetadata = useConversationRunMetadata(headRun ? [...displayedRunIds, headRun] : displayedRunIds);
   const streamMessages = useMemo(
-    () => applyConversationRunMetadata(projectedMessages, native.messageRuns, messagesById, runMetadata),
-    [projectedMessages, native.messageRuns, messagesById, runMetadata],
+    () => applyConversationRunMetadata(visibleMessages, native.messageRuns, messagesById, runMetadata),
+    [visibleMessages, native.messageRuns, messagesById, runMetadata],
   );
   // Keyed by chat so a switched-in chat never reuses the previous chat's card visibility.
   const [inlinePlan, setInlinePlan] = useState<{ chatId: string | null; value: InlinePlanVisibility | null }>({ chatId: null, value: null });
@@ -699,7 +708,7 @@ export function ChatWindow({
   const sharing = useShareSelectionActive(shareScope);
   const issueRefRevision = useIssueRefRevision();
   const insertQuote = useCallback((quote: ChatQuote) => {
-    setInsertRequest({ markdown: quote.text.split('\n').map((line) => '> ' + line).join('\n'), at: 'end' });
+    setInsertRequest({ markdown: formatQuoteForSend(quote), at: 'end' });
   }, []);
   const appliedQuote = useRef<ChatQuote | undefined>(undefined);
   useEffect(() => {

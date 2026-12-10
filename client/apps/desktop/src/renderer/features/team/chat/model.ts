@@ -20,6 +20,7 @@ export interface TeamChat {
   side_parent_id?: string | null;
   side_saved?: boolean;
   side_can_save?: boolean;
+  side_inherited_run_ids?: string[];
   /** 第一条消息开头带了任务引用（在任务页「私聊」发起的对话） */
   issue_id: string | null;
   status: 'active' | 'archived';

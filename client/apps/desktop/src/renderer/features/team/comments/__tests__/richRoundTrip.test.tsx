@@ -16,6 +16,7 @@ import { ComposerBulletList, ComposerListItem, ComposerOrderedList } from '@/com
 import { markdownToDoc, TeamMention } from '../CommentEditor';
 import { RICH_EXTENSIONS, richToMarkdown } from '../richMarkdown';
 
+import { formatQuoteForSend } from '@/lib/chatQuotes';
 const schema = getSchema([Document, Paragraph, Text, HardBreak, TeamMention, ComposerListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS]);
 const rt = (md: string) => richToMarkdown(schema.nodeFromJSON(markdownToDoc(md, true)).content);
 const types = (md: string) => markdownToDoc(md, true).content?.map((n) => n.type);
@@ -85,4 +86,13 @@ describe('所见即所得 Markdown 往返', () => {
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: ' 粗 ', marks: [{ type: 'bold' }] }] }] };
     expect(richToMarkdown(schema.nodeFromJSON(doc).content)).toBe(' **粗** ');
   });
+});
+
+it('round-trips an encoded Solo quote chip without turning a manual blockquote into a chip', () => {
+  const quote = formatQuoteForSend({ text: 'selected line\nsecond line' });
+  const md = quote + '\n\n> hand-written\n\ncontinue here';
+  const restored = schema.nodeFromJSON(markdownToDoc(md, true));
+  expect(restored.child(0).firstChild?.type.name).toBe('composerQuote');
+  expect(restored.child(1).type.name).toBe('blockquote');
+  expect(richToMarkdown(restored.content)).toBe(md);
 });

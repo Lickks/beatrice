@@ -201,6 +201,7 @@ for (const engine of ['claude', 'codex']) {
     const child = await until(() => api('GET', `${chatPath}/side-chat`), '首发时未创建辅助对话', 65_000);
     assert.notEqual(child.id, chat.id);
     assert.ok(!(await chatsOf(space)).some((row) => row.id === child.id));
+    assert.equal(await side.getByText('OK', { exact: true }).count(), 0, '辅助对话显示了主对话旧回复');
     const answer = side.getByText(new RegExp(`暗号是[：:]\\s*${marker}`)).last();
     await answer.waitFor({ timeout: 90_000 });
     await until(async () => !(await api('GET', `/team/v1/chats/${child.id}/pending`)).run_id, '辅助对话尚未完成');
@@ -237,13 +238,13 @@ for (const engine of ['claude', 'codex']) {
 
     await sideInput.fill('右边草稿');
     await quoteSelection('添加到当前任务');
-    await sideInput.locator('blockquote').waitFor();
-    assert.deepEqual(await sideInput.locator('blockquote').allTextContents(), [marker]);
+    await sideInput.locator('[data-composer-quote]').waitFor();
+    assert.deepEqual(await sideInput.locator('[data-composer-quote]').allTextContents(), [marker]);
     assert.match(await sideInput.innerText(), /右边草稿/);
     await main.fill('左边草稿');
     await quoteSelection('添加到主对话');
-    await main.locator('blockquote').waitFor();
-    assert.deepEqual(await main.locator('blockquote').allTextContents(), [marker]);
+    await main.locator('[data-composer-quote]').waitFor();
+    assert.deepEqual(await main.locator('[data-composer-quote]').allTextContents(), [marker]);
     assert.match(await main.innerText(), /左边草稿/);
 
     await save.click();

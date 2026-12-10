@@ -268,9 +268,12 @@ export function ChatComposer({
 
   useEffect(() => {
     if (!insertRequest) return;
-    editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [insertRequest]);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
+    });
+    return () => { cancelled = true; };
+  }, [editor, insertRequest]);
 
   const project = projects.find((p) => p.id === projectId);
   const shortName = name.slice(0, NAME_MAX);

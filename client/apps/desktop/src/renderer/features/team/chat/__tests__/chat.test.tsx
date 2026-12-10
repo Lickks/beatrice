@@ -970,7 +970,7 @@ describe('ChatPage', () => {
   });
 
   it('opens a private side chat with /side, quotes a selection into either draft, and saves the same chat', async () => {
-    const child = chat('side1', { side_parent_id: 'c1', side_can_save: true });
+    const child = chat('side1', { side_parent_id: 'c1', side_can_save: true, side_inherited_run_ids: ['copied-run'] });
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/side-chat': child,
@@ -978,7 +978,10 @@ describe('ChatPage', () => {
         messages: [msg('host-reply', 'assistant', 'Host reply', null)], has_more: false, next_cursor: null,
       },
       '/team/v1/chats/side1/messages?limit=50': {
-        messages: [msg('side-reply', 'assistant', 'First chosen last', null, { chat_id: 'side1' })],
+        messages: [
+          msg('copied-reply', 'assistant', 'Inherited for the model only', 'copied-run', { chat_id: 'side1' }),
+          msg('side-reply', 'assistant', 'First chosen last', null, { chat_id: 'side1' }),
+        ],
         has_more: false, next_cursor: null,
       },
     });
@@ -1001,6 +1004,7 @@ describe('ChatPage', () => {
       await waitFor(() => expect(document.activeElement).toBe(auxiliary));
       expect(boxText(main)).toBe('');
       const reply = await within(pane).findByText('First chosen last');
+      expect(within(pane).queryByText('Inherited for the model only')).toBeNull();
       const select = async () => {
         (document.activeElement as HTMLElement | null)?.blur();
         await act(async () => {
@@ -1016,12 +1020,12 @@ describe('ChatPage', () => {
       typeIn(auxiliary, 'right draft');
       await select();
       fireEvent.click(await screen.findByRole('button', { name: 'chat.quote.addToChat' }));
-      await waitFor(() => expect(auxiliary.querySelector('blockquote')?.textContent).toBe('chosen'));
+      await waitFor(() => expect(auxiliary.querySelector('[data-composer-quote]')?.textContent).toBe('chosen'));
       expect(boxText(auxiliary)).toMatch(/^right draft/);
       typeIn(main, 'left draft');
       await select();
       fireEvent.click(await screen.findByRole('button', { name: 'chat.quote.addToMainConversation' }));
-      await waitFor(() => expect(main.querySelector('blockquote')?.textContent).toBe('chosen'));
+      await waitFor(() => expect(main.querySelector('[data-composer-quote]')?.textContent).toBe('chosen'));
       expect(boxText(main)).toMatch(/^left draft/);
       expect(nonReadPosts()).toEqual([]);
 
@@ -1070,8 +1074,8 @@ describe('ChatPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'chat.quote.askInSideChat' }));
       const pane = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
       const auxiliary = within(pane).getByRole('textbox', { name: 'input.label' });
-      await waitFor(() => expect(auxiliary.querySelector('blockquote')?.textContent).toBe('Original line'));
-      expect(input.querySelector('blockquote')).toBeNull();
+      await waitFor(() => expect(auxiliary.querySelector('[data-composer-quote]')?.textContent).toBe('Original line'));
+      expect(input.querySelector('[data-composer-quote]')).toBeNull();
       expect(nonReadPosts()).toEqual([]);
     } finally {
       bounds.mockRestore();
