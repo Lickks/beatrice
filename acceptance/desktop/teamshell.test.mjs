@@ -7,7 +7,7 @@
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
-import { acc, accName, admin, after, app, before, CP_URL, deleteSession, detach, ensureFixtureProject, fake, go, newSession, PASSWORD, press, seen, sessionRow, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, deleteSession, detach, ensureFixtureProject, fake, go, newSession, PASSWORD, press, seen, sessionRow, test, USER, waitSessionIdle } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -304,6 +304,48 @@ test(acc.case('D-2317', '个人会话在团队页面等到回复，切换器的�
   await enterTeam();
   assert.equal(await personalCount(), beforeCount, '个人未读没有随阅读清除');
   checkpoint('read count restored');
+});
+
+test(acc.case('D-2354', '从团队逐级返回个人会话时恢复阅读位置和未发送草稿'), async () => {
+  const workspace = await ensureFixtureProject(page);
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  const lastLine = accName('reply-end');
+  const reply = Array.from({ length: 70 }, (_, i) => `第 ${i + 1} 段验收文本。`).join('\n\n');
+  const id = await newSession(page, workspace, fake({ text: `${reply}\n\n${lastLine}` }));
+  cleanups.push(async () => {
+    await go(page, `#/cc-agent/${id}`);
+    await deleteSession(page, id);
+  });
+  const stream = page.locator('[data-scroll-container]').filter({ has: page.locator('.msg-stream-items') }).last();
+  await stream.getByText(lastLine, { exact: true }).waitFor({ timeout: 60_000 });
+  await waitSessionIdle(page, id);
+  const editor = page.locator('.tiptap[contenteditable="true"]:visible').first();
+  const draft = accName('unsent');
+  await editor.fill(draft);
+  const before = await stream.evaluate((el) => {
+    el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2);
+    return el.scrollTop;
+  });
+  assert.ok(before > 100, '长回复必须有足够的滚动空间');
+
+  await enterSpace(space);
+  await teamNav().getByRole('link', { name: '项目', exact: true }).click();
+  await waitHash((h) => h === `#/team/${space.id}/projects`, '没有进入团队项目页');
+  await page.getByRole('button', { name: '返回收件箱', exact: true }).click();
+  await waitHash((h) => h === `#/team/${space.id}/inbox`, '没有返回原收件箱');
+  await page.getByRole('button', { name: '返回个人会话', exact: true }).click();
+  await waitHash((h) => h === `#/cc-agent/${id}`, '没有返回原个人会话');
+  await editor.getByText(draft, { exact: true }).waitFor();
+  await stream.waitFor();
+  const readPosition = async () => stream.evaluate((el) => el.scrollTop);
+  for (let attempt = 0; attempt < 40 && Math.abs(await readPosition() - before) > 5; attempt += 1) {
+    await page.waitForTimeout(100);
+  }
+  assert.ok(Math.abs(await readPosition() - before) <= 5, '原阅读位置未恢复');
+  await page.getByRole('button', { name: '前进', exact: true }).click();
+  await waitHash((h) => h === `#/team/${space.id}/inbox`, '前进没有回到原收件箱');
 });
 
 test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行、和导航同宽；当前空间只打对勾不挂未读；个人模式显示「个人」'), async () => {
