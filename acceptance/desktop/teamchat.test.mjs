@@ -160,10 +160,15 @@ for (const engine of ['claude', 'codex']) {
     const { space, emp } = await spaceWithEmployee(engine);
     const chat = await openChat(space, emp, accName('side-host'));
     const marker = randomBytes(5).toString('hex');
-    await sendText(`请记住暗号 ${marker}，这次只回复 OK。`);
-    const pendingPath = `/team/v1/chats/${chat.id}/pending`;
-    await page.getByText('OK', { exact: true }).waitFor({ timeout: 90_000 });
-    await until(async () => !(await api('GET', pendingPath)).run_id, '主对话尚未完成');
+    const sourcePrompt = `请记住暗号 ${marker}，这次只回复 OK。`;
+    await sendText(sourcePrompt);
+    const chatPath = `/team/v1/chats/${chat.id}`;
+    await until(async () => {
+      const history = await api('GET', `${chatPath}/messages`);
+      const reply = history.messages.find((message) => message.role === 'assistant');
+      if (reply?.failure_reason) throw new Error(`主对话运行失败：${reply.failure_reason}`);
+      return Boolean(reply?.content.trim() && !(await api('GET', `${chatPath}/pending`)).run_id);
+    }, '主对话在 90 秒内没有完成回复', 90_000);
 
     const main = input().first();
     const side = page.getByRole('complementary', { name: '辅助对话' });
@@ -183,7 +188,6 @@ for (const engine of ['claude', 'codex']) {
     assert.ok(sideRect.x - (mainRect.x + mainRect.width) >= 15, '主输入框贴着分栏线');
     assert.ok(sideRect.y + sideRect.height - childRect.y - childRect.height >= 23, '辅助输入框贴底');
     assert.ok(Math.abs(mainRect.y + mainRect.height - childRect.y - childRect.height) <= 1, '两边输入框底部不齐');
-    const chatPath = `/team/v1/chats/${chat.id}`;
     assert.equal(await api('GET', `${chatPath}/side-chat`), null, '打开面板时提前创建了辅助对话');
     assert.equal(await side.getByText('仅自己可见', { exact: true }).count(), 0);
     const handle = await divider.boundingBox();
@@ -201,9 +205,9 @@ for (const engine of ['claude', 'codex']) {
     const child = await until(() => api('GET', `${chatPath}/side-chat`), '首发时未创建辅助对话', 65_000);
     assert.notEqual(child.id, chat.id);
     assert.ok(!(await chatsOf(space)).some((row) => row.id === child.id));
-    assert.equal(await side.getByText('OK', { exact: true }).count(), 0, '辅助对话显示了主对话旧回复');
     const answer = side.getByText(new RegExp(`暗号是[：:]\\s*${marker}`)).last();
     await answer.waitFor({ timeout: 90_000 });
+    assert.equal(await side.getByText(sourcePrompt, { exact: true }).count(), 0, '辅助对话显示了主对话旧消息');
     await until(async () => !(await api('GET', `/team/v1/chats/${child.id}/pending`)).run_id, '辅助对话尚未完成');
 
     const selectMarker = () => answer.evaluate((el, text) => {
