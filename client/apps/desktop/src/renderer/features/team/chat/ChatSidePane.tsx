@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import type { ChatQuote } from '@/lib/chatQuotes';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import type { TeamEmployee } from '../employees/types';
 import { useTeamEvents } from '../events';
 import { ChatWindow } from './ChatWindow';
@@ -92,6 +94,7 @@ export function ChatSidePane({
       type="button"
       className="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
       aria-label={t('rightSidebar.tabs.sideChat.close')}
+      style={WINDOW_NO_DRAG_STYLE}
       onClick={onClose}
     >
       <X size={15} />
@@ -115,7 +118,6 @@ export function ChatSidePane({
           dock
           constrainComposer
           startFocused
-          windowChrome={false}
           headerTitle={title}
           headerActions={close}
           headerBelow={(
@@ -139,7 +141,11 @@ export function ChatSidePane({
         />
       ) : (
         <>
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4">
+          <header
+            className={cn('flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
+              window.electronAPI?.platform !== 'darwin' && 'pr-36')}
+            style={WINDOW_DRAG_STYLE}
+          >
             {title}{close}
           </header>
           <div role={error ? 'alert' : 'status'} className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 text-center text-sm text-[var(--text-secondary)]">

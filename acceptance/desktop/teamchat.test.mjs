@@ -190,6 +190,7 @@ for (const engine of ['claude', 'codex']) {
     await side.getByRole('button', { name: '发送', exact: true }).click();
     const answer = side.getByText(new RegExp(`暗号是[：:]\\s*${marker}`)).last();
     await answer.waitFor({ timeout: 90_000 });
+    await until(async () => !(await api('GET', `/team/v1/chats/${child.id}/pending`)).run_id, '辅助对话尚未完成');
 
     const selectMarker = () => answer.evaluate((el, text) => {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -210,15 +211,24 @@ for (const engine of ['claude', 'codex']) {
       throw new Error('找不到要引用的回复选区');
     }, marker);
 
+    async function quoteSelection(name) {
+      const quote = page.getByRole('button', { name, exact: true });
+      await answer.scrollIntoViewIfNeeded();
+      await until(async () => {
+        if (await quote.isVisible()) return true;
+        await selectMarker();
+        return false;
+      }, `选中文字后未出现「${name}」`);
+      await quote.click();
+    }
+
     await sideInput.fill('右边草稿');
-    await selectMarker();
-    await page.getByRole('button', { name: '添加到当前任务', exact: true }).click();
+    await quoteSelection('添加到当前任务');
     await sideInput.locator('blockquote').waitFor();
     assert.deepEqual(await sideInput.locator('blockquote').allTextContents(), [marker]);
     assert.match(await sideInput.innerText(), /右边草稿/);
     await main.fill('左边草稿');
-    await selectMarker();
-    await page.getByRole('button', { name: '添加到主对话', exact: true }).click();
+    await quoteSelection('添加到主对话');
     await main.locator('blockquote').waitFor();
     assert.deepEqual(await main.locator('blockquote').allTextContents(), [marker]);
     assert.match(await main.innerText(), /左边草稿/);
