@@ -42,21 +42,6 @@ SET @stmt := IF(EXISTS (
 ), 'DO 0', 'ALTER TABLE team_employees ADD COLUMN host_enabled BOOL NOT NULL DEFAULT 1');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
-
-
--- Persistent administrator batches. Single-account records and their history stay in operator_migrations.
-CREATE TABLE IF NOT EXISTS operator_migration_batches (
-    id VARCHAR(64) PRIMARY KEY,
-    target_node_id VARCHAR(64) NOT NULL,
-    state VARCHAR(16) NOT NULL,
-    request_hash VARCHAR(64) NOT NULL,
-    items JSON NOT NULL,
-    created_at VARCHAR(40) NOT NULL,
-    finished_at VARCHAR(40) NULL,
-    KEY idx_migration_batches_target_state (target_node_id, state),
-    KEY idx_migration_batches_created (created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
 INSERT INTO schema_meta (component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = GREATEST(version, 14), updated_at = UTC_TIMESTAMP();

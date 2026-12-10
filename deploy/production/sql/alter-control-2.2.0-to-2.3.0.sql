@@ -1,3 +1,74 @@
+-- 控制面 2.2.0 升级到 2.3.0。保持全平台停写，备份后执行。
+
+CREATE TABLE IF NOT EXISTS operator_migration_batches (
+    id VARCHAR(64) PRIMARY KEY,
+    target_node_id VARCHAR(64) NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    request_hash VARCHAR(64) NOT NULL,
+    items JSON NOT NULL,
+    created_at VARCHAR(40) NOT NULL,
+    finished_at VARCHAR(40) NULL,
+    KEY idx_migration_batches_target_state (target_node_id, state),
+    KEY idx_migration_batches_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 团队代码托管和 GitHub 合并请求。
+SET @db := DATABASE();
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'provider'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN provider VARCHAR(16) NOT NULL DEFAULT ''gitlab''');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_repo_id'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_repo_id BIGINT');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_private'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_private BOOL NOT NULL DEFAULT 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_base'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_base VARCHAR(640)');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'github_snapshot_stale'), 'DO 0', 'ALTER TABLE team_pull_requests ADD COLUMN github_snapshot_stale BOOL NOT NULL DEFAULT 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_github_installations (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	installation_id BIGINT NOT NULL,
+	account_login VARCHAR(256) NOT NULL,
+	repositories JSON NOT NULL,
+	approved_repo_ids JSON NOT NULL,
+	connected_by VARCHAR(64) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_space_installation UNIQUE (space_id, installation_id),
+	KEY idx_team_github_installation (installation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_github_setups (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	state_hash VARCHAR(64) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	installation_id BIGINT,
+	repository VARCHAR(512),
+	expires_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_github_setup_state UNIQUE (state_hash),
+	KEY idx_team_github_setup_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_github_deliveries (
+	id VARCHAR(64) NOT NULL,
+	event VARCHAR(32) NOT NULL,
+	payload_json JSON NOT NULL,
+	attempts INTEGER NOT NULL,
+	next_attempt_at VARCHAR(40),
+	expires_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_github_delivery_due (next_attempt_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- GitHub 仓库自助连接。已有 GitHub App 安装和 PR 关联照常使用。
 
 CREATE TABLE IF NOT EXISTS team_github_repository_connections (
@@ -32,6 +103,8 @@ CREATE TABLE IF NOT EXISTS team_run_workspace_facts (
 	FOREIGN KEY(run_id) REFERENCES team_runs (id) ON DELETE CASCADE,
 	KEY idx_team_workspace_facts_lookup (employee_id, kind, value, run_id),
 	KEY idx_team_workspace_facts_run (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS solo_im_connections (
     installation_id VARCHAR(64) NOT NULL PRIMARY KEY,
     owner_id VARCHAR(64) NOT NULL,
