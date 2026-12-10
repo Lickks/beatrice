@@ -7,7 +7,7 @@
         {
           "id": "solo-im",
           "category": "feature",
-          "title": "Solo 可连接钉钉和泛微 E10 个人机器人，新开的普通项目私聊可在设备离线时运行并同步到桌面"
+          "title": "Solo 可连接钉钉和泛微 E10 个人机器人，新开的 Beatrice 工作区私聊可在设备离线时运行并同步到桌面"
         },
         {
           "id": "im-results",
@@ -32,7 +32,7 @@
         {
           "id": "employee-workstation",
           "category": "feature",
-          "title": "有权调用员工的成员可以获得长期工位完整访问权限"
+          "title": "空间所有者可向指定管理员长期授予其原本可调用员工的完整工位权限"
         },
         {
           "id": "workstation-transfer",
@@ -50,14 +50,14 @@
           "title": "Solo 可对单个任务开启消息免打扰"
         },
         {
-          "id": "project-activity",
-          "category": "feature",
-          "title": "项目活动可查看设置变更和操作者"
-        },
-        {
           "id": "employee-quota",
           "category": "feature",
-          "title": "数字员工详情可查看其归属节点的共享订阅额度"
+          "title": "可管理员工的成员可以查看员工归属节点的共享订阅额度"
+        },
+        {
+          "id": "project-activity",
+          "category": "improvement",
+          "title": "项目活动可查看设置变更和操作者"
         },
         {
           "id": "side-chats",
@@ -147,7 +147,7 @@
         {
           "id": "autopilot-ssh",
           "category": "improvement",
-          "title": "运行项目自动化时，数字员工可以使用本次任务已获授权的项目 SSH 主机"
+          "title": "仅运行的项目自动化可用本次已获授权的项目 SSH 主机"
         },
         {
           "id": "gitlab-mr",
@@ -157,7 +157,7 @@
         {
           "id": "team-handovers",
           "category": "improvement",
-          "title": "同卡交接沿用任务发起设备的授权，等待条件满足后由原执行人继续"
+          "title": "同卡交接沿用任务发起设备的授权，成员可等待任务字段变化后自行接续"
         },
         {
           "id": "files-first",
@@ -172,7 +172,7 @@
         {
           "id": "subnet-update",
           "category": "improvement",
-          "title": "在管理员配置的网段内，客户端可从指定共享盘下载更新"
+          "title": "Windows 和 macOS 客户端在管理员配置的网段内可从指定共享盘下载更新"
         },
         {
           "id": "node-restart",
@@ -262,7 +262,7 @@
         {
           "id": "team-tool-output",
           "category": "fix",
-          "title": "数字员工执行记录不会再显示重复的截断提示"
+          "title": "团队执行记录中可直接展开工具步骤保存的输出"
         },
         {
           "id": "team-vendor-connected",
@@ -287,7 +287,7 @@
         {
           "id": "solo-im",
           "category": "feature",
-          "title": "Solo supports personal DingTalk and Weaver E10 bots, with offline execution and desktop sync for new private chats in standard projects"
+          "title": "Solo supports personal DingTalk and Weaver E10 bots, with offline execution and desktop sync for new private chats in Beatrice workspaces"
         },
         {
           "id": "im-results",
@@ -312,7 +312,7 @@
         {
           "id": "employee-workstation",
           "category": "feature",
-          "title": "Eligible members can receive ongoing full access to a digital employee’s workstation"
+          "title": "Space owners can grant selected administrators ongoing full workstation access for digital employees they can already use"
         },
         {
           "id": "workstation-transfer",
@@ -330,14 +330,14 @@
           "title": "Mute notifications for an individual Solo task"
         },
         {
-          "id": "project-activity",
-          "category": "feature",
-          "title": "Project activity shows settings changes and who made them"
-        },
-        {
           "id": "employee-quota",
           "category": "feature",
-          "title": "Employee details show shared subscription quota for the employee’s node"
+          "title": "Members who can manage an employee can see the shared subscription quota for that employee’s node"
+        },
+        {
+          "id": "project-activity",
+          "category": "improvement",
+          "title": "Project activity shows settings changes and who made them"
         },
         {
           "id": "side-chats",
@@ -427,7 +427,7 @@
         {
           "id": "autopilot-ssh",
           "category": "improvement",
-          "title": "Digital employees can use project SSH hosts authorized for the current automation run"
+          "title": "Run-only project automations can use project SSH hosts authorized for the current run"
         },
         {
           "id": "gitlab-mr",
@@ -437,7 +437,7 @@
         {
           "id": "team-handovers",
           "category": "improvement",
-          "title": "Handovers on the same task retain initiating-device permissions and resume with the original assignee when the wait ends"
+          "title": "Handovers on the same task retain initiating-device permissions, and assignees can resume their own work after a task field changes"
         },
         {
           "id": "files-first",
@@ -452,7 +452,7 @@
         {
           "id": "subnet-update",
           "category": "improvement",
-          "title": "Clients on administrator-configured subnets can download updates from a specified network share"
+          "title": "Windows and macOS clients on administrator-configured subnets can download updates from a specified network share"
         },
         {
           "id": "node-restart",
@@ -542,7 +542,7 @@
         {
           "id": "team-tool-output",
           "category": "fix",
-          "title": "Digital employee execution records no longer show a redundant truncation notice"
+          "title": "Expand a tool step directly in Team execution records to see its saved output"
         },
         {
           "id": "team-vendor-connected",
