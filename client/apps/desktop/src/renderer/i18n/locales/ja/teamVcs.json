@@ -158,6 +158,23 @@
     "autoLink": "PR / MR を自動リンク",
     "mergeStatus": "PR / MR のマージ後にタスクを移動",
     "autoLinkDesc": "タイトル、ブランチ名、またはクローズ文のタスク番号（例 {{example}}）でリンクできます。GitHub の自動リンクには対象リポジトリのプロジェクト登録が必要です。",
-    "mergeStatusDesc": "リンクされたすべての PR / MR がマージされると適用されます。"
+    "mergeStatusDesc": "リンクされたすべての PR / MR がマージされると適用されます。",
+    "connectApp": "GitHub App で接続",
+    "repositoryStepOne": "GitHub に接続 · 1 / 2",
+    "repositoryStepTwo": "Webhook を設定 · 2 / 2",
+    "repositoryURL": "リポジトリの URL",
+    "repositoryToken": "GitHub アクセストークン",
+    "repositoryTokenHint": "対象をこのリポジトリに限定し、Pull requests の読み取り権限を付与した細粒度のトークンを使用してください。",
+    "repositoryVerify": "確認して続行",
+    "repositoryPending": "GitHub からの配信を待機中",
+    "repositoryTokenInvalid": "トークンが無効です",
+    "repositoryReplaceToken": "トークンを更新",
+    "repositoryOpenHooks": "GitHub の Webhooks を開く",
+    "repositoryHookHint": "GitHub でリポジトリの Webhook を追加し、表示された値を入力します。application/json を選択し、Pull requests イベントを購読してください。",
+    "repositoryUrlError": "https://github.com/owner/repository の形式で URL を入力してください。",
+    "repositoryTokenError": "このトークンではリポジトリのプルリクエストを読み取れません。対象リポジトリ、権限、組織での承認を確認してください。",
+    "repositoryHttpsError": "GitHub から HTTPS でコントロールプレーンに接続できる必要があります。Beatrice の管理者にお問い合わせください。",
+    "repositoryDuplicate": "このリポジトリは接続済みです。リポジトリのメニューからトークンを更新するか、Webhook を再生成してください。",
+    "repositoryRotateDescription": "旧シークレットはすぐに無効になります。GitHub 側のシークレットを更新し、配信を再実行してください。"
   }
 }

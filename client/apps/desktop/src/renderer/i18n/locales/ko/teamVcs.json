@@ -158,6 +158,23 @@
     "autoLink": "PR / MR 자동 연결",
     "mergeStatus": "PR / MR 병합 후 작업 상태 변경",
     "autoLinkDesc": "제목, 브랜치 이름 또는 닫기 문구의 작업 번호(예: {{example}})로 연결할 수 있습니다. GitHub는 대상 저장소가 등록된 프로젝트 작업만 자동 연결합니다.",
-    "mergeStatusDesc": "연결된 모든 PR / MR이 병합된 후 적용됩니다."
+    "mergeStatusDesc": "연결된 모든 PR / MR이 병합된 후 적용됩니다.",
+    "connectApp": "GitHub App으로 연결",
+    "repositoryStepOne": "GitHub 연결 · 1 / 2",
+    "repositoryStepTwo": "Webhook 설정 · 2 / 2",
+    "repositoryURL": "저장소 URL",
+    "repositoryToken": "GitHub 액세스 토큰",
+    "repositoryTokenHint": "이 저장소로 범위가 제한되고 Pull requests 읽기 권한이 있는 세분화된 토큰을 사용하세요.",
+    "repositoryVerify": "확인 후 계속",
+    "repositoryPending": "GitHub Webhook 수신 대기 중",
+    "repositoryTokenInvalid": "유효하지 않은 토큰",
+    "repositoryReplaceToken": "토큰 교체",
+    "repositoryOpenHooks": "GitHub Webhooks 열기",
+    "repositoryHookHint": "GitHub 저장소에 아래 값으로 Webhook을 추가하세요. 콘텐츠 유형은 application/json을 선택하고 Pull requests 이벤트를 활성화하세요.",
+    "repositoryUrlError": "https://github.com/owner/repository 형식의 URL을 입력하세요.",
+    "repositoryTokenError": "이 토큰으로는 저장소의 Pull requests를 읽을 수 없습니다. 저장소 범위, 권한, 조직 승인 여부를 확인하세요.",
+    "repositoryHttpsError": "GitHub가 HTTPS로 컨트롤 플레인에 접근할 수 있어야 합니다. 배포 관리자에게 문의하세요.",
+    "repositoryDuplicate": "이미 연결된 저장소입니다. 저장소 메뉴에서 토큰을 교체하거나 Webhook을 다시 생성하세요.",
+    "repositoryRotateDescription": "기존 시크릿은 즉시 무효화됩니다. GitHub에서 시크릿을 변경한 뒤 새 Webhook 요청을 보내세요."
   }
 }

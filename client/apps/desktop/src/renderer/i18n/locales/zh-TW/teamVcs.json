@@ -158,6 +158,23 @@
     "autoLink": "自動關聯 PR / MR",
     "mergeStatus": "PR / MR 合併後變更任務狀態",
     "autoLinkDesc": "標題、分支名稱或關閉語句中的任務編號（如 {{example}}）可觸發關聯。GitHub 僅自動關聯已登記目標儲存庫的專案任務。",
-    "mergeStatusDesc": "所有關聯的 PR / MR 都合併後生效。"
+    "mergeStatusDesc": "所有關聯的 PR / MR 都合併後生效。",
+    "connectApp": "透過 GitHub App 連線",
+    "repositoryStepOne": "連線 GitHub · 1 / 2",
+    "repositoryStepTwo": "設定 Webhook · 2 / 2",
+    "repositoryURL": "儲存庫網址",
+    "repositoryToken": "GitHub 存取權杖",
+    "repositoryTokenHint": "使用僅限此儲存庫的細緻權杖，並授予 Pull requests 讀取權限。",
+    "repositoryVerify": "驗證並繼續",
+    "repositoryPending": "等待 GitHub 傳送事件",
+    "repositoryTokenInvalid": "權杖無效",
+    "repositoryReplaceToken": "更換權杖",
+    "repositoryOpenHooks": "開啟 GitHub Webhooks",
+    "repositoryHookHint": "使用以下設定在 GitHub 新增儲存庫 Webhook。選擇 application/json 並訂閱 Pull requests。",
+    "repositoryUrlError": "輸入類似 https://github.com/owner/repository 的網址。",
+    "repositoryTokenError": "此權杖無法讀取這個儲存庫的 Pull request。請檢查儲存庫範圍、權限和組織核准狀態。",
+    "repositoryHttpsError": "GitHub 必須可以透過 HTTPS 連上控制面。請聯絡部署管理員。",
+    "repositoryDuplicate": "此儲存庫已連線。請從它的選單更換權杖或重新產生 Webhook。",
+    "repositoryRotateDescription": "舊密鑰會立即失效。請在 GitHub 更新密鑰，並重新傳送事件。"
   }
 }

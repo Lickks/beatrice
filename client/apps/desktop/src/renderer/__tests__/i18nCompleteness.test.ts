@@ -155,9 +155,12 @@ async function scanSource(): Promise<Scan> {
     const raw = readFileSync(resolve(RENDERER, entry), 'utf8');
     const txt = stripComments(raw);
     if (redefinesT(txt)) continue;
-    for (const m of txt.matchAll(keyRe)) used.add(m[1]);
-    for (const m of txt.matchAll(posDefaultRe)) withDefault.add(m[1]);
-    for (const m of txt.matchAll(optDefaultRe)) withDefault.add(m[1]);
+    // A static keyPrefix on the default t binding qualifies otherwise bare keys.
+    const prefix = /\bconst\s+\{\s*t\s*\}\s*=\s*useTranslation\(\s*['"]([\w-]+)['"]\s*,\s*\{\s*keyPrefix:\s*['"]([\w.]+)['"]\s*\}/.exec(txt);
+    const qualify = (key: string) => prefix ? `${prefix[1]}:${prefix[2]}.${key}` : key;
+    for (const m of txt.matchAll(keyRe)) used.add(qualify(m[1]));
+    for (const m of txt.matchAll(posDefaultRe)) withDefault.add(qualify(m[1]));
+    for (const m of txt.matchAll(optDefaultRe)) withDefault.add(qualify(m[1]));
     templateCount += [...txt.matchAll(templateRe)].length;
   }
   return { used, withDefault, templateCount };
