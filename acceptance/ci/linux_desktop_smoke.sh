@@ -38,9 +38,21 @@ check_batch_model() {
   '
 }
 
+stage_release_ripgrep() {
+  local pin cached version_info dest=apps/ripgrep-bin/linux-x64
+  pin=$(node -p "require('./tools/ripgrep/latest.json').version")
+  cached="/cache/ripgrep/$pin/linux-x64/rg"
+  if [[ -x "$cached" ]] && version_info=$("$cached" --version) &&
+    [[ $version_info == "ripgrep $pin"$'\n'* || $version_info == "ripgrep $pin ("* ]]; then
+    install -D -m 0755 "$cached" "$dest/rg"
+    printf '%s\n' "$pin" > "$dest/.version"
+  fi
+}
+
 run_in_container() {
   if [[ "$1" == --release-unit ]]; then
     cd client
+    stage_release_ripgrep
     npm_config_nodedir=/usr/local bun run install:deps
     node scripts/ensure-deps.mjs
     node scripts/ensure-agent-binaries.mjs --kinds=ripgrep --platform=linux-x64
@@ -52,6 +64,7 @@ run_in_container() {
   fi
   if [[ "$1" == --package ]]; then
     cd client
+    stage_release_ripgrep
     npm_config_nodedir=/usr/local bun run install:deps
     options=()
     if [[ -n ${BEATRICE_RELEASE_VERSION:-} ]]; then options+=(--version "$BEATRICE_RELEASE_VERSION"); fi
