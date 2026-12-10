@@ -90,3 +90,28 @@ SET @stmt := IF(EXISTS (
 PREPARE stmt FROM @stmt;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- 辅助对话沿用原有对话表，存量对话的来源为空，仍在普通列表中。
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'side_parent_id'
+), 'DO 0', 'ALTER TABLE team_chats ADD COLUMN side_parent_id VARCHAR(64) NULL');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'side_saved'
+), 'DO 0', 'ALTER TABLE team_chats ADD COLUMN side_saved BOOL NOT NULL DEFAULT 0');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @stmt := IF(EXISTS (
+    SELECT 1 FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chats' AND INDEX_NAME = 'idx_team_chats_side_parent'
+), 'DO 0', 'ALTER TABLE team_chats ADD UNIQUE KEY idx_team_chats_side_parent (side_parent_id)');
+PREPARE stmt FROM @stmt;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

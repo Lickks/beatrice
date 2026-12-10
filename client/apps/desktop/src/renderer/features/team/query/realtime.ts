@@ -248,6 +248,10 @@ export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: T
     return;
   }
   if (full && typeof full.id === 'string') {
+    if (full.side_parent_id && !full.side_saved) {
+      removeEverywhere();
+      return;
+    }
     // 归档 / 取消归档要在两份列表之间搬：进行中的列表只放 status=active
     if (full.status === 'archived') {
       update(activeKey, (list) => list.filter((chat) => chat.id !== chatId));

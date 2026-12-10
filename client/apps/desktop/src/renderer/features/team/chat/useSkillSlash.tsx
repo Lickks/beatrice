@@ -1,12 +1,12 @@
 /**
- * 对话输入框的 `/` 技能选择（照 Multica chat-input 的 slash 菜单）：只列这个员工启用着的技能，打字过滤（名称 / 说明 / 拼音），
- * 上下选、Enter / Tab 选中、Esc 关；选中把 `/词` 换成 `[/名字](slash://skill/<id>)` 的 chip，员工那边的提示词会点名这个技能。
+ * 对话输入框的斜杠菜单列出员工已启用的技能，对话页还可提供本地命令 `/side`。
+ * 选中技能会插入技能 chip，选中本地命令会移除命令文本并执行。
  *
  *   const slash = useSkillSlash({ editor: picker.editor, skills: employee.skills, placement });
  *   <CommentEditor onTrigger={(t) => { picker.onTrigger(t); slash.onTrigger(t); }} onKeyDown={(e) => picker.onKeyDown(e) || slash.onKeyDown(e)} />
  *   {slash.popup}
  */
-import { Sparkles } from 'lucide-react';
+import { MessagesSquare, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -25,21 +25,32 @@ export function useSkillSlash({
   editor,
   skills,
   placement = 'above',
+  onSideChat,
 }: {
   editor: RefObject<CommentEditorHandle | null>;
   skills: SlashSkill[];
   placement?: 'above' | 'below';
+  onSideChat?: () => void;
 }) {
-  const { t } = useTranslation('teamChat');
+  const { t } = useTranslation(['teamChat', 'translation']);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [active, setActive] = useState(0);
   const slash = trigger?.char === '/' ? trigger : null;
-  const items = useMemo(() => (slash ? filterSkills(skills.filter((s) => s.enabled), slash.query) : []), [slash, skills]);
+  const matches = useMemo(() => (slash ? filterSkills(skills.filter((s) => s.enabled), slash.query) : []), [slash, skills]);
+  const showSide = Boolean(onSideChat && slash && 'side'.startsWith(slash.query.toLowerCase()));
+  const items = showSide ? [null, ...matches] : matches;
+  const sideDescription = t('rightSidebar.tabs.sideChat.commandDescription', { ns: 'translation' });
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => scrollPickerRowIntoView(listRef.current), [active]);
 
-  const insert = (s: SlashSkill) => {
+  const insert = (s: SlashSkill | null) => {
     if (!slash) return;
+    if (!s) {
+      editor.current?.replace(slash.from, slash.to, '');
+      setTrigger(null);
+      onSideChat?.();
+      return;
+    }
     editor.current?.replace(slash.from, slash.to, `${mentionMarkdown('skill', s.id, s.name)} `);
   };
   const onTrigger = (next: ComposerTrigger | null) => {
@@ -74,23 +85,23 @@ export function useSkillSlash({
         placement === 'above' ? 'bottom-full mb-1' : 'top-full mt-1',
       )}
     >
-      <div className="px-2 pb-0.5 pt-1 text-xs text-[var(--text-tertiary)]">{t('slash.group')}</div>
+      {!showSide && <div className="px-2 pb-0.5 pt-1 text-xs text-[var(--text-tertiary)]">{t('slash.group')}</div>}
       {items.map((s, i) => (
         <button
-          key={s.id}
+          key={s?.id ?? 'side'}
           type="button"
           role="option"
           aria-selected={i === active}
-          title={s.description ? `${s.name} · ${s.description}` : s.name}
+          title={s ? [s.name, s.description].filter(Boolean).join(" · ") : sideDescription}
           className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
           onMouseDown={(e) => {
             e.preventDefault();
             insert(s);
           }}
         >
-          <Sparkles className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-          <span className="max-w-[60%] shrink-0 truncate">/{s.name}</span>
-          {s.description && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{s.description}</span>}
+          {s ? <Sparkles className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" /> : <MessagesSquare className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />}
+          <span className="max-w-[60%] shrink-0 truncate">/{s?.name ?? 'side'}</span>
+          {(s?.description || !s) && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{s ? s.description : sideDescription}</span>}
         </button>
       ))}
     </div>

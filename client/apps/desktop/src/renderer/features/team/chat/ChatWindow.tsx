@@ -33,7 +33,7 @@ import { applyConversationRunMetadata, chatMetadataIndex, completedNativeWorkDet
 import { ChatWakeupsPanel } from './ChatWakeupsPanel';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
-import { conversationCommand } from './conversationCommands';
+import { commandAnchor, conversationCommand } from './conversationCommands';
 import { ShareSelectionBar } from '@/components/chat/ShareSelectionBar';
 import { useShareSelectionActive, shareSelectionStore } from '@/components/chat/shareSelectionStore';
 import { TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
@@ -46,6 +46,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
 import { toast } from '@/lib/toast';
+import type { ChatQuote } from '@/lib/chatQuotes';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
@@ -185,7 +186,12 @@ export function ChatWindow({
   headerStart,
   headerTitle,
   headerActions,
+  headerBelow,
   focusMessageClientId,
+  constrainComposer = false,
+  startFocused = false,
+  onOpenSideChat,
+  onQuoteToMain,
 }: {
   spaceId: string;
   chat: TeamChat | null;
@@ -217,7 +223,12 @@ export function ChatWindow({
   headerTitle?: ReactNode;
   /** 头部最右侧的附加按钮（分栏的在对话页打开 / 关闭） */
   headerActions?: ReactNode;
+  headerBelow?: ReactNode;
   focusMessageClientId?: string;
+  constrainComposer?: boolean;
+  startFocused?: boolean;
+  onOpenSideChat?: (load: () => Promise<TeamChat | null>, quoteToMain: (quote: ChatQuote) => void) => void;
+  onQuoteToMain?: (quote: ChatQuote) => void;
 }) {
   const { t } = useTranslation('teamChat');
   const navigate = useNavigate();
@@ -249,7 +260,7 @@ export function ChatWindow({
   }, []);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const [focusRequest, setFocusRequest] = useState(0);
+  const [focusRequest, setFocusRequest] = useState(startFocused ? 1 : 0);
   const [insertRequest, setInsertRequest] = useState<ComposerInsert | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 第一条消息前建好、但这条没发出去的对话：重试复用它，不再建一个（对话窗换 key 就是新实例，自然清空） */
@@ -677,6 +688,25 @@ export function ChatWindow({
   const shareScope = `${streamId}:${viewId}`;
   const sharing = useShareSelectionActive(shareScope);
   const issueRefRevision = useIssueRefRevision();
+  const insertQuote = useCallback((quote: ChatQuote) => {
+    setInsertRequest({ markdown: quote.text.split('\n').map((line) => '> ' + line).join('\n'), at: 'end' });
+  }, []);
+  const openSideChat = onOpenSideChat && chat && chatId && !blocked && (!chat.side_parent_id || chat.side_saved)
+    ? () => onOpenSideChat(async () => {
+        const existing = await chatApi.sideChat(chatId);
+        if (existing) return existing;
+        const finished = new Set(native.replyFinishedRunIds);
+        const anchor = native.anchors.findLast((entry) =>
+          entry.kind === 'assistant' && finished.has(entry.runId) && entry.sessionId &&
+          (entry.engine === 'claude' ? entry.assistantUuid : entry.turnId || entry.threadStart));
+        if (!anchor) return null;
+        const result = await conversationCommand(chatId, {
+          type: 'fork', side_chat: true, expected_revision: native.revision, anchor: commandAnchor(anchor),
+        });
+        if (!result.result?.target_chat_id) throw new Error('Side chat fork did not return a conversation');
+        return chatApi.get(result.result.target_chat_id);
+      }, insertQuote)
+    : undefined;
   const conversation = useMemo<ConversationStreamContract>(() => ({
     shareScope,
     actions,
@@ -687,7 +717,8 @@ export function ChatWindow({
     renderLink: renderMentionLink,
     renderImage: renderAttachmentImage,
     // 照 Solo appendQuoteToDraft：引用块接在正文末尾，光标放到它后面
-    quote: (quote) => setInsertRequest({ markdown: quote.text.split('\n').map((line) => `> ${line}`).join('\n'), at: 'end' }),
+    quote: insertQuote,
+    quoteToMain: onQuoteToMain,
     prepareAnnotation: annotation.prepareAnnotation,
     annotationSourceId,
     attachImage: chatId && !blocked && !sharing ? async (file, signal) => {
@@ -774,7 +805,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId, completedWorkDetails, openNativeDetails, openDetails, t]);
+  }), [shareScope, actions, insertQuote, onQuoteToMain, streamMessages, metadataById, empId, name, employee?.can_manage, blocked, sharing, draftKey, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun, spaceId, issueRefRevision, annotation.prepareAnnotation, annotationSourceId, completedWorkDetails, openNativeDetails, openDetails, t]);
 
   const loadAroundRef = useRef(conversation.loadAround);
   loadAroundRef.current = conversation.loadAround;
@@ -831,6 +862,7 @@ export function ChatWindow({
       onChange={setInput}
       focusRequest={focusRequest}
       insertRequest={insertRequest}
+      onSideChat={openSideChat}
       prediction={prediction}
       onRegeneratePrediction={
         prediction && chat && lastMessage
@@ -1017,6 +1049,7 @@ export function ChatWindow({
           </div>
         )}
       </header>
+      {headerBelow}
 
       {empty && empId ? (
         // 照 Solo 新会话：说明、输入框、开场建议整组放在页面中部
@@ -1111,8 +1144,8 @@ export function ChatWindow({
             </div>
           </div>
 
-          <div className="shrink-0 px-4 pb-4">
-            <div className="mx-auto" style={{ width: COMPOSER_WIDTH }}>
+          <div className={cn('shrink-0 px-4', constrainComposer ? 'pb-6' : 'pb-4')}>
+            <div className="mx-auto" style={{ width: COMPOSER_WIDTH, maxWidth: constrainComposer ? '100%' : undefined }}>
               {chatId && <ChatWakeupsPanel key={chatId} chatId={chatId} archived={chat?.status === 'archived'}
                 canCreate={Boolean(chat && !blocked && chat.status !== 'archived')} />}
               {pending && pending.queued.length > 0 && (

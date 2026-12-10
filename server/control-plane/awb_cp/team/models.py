@@ -1077,13 +1077,19 @@ class TeamQuickAction(ControlBase):
 
 class TeamChat(ControlBase):
     __tablename__ = "team_chats"
-    __table_args__ = (Index("idx_team_chats_user", "space_id", "user_id"), {**_TABLE_ARGS})
+    __table_args__ = (
+        Index("idx_team_chats_user", "space_id", "user_id"),
+        Index("idx_team_chats_side_parent", "side_parent_id", unique=True),
+        {**_TABLE_ARGS},
+    )
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     employee_id: Mapped[str] = _id()
     #: 发起人，对话只有他看得见
     user_id: Mapped[str] = _id()
+    side_parent_id: Mapped[str | None] = _id(nullable=True)
+    side_saved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     title: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     project_id: Mapped[str | None] = _id(nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(256), nullable=True)

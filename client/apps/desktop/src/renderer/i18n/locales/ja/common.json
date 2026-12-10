@@ -5161,6 +5161,9 @@
         "sideChat": "サイドチャット"
       },
       "sideChat": {
+        "needsCompletedTurn": "メインのチャットで返信が完了してから補助チャットを開けます。",
+        "private": "自分だけに表示",
+        "close": "補助チャットを閉じる",
         "origin": "この会話はサイドの追加質問から始まりました。",
         "originNamed": "この会話は「{{title}}」のサイドの追加質問から始まりました。",
         "originUnavailable": "この会話はサイドの追加質問から始まりました。元のタスクは開けません。",
@@ -7145,6 +7148,7 @@
     "quote": {
       "addToChat": "現在のタスクに追加",
       "addToConversation": "現在のチャットに追加",
+      "addToMainConversation": "メインのチャットに追加",
       "askInSideChat": "サイドチャットで質問",
       "remove": "引用を削除",
       "selectionCount_one": "{{count}} 件の引用",

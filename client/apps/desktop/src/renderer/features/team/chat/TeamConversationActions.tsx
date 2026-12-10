@@ -5,7 +5,7 @@ import type { TeamConversationAnchor } from '../../../../shared/teamConversation
 import type { ConversationMessageActions } from '@/components/chat/ConversationMessageBackend';
 import { toast } from '@/lib/toast';
 import { decodeTeamError } from '../api';
-import { conversationCommand } from './conversationCommands';
+import { commandAnchor, conversationCommand } from './conversationCommands';
 
 /** Team only supplies operations; UserMessage/AssistantMessage own the shared UI. */
 export function useTeamConversationActions({ chatId, anchors, revision, onChanged, onFork, link, addToChat }: {
@@ -27,7 +27,7 @@ export function useTeamConversationActions({ chatId, anchors, revision, onChange
       try {
         const result = await conversationCommand(chatId, {
           expected_revision: revision, type,
-          anchor: { kind: anchor.kind, session_id: anchor.sessionId, user_uuid: anchor.userUuid, assistant_uuid: anchor.assistantUuid, turn_id: anchor.turnId, thread_start: anchor.threadStart, seq: anchor.seq, run_id: anchor.runId },
+          anchor: commandAnchor(anchor),
           ...(type === 'edit_resend' ? { text } : {}),
         });
         if (result.result?.target_chat_id) onFork(result.result.target_chat_id);

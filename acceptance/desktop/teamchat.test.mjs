@@ -155,6 +155,85 @@ async function sendText(text) {
   await page.getByRole('button', { name: '发送', exact: true }).click();
 }
 
+for (const engine of ['claude', 'codex']) {
+  test(acc.case('D-2820', `Team 辅助对话承接上下文、引用到两个草稿、保存到左侧栏（${engine}）`), weekly, async () => withViewport(1600, 1000, async () => {
+    const { space, emp } = await spaceWithEmployee(engine);
+    const chat = await openChat(space, emp, accName('side-host'));
+    const marker = randomBytes(5).toString('hex');
+    await sendText(`请记住暗号 ${marker}，这次只回复 OK。`);
+    const pendingPath = `/team/v1/chats/${chat.id}/pending`;
+    await page.getByText('OK', { exact: true }).waitFor({ timeout: 90_000 });
+    await until(async () => !(await api('GET', pendingPath)).run_id, '主对话尚未完成');
+
+    const main = input().first();
+    const side = page.getByRole('complementary', { name: '辅助对话' });
+    await main.fill('');
+    await main.pressSequentially('/side');
+    await page.getByRole('option', { name: /^\/side/ }).click();
+    const sideInput = side.getByRole('textbox', { name: '消息', exact: true });
+    await sideInput.waitFor({ timeout: 65_000 });
+    await until(() => sideInput.evaluate((el) => document.activeElement === el), '辅助输入框未聚焦');
+
+    const sideRect = await side.boundingBox();
+    const composers = await page.locator('[data-chat-composer]').all();
+    const [mainRect, childRect] = await Promise.all(composers.map((editor) => editor.boundingBox()));
+    assert.ok(sideRect.x - (mainRect.x + mainRect.width) >= 15, '主输入框贴着分栏线');
+    assert.ok(sideRect.y + sideRect.height - childRect.y - childRect.height >= 23, '辅助输入框贴底');
+    assert.ok(Math.abs(mainRect.y + mainRect.height - childRect.y - childRect.height) <= 1, '两边输入框底部不齐');
+    const chatPath = `/team/v1/chats/${chat.id}`;
+    const child = await api('GET', `${chatPath}/side-chat`);
+    assert.ok(child?.id && child.id !== chat.id);
+    const save = side.getByRole('button', { name: '保存到左侧栏', exact: true });
+    assert.equal(await save.count(), 0);
+    assert.ok(!(await chatsOf(space)).some((row) => row.id === child.id));
+    await sideInput.fill('请只回复上次记住的暗号，加上前缀「暗号是」和冒号。');
+    await side.getByRole('button', { name: '发送', exact: true }).click();
+    const answer = side.getByText(new RegExp(`暗号是[：:]\\s*${marker}`)).last();
+    await answer.waitFor({ timeout: 90_000 });
+
+    const selectMarker = () => answer.evaluate((el, text) => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const index = node.textContent.indexOf(text);
+        if (index < 0) continue;
+        const range = new Range();
+        range.setStart(node, index);
+        range.setEnd(node, index + text.length);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        return;
+      }
+      throw new Error('找不到要引用的回复选区');
+    }, marker);
+
+    await sideInput.fill('右边草稿');
+    await selectMarker();
+    await page.getByRole('button', { name: '添加到当前任务', exact: true }).click();
+    await sideInput.locator('blockquote').waitFor();
+    assert.deepEqual(await sideInput.locator('blockquote').allTextContents(), [marker]);
+    assert.match(await sideInput.innerText(), /右边草稿/);
+    await main.fill('左边草稿');
+    await selectMarker();
+    await page.getByRole('button', { name: '添加到主对话', exact: true }).click();
+    await main.locator('blockquote').waitFor();
+    assert.deepEqual(await main.locator('blockquote').allTextContents(), [marker]);
+    assert.match(await main.innerText(), /左边草稿/);
+
+    await save.click();
+    await side.getByText('已保存到左侧栏', { exact: true }).waitFor();
+    const row = page.locator(`[data-chat-id="${child.id}"]`);
+    await row.waitFor();
+    await side.getByRole('button', { name: '关闭辅助对话', exact: true }).click();
+    await row.click();
+    await page.getByText(new RegExp(`暗号是[：:]\\s*${marker}`)).last().waitFor();
+    const history = await api('GET', `${chatPath}/messages`);
+    assert.equal(history.messages.filter((msg) => msg.role === 'user').length, 1, '引用草稿误发到主对话');
+  }));
+}
+
 test(acc.case('D-2298', '前台对话回复弹角落角色、播放完成音，点开原对话'), async () => {
   await go(page, '#/settings?tab=general');
   const modes = page.getByRole('radiogroup', { name: '选择角落角色提示方式', exact: true });

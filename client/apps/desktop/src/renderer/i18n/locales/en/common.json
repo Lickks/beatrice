@@ -5165,6 +5165,9 @@
         "sideChat": "Side chat"
       },
       "sideChat": {
+        "needsCompletedTurn": "Complete a reply in the main chat before opening a side chat.",
+        "private": "Only visible to you",
+        "close": "Close side chat",
         "origin": "This conversation started in a side chat.",
         "originNamed": "This conversation started in a side chat from “{{title}}”.",
         "originUnavailable": "This conversation started in a side chat. The original task is unavailable.",
@@ -7154,6 +7157,7 @@
     "quote": {
       "addToChat": "Add to current task",
       "addToConversation": "Add to current chat",
+      "addToMainConversation": "Add to main chat",
       "askInSideChat": "Ask in side chat",
       "remove": "Remove quote",
       "selectionCount_one": "{{count}} selection",

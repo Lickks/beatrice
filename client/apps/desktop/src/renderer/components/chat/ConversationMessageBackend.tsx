@@ -17,6 +17,7 @@ export interface ConversationMessageBackend {
   shareScope: string;
   actions: (clientId: string) => ConversationMessageActions;
   quote: (quote: ChatQuote) => void;
+  quoteToMain?: (quote: ChatQuote) => void;
   /** Team 对话可对已完成的回复做选区批注。 */
   prepareAnnotation?: (selection: Selection) => (() => void) | null;
   annotationSourceId?: (clientId: string) => string | undefined;

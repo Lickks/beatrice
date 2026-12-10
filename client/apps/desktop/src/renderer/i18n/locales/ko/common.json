@@ -5161,6 +5161,9 @@
         "sideChat": "사이드 대화"
       },
       "sideChat": {
+        "needsCompletedTurn": "메인 채팅에서 답변이 완료되면 보조 채팅을 열 수 있습니다.",
+        "private": "나에게만 표시",
+        "close": "보조 채팅 닫기",
         "origin": "이 대화는 사이드바의 추가 질문에서 시작되었습니다.",
         "originNamed": "이 대화는 「{{title}}」의 사이드바 추가 질문에서 시작되었습니다.",
         "originUnavailable": "이 대화는 사이드바의 추가 질문에서 시작되었습니다. 원래 작업은 열 수 없습니다.",
@@ -7145,6 +7148,7 @@
     "quote": {
       "addToChat": "현재 작업에 추가",
       "addToConversation": "현재 채팅에 추가",
+      "addToMainConversation": "메인 채팅에 추가",
       "askInSideChat": "사이드 대화에서 질문",
       "remove": "인용 제거",
       "selectionCount_one": "인용 {{count}}개",

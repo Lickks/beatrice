@@ -17,6 +17,9 @@ export interface TeamChat {
   user_id: string;
   title: string;
   project_id: string | null;
+  side_parent_id?: string | null;
+  side_saved?: boolean;
+  side_can_save?: boolean;
   /** 第一条消息开头带了任务引用（在任务页「私聊」发起的对话） */
   issue_id: string | null;
   status: 'active' | 'archived';
@@ -129,6 +132,8 @@ export const chatApi = {
   create: (spaceId: string, body: { employee_id: string; title?: string; project_id?: string | null }) =>
     teamApi.post<TeamChat>(`/team/v1/spaces/${spaceId}/chats`, body),
   get: (id: string) => teamApi.get<TeamChat>(`/team/v1/chats/${id}`),
+  sideChat: (id: string) => teamApi.get<TeamChat | null>(`/team/v1/chats/${id}/side-chat`),
+  saveSideChat: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/side-chat/save`, {}),
   update: (id: string, body: { title: string } | { project_id: string | null }) =>
     teamApi.patch<TeamChat>(`/team/v1/chats/${id}`, body),
   pin: (id: string, pinned: boolean) => teamApi.patch<TeamChat>(`/team/v1/chats/${id}/pin`, { pinned }),

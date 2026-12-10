@@ -12,6 +12,7 @@
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
+import { isSideChatComposerCommandText } from '@/components/new-chat/sideChatComposerCommand';
 import {
   ChevronDown,
   ChevronRight,
@@ -182,6 +183,7 @@ export function ChatComposer({
   autoFocus,
   focusRequest = 0,
   insertRequest,
+  onSideChat,
 }: {
   ref?: Ref<ChatComposerHandle>;
   spaceId: string;
@@ -229,6 +231,7 @@ export function ChatComposer({
   focusRequest?: number;
   /** 消息流里「添加到当前对话」：每换一个对象就插入一次 Markdown。 */
   insertRequest?: ComposerInsert | null;
+  onSideChat?: () => void;
 }) {
   const { t } = useTranslation('teamChat');
   const catalog = useIssueCatalog();
@@ -250,6 +253,7 @@ export function ChatComposer({
     editor,
     skills: employees.find((e) => e.id === employeeId)?.skills ?? [],
     placement: menuSide === 'bottom' ? 'below' : 'above',
+    onSideChat: disabled ? undefined : onSideChat,
   });
   // 编辑器自己管内容（非受控）：外部改了 value（发送后清空、填入预测 / 开场建议 / 退回的消息、换对话）时灌进去；编辑器自己吐出来的不回灌
   const emitted = useRef(value);
@@ -351,6 +355,17 @@ export function ChatComposer({
       else setUploadsInFlight(--activeUploads.current);
     }
   };
+  const consumeSideChat = () => {
+    if (!onSideChat || disabled || !isSideChatComposerCommandText(emitted.current, true, [])) return false;
+    editor.current?.setContent('');
+    emitted.current = '';
+    onChange('');
+    onSideChat();
+    return true;
+  };
+  const submit = () => {
+    if (!consumeSideChat()) onSend();
+  };
   useImperativeHandle(ref, () => ({
     flushDraft() { editor.current?.flush(); },
     prepareSend() {
@@ -358,7 +373,7 @@ export function ChatComposer({
       if (busy) setUploadError(t('input.sendWaitUpload'));
       if (disabled || busy || sending) return false;
       editor.current?.flush();
-      return true;
+      return !consumeSideChat();
     },
     async attachImage(file, signal) {
       return pickFiles([file], undefined, undefined, signal);
@@ -401,7 +416,7 @@ export function ChatComposer({
       platform: window.electronAPI?.platform,
     });
     if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return false;
-    if (intent !== 'ignore' && !empty && !hasActiveUploads() && !sending) onSend();
+    if (intent !== 'ignore' && !empty && !hasActiveUploads() && !sending) submit();
     return true;
   };
   const drop = useFileDropZone((_files, transfer) => { onFileTransfer(transfer); }, !disabled);
@@ -609,7 +624,7 @@ export function ChatComposer({
                         // 停笔不到 100ms 就点发送：先把编辑器里还没回调的内容补发进草稿，发出去的是最新内容
                         if (hasActiveUploads()) return;
                         editor.current?.flush();
-                        onSend();
+                        submit();
                       }
                 }
               />

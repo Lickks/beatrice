@@ -384,6 +384,18 @@ def _chat_members(session: Session, chats: list[tm.TeamChat],
         tuple_(tm.TeamMember.space_id, tm.TeamMember.user_id).in_(keys))))
 
 
+def listed_chat():
+    return or_(tm.TeamChat.side_parent_id.is_(None), tm.TeamChat.side_saved.is_(True))
+
+
+def side_chat(session: Session, parent: tm.TeamChat, *, lock: bool = False) -> tm.TeamChat | None:
+    query = select(tm.TeamChat).where(
+        tm.TeamChat.side_parent_id == parent.id, tm.TeamChat.space_id == parent.space_id,
+        tm.TeamChat.user_id == parent.user_id, tm.TeamChat.employee_id == parent.employee_id,
+    )
+    return session.scalar(query.with_for_update() if lock else query)
+
+
 def chat_views(session: Session, chats: list[tm.TeamChat],
                employees: dict[str, tm.TeamEmployee] | None = None) -> list[dict[str, Any]]:
     """整页对话一次算完：最后一条、首条用户消息、未读数各一条批量 SQL，不再每个对话查一遍。"""
@@ -426,6 +438,9 @@ def chat_views(session: Session, chats: list[tm.TeamChat],
             M.chat_id.in_(chat_ids), M.role == "assistant",
             or_(C.last_read_at.is_(None), M.created_at > C.last_read_at)).group_by(M.chat_id)).all()
     unread = {chat_id: int(count) for chat_id, count in unread_rows}
+    unsaved_ids = [chat.id for chat in chats if chat.side_parent_id and not chat.side_saved]
+    side_submitted = set(session.scalars(select(tm.TeamChatSubmission.chat_id).where(
+        tm.TeamChatSubmission.chat_id.in_(unsaved_ids)).distinct())) if unsaved_ids else set()
     out = []
     for chat in chats:
         employee = employees.get(chat.employee_id)
@@ -444,6 +459,9 @@ def chat_views(session: Session, chats: list[tm.TeamChat],
             "project_id": chat.project_id,
             "generation": chat.generation,
             "resume_anchor": chat.resume_anchor_json,
+            "side_parent_id": chat.side_parent_id,
+            "side_saved": chat.side_saved,
+            "side_can_save": chat.id in side_submitted,
             "revision": chat.revision,
             "high_watermark": int(chat.high_watermark or 0),
             "issue_id": leading_issue_id(first.content if first else None),
@@ -502,7 +520,7 @@ def _unread_by_chat(session: Session, user_id: str, space_id: str | None = None)
     C, M, S = tm.TeamChat, tm.TeamChatMessage, tm.TeamMember
     unread = and_(M.role == "assistant", or_(C.last_read_at.is_(None), M.created_at > C.last_read_at))
     q = (select(C.space_id, C.id, C.employee_id, func.count()).join(M, M.chat_id == C.id)
-         .where(C.user_id == user_id, C.status == "active", unread,
+         .where(C.user_id == user_id, C.status == "active", listed_chat(), unread,
                 C.space_id.in_(select(S.space_id).where(S.user_id == user_id)))
          .group_by(C.space_id, C.id, C.employee_id))
     if space_id is not None:
@@ -1135,7 +1153,8 @@ class ChatService:
 
         suggest = _is_plain_reply(reply) and run.status == "completed"
         notification_title = (
-            chat.title if suggest and chat.status == "active" and chat_channel(session, chat.id) is None else None
+            chat.title if suggest and chat.status == "active" and (not chat.side_parent_id or chat.side_saved)
+            and chat_channel(session, chat.id) is None else None
         )
         _publish_chat(session, chat, "chat:done", {"chat_id": chat.id, "run_id": run.id, "status": run.status,
                                                     "message": view, "restored": restored,
@@ -1215,6 +1234,13 @@ class ChatService:
         return {"run_id": target.id, "active_run_id": active.id}
 
     def delete(self, session: Session, chat: tm.TeamChat, user_id: str) -> None:
+        child = side_chat(session, chat, lock=True)
+        if child is not None:
+            if child.side_saved:
+                child.side_parent_id = None
+                _publish_chat(session, child, "chat:session_updated")
+            else:
+                self.delete(session, child, user_id)
         runs = self.ctx.services.get("runs")
         alive = chat_runs(session, chat.id, PENDING + ACTIVE)
         user = chat.user_id
@@ -1332,7 +1358,8 @@ def _register_tools(ctx: TeamContext) -> None:
     @ctx.tools.register(
         "chat_history", category="chat",
         description="Messages of the chat conversation you are running for, newest page first in chronological order "
-                    "(multica chat history). Reads only the current conversation. When it is a Weaver E10 group, "
+                    "(multica chat history). Reads only the current conversation, including when running in a side chat. "
+                    "When it is a Weaver E10 group, "
                     "the group is read live, including messages that did not @ you.",
         input_schema={"type": "object", "properties": dict(_PAGE_SCHEMA)})
     def chat_history(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -1396,7 +1423,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_chats(space_id: str, status: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamChat).where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"])
+            q = select(tm.TeamChat).where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"], listed_chat())
             if status == "archived":
                 q = q.where(tm.TeamChat.status == "archived")
             elif status != "all":
@@ -1417,7 +1444,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 select(tm.TeamRun.id, tm.TeamRun.status, tm.TeamRun.chat_id)
                 .join(tm.TeamChat, tm.TeamChat.id == tm.TeamRun.chat_id)
                 .where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"],
-                       tm.TeamRun.status.in_(PENDING + ACTIVE))
+                       listed_chat(), tm.TeamRun.status.in_(PENDING + ACTIVE))
                 .order_by(tm.TeamRun.created_at)))
             # awaiting：这一轮还有交互等用户回答（ask-user / 审批 / 计划审阅），照 Solo 的「等你处理」
             waiting = set(session.scalars(select(tm.TeamChatInteraction.run_id).where(
@@ -1445,6 +1472,30 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             return ok(chat_view(session, own_chat(session, chat_id, user["id"])))
 
+    @router.get("/v1/chats/{chat_id}/side-chat")
+    def get_side_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            parent = own_chat(session, chat_id, user["id"])
+            child = side_chat(session, parent)
+            return ok(chat_view(session, child) if child is not None and child.session_id else None)
+
+    @router.post("/v1/chats/{chat_id}/side-chat/save")
+    def save_side_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            child = own_chat(session, chat_id, user["id"], for_update=True)
+            if child.side_saved:
+                return ok(chat_view(session, child))
+            if not child.side_parent_id:
+                raise TeamConflict("chat is not a side chat", "team_chat_not_side_chat")
+            if not session.scalar(select(tm.TeamChatSubmission.chat_id).where(
+                    tm.TeamChatSubmission.chat_id == child.id).limit(1)):
+                raise TeamConflict("send a message in the side chat before saving", "team_chat_side_empty")
+            child.side_saved = True
+            _touch(child)
+            session.flush()
+            _publish_chat(session, child, "chat:session_created")
+            return ok(chat_view(session, child))
+
     @router.post("/v1/spaces/{space_id}/chats/read-all")
     def mark_all_read(space_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
@@ -1458,7 +1509,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             ).exists()
             chats = list(session.scalars(select(tm.TeamChat).where(
                 tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user_id,
-                tm.TeamChat.status == "active", unread,
+                tm.TeamChat.status == "active", listed_chat(), unread,
             )))
             employees = _employee_map(session, chats)
             _members = _chat_members(session, chats, employees)
@@ -1512,6 +1563,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             chat = own_chat(session, chat_id, user["id"], for_update=True)
             chat.status = "archived" if body.get("archived") else "active"
             if chat.status == "archived":
+                if chat.side_saved:
+                    chat.side_parent_id = None
                 wakeups = ctx.services.get("chat_wakeups")
                 if wakeups is not None:
                     wakeups.archive(session, chat)

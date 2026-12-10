@@ -607,6 +607,8 @@ CREATE TABLE IF NOT EXISTS team_chats (
 	space_id VARCHAR(64) NOT NULL,
 	employee_id VARCHAR(64) NOT NULL,
 	user_id VARCHAR(64) NOT NULL,
+	side_parent_id VARCHAR(64),
+	side_saved BOOL NOT NULL DEFAULT 0,
 	title VARCHAR(256) NOT NULL,
 	project_id VARCHAR(64),
 	session_id VARCHAR(256),
@@ -623,6 +625,7 @@ CREATE TABLE IF NOT EXISTS team_chats (
 	created_at VARCHAR(40) NOT NULL,
 	updated_at VARCHAR(40) NOT NULL,
 	PRIMARY KEY (id),
+	UNIQUE KEY idx_team_chats_side_parent (side_parent_id),
 	KEY idx_team_chats_user (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

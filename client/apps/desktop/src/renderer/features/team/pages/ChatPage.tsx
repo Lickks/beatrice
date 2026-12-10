@@ -19,6 +19,8 @@ import { decodeTeamError } from '../api';
 import { useTeamChatNavigation } from '../chat/chatNavigation';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
+import { ChatSidePane, type SideChatRequest } from '../chat/ChatSidePane';
+import '../chat/chatSidePane.css';
 import { chatApi, groupChats, type TeamChat } from '../chat/model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { commentDrafts, draftKeys } from '../comments/drafts';
@@ -119,6 +121,12 @@ export function ChatPage() {
     if (id === sessionId && currentEntry.current === entryKey) open({});
   };
 
+  const [sideChat, setSideChat] = useState<SideChatRequest | null>(null);
+  const openSideChat = active && sideChat?.parentId === active.id ? sideChat : null;
+  const activeId = active?.id;
+  useEffect(() => {
+    setSideChat((current) => current?.parentId === activeId ? current : null);
+  }, [activeId]);
   const showWindow = Boolean(active || (draftEmployee && !sessionId));
   const createEmployee = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
   const startNew = (id: string) => {
@@ -176,33 +184,55 @@ export function ChatPage() {
         />
       </aside>
       {showWindow ? (
-        <ChatWindow
-          key={windowKey}
-          spaceId={spaceId}
-          chat={active}
-          focusMessageClientId={params.get('message') ?? undefined}
-          employee={employee}
-          employees={employees}
-          // 新对话里换员工就地换（输入框里的字留着）；已有对话里换员工 = 开这个员工的新对话（照 Multica handleSelectAgent）
-          onPickEmployee={(id) => (active ? startNew(id) : open({ employee: id }))}
-          projects={projects}
-          onCreate={(projectId) =>
-            chatApi.create(spaceId, { employee_id: draftEmployee ?? '', project_id: projectId }).then((c) => {
-              setAdopted({ id: c.id, key: draftKey });
-              setChats((list) => [c, ...list.filter((x) => x.id !== c.id)]);
-              return c;
-            })
-          }
-          onSent={(c) => {
-            rememberEmployee(spaceId, c.employee_id);
-            if (c.id !== sessionId) open({ session: c.id, employee: c.employee_id });
-            loadChats();
-          }}
-          onDeleted={onDeleted}
-          onArchived={onArchived}
-          onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
-          onBack={narrow ? () => open({}) : undefined}
-        />
+        <div className="team-chat-with-side relative flex min-w-0 flex-1">
+          <ChatWindow
+            key={windowKey}
+            spaceId={spaceId}
+            chat={active}
+            constrainComposer={Boolean(openSideChat)}
+            onOpenSideChat={active ? (load, quoteToMain) => {
+              setSideChat((current) => current?.parentId === active.id ? current : { parentId: active.id, load, quoteToMain });
+            } : undefined}
+            focusMessageClientId={params.get('message') ?? undefined}
+            employee={employee}
+            employees={employees}
+            // 新对话里换员工就地换（输入框里的字留着）；已有对话里换员工 = 开这个员工的新对话（照 Multica handleSelectAgent）
+            onPickEmployee={(id) => (active ? startNew(id) : open({ employee: id }))}
+            projects={projects}
+            onCreate={(projectId) =>
+              chatApi.create(spaceId, { employee_id: draftEmployee ?? '', project_id: projectId }).then((c) => {
+                setAdopted({ id: c.id, key: draftKey });
+                setChats((list) => [c, ...list.filter((x) => x.id !== c.id)]);
+                return c;
+              })
+            }
+            onSent={(c) => {
+              rememberEmployee(spaceId, c.employee_id);
+              if (c.id !== sessionId) open({ session: c.id, employee: c.employee_id });
+              loadChats();
+            }}
+            onDeleted={onDeleted}
+            onArchived={onArchived}
+            onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
+            onBack={narrow ? () => open({}) : undefined}
+          />
+          {openSideChat && active && (
+            <ChatSidePane
+              key={`side:${active.id}`}
+              parent={active}
+              request={openSideChat}
+              employee={employee}
+              employees={employees}
+              projects={projects}
+              onClose={() => setSideChat(null)}
+              onPickEmployee={startNew}
+              onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
+              onSaved={(chat) => {
+                setChats((list) => [chat, ...list.filter((entry) => entry.id !== chat.id)]);
+              }}
+            />
+          )}
+        </div>
       ) : narrow ? null : (
         <div className="flex min-w-0 flex-1 items-center justify-center p-6" style={WINDOW_DRAG_STYLE}>
           {/* 空态放在实底卡片上（开壁纸也看得清）：没有员工，或地址里的对话找不到 */}

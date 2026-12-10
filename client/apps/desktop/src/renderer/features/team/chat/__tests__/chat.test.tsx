@@ -929,6 +929,74 @@ describe('ChatPage', () => {
     }
   });
 
+  it('opens a private side chat with /side, quotes a selection into either draft, and saves the same chat', async () => {
+    const child = chat('side1', { side_parent_id: 'c1', side_can_save: true });
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/side-chat': child,
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('host-reply', 'assistant', 'Host reply', null)], has_more: false, next_cursor: null,
+      },
+      '/team/v1/chats/side1/messages?limit=50': {
+        messages: [msg('side-reply', 'assistant', 'First chosen last', null, { chat_id: 'side1' })],
+        has_more: false, next_cursor: null,
+      },
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/read')) return {};
+      if (path.endsWith('/side-chat/save')) return { ...child, side_saved: true };
+      throw new Error(`unexpected post ${path}`);
+    });
+    const selectionRect = { ...rect, right: 60, width: 60, bottom: 20, height: 20 };
+    const bounds = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(selectionRect as DOMRect);
+    const rects = vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([selectionRect] as unknown as DOMRectList);
+    try {
+      renderAt('/team/s1/chat?session=c1');
+      const main = await screen.findByRole('textbox', { name: 'input.label' }) as Box;
+      typeIn(main, '/side');
+      await screen.findByRole('option', { name: /^\/side/ });
+      fireEvent.keyDown(main, { key: 'Enter' });
+      const pane = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
+      const auxiliary = await within(pane).findByRole('textbox', { name: 'input.label' }) as Box;
+      await waitFor(() => expect(document.activeElement).toBe(auxiliary));
+      expect(boxText(main)).toBe('');
+      const reply = await within(pane).findByText('First chosen last');
+      const select = async () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        await act(async () => {
+          const range = document.createRange();
+          range.setStart(reply.firstChild!, 6);
+          range.setEnd(reply.firstChild!, 12);
+          window.getSelection()?.removeAllRanges();
+          window.getSelection()?.addRange(range);
+          fireEvent(document, new Event('selectionchange'));
+          fireEvent.mouseUp(reply);
+        });
+      };
+      typeIn(auxiliary, 'right draft');
+      await select();
+      fireEvent.click(await screen.findByRole('button', { name: 'chat.quote.addToChat' }));
+      await waitFor(() => expect(auxiliary.querySelector('blockquote')?.textContent).toBe('chosen'));
+      expect(boxText(auxiliary)).toMatch(/^right draft/);
+      typeIn(main, 'left draft');
+      await select();
+      fireEvent.click(await screen.findByRole('button', { name: 'chat.quote.addToMainConversation' }));
+      await waitFor(() => expect(main.querySelector('blockquote')?.textContent).toBe('chosen'));
+      expect(boxText(main)).toMatch(/^left draft/);
+      expect(nonReadPosts()).toEqual([]);
+
+      expect(within(screen.getByTestId('chat-list-pane')).queryByText(child.title)).toBeNull();
+      fireEvent.click(within(pane).getByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/side1/side-chat/save', {}));
+      await within(pane).findByText('rightSidebar.tabs.sideChat.saved');
+      await within(screen.getByTestId('chat-list-pane')).findByText(child.title);
+    } finally {
+      bounds.mockRestore();
+      rects.mockRestore();
+      window.getSelection()?.removeAllRanges();
+    }
+  });
+
   it('adds a note to a selected completed reply and sends it as the next message', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],

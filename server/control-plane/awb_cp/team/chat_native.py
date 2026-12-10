@@ -691,6 +691,24 @@ class NativeChatService:
             if previous != body:
                 raise TeamConflict("request_id was used for a different command", "team_chat_command_conflict")
             return command_view(prior, chat)
+        is_side = body.get("side_chat") is True
+        if "side_chat" in body and (not is_side or body.get("type") != "fork" or "target_chat_id" in body):
+            raise TeamError("invalid side chat command")
+        if is_side:
+            from awb_cp.team.chat import side_chat
+
+            if chat.side_parent_id and not chat.side_saved:
+                raise TeamConflict("side chats cannot open another side chat", "team_chat_not_side_chat_host")
+            child = side_chat(session, chat, lock=True)
+            if child is not None:
+                fork = session.scalar(select(tm.TeamChatCommand).where(
+                    tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.type == "fork",
+                    tm.TeamChatCommand.status.in_(("pending", "completed")),
+                    tm.TeamChatCommand.result_json["target_chat_id"].as_string() == child.id))
+                if fork is None:
+                    raise TeamConflict("side chat fork is unavailable", "team_chat_side_unavailable")
+                return {**command_view(fork, chat), **(
+                    {"result": fork.result_json} if fork.status == "completed" else {})}
         if session.scalar(select(OperatorMigration.id).where(
                 OperatorMigration.user_id == chat.employee_id, OperatorMigration.state == "running").limit(1)):
             raise TeamConflict("this digital employee is moving to another node", "team_employee_migrating")
@@ -763,8 +781,9 @@ class NativeChatService:
             if not isinstance(target_id, str) or len(target_id) > 64 or session.get(tm.TeamChat, target_id):
                 raise TeamConflict("target chat already exists", "team_chat_fork_target_exists")
             target = tm.TeamChat(id=target_id, space_id=chat.space_id, employee_id=chat.employee_id,
-                user_id=chat.user_id, title=chat.title, project_id=chat.project_id,
-                status="active", created_at=iso(), updated_at=iso(), raw_migrated=True)
+                user_id=chat.user_id, title="" if is_side else chat.title, project_id=chat.project_id,
+                status="active", created_at=iso(), updated_at=iso(), raw_migrated=True,
+                side_parent_id=chat.id if is_side else None)
             session.add(target)
             session.flush()
             target_id_for_node = target.id
@@ -842,7 +861,7 @@ class NativeChatService:
                 _withdraw_project_command(session, chat, row, "chat revision changed")
                 continue
             command = {key: value for key, value in row.body_json.items()
-                       if key not in ("_desktop_host", "legacy_native_history")}
+                       if key not in ("_desktop_host", "legacy_native_history", "side_chat")}
             command["run"] = {**(run.context_json or {})["chat_dispatch"],
                               "generation": row.generation, "chat_revision": row.revision}
             if row.type != "reply":
@@ -945,6 +964,9 @@ class NativeChatService:
                     row.status = "completed"
                     session.flush()
                     self._commit_command(session, row, chat, result, histories.get(chat.id))
+                if item["status"] == "failed" and (row.body_json or {}).get("side_chat") is True:
+                    _withdraw_project_command(session, chat, row, str(item.get("error") or "side chat failed"))
+                    continue
                 row.status = item["status"]
                 row.result_json = {**(row.result_json or {}), **result}
                 row.error = str(item.get("error") or "") or None

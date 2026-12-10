@@ -1,0 +1,21 @@
+.team-chat-with-side {
+  container-type: inline-size;
+}
+
+.team-chat-side-pane {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 30;
+  width: min(395px, calc(100% - 32px));
+  box-shadow: -12px 0 32px -8px rgb(0 0 0 / 18%);
+}
+
+@container (min-width: 900px) {
+  .team-chat-side-pane {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    flex: 0 0 395px;
+    box-shadow: none;
+  }
+}

@@ -1,3 +1,4 @@
+import type { TeamConversationAnchor } from '../../../../shared/teamConversation';
 import { teamApi } from '../api';
 import { subscribeTeamEvents } from '../events';
 
@@ -8,6 +9,19 @@ export interface ConversationCommandResult {
   generation: string;
   result?: { target_chat_id?: string };
   error?: unknown;
+}
+
+export function commandAnchor(anchor: TeamConversationAnchor) {
+  return {
+    kind: anchor.kind,
+    session_id: anchor.sessionId,
+    user_uuid: anchor.userUuid,
+    assistant_uuid: anchor.assistantUuid,
+    turn_id: anchor.turnId,
+    thread_start: anchor.threadStart,
+    seq: anchor.seq,
+    run_id: anchor.runId,
+  };
 }
 
 const TERMINAL = new Set(['completed', 'succeeded', 'failed', 'rejected', 'cancelled']);

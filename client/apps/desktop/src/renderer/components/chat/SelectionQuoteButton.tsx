@@ -321,6 +321,12 @@ export function SelectionQuoteButton({
     setAnchor(null);
   }, [backend, buildQuote, sessionId]);
 
+  const quoteToMain = (selectionAnchor: SelectionAnchor) => {
+    backend?.quoteToMain?.(buildQuote(selectionAnchor));
+    window.getSelection()?.removeAllRanges();
+    setAnchor(null);
+  };
+
   const askInSideChat = (selectionAnchor: SelectionAnchor) => {
     const quote = buildQuote(selectionAnchor);
     const open = () => openSideChatTab(sideChatHostSessionId, { quote });
@@ -429,8 +435,14 @@ export function SelectionQuoteButton({
     >
       <button type="button" className={buttonCls} onClick={() => commitQuote(anchor)}>
         <MessageSquarePlus className="h-3.5 w-3.5" />
-        {t(backend ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
+        {t(backend && !backend.quoteToMain ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
       </button>
+      {backend?.quoteToMain && (
+        <button type="button" className={buttonCls} onClick={() => quoteToMain(anchor)}>
+          <MessageSquarePlus className="h-3.5 w-3.5" />
+          {t('chat.quote.addToMainConversation')}
+        </button>
+      )}
       {anchor.annotate && (
         <button type="button" className={buttonCls} onClick={() => { anchor.annotate?.(); setAnchor(null); }}>
           <PencilLine className="h-3.5 w-3.5" />
