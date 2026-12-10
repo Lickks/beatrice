@@ -324,11 +324,19 @@ test(acc.case('D-2354', '从团队逐级返回个人会话时恢复阅读位置�
   const editor = page.locator('.tiptap[contenteditable="true"]:visible').first();
   const draft = accName('unsent');
   await editor.fill(draft);
-  const before = await stream.evaluate((el) => {
-    el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2);
-    return el.scrollTop;
-  });
-  assert.ok(before > 100, '长回复必须有足够的滚动空间');
+  // MessageStream treats wheel input as explicit intent to leave auto-follow.
+  // Wait for the viewport to actually move before capturing the reading position.
+  await stream.getByText(lastLine, { exact: true }).scrollIntoViewIfNeeded();
+  await stream.hover();
+  const height = await stream.evaluate((el) => el.scrollHeight - el.clientHeight);
+  assert.ok(height > 400, '长回复必须有足够的滚动空间');
+  await page.mouse.wheel(0, -Math.round(height / 2));
+  const readPosition = () => stream.evaluate((el) => el.scrollTop);
+  for (let attempt = 0; attempt < 40 && await readPosition() > height - 100; attempt += 1) {
+    await page.waitForTimeout(50);
+  }
+  const before = await readPosition();
+  assert.ok(before > 100 && before < height - 100, `滚动后应停在回复中段，实际 ${before}/${height}`);
 
   await enterSpace(space);
   await teamNav().getByRole('link', { name: '项目', exact: true }).click();
@@ -339,11 +347,11 @@ test(acc.case('D-2354', '从团队逐级返回个人会话时恢复阅读位置�
   await waitHash((h) => h === `#/cc-agent/${id}`, '没有返回原个人会话');
   await editor.getByText(draft, { exact: true }).waitFor();
   await stream.waitFor();
-  const readPosition = async () => stream.evaluate((el) => el.scrollTop);
   for (let attempt = 0; attempt < 40 && Math.abs(await readPosition() - before) > 5; attempt += 1) {
     await page.waitForTimeout(100);
   }
-  assert.ok(Math.abs(await readPosition() - before) <= 5, '原阅读位置未恢复');
+  const restored = await readPosition();
+  assert.ok(Math.abs(restored - before) <= 5, `原阅读位置未恢复，离开时 ${before}，返回后 ${restored}`);
   await page.getByRole('button', { name: '前进', exact: true }).click();
   await waitHash((h) => h === `#/team/${space.id}/inbox`, '前进没有回到原收件箱');
 });
