@@ -26,7 +26,7 @@ import { dotTone } from "./data";
 type View = "node" | "group" | "flat";
 type KindFilter = "all" | "human" | "ai";
 type StatusFilter = "all" | "active" | "suspended" | "archived";
-type Group = { key: string; title: ReactNode; dropNodeId?: string; rows: OperatorRow[] };
+type Group = { key: string; title: ReactNode; nodeLabel?: string; dropNodeId?: string; rows: OperatorRow[] };
 
 /** 使用状态：off=停用/归档，其余按「最后一次有用量」离今天多久分档 */
 type Life = "off" | "unassigned" | "never" | "dormant" | "cooling" | "active";
@@ -164,6 +164,7 @@ export default function OperatorListView({
       out.push({
         key: node.id,
         title: <StatusDot tone={dotTone(nodeStatus(node).tone)}>{node.name}</StatusDot>,
+        nodeLabel: node.name,
         dropNodeId: node.id,
         rows: shown.filter((row) => row.home_node_id === node.id),
       });
@@ -172,11 +173,24 @@ export default function OperatorListView({
     const known = new Set(nodes.map((node) => node.id));
     for (const row of shown) {
       if (row.home_node_id && !known.has(row.home_node_id) && !out.some((s) => s.key === row.home_node_id)) {
-        out.push({ key: row.home_node_id, title: <StatusDot tone="off">{nodeName(row)}</StatusDot>, rows: shown.filter((r) => r.home_node_id === row.home_node_id) });
+        const label = nodeName(row);
+        out.push({ key: row.home_node_id, title: <StatusDot tone="off">{label}</StatusDot>, nodeLabel: label, rows: shown.filter((r) => r.home_node_id === row.home_node_id) });
       }
     }
     return out;
   }, [view, shown, groups, nodes]);
+
+  // 节点复选框按归属选中全部账号，和搜索、筛选、折叠独立。
+  const idsByNode = useMemo(() => {
+    const result = new Map<string, string[]>();
+    for (const row of rows) {
+      if (!row.home_node_id) continue;
+      const ids = result.get(row.home_node_id);
+      if (ids) ids.push(row.id);
+      else result.set(row.home_node_id, [row.id]);
+    }
+    return result;
+  }, [rows]);
 
   const order = sections.filter((s) => !collapsed.has(s.key)).flatMap((s) => s.rows);
   const pickedRows = rows.filter((row) => picked.has(row.id));
@@ -209,6 +223,7 @@ export default function OperatorListView({
 
   const onTableKey = (e: KeyboardEvent) => {
     if (e.key === "Escape" && picked.size) return setPicked(new Set());
+    if (e.target instanceof HTMLInputElement) return;
     if (e.key === "Enter" && cursor && order.some((r) => r.id === cursor)) return onOpen(cursor);
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     if (!order.length) return;
@@ -411,6 +426,10 @@ export default function OperatorListView({
                 {sections.map((section) => {
                   const closed = collapsed.has(section.key);
                   const droppable = canDrop(section);
+                  const nodeAccountIds = idsByNode.get(section.key) ?? [];
+                  const nodeSelection = section.nodeLabel !== undefined;
+                  const allChecked = nodeAccountIds.length > 0 && nodeAccountIds.every((id) => picked.has(id));
+                  const someChecked = nodeAccountIds.some((id) => picked.has(id));
                   return [
                     section.title !== null && (
                       <tr
@@ -431,10 +450,34 @@ export default function OperatorListView({
                           onDropNode(dragging, section.dropNodeId);
                         }}
                       >
-                        <td colSpan={colCount}>
+                        {nodeSelection && (
+                          <td className="ck-col" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              className="acc-node-checkbox"
+                              type="checkbox"
+                              aria-label={`选择 ${section.nodeLabel} 的全部 ${nodeAccountIds.length} 个账号`}
+                              title="选择该节点的全部账号（含被筛选隐藏的账号）"
+                              checked={allChecked}
+                              disabled={!nodeAccountIds.length}
+                              ref={(el) => { if (el) el.indeterminate = !allChecked && someChecked; }}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setPicked((cur) => {
+                                  const next = new Set(cur);
+                                  nodeAccountIds.forEach((id) => checked ? next.add(id) : next.delete(id));
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                        )}
+                        <td colSpan={colCount - (nodeSelection ? 1 : 0)}>
                           <span className={`acc-caret${closed ? " closed" : ""}`} aria-hidden>▾</span>
                           {section.title}
-                          <span className="n">{section.rows.length}</span>
+                          <span className="n" title={nodeSelection && section.rows.length !== nodeAccountIds.length ? "筛出的账号 / 节点全部账号" : undefined}>
+                            {section.rows.length}
+                            {nodeSelection && section.rows.length !== nodeAccountIds.length && ` / ${nodeAccountIds.length}`}
+                          </span>
                           {droppable && <span className="acc-drop-tip">松手即迁入这个节点</span>}
                         </td>
                       </tr>
