@@ -204,6 +204,7 @@ for (const engine of ['claude', 'codex']) {
         selection.removeAllRanges();
         selection.addRange(range);
         document.dispatchEvent(new Event('selectionchange'));
+        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
         return;
       }
       throw new Error('找不到要引用的回复选区');

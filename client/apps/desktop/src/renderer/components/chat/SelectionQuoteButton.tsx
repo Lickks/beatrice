@@ -8,7 +8,7 @@
  * - 「在辅助对话中提问」:在右侧栏新开一条辅助对话,选中文本作为引用放进
  *   它的输入框。辅助对话挂在宿主会话旁边:内嵌在右侧栏里的协同 worker 流开到
  *   外层宿主;辅助对话自己的流里不出这个按钮,不嵌套。
- * 点完清除选区、按钮消失。
+ * Team 辅助对话还可以将选区引到主对话的草稿。点完清除选区、按钮消失。
  *
  * 实现要点:
  * - selectionchange 只负责"选区塌缩就隐藏";按钮定位在 mouseup 时计算一次
@@ -65,6 +65,7 @@ const BUTTON_MIN_TOP_PX = 44;
 // the visual centering transform does not participate in that calculation.
 const BUTTON_MIN_X_PX = 100;
 const BUTTON_RIGHT_MARGIN_PX = 100;
+const VIEWPORT_INSET_PX = 8;
 
 interface RectBounds {
   left: number;
@@ -293,6 +294,13 @@ export function SelectionQuoteButton({
   const { t } = useTranslation();
   const backend = useConversationMessageBackend();
   const [anchor, setAnchor] = useState<SelectionAnchor | null>(null);
+  const [menuSize, setMenuSize] = useState({ width: 0, height: 0 });
+  const measureMenu = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    setMenuSize((size) => size.width === width && size.height === height ? size : { width, height });
+  }, []);
   const anchorRef = useRef<SelectionAnchor | null>(null);
   anchorRef.current = anchor;
 
@@ -407,24 +415,34 @@ export function SelectionQuoteButton({
 
   if (!anchor) return null;
 
+  const sideMenu = Boolean(backend?.quoteToMain);
+  const sideInset = menuSize.width / 2 + VIEWPORT_INSET_PX;
+  const left = sideMenu
+    ? clamp(anchor.x, sideInset, window.innerWidth - sideInset)
+    : clamp(anchor.x, BUTTON_MIN_X_PX, window.innerWidth - BUTTON_RIGHT_MARGIN_PX);
+  const height = sideMenu ? menuSize.height || BUTTON_HEIGHT_ESTIMATE_PX : BUTTON_HEIGHT_ESTIMATE_PX;
+
   const buttonCls =
     'flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 hover:bg-[var(--surface-hover)]';
 
   return createPortal(
     <div
       // mousedown 先于 click 触发浏览器清选区;preventDefault 保住选区与按钮。
+      ref={sideMenu ? measureMenu : undefined}
       onMouseDown={(e) => e.preventDefault()}
       className="fixed z-[60] flex w-max items-center gap-0.5 rounded-full p-0.5 text-12 shadow-[var(--shadow-menu)]"
       style={{
-        left: clamp(anchor.x, BUTTON_MIN_X_PX, window.innerWidth - BUTTON_RIGHT_MARGIN_PX),
+        left,
+        maxWidth: sideMenu ? window.innerWidth - 2 * VIEWPORT_INSET_PX : undefined,
+        flexWrap: sideMenu ? 'wrap' : undefined,
         top:
           anchor.placement === 'above'
-            ? Math.max(anchor.y - BUTTON_GAP_PX, BUTTON_MIN_TOP_PX)
+            ? Math.max(anchor.y - BUTTON_GAP_PX, sideMenu ? height + VIEWPORT_INSET_PX : BUTTON_MIN_TOP_PX)
             : Math.min(
                 anchor.y + BUTTON_GAP_PX,
                 Math.max(
                   BUTTON_MIN_TOP_PX,
-                  window.innerHeight - BUTTON_HEIGHT_ESTIMATE_PX - BUTTON_GAP_PX,
+                  window.innerHeight - height - BUTTON_GAP_PX,
                 ),
               ),
         transform: anchor.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
