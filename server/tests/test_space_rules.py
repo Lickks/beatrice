@@ -13,7 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from awb_cp.control_store import ControlStore
-from awb_cp.service import ControlPlaneError
+from awb_cp.service import ControlPlaneError, ControlPlaneService
 from awb_cp.space_cleanup import DEFAULT_RULES, RULE_COOLDOWN_SEC, RULE_TZ, SpaceCleanup, SpaceError
 
 USERS = [
@@ -25,7 +25,10 @@ TMP = {"tmp_other": {"days": 3}}
 
 
 class FakeService:
-    def __init__(self) -> None:
+    refuse_while_migrating = ControlPlaneService.refuse_while_migrating
+
+    def __init__(self, store: ControlStore) -> None:
+        self.store = store
         self.nodes = [
             {"id": "n1", "status": "online", "resource": {"disk_percent": 50.0}},
             {"id": "n2", "status": "online", "resource": {"disk_percent": 50.0}},
@@ -68,7 +71,7 @@ def env():
         return {"ok": True}
 
     clock = {"now": datetime(2026, 11, 7, 3, 10, tzinfo=RULE_TZ).timestamp()}
-    service = FakeService()
+    service = FakeService(store)
     cleanup = SpaceCleanup(store=store, service=service, node_call=node_call, run_async=lambda fn: fn(), clock=lambda: clock["now"])
 
     class Env:
