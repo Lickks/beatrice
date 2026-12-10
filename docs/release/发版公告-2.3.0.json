@@ -1,0 +1,565 @@
+{
+  "schemaVersion": 1,
+  "contentByLocale": {
+    "zh-CN": {
+      "intro": "本次更新扩展了数字员工对话、团队 GitHub 协作和消息渠道，并改善了 Solo 的任务移动与通知管理。辅助对话、机器人和团队通知等功能需要配套的 2.3.0 服务端。钉钉及泛微 E10 需要管理员启用相应渠道。",
+      "topics": [
+        {
+          "id": "solo-im",
+          "category": "feature",
+          "title": "Solo 可连接钉钉和泛微 E10 个人机器人，新开的普通项目私聊可在设备离线时运行并同步到桌面"
+        },
+        {
+          "id": "im-results",
+          "category": "feature",
+          "title": "个人机器人可以在原私聊回报团队任务结果，也能定时提醒或检查进展"
+        },
+        {
+          "id": "team-group-delivery",
+          "category": "feature",
+          "title": "团队任务、自动化和提醒可指定投递到钉钉或泛微 E10 群"
+        },
+        {
+          "id": "github",
+          "category": "feature",
+          "title": "团队空间可连接 GitHub 仓库并在任务中查看关联的拉取请求"
+        },
+        {
+          "id": "employee-browser",
+          "category": "feature",
+          "title": "经授权后，数字员工可使用任务发起设备的外置浏览器"
+        },
+        {
+          "id": "employee-workstation",
+          "category": "feature",
+          "title": "有权调用员工的成员可以获得长期工位完整访问权限"
+        },
+        {
+          "id": "workstation-transfer",
+          "category": "feature",
+          "title": "Solo 可通过工具向有权限的数字员工工位上传和取回文件"
+        },
+        {
+          "id": "move-session",
+          "category": "feature",
+          "title": "空闲的 Solo 任务可从菜单或拖拽移动到其他项目，保留对话和历史附件"
+        },
+        {
+          "id": "mute-session",
+          "category": "feature",
+          "title": "Solo 可对单个任务开启消息免打扰"
+        },
+        {
+          "id": "project-activity",
+          "category": "feature",
+          "title": "项目活动可查看设置变更和操作者"
+        },
+        {
+          "id": "employee-quota",
+          "category": "feature",
+          "title": "数字员工详情可查看其归属节点的共享订阅额度"
+        },
+        {
+          "id": "side-chats",
+          "category": "improvement",
+          "title": "数字员工对话支持用 /side 或引用回复打开辅助对话，多页签可分别追问并保存到左侧栏"
+        },
+        {
+          "id": "navigation-history",
+          "category": "improvement",
+          "title": "用窗口前进和后退按钮在个人与团队页面之间往返，恢复对话草稿和阅读位置"
+        },
+        {
+          "id": "team-wakeup",
+          "category": "improvement",
+          "title": "在数字员工对话的跟进面板可直接新建唤醒"
+        },
+        {
+          "id": "employee-home",
+          "category": "improvement",
+          "title": "数字员工可跨项目保留工位 HOME 内的配置和工具"
+        },
+        {
+          "id": "browser-login",
+          "category": "improvement",
+          "title": "浏览器工具可执行登录步骤并继续运行已有配方"
+        },
+        {
+          "id": "project-picker",
+          "category": "improvement",
+          "title": "新建、导入和选择项目使用统一菜单，创建后可直接选中新项目"
+        },
+        {
+          "id": "project-file-streaming",
+          "category": "improvement",
+          "title": "大项目文件可流式导入和下载，数字员工可读写更大的共享文件"
+        },
+        {
+          "id": "team-attach-folders",
+          "category": "improvement",
+          "title": "和数字员工聊天时，可以把本机文件夹打包成附件发送"
+        },
+        {
+          "id": "team-attach-limit",
+          "category": "improvement",
+          "title": "数字员工上传附件支持单文件最高 100 MiB"
+        },
+        {
+          "id": "team-html-previews",
+          "category": "improvement",
+          "title": "团队中的 HTML 附件可预览至 16 MiB"
+        },
+        {
+          "id": "employee-skill-import",
+          "category": "improvement",
+          "title": "数字员工可流式导入本机的 Skill 压缩包"
+        },
+        {
+          "id": "team-image-viewer",
+          "category": "improvement",
+          "title": "团队图片预览支持翻页、复制、下载和导出标注"
+        },
+        {
+          "id": "team-deliverables",
+          "category": "improvement",
+          "title": "交付物总览统一显示各类文件卡片，视频卡片显示首帧"
+        },
+        {
+          "id": "avatar-hover",
+          "category": "improvement",
+          "title": "在任务分布等页面悬停数字员工头像即可查看资料"
+        },
+        {
+          "id": "solo-unread-in-team",
+          "category": "improvement",
+          "title": "团队模式切换入口会提示个人对话有未读消息"
+        },
+        {
+          "id": "issue-preview-latest",
+          "category": "improvement",
+          "title": "任务侧边预览可以跳到最新消息，打开时高亮对应任务行"
+        },
+        {
+          "id": "autopilot-history",
+          "category": "improvement",
+          "title": "自动化详情聚焦运行历史，后台保留规则版本"
+        },
+        {
+          "id": "autopilot-ssh",
+          "category": "improvement",
+          "title": "运行项目自动化时，数字员工可以使用本次任务已获授权的项目 SSH 主机"
+        },
+        {
+          "id": "gitlab-mr",
+          "category": "improvement",
+          "title": "执行目标的数字员工使用自身 GitLab 身份创建合并请求"
+        },
+        {
+          "id": "team-handovers",
+          "category": "improvement",
+          "title": "同卡交接沿用任务发起设备的授权，等待条件满足后由原执行人继续"
+        },
+        {
+          "id": "files-first",
+          "category": "improvement",
+          "title": "Solo 和数字员工工位的文件树优先显示根目录，侧栏目录项按名称排列"
+        },
+        {
+          "id": "desktop-memory",
+          "category": "improvement",
+          "title": "降低桌面启动时的常驻内存占用"
+        },
+        {
+          "id": "subnet-update",
+          "category": "improvement",
+          "title": "在管理员配置的网段内，客户端可从指定共享盘下载更新"
+        },
+        {
+          "id": "node-restart",
+          "category": "improvement",
+          "title": "执行节点升级后复用隔离账号身份，减少恢复时的扫描"
+        },
+        {
+          "id": "compaction-label",
+          "category": "fix",
+          "title": "上下文压缩从第一条状态起使用当前界面语言"
+        },
+        {
+          "id": "compaction-after-stop",
+          "category": "fix",
+          "title": "停止回复后，压缩上下文时仍保留工作条的停止状态"
+        },
+        {
+          "id": "codex-rewind",
+          "category": "fix",
+          "title": "Codex 回退会提示跳过的超限文件并保留其原内容"
+        },
+        {
+          "id": "team-chat-return",
+          "category": "fix",
+          "title": "返回团队对话列表时恢复上次选中的对话"
+        },
+        {
+          "id": "team-reply-state",
+          "category": "fix",
+          "title": "数字员工回复完成后及时结束运行状态，排队续聊仍可查看前一轮正文和执行记录"
+        },
+        {
+          "id": "team-stop-history",
+          "category": "fix",
+          "title": "手动停止后，团队对话和任务评论保留对应停止提示和运行记录"
+        },
+        {
+          "id": "team-dispatch-recovery",
+          "category": "fix",
+          "title": "任务派工中断恢复时沿用已有交接回执并继续接手运行"
+        },
+        {
+          "id": "team-chat-draft",
+          "category": "fix",
+          "title": "数字员工首条消息等待回执期间保留待发送附件"
+        },
+        {
+          "id": "team-chat-large-images",
+          "category": "fix",
+          "title": "大图在数字员工对话里显示缩略图，待发图片仍可下载"
+        },
+        {
+          "id": "team-comments-attachments",
+          "category": "fix",
+          "title": "任务评论中的图片和普通附件可同时显示，正文图片不再重复显示成附件卡片"
+        },
+        {
+          "id": "team-thread-search",
+          "category": "fix",
+          "title": "长讨论优先显示可见回复，查找包含已解决讨论，退出后恢复展开状态"
+        },
+        {
+          "id": "team-old-model-fork",
+          "category": "fix",
+          "title": "可以从使用已下架模型的数字员工回复创建分支"
+        },
+        {
+          "id": "team-archived",
+          "category": "fix",
+          "title": "归档的任务会从默认任务列表移除"
+        },
+        {
+          "id": "team-group-color",
+          "category": "fix",
+          "title": "任务按自定义状态分组时显示对应图标颜色"
+        },
+        {
+          "id": "team-inbox-title",
+          "category": "fix",
+          "title": "收件箱延后按钮为通知标题留出显示空间"
+        },
+        {
+          "id": "team-long-project-title",
+          "category": "fix",
+          "title": "长项目名保持在项目详情标题区域内"
+        },
+        {
+          "id": "team-tool-output",
+          "category": "fix",
+          "title": "数字员工执行记录不会再显示重复的截断提示"
+        },
+        {
+          "id": "team-vendor-connected",
+          "category": "fix",
+          "title": "团队泛微机器人在收发验证通过后才显示已连接"
+        },
+        {
+          "id": "solo-subscription-engines",
+          "category": "fix",
+          "title": "Solo 共享订阅卡只显示当前账号可用的引擎"
+        },
+        {
+          "id": "folder-zip-error",
+          "category": "fix",
+          "title": "导入项目时若本机文件在打包过程中消失，会提示导入失败"
+        }
+      ]
+    },
+    "en": {
+      "intro": "This update expands digital employee conversations, GitHub collaboration, and messaging channels, and improves task movement and notification controls in Solo. Side chats, bots, and Team notifications require the 2.3.0 server. An administrator must enable DingTalk and Weaver E10 before use.",
+      "topics": [
+        {
+          "id": "solo-im",
+          "category": "feature",
+          "title": "Solo supports personal DingTalk and Weaver E10 bots, with offline execution and desktop sync for new private chats in standard projects"
+        },
+        {
+          "id": "im-results",
+          "category": "feature",
+          "title": "Personal bots can report team task results in the original chat and deliver scheduled reminders or progress checks"
+        },
+        {
+          "id": "team-group-delivery",
+          "category": "feature",
+          "title": "Deliver team task, automation, and reminder notifications to selected DingTalk or Weaver E10 groups"
+        },
+        {
+          "id": "github",
+          "category": "feature",
+          "title": "Connect GitHub repositories to team spaces and see linked pull requests on tasks"
+        },
+        {
+          "id": "employee-browser",
+          "category": "feature",
+          "title": "With permission, a digital employee can use the external browser on the device that started the task"
+        },
+        {
+          "id": "employee-workstation",
+          "category": "feature",
+          "title": "Eligible members can receive ongoing full access to a digital employee’s workstation"
+        },
+        {
+          "id": "workstation-transfer",
+          "category": "feature",
+          "title": "Solo tools can upload files to and retrieve files from authorized employee workstations"
+        },
+        {
+          "id": "move-session",
+          "category": "feature",
+          "title": "Move idle Solo tasks to another project from the menu or by dragging, while retaining conversation history and attachments"
+        },
+        {
+          "id": "mute-session",
+          "category": "feature",
+          "title": "Mute notifications for an individual Solo task"
+        },
+        {
+          "id": "project-activity",
+          "category": "feature",
+          "title": "Project activity shows settings changes and who made them"
+        },
+        {
+          "id": "employee-quota",
+          "category": "feature",
+          "title": "Employee details show shared subscription quota for the employee’s node"
+        },
+        {
+          "id": "side-chats",
+          "category": "improvement",
+          "title": "Open side chats with digital employees using /side or a quoted reply, work across tabs, and save them to the sidebar"
+        },
+        {
+          "id": "navigation-history",
+          "category": "improvement",
+          "title": "Go back and forward between personal and team pages and return to your conversation draft and reading position"
+        },
+        {
+          "id": "team-wakeup",
+          "category": "improvement",
+          "title": "Create a wake-up directly from the follow-up panel in a digital employee conversation"
+        },
+        {
+          "id": "employee-home",
+          "category": "improvement",
+          "title": "Digital employees retain configuration and tools in their workstation home directory across projects"
+        },
+        {
+          "id": "browser-login",
+          "category": "improvement",
+          "title": "Browser tools can complete sign-in steps and continue running saved recipes"
+        },
+        {
+          "id": "project-picker",
+          "category": "improvement",
+          "title": "Use a consistent menu to create, import, or select projects and select newly created projects directly"
+        },
+        {
+          "id": "project-file-streaming",
+          "category": "improvement",
+          "title": "Stream large project files during import and download, and let digital employees work with larger shared files"
+        },
+        {
+          "id": "team-attach-folders",
+          "category": "improvement",
+          "title": "Attach a folder from your computer as a ZIP in digital employee chats"
+        },
+        {
+          "id": "team-attach-limit",
+          "category": "improvement",
+          "title": "Digital employees can upload individual attachments up to 100 MiB"
+        },
+        {
+          "id": "team-html-previews",
+          "category": "improvement",
+          "title": "Preview Team HTML attachments up to 16 MiB"
+        },
+        {
+          "id": "employee-skill-import",
+          "category": "improvement",
+          "title": "Stream a Skill archive from your computer into a digital employee’s skills"
+        },
+        {
+          "id": "team-image-viewer",
+          "category": "improvement",
+          "title": "Step through Team images, copy or download them, and export annotations"
+        },
+        {
+          "id": "team-deliverables",
+          "category": "improvement",
+          "title": "The deliverables overview uses consistent file cards and shows the first frame on video cards"
+        },
+        {
+          "id": "avatar-hover",
+          "category": "improvement",
+          "title": "Hover over a digital employee’s avatar in task distribution and other views to see their profile"
+        },
+        {
+          "id": "solo-unread-in-team",
+          "category": "improvement",
+          "title": "The Team mode switcher indicates unread personal conversations"
+        },
+        {
+          "id": "issue-preview-latest",
+          "category": "improvement",
+          "title": "Jump to the latest message in the task preview and see which task row is open"
+        },
+        {
+          "id": "autopilot-history",
+          "category": "improvement",
+          "title": "Automation details focus on run history while rule versions remain on the server"
+        },
+        {
+          "id": "autopilot-ssh",
+          "category": "improvement",
+          "title": "Digital employees can use project SSH hosts authorized for the current automation run"
+        },
+        {
+          "id": "gitlab-mr",
+          "category": "improvement",
+          "title": "Digital employees use their own GitLab identity to open merge requests while working on goals"
+        },
+        {
+          "id": "team-handovers",
+          "category": "improvement",
+          "title": "Handovers on the same task retain initiating-device permissions and resume with the original assignee when the wait ends"
+        },
+        {
+          "id": "files-first",
+          "category": "improvement",
+          "title": "Solo and employee workstation file trees show their roots first, and sidebar directory entries are sorted by name"
+        },
+        {
+          "id": "desktop-memory",
+          "category": "improvement",
+          "title": "Reduce desktop memory use at startup"
+        },
+        {
+          "id": "subnet-update",
+          "category": "improvement",
+          "title": "Clients on administrator-configured subnets can download updates from a specified network share"
+        },
+        {
+          "id": "node-restart",
+          "category": "improvement",
+          "title": "Execution node upgrades reuse isolated account identities to reduce scanning during recovery"
+        },
+        {
+          "id": "compaction-label",
+          "category": "fix",
+          "title": "Context compaction uses the current interface language from the first status message"
+        },
+        {
+          "id": "compaction-after-stop",
+          "category": "fix",
+          "title": "The activity bar stays stopped if context compaction follows a canceled reply"
+        },
+        {
+          "id": "codex-rewind",
+          "category": "fix",
+          "title": "Codex rewind reports oversized files it skipped and preserves their original contents"
+        },
+        {
+          "id": "team-chat-return",
+          "category": "fix",
+          "title": "Returning to Team conversations restores the last selected chat"
+        },
+        {
+          "id": "team-reply-state",
+          "category": "fix",
+          "title": "Digital employee replies end their running state promptly, and queued follow-ups keep the prior reply and execution details available"
+        },
+        {
+          "id": "team-stop-history",
+          "category": "fix",
+          "title": "Team chats and task comments keep the corresponding stop notice or run record after a manual stop"
+        },
+        {
+          "id": "team-dispatch-recovery",
+          "category": "fix",
+          "title": "Interrupted task dispatch resumes the handover using its existing receipt"
+        },
+        {
+          "id": "team-chat-draft",
+          "category": "fix",
+          "title": "Attachments remain in the draft while a digital employee chat waits for its first message receipt"
+        },
+        {
+          "id": "team-chat-large-images",
+          "category": "fix",
+          "title": "Large images show thumbnails in digital employee chats and pending images remain downloadable"
+        },
+        {
+          "id": "team-comments-attachments",
+          "category": "fix",
+          "title": "Task comments display images alongside other attachments, and inline images no longer duplicate attachment cards"
+        },
+        {
+          "id": "team-thread-search",
+          "category": "fix",
+          "title": "Long threads prioritize visible replies, search includes resolved discussions, and closing search restores expansion state"
+        },
+        {
+          "id": "team-old-model-fork",
+          "category": "fix",
+          "title": "Fork from an existing digital employee reply even if its original model is no longer available"
+        },
+        {
+          "id": "team-archived",
+          "category": "fix",
+          "title": "Archived tasks disappear from the default task list"
+        },
+        {
+          "id": "team-group-color",
+          "category": "fix",
+          "title": "Grouped tasks display the configured color for each custom status icon"
+        },
+        {
+          "id": "team-inbox-title",
+          "category": "fix",
+          "title": "The snooze button leaves room for titles in the inbox"
+        },
+        {
+          "id": "team-long-project-title",
+          "category": "fix",
+          "title": "Long project names stay within the project detail header"
+        },
+        {
+          "id": "team-tool-output",
+          "category": "fix",
+          "title": "Digital employee execution records no longer show a redundant truncation notice"
+        },
+        {
+          "id": "team-vendor-connected",
+          "category": "fix",
+          "title": "Weaver E10 team bots show as connected after send and receive verification succeeds"
+        },
+        {
+          "id": "solo-subscription-engines",
+          "category": "fix",
+          "title": "The Solo shared subscription card only shows engines available to the account"
+        },
+        {
+          "id": "folder-zip-error",
+          "category": "fix",
+          "title": "Project import reports an error if a local file disappears while the folder is being packed"
+        }
+      ]
+    }
+  }
+}
