@@ -7033,8 +7033,7 @@
         "title": "開始一個面板"
       },
       "sideChat": {
-        "needsCompletedTurn": "主對話完成一輪回覆後，才能開啟輔助對話",
-        "private": "僅自己可見",
+        "needsCompletedTurn": "主對話完成一輪回覆後，才能在輔助對話中傳送訊息",
         "close": "關閉輔助對話",
         "origin": "這段對話來自側邊追問。",
         "originNamed": "這段對話來自「{{title}}」的側邊追問。",

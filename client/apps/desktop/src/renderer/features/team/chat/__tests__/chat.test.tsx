@@ -483,7 +483,8 @@ describe('ChatPage', () => {
     const box = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(box, '/re');
     const list = await screen.findByRole('listbox', { name: 'slash.label' });
-    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['/reviewReview code']); // 没启用的 rebase 不列
+    expect(within(list).getAllByRole('option')).toEqual([within(list).getByRole('option', { name: 'review' })]);
+    expect(within(list).getByText('Review code')).toBeTruthy();
     fireEvent.mouseDown(within(list).getByRole('option'));
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'slash.label' })).toBeNull());
     await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
@@ -944,6 +945,28 @@ describe('ChatPage', () => {
     view.rerender(result.current.popup);
     expect(first.getAttribute('aria-selected')).toBe('false');
     expect(skill.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('lets the user draft in the side chat while its lookup is still pending', async () => {
+    const existing = Promise.withResolvers<TeamChat | null>();
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/side-chat': existing.promise,
+      '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    const main = await screen.findByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(main, '/side');
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'side' }));
+    const pane = await screen.findByRole('complementary', { name: 'rightSidebar.tabs.kinds.sideChat' });
+    const auxiliary = within(pane).getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(auxiliary, 'can type before lookup completes');
+    expect(boxText(auxiliary)).toBe('can type before lookup completes');
+    expect(pane.className).toContain('bg-[var(--panel-bg)]');
+    expect(within(pane).getByRole('separator')).toBeTruthy();
+    expect(nonReadPosts()).toEqual([]);
+    await act(async () => existing.resolve(null));
+    expect(boxText(auxiliary)).toBe('can type before lookup completes');
   });
 
   it('opens a private side chat with /side, quotes a selection into either draft, and saves the same chat', async () => {

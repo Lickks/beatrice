@@ -5165,8 +5165,7 @@
         "sideChat": "Side chat"
       },
       "sideChat": {
-        "needsCompletedTurn": "Complete a reply in the main chat before opening a side chat.",
-        "private": "Only visible to you",
+        "needsCompletedTurn": "Complete a reply in the main chat before sending a message in the side chat.",
         "close": "Close side chat",
         "origin": "This conversation started in a side chat.",
         "originNamed": "This conversation started in a side chat from “{{title}}”.",

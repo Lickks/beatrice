@@ -23,7 +23,7 @@ import { codexRateLimitNotice } from '@/lib/codexRateLimitNotice';
 import { parseTeamProcessMediaUrl, teamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ConversationMessageBackendProvider } from '@/components/chat/ConversationMessageBackend';
@@ -192,6 +192,8 @@ export function ChatWindow({
   startFocused = false,
   onOpenSideChat,
   onQuoteToMain,
+  composerRef,
+  onSendStart,
 }: {
   spaceId: string;
   chat: TeamChat | null;
@@ -227,8 +229,10 @@ export function ChatWindow({
   focusMessageClientId?: string;
   constrainComposer?: boolean;
   startFocused?: boolean;
-  onOpenSideChat?: (load: () => Promise<TeamChat | null>, quoteToMain: (quote: ChatQuote) => void) => void;
+  onOpenSideChat?: (create: () => Promise<TeamChat>, quoteToMain: (quote: ChatQuote) => void) => void;
   onQuoteToMain?: (quote: ChatQuote) => void;
+  composerRef?: RefObject<ChatComposerHandle | null>;
+  onSendStart?: () => void;
 }) {
   const { t } = useTranslation('teamChat');
   const navigate = useNavigate();
@@ -242,7 +246,8 @@ export function ChatWindow({
   const pending: ChatPending | null = (chatId ? pendingQuery.data : null) ?? null;
   // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
   const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? (newDraftId ?? 'new:dock') : 'new'));
-  const chatComposer = useRef<ChatComposerHandle>(null);
+  const ownComposerRef = useRef<ChatComposerHandle>(null);
+  const chatComposer = composerRef ?? ownComposerRef;
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
   const pendingFirstDraft = useRef<{ employeeId: string | undefined; switchedEmployee: boolean } | null>(null);
@@ -360,6 +365,8 @@ export function ChatWindow({
   const firstRef = empty ? ref : null;
 
   const native = useTeamConversation(chatId);
+  const latestNative = useRef(native);
+  latestNative.current = native;
   const headAgentStatus = headRun && native.statusRunId === headRun ? native.state?.agentStatus : null;
   // An engine turn can end while the Team run is still waiting for a plan decision or finalizing.
   const headStatusText = headAgentStatus ? (headAgentStatus.isRunning ? headAgentStatus.status : 'Running') : null;
@@ -423,6 +430,7 @@ export function ChatWindow({
     const prior = draft.chatSubmission;
     const matchingSubmission = prior?.draftSignature === draftSignature ? prior : undefined;
     sendingRef.current = true;
+    onSendStart?.();
     const firstDraft = chat ? null : { employeeId: employee?.id, switchedEmployee: false };
     pendingFirstDraft.current = firstDraft;
     setSending(true);
@@ -693,15 +701,14 @@ export function ChatWindow({
   }, []);
   const openSideChat = onOpenSideChat && chat && chatId && !blocked && (!chat.side_parent_id || chat.side_saved)
     ? () => onOpenSideChat(async () => {
-        const existing = await chatApi.sideChat(chatId);
-        if (existing) return existing;
-        const replies = new Set((native.state?.messages ?? [])
+        const current = latestNative.current;
+        const replies = new Set((current.state?.messages ?? [])
           .filter((message) => message.role === 'assistant' && message.content.trim())
           .map((message) => message.clientId));
-        const anchor = latestFinishedReplyAnchor(native.anchors, native.replyFinishedRunIds, replies);
-        if (!anchor) return null;
+        const anchor = latestFinishedReplyAnchor(current.anchors, current.replyFinishedRunIds, replies);
+        if (!anchor) throw new Error(t('rightSidebar.tabs.sideChat.needsCompletedTurn', { ns: 'common' }));
         const result = await conversationCommand(chatId, {
-          type: 'fork', side_chat: true, expected_revision: native.revision, anchor: commandAnchor(anchor),
+          type: 'fork', side_chat: true, expected_revision: current.revision, anchor: commandAnchor(anchor),
         });
         if (!result.result?.target_chat_id) throw new Error('Side chat fork did not return a conversation');
         return chatApi.get(result.result.target_chat_id);
@@ -880,8 +887,8 @@ export function ChatWindow({
       }}
       issueRef={firstRef}
       onRemoveIssueRef={() => setRef(null)}
-      menuSide={empty ? 'bottom' : 'top'}
-      tall={empty}
+      menuSide={empty && !onQuoteToMain ? 'bottom' : 'top'}
+      tall={empty && !onQuoteToMain}
       disabled={Boolean(blocked)}
       disabledText={blocked ? t(`blocked.${blocked}`, { name }) : undefined}
       action={
@@ -1051,7 +1058,7 @@ export function ChatWindow({
       </header>
       {headerBelow}
 
-      {empty && empId ? (
+      {empty && empId && !onQuoteToMain ? (
         // 照 Solo 新会话：说明、输入框、开场建议整组放在页面中部
         <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4">
           <div className="m-auto flex w-full flex-col py-8" style={{ maxWidth: DEFAULT_CONTENT_MAX_WIDTH }} aria-label={t('starters.title')}>

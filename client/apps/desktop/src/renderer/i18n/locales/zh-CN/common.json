@@ -5162,8 +5162,7 @@
         "sideChat": "辅助对话"
       },
       "sideChat": {
-        "needsCompletedTurn": "主对话完成一轮回复后，才能开启辅助对话",
-        "private": "仅自己可见",
+        "needsCompletedTurn": "主对话完成一轮回复后，才能在辅助对话中发送消息",
         "close": "关闭辅助对话",
         "origin": "这条对话来自侧边追问。",
         "originNamed": "这条对话来自「{{title}}」的侧边追问。",

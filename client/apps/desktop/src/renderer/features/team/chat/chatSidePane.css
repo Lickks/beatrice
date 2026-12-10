@@ -6,8 +6,12 @@
   position: absolute;
   inset: 0 0 0 auto;
   z-index: 30;
-  width: min(395px, calc(100% - 32px));
+  width: min(var(--team-chat-side-width), calc(100% - 32px));
   box-shadow: -12px 0 32px -8px rgb(0 0 0 / 18%);
+}
+
+html[data-wallpaper-active='true'] .team-chat-side-pane {
+  backdrop-filter: blur(20px);
 }
 
 @container (min-width: 900px) {
@@ -15,7 +19,11 @@
     position: relative;
     inset: auto;
     z-index: auto;
-    flex: 0 0 395px;
+    flex: 0 0 min(var(--team-chat-side-width), calc(100% - 400px));
     box-shadow: none;
+  }
+
+  html[data-wallpaper-active='true'] .team-chat-side-pane {
+    backdrop-filter: none;
   }
 }

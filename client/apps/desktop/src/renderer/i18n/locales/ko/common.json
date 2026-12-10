@@ -5161,8 +5161,7 @@
         "sideChat": "사이드 대화"
       },
       "sideChat": {
-        "needsCompletedTurn": "메인 채팅에서 답변이 완료되면 보조 채팅을 열 수 있습니다.",
-        "private": "나에게만 표시",
+        "needsCompletedTurn": "메인 채팅에서 답변이 완료되면 보조 채팅에서 메시지를 보낼 수 있습니다.",
         "close": "보조 채팅 닫기",
         "origin": "이 대화는 사이드바의 추가 질문에서 시작되었습니다.",
         "originNamed": "이 대화는 「{{title}}」의 사이드바 추가 질문에서 시작되었습니다.",

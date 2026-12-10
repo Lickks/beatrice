@@ -190,8 +190,8 @@ export function ChatPage() {
             spaceId={spaceId}
             chat={active}
             constrainComposer={Boolean(openSideChat)}
-            onOpenSideChat={active ? (load, quoteToMain) => {
-              setSideChat((current) => current?.parentId === active.id ? current : { parentId: active.id, load, quoteToMain });
+            onOpenSideChat={active ? (create, quoteToMain) => {
+              setSideChat((current) => current?.parentId === active.id ? current : { parentId: active.id, create, quoteToMain });
             } : undefined}
             focusMessageClientId={params.get('message') ?? undefined}
             employee={employee}
