@@ -1674,9 +1674,13 @@ class TeamRunner:
                     require_permission()
                     prepared = self.prepare_workspace(op, payload, sync=False)
                     source_cwd = prepared["cwd"]
+                # Only Codex needs to start a new thread when forking before its first turn.
+                # Copying existing history does not send a model request.
+                history_only = command["type"] == "fork" and (
+                    payload["engine"] == "claude" or not (command.get("anchor") or {}).get("thread_start"))
                 req = self.build_scoped_request(op, payload, cwd=source_cwd,
                     node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"),
-                    prepare_skills=command["type"] != "fork")
+                    prepare_skills=command["type"] != "fork", history_only=history_only)
                 self.migrate_control_history(op, payload, req, envelope)
                 req.chat_id = None
                 req.session_key = f"team-control-{command_id}"
@@ -2102,7 +2106,7 @@ class TeamRunner:
         pair = self._payer_totals.get(run_id)
         return pair is None or pair[0] == pair[1]
 
-    def build_scoped_request(self, op, payload, *, cwd, node_session_id, ssh, prepare_skills=True):
+    def build_scoped_request(self, op, payload, *, cwd, node_session_id, ssh, prepare_skills=True, history_only=False):
         from awb_node.session.runtime_scope import TeamRuntimeScope
         from awb_node.team.native_history import transfer
 
@@ -2112,7 +2116,8 @@ class TeamRunner:
             scoped_op = replace(op, home_dir=str(scope.home))
             self.materialize_skills(scoped_op, payload.get("skills") or [])
             self.apply_disabled_skills(scoped_op, payload.get("disabled_skills") or [], reload_running=False)
-        req = self.build_turn_request(op, payload, cwd=cwd, node_session_id=node_session_id, ssh=ssh, runtime_scope=scope)
+        req = self.build_turn_request(op, payload, cwd=cwd, node_session_id=node_session_id, ssh=ssh,
+                                      runtime_scope=scope, history_only=history_only)
         req.selected_skills = [replace(skill, path=str(scope.home / ".agents" / "skills" / skill.name / "SKILL.md"))
                                for skill in req.selected_skills]
         prior = payload.get("resume") or {}
@@ -2159,7 +2164,7 @@ class TeamRunner:
             raise EngineError("could not transfer the selected conversation history", "invalid_anchor")
 
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
-                           ssh: dict[str, Any] | None, runtime_scope=None) -> TurnRequest:
+                           ssh: dict[str, Any] | None, runtime_scope=None, history_only: bool = False) -> TurnRequest:
         from awb_common.isolation import _host_bin
 
         engine = payload["engine"]
@@ -2332,12 +2337,13 @@ class TeamRunner:
             if stat.S_ISREG(info.st_mode) and path.resolve().is_relative_to(Path(cwd).resolve()):
                 sources.append({"kind": "instruction_file", "name": name, "size_bytes": info.st_size,
                                 "delivery": "available"})
+        model = str(payload.get("model") or "")
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             runtime_scope=runtime_scope,
             awb_session_id=node_session_id,
             cwd=cwd,
-            model=self.resolve_model(op, engine, str(payload.get("model") or "")),
+            model=model if history_only else self.resolve_model(op, engine, model),
             prompt=prompt,
             brief=brief,
             env=env,

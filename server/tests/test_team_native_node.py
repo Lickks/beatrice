@@ -738,7 +738,10 @@ def test_fork_completes_while_source_workspace_is_locked(monkeypatch, tmp_path, 
     target.mkdir()
     runner.cp = SimpleNamespace(post=lambda *args: {"allowed": True})
     runner.operator_for = lambda _: operator
-    runner.build_scoped_request = lambda *args, **kwargs: SimpleNamespace(cwd=source_cwd, env={})
+    def history_request(*_args, **kwargs):
+        assert kwargs["history_only"]
+        return SimpleNamespace(cwd=source_cwd, env={})
+    runner.build_scoped_request = history_request
     runner.prepare_chat_temp_dir = lambda *args: str(tmp_path / "chat-temp")
     runner.transfer_fork_history = lambda *args: None
     monkeypatch.setattr(mod, "make_turn", lambda *args, **kwargs: SimpleNamespace(
@@ -866,6 +869,24 @@ def test_explicit_claude_fork_keeps_resume_across_workspace_change(monkeypatch, 
     request = runner.build_turn_request(SimpleNamespace(), data, cwd='/target-work', node_session_id='target', ssh=None)
     assert request.resume_id == 'source-sdk' and request.prompt == 'RESUMED'
     assert request.resume_anchor == anchor and request.cwd == '/target-work'
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_building_history_only_fork_does_not_validate_retired_model(monkeypatch, tmp_path, engine):
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None,
+                        ccmgr=None, codex=None, credential='')
+    def reject_retired_model(*_args):
+        raise EngineError("retired model", "agent_error.model_not_found_or_unavailable")
+
+    monkeypatch.setattr(runner, "resolve_model", reject_retired_model)
+    monkeypatch.setattr(runner, "_claude_options", lambda: {})
+    data = {**payload(), "engine": engine, "model": "retired", "fresh_prompt": "",
+            "builtin_tools": {"ssh": False, "docs": False, "host": False, "browser": False}}
+    kwargs = {"cwd": str(tmp_path), "node_session_id": "fork", "ssh": None}
+    with pytest.raises(EngineError, match="retired model"):
+        runner.build_turn_request(SimpleNamespace(), data, **kwargs)
+    request = runner.build_turn_request(SimpleNamespace(), data, **kwargs, history_only=True)
+    assert request.model == "retired"
 
 
 def test_snapshot_mode_matches_registered_turn_start_or_end(monkeypatch, tmp_path):
