@@ -278,13 +278,13 @@ for (const engine of ['claude', 'codex']) {
     }, '第二条消息没有发到自己的支线');
     assert.equal(await answer.filter({ visible: true }).count(), 0, '第二页签显示了第一条支线的回复');
     await save.click();
-    await side.getByText('已保存到左侧栏', { exact: true }).waitFor();
+    await side.getByText('已保存到左侧栏', { exact: true }).filter({ visible: true }).waitFor();
     await page.locator(`[data-chat-id="${secondChat.id}"]`).waitFor();
     await tabTriggers.nth(0).click();
     assert.match(await sideInput.innerText(), /右边草稿/);
 
     await save.click();
-    await side.getByText('已保存到左侧栏', { exact: true }).waitFor();
+    await side.getByText('已保存到左侧栏', { exact: true }).filter({ visible: true }).waitFor();
     const row = page.locator(`[data-chat-id="${child.id}"]`);
     await row.waitFor();
     await side.getByRole('button', { name: '关闭辅助对话', exact: true }).click();
