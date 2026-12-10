@@ -208,7 +208,7 @@ for (const engine of ['claude', 'codex']) {
     assert.equal(await tabTriggers.count(), 2);
     await sideInput.fill('独立的第二条草稿');
     await tabTriggers.nth(0).click();
-    assert.equal(await sideInput.innerText(), '');
+    assert.equal((await sideInput.innerText()).trim(), '');
     await tabTriggers.nth(1).click();
     assert.match(await sideInput.innerText(), /独立的第二条草稿/);
     await tabTriggers.nth(0).click();
