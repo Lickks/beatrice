@@ -19,18 +19,25 @@
 
 ### 服务端
 
-- 上一版服务端打包提交为 `5a3eaa393c`。本版功能截止 `dda8ea64ad`，构建提交以成品清单为准。
+- 上一版服务端打包提交为 `5a3eaa393c`。本版功能截止 `dda8ea64ad`，成品从 `656efe4be9` 构建。
 - 团队空间可连接 GitHub，数字员工对话支持辅助页签，个人机器人和团队通知支持钉钉与泛微 E10。管理端支持批量迁移账号、按节点修改账号模型分组和共享盘热更新配置。
 - 从 2.2.0 升级时停写并备份，对控制面库执行 `sql/alter-control-2.2.0-to-2.3.0.sql`，新版控制面启动后回填工位索引并标记 v15，执行节点仍为 v9。
 - 用户文档同步截止 `dda8ea64ad`。更新个人对话、个人项目、团队对话和团队项目，帮助站构建通过。配图沿用现有归档。
-- 计划产物为 `release/2.3.0/server/beatrice-release-2.3.0.tar.gz`。
+- `release/2.3.0/server/beatrice-release-2.3.0.tar.gz`（1,120,319,095 字节），SHA256 为 `18a3ad1ae0a3d21786b5c7580c009c258f0d46ea0f5a7223d2cce0e4c7509d5e`。 包内 SHA256SUMS 与节点镜像签名校验通过。节点镜像实测 Claude Code `2.1.280`、Codex `0.158.0`。
 
 ### 客户端
 
-- 上一版三平台打包提交均为 `5a3eaa393c`。本版功能截止 `dda8ea64ad`，构建提交以成品清单为准。
+- 上一版三平台打包提交均为 `5a3eaa393c`。本版功能截止 `dda8ea64ad`，成品从 `656efe4be9` 构建。
 - Solo 支持移动任务、单会话消息免打扰和个人机器人。Team 支持多页签辅助对话、GitHub 仓库连接和群通知。详见[中英文公告](docs/release/发版公告-2.3.0.json)。
-- 计划归档 Windows x64、Linux x64、macOS arm64 安装包和 Windows、macOS 热更新 ZIP。
-- 测试按候选提交运行客户端全量单测和类型检查、服务端全量单测和打包校验。按发版申请跳过端到端测试。
+- Windows x64 安装程序和内部可执行文件未签名，成品数据库迁移冒烟通过。
+  - `release/2.3.0/client/win32-x64/beatrice-2.3.0-Setup.exe`（251,671,861 字节），SHA256 为 `b0e23744143db5afb378f15acf030269d6b8f69f95c8afc6a00730621eb52785`。
+  - `release/2.3.0/client/win32-x64/beatrice-2.3.0-hotfix.zip`（326,871,716 字节），SHA256 为 `e5556f4a95d2e5bc4897d3e5bd8349f4c6410cb994be365ac13bacf4c802efb0`。
+- Linux x64 完成 DEB 与 tar.gz 打包，成品数据库迁移冒烟通过。
+  - `release/2.3.0/client/linux-x64/beatrice-2.3.0-linux-x64.tar.gz`（255,231,245 字节），SHA256 为 `88cbc80f7fece7586a464bc2ae8a6cb2466df710b0bfd5398dbefb0ba7c3dec7`。
+  - `release/2.3.0/client/linux-x64/beatrice-2.3.0-amd64.deb`（203,423,056 字节），SHA256 为 `79de562ec64fc5aea24435215af61f48f97f0fe1bf0a29349e873a6a99836bc0`。
+- macOS arm64 待可用的私有构建仓库。内网交付目录为 `D:\Beatrice-Releases\2.3.0`。
+- 客户端全量工作区测试、417 条发布工具测试和类型检查在 `656efe4be9` 通过，见 [GitLab 作业 2474](http://gitlab.bgintech.local/marcus/beatrice/-/jobs/2474)。两平台成品数据库版本为 122。
+- 服务端全量在 `1d16e8f4ce` 通过 4,714 条、跳过 7 条，通过数含普通用户及 root 补测，见 [GitLab 作业 2469](http://gitlab.bgintech.local/marcus/beatrice/-/jobs/2469)。最终提交仅调整四个客户端测试文件，沿用服务端结果。按发版申请跳过端到端测试。
 
 ## 2.2.0
 
