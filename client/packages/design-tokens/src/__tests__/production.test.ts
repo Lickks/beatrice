@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { assertFresh, buildProductionFiles } from "../generate.ts";
@@ -51,8 +52,11 @@ const bindings = readBindings(root);
 describe("DS-8 production source", () => {
   it("generates twice without fixtures, detects every stale/missing/hand-edited output, and follows a real source edit", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cindy-ds8-production-"));
+    // Let the worker report progress between CPU-bound generator invocations.
+    const generate = (workspace: string) =>
+      buildProductionFiles(workspace).finally(() => setImmediate());
     try {
-      const original = await buildProductionFiles(root);
+      const original = await generate(root);
       for (const path of [
         ...inputFiles.map((f) => `packages/design-tokens/src/${f}`),
         "packages/design-tokens/src/desktop-bindings.json",
@@ -62,8 +66,8 @@ describe("DS-8 production source", () => {
         cpSync(join(root, path), join(dir, path));
       }
       // There is deliberately no themes/__tests__/fixtures directory in this repo copy.
-      const first = await buildProductionFiles(dir),
-        second = await buildProductionFiles(dir);
+      const first = await generate(dir),
+        second = await generate(dir);
       expect(second).toEqual(first);
       assertFresh(first);
       for (const output of first) {
@@ -88,7 +92,7 @@ describe("DS-8 production source", () => {
         0.1, 0.2, 0.3,
       ];
       writeFileSync(sourcePath, JSON.stringify(source));
-      const changed = await buildProductionFiles(dir);
+      const changed = await generate(dir);
       const colors = changed.find(
         (f) => f.path === join(dir, "apps/desktop/src/renderer/themes/colors.ts"),
       )!.body;
@@ -113,7 +117,7 @@ describe("DS-8 production source", () => {
             "END GENERATED DS-8: semantic-colors",
           ),
       );
-      await expect(buildProductionFiles(dir)).rejects.toThrow(
+      await expect(generate(dir)).rejects.toThrow(
         /Reversed generated region/,
       );
       writeFileSync(docPath, doc);
@@ -124,7 +128,7 @@ describe("DS-8 production source", () => {
       const incomplete = JSON.parse(readFileSync(bindingsPath, "utf8"));
       delete incomplete.themes["default-dark.ts"];
       writeFileSync(bindingsPath, JSON.stringify(incomplete));
-      await expect(buildProductionFiles(dir)).rejects.toThrow(
+      await expect(generate(dir)).rejects.toThrow(
         /cover every builtin file/,
       );
     } finally {
