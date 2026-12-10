@@ -33,6 +33,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { STATE } from '../stateColors';
 import { matchesKeyboardEvent } from '../../../../shared/appShortcuts';
+import { usePageHistory } from '@/components/layout/PageHistory';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -820,6 +821,11 @@ const BULK = [
   { action: 'archive-completed', label: 'menu.archive_completed', icon: Archive },
 ] as const;
 
+interface InboxReturnState {
+  requestedKey: string;
+  filters: InboxFilters;
+}
+
 export function InboxPage() {
   return <InboxBody />;
 }
@@ -852,6 +858,7 @@ function InboxBody() {
   const viewerId = dataOwnerId ?? user?.id ?? null;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const { key: navKey, pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   const urlIssue = params.get('issue') ?? '';
   const viewParam = params.get('view');
@@ -881,8 +888,21 @@ function InboxBody() {
   const [snoozeMenuKey, setSnoozeMenuKey] = useState('');
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
   const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
-  const { key: navKey, pathname } = useLocation();
   const scope = `${spaceId}:${view}:${navKey}`;
+  const { snapshots } = usePageHistory();
+  const returnKey = `inbox:${scope}`;
+  const restoredSelection = useRef('');
+  // Put local selection and filters on this history entry. A fresh visit still
+  // initializes from its URL, including explicit notification deep links.
+  useLayoutEffect(() => () => {
+    if (!snapshots) return;
+    snapshots.delete(returnKey);
+    if (snapshots.size >= 100) {
+      const oldest = snapshots.keys().next().value;
+      if (oldest !== undefined) snapshots.delete(oldest);
+    }
+    snapshots.set(returnKey, { requestedKey, filters } satisfies InboxReturnState);
+  }, [snapshots, returnKey, requestedKey, filters]);
   const undoScope = `${viewerId}:${scope}`;
   const currentUndoScope = useRef(undoScope);
   useLayoutEffect(() => { currentUndoScope.current = undoScope; }, [undoScope]);
@@ -893,13 +913,16 @@ function InboxBody() {
       preserveTabNavigation.current = false;
       return;
     }
-    setRequestedKey(urlIssue);
+    const saved = snapshots?.get(returnKey) as InboxReturnState | undefined;
+    restoredSelection.current = saved?.requestedKey ?? '';
+    setRequestedKey(saved?.requestedKey ?? urlIssue);
+    if (saved) setFilters(saved.filters);
     setChosenLanding(null);
     setSnoozeMenuKey('');
     setRetained(null);
     undoLatest.current = null;
     setUndoItem(null);
-  }, [spaceId, urlIssue, navKey, viewerId]);
+  }, [snapshots, returnKey, urlIssue, viewerId]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -1043,11 +1066,13 @@ function InboxBody() {
   const selectedIndex = shown ? visible.findIndex((i) => groupKey(i) === shownKey) : -1;
   useEffect(() => {
     if (!shownKey || !loaded) return;
+    if (shownKey === restoredSelection.current && !chosenLanding) return;
+    restoredSelection.current = '';
     const row = listRef.current?.querySelector('[data-testid="inbox-row"][aria-current="true"]');
     if (row) row.scrollIntoView({ block: 'nearest' });
     else if (selectedIndex >= 0) virtuosoRef.current?.scrollToIndex({ index: selectedIndex, align: 'center' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在选中 / 加载好 / 版式变化时滚，行序变动不重滚
-  }, [shownKey, loaded, detailOnly, selectedIndex >= 0]);
+  }, [shownKey, loaded, detailOnly, chosenLanding, selectedIndex >= 0]);
 
   const run = useCallback(async (path: string, errorKey: string) => {
     try {

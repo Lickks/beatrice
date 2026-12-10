@@ -1,7 +1,7 @@
 // Modified by the Beatrice project.
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 /**
- * ChromeActions — 浮动 chrome 按钮簇（折叠/展开 Sidebar + 菜单）
+ * ChromeActions — 浮动 chrome 按钮簇（侧栏、菜单、后退、前进）
  * ---------------------------------------------------------------------------
  * 为什么是浮层：按钮簇浮在 Sidebar 顶行 / ContentHeader 之上,不随侧栏
  * 折叠/展开/peek 重建或被裁切,是唯一一份常驻实例。
@@ -14,7 +14,7 @@ import { useMacFullscreen } from '@/hooks/useMacFullscreen';
  *   触发钮(折叠按钮)因此有稳定的触发区域。唯一的位移是 mac 进出全屏
  *   （78 ↔ 8）,保留 250ms 过渡与红绿灯出现/消失同步。
  *
- * 顺序：折叠按钮在左（紧贴红绿灯,对齐 Codex）,菜单（三横杠）在其右。
+ * 顺序：折叠按钮在左（紧贴红绿灯,对齐 Codex）,菜单（三横杠）在其右，随后是页面历史。
  *
  * 尺寸：按钮 h-7 w-7(28px)+ 图标 15 + rounded-md —— 与折叠态标题行的
  * 「…」按钮(SessionContentHeader,h-7 w-7 / Ellipsis 15 / rounded-md)同一
@@ -34,14 +34,30 @@ import { useMacFullscreen } from '@/hooks/useMacFullscreen';
  * 用 transform 平移后按钮视觉位置和 no-drag 挖洞错位，点击会变成拖拽窗口。
  */
 
-import { PanelLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
 import { MenuButton } from '@/components/title-bar/MenuButton';
 import { cn } from '@/lib/utils';
 
 import type { SidebarPeekTriggerProps } from '@/hooks/useSidebarPeek';
+import { usePageHistory } from './PageHistory';
 import { CHROME_ACTIONS_GEOMETRY } from './chromeActionsGeometry';
+
+const TEAM_PAGE_LABELS: Readonly<Record<string, string>> = {
+  inbox: 'nav.inbox',
+  'my-issues': 'nav.myIssues',
+  chat: 'nav.chat',
+  goals: 'nav.goals',
+  issues: 'nav.issues',
+  projects: 'nav.projects',
+  autopilots: 'nav.autopilots',
+  employees: 'nav.employees',
+  squads: 'nav.squads',
+  skills: 'nav.skills',
+  usage: 'nav.usage',
+};
 
 interface ChromeActionsProps {
   isSidebarCollapsed: boolean;
@@ -59,6 +75,18 @@ export function ChromeActions({
   peekTriggerProps,
 }: ChromeActionsProps) {
   const { t } = useTranslation();
+  const { t: team } = useTranslation('team');
+  const { back, forward } = usePageHistory();
+  const backPath = back?.path.split(/[?#]/, 1)[0];
+  let backLabel = t('titleBar.pageHistory.back');
+  if (backPath === '/cc-agent' || backPath === '/cc-agent/new') {
+    backLabel = t('titleBar.pageHistory.backToHome');
+  } else if (backPath?.startsWith('/cc-agent/')) {
+    backLabel = t('titleBar.pageHistory.backToSession');
+  } else if (backPath?.startsWith('/team/')) {
+    const page = TEAM_PAGE_LABELS[backPath.split('/')[3]];
+    if (page) backLabel = t('titleBar.pageHistory.backToPage', { page: team(page) });
+  }
   const isMac = window.electronAPI?.platform === 'darwin';
 
   // 钉死左上角:mac 非全屏让位红绿灯(78),其余 8。不随侧栏状态变化。
@@ -93,6 +121,26 @@ export function ChromeActions({
         <PanelLeft size={15} />
       </button>
       <MenuButton />
+      <ChromeIconButton
+        aria-label={backLabel}
+        className="disabled:opacity-40"
+        disabled={!back}
+        disabledTooltip={t('titleBar.pageHistory.noBack')}
+        tooltipSide="bottom"
+        onClick={back?.go}
+      >
+        <ArrowLeft size={15} />
+      </ChromeIconButton>
+      <ChromeIconButton
+        aria-label={t('titleBar.pageHistory.forward')}
+        className="disabled:opacity-40"
+        disabled={!forward}
+        disabledTooltip={t('titleBar.pageHistory.noForward')}
+        tooltipSide="bottom"
+        onClick={forward?.go}
+      >
+        <ArrowRight size={15} />
+      </ChromeIconButton>
     </div>
   );
 }

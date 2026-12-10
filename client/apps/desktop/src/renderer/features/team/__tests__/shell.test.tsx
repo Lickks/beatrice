@@ -616,7 +616,7 @@ describe('TeamLayout', () => {
     // 收起后顶栏留一个只有头像的切换器（侧栏里那个 aria-hidden 了），页面标题行多让出它的宽度
     const compact = screen.getByRole('button', { name: 'switcher.label' });
     await waitFor(() => expect(compact.textContent).toBe('C'));
-    expect(document.querySelector('main')!.style.getPropertyValue('--team-chrome-inset')).toBe('100px');
+    expect(document.querySelector('main')!.style.getPropertyValue('--team-chrome-inset')).toBe('164px');
     expect(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }));
     expect(nav()).toBeTruthy();

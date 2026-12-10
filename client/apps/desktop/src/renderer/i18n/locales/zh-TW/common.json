@@ -8791,6 +8791,15 @@
     }
   },
   "titleBar": {
+    "pageHistory": {
+      "back": "返回",
+      "forward": "前進",
+      "backToHome": "返回首頁",
+      "backToSession": "返回個人會話",
+      "backToPage": "返回{{page}}",
+      "noBack": "沒有上一頁",
+      "noForward": "沒有下一頁"
+    },
     "closeConfirm": {
       "confirm": "離開",
       "cancel": "取消",

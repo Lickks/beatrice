@@ -56,8 +56,8 @@ export const LIST_ROW_DOT_SLOT = 'inline-flex size-4 shrink-0 items-center justi
 /** 状态点本身：8px 圆点，颜色由调用处给 */
 export const LIST_ROW_DOT = 'size-2 rounded-full';
 
-/** 列表栏标题行：46px，底部分隔线；左边距见 LIST_PANE_HEADER_STYLE */
-export const LIST_PANE_HEADER = 'flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2';
+/** 列表栏标题行：46px，底部分隔线 */
+export const LIST_PANE_HEADER = 'flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pl-4 pr-2';
 
 /**
  * 列表滚动区：左内边距 8px，右侧常驻预留 8px 细滚动条位（team-list-scroll，globals.css），
@@ -65,8 +65,8 @@ export const LIST_PANE_HEADER = 'flex h-[46px] shrink-0 items-center gap-1 borde
  */
 export const LIST_PANE_SCROLL = 'team-list-scroll min-h-0 flex-1 overflow-y-auto pl-2';
 
-/** 标题行左边距：团队导航收起时左上角浮着侧栏 / 菜单按钮，标题往右让位 */
-export const LIST_PANE_HEADER_STYLE = { paddingLeft: 'calc(1rem + var(--team-chrome-inset, 0px))' } as const;
+/** 主导航收起时，窄列表的工具栏放在窗口按钮下方，保留筛选和菜单的操作空间。 */
+export const LIST_PANE_HEADER_STYLE = { marginTop: 'var(--team-list-toolbar-top, 0px)' } as const;
 
 /** 选中：浅色底 + 内阴影描边；未选中：悬停时浅色底 */
 export function listRowState(selected: boolean): string {

@@ -5054,6 +5054,15 @@
     "unclassified": "Unclassified"
   },
   "titleBar": {
+    "pageHistory": {
+      "back": "Go back",
+      "forward": "Go forward",
+      "backToHome": "Back to home",
+      "backToSession": "Back to personal conversation",
+      "backToPage": "Back to {{page}}",
+      "noBack": "No previous page",
+      "noForward": "No next page"
+    },
     "menu": "Menu",
     "minimize": "Minimize",
     "maximize": "Maximize",

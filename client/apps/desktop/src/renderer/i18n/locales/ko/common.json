@@ -5050,6 +5050,15 @@
     "unclassified": "미분류"
   },
   "titleBar": {
+    "pageHistory": {
+      "back": "뒤로",
+      "forward": "앞으로",
+      "backToHome": "홈으로 돌아가기",
+      "backToSession": "개인 대화로 돌아가기",
+      "backToPage": "{{page}}(으)로 돌아가기",
+      "noBack": "이전 페이지가 없습니다",
+      "noForward": "다음 페이지가 없습니다"
+    },
     "menu": "메뉴",
     "minimize": "최소화",
     "maximize": "최대화",

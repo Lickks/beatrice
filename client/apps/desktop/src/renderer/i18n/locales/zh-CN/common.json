@@ -5051,6 +5051,15 @@
     "unclassified": "未分类"
   },
   "titleBar": {
+    "pageHistory": {
+      "back": "后退",
+      "forward": "前进",
+      "backToHome": "返回首页",
+      "backToSession": "返回个人会话",
+      "backToPage": "返回{{page}}",
+      "noBack": "没有上一页",
+      "noForward": "没有下一页"
+    },
     "menu": "菜单",
     "minimize": "最小化",
     "maximize": "最大化",

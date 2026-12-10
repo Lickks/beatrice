@@ -8,6 +8,7 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { getAppShortcutDefinition, type AppShortcutId } from '../../../shared/appShortcuts';
+import { usePageHistory } from '@/components/layout/PageHistory';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 
 import { useTeamChatDestination } from './chat/chatNavigation';
@@ -59,8 +60,9 @@ export function useTeamGlobalShortcuts(spaceId: string): void {
   const chatDestination = useTeamChatDestination(spaceId);
   const { enabled: floatingChatEnabled } = useFloatingChatState();
 
-  useTeamShortcut('team-go-back', () => navigate(-1));
-  useTeamShortcut('team-go-forward', () => navigate(1));
+  const { back, forward } = usePageHistory();
+  useTeamShortcut('team-go-back', back?.go ?? null);
+  useTeamShortcut('team-go-forward', forward?.go ?? null);
   useTeamShortcut('team-toggle-chat', () => {
     if (isAskDockOpen()) document.querySelector<HTMLButtonElement>('[data-team-ask-employee]')?.click();
     else if (canToggleFloatingChat(pathname, chatPath)) toggleFloatingChat();

@@ -1,6 +1,7 @@
 // Modified by the Beatrice project.
 import { createHashRouter, Navigate } from 'react-router-dom';
 
+import { PageHistoryProvider } from '@/components/layout/PageHistory';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { SidebarWindowLayout } from '@/components/layout/SidebarWindowLayout';
@@ -27,6 +28,14 @@ import { GhostPluginPage } from '@/features/plugin/GhostPluginPage';
 import { AwbClaudePluginPage } from '@/features/plugin/AwbClaudePluginPage';
 import { ModeIndexRedirect, teamOnboardingRoute, teamRoute } from '@/features/team/routes';
 import { isAwbProductModeEnabled } from '../shared/awbProductMode';
+
+function AppPageHistory() {
+  return (
+    <PageHistoryProvider subscribe={router.subscribe}>
+      <LocalDbGate />
+    </PageHistoryProvider>
+  );
+}
 
 /**
  * 三层路由架构：
@@ -62,7 +71,7 @@ export const router = createHashRouter([
     children: [
       {
         // 主功能区入口 —— 经过 LocalDbGate（localDb 就绪）才能进
-        element: <LocalDbGate />,
+        element: <AppPageHistory />,
         children: [
           // 右侧栏独立子窗口(?sidebarWindow=1)的根路由 —— 与 MainLayout 平级,
           // 只挂 SidebarWindowLayout(50px chrome + RightSidebarShell),不挂完整壳。

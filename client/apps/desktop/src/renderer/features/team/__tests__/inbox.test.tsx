@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PageHistoryProvider } from '@/components/layout/PageHistory';
 import { teamQueryClient } from '../query/client';
 import { inboxKeys, inboxListKeys, issueListKeys } from '../query/queries';
 import { SubscribeProjectButton } from '../inbox/SubscribeProjectButton';
@@ -262,6 +263,36 @@ describe('InboxPage', () => {
         </MemoryRouter>
       </TeamQueryProvider>,
     );
+
+  it('keeps the selected notification and list position when returning after a different team page', async () => {
+    api.get.mockResolvedValue([
+      item({ issue_title: 'First notification', read: true }),
+      item({ id: 'n2', issue_id: 'i2', issue_title: 'Second notification', read: true }),
+    ]);
+    function Layout() {
+      return <PageHistoryProvider subscribe={router.subscribe}><Outlet /></PageHistoryProvider>;
+    }
+    const router = createMemoryRouter([{
+      element: <Layout />,
+      children: [
+        { path: '/team/s1/inbox/*', element: <InboxPage /> },
+        { path: '/team/s1/projects', element: <p>Projects</p> },
+      ],
+    }], { initialEntries: ['/team/s1/inbox'] });
+    render(<RouterProvider router={router} />);
+    const [, notification] = await liveRows();
+    fireEvent.click(notification);
+    await waitFor(() => expect(notification.getAttribute('aria-current')).toBe('true'));
+    const list = notification.closest<HTMLElement>('.team-list-scroll')!;
+    list.scrollTop = 42;
+    fireEvent.scroll(list);
+    await act(async () => router.navigate('/team/s1/projects'));
+    await screen.findByText('Projects');
+    await act(async () => router.navigate(-1));
+    const [, restored] = await liveRows();
+    await waitFor(() => expect(restored.getAttribute('aria-current')).toBe('true'));
+    expect(restored.closest<HTMLElement>('.team-list-scroll')?.scrollTop).toBe(42);
+  });
 
   it('preloads only the notification the cursor stays on, then reuses those reads on open', async () => {
     const rows = [
