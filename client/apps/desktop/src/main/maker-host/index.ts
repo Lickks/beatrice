@@ -573,7 +573,7 @@ let _codexCredentialChangeGuard: CodexLocalCredentialChangeGuard | null = null;
 
 /**
  * 本地 Codex 会话加入 shared host 前的回调(maker-ipc 注入,见
- * DeferredCodexRestartService.flushBeforeLocalCodexSessionStart):延迟记忆重启
+ * DeferredCodexRestartService.applyWhenIdle):延迟记忆重启
  * pending 时先尝试兑现,让新会话直接在新状态的 fresh host 上起跑。依赖方向:
  * maker-ipc → maker-host,故用 setter 注入而非反向 import。回调自身不抛错、
  * busy 时立即返回,不会卡住会话创建。

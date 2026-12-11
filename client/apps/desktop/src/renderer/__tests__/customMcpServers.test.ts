@@ -25,12 +25,12 @@ it('reports the refresh after the token is saved, rather than the earlier config
   store.mockImplementation(async () => { expect(maker.refreshCustomMcpCodex).not.toHaveBeenCalled(); return true; });
   expect((await createCustomMcpServer(config, 'test-token')).codexMcpRefreshed).toBe(false);
   expect(store).toHaveBeenCalledOnce();
-  expect(maker.refreshCustomMcpCodex).toHaveBeenCalledOnce();
+  expect(maker.refreshCustomMcpCodex).toHaveBeenCalledExactlyOnceWith('add');
 });
 it('refreshes after explicitly clearing a token and returns deferred status', async () => {
   expect((await updateCustomMcpServer(config, '', true)).codexMcpRefreshed).toBe(false);
   expect(remove).toHaveBeenCalledOnce();
-  expect(maker.refreshCustomMcpCodex).toHaveBeenCalledOnce();
+  expect(maker.refreshCustomMcpCodex).toHaveBeenCalledExactlyOnceWith('modify');
 });
 it('retains the save result when credentials were not changed', async () => {
   expect((await updateCustomMcpServer(config, '', false)).codexMcpRefreshed).toBe(true);

@@ -11,7 +11,7 @@ describe('custom MCP change boundary', () => {
       broadcastChanged: () => { order.push('broadcast'); },
       invalidateCodex: async () => { order.push('invalidate'); return { codexMcpRefreshed: false }; },
     });
-    expect(await applyCustomMcpChanges()).toEqual({ codexMcpRefreshed: false });
+    expect(await applyCustomMcpChanges('add')).toEqual({ codexMcpRefreshed: false });
     expect(order).toEqual(['refresh', 'broadcast', 'invalidate']);
   });
 });

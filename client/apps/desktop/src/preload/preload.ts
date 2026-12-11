@@ -5782,8 +5782,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deleteCustomMcpServer: (mcpId: string): Promise<{ ok: true; codexMcpRefreshed: boolean }> =>
       ipcRenderer.invoke('maker:mcp:custom:delete', mcpId),
     /** token-only 后置刷新：safeStorage write/remove 完成后调用，消除竞态窗口。 */
-    refreshCustomMcpCodex: (): Promise<{ ok: true; codexMcpRefreshed: boolean }> =>
-      ipcRenderer.invoke('maker:mcp:custom:refresh'),
+    refreshCustomMcpCodex: (kind: import('../shared/customMcp').CustomMcpChangeKind): Promise<{ ok: true; codexMcpRefreshed: boolean }> =>
+      ipcRenderer.invoke('maker:mcp:custom:refresh', kind),
     /** 自定义 MCP 变更广播订阅（返回 off）。 */
     onMcpChanged: fanOutMakerMcpChanged,
     onMyIssuesChanged: fanOutMakerMyIssuesChanged,

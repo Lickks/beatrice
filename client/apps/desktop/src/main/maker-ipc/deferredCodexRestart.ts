@@ -18,12 +18,13 @@ import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-
  *     仍有参与重启的 Codex 会话在 turn 内 → 静默保留 pending,等下一个边界;
  *     全部空闲 → 先执行登记的 applyRuntime(native setMemory 热推,此刻无
  *     in-flight turn 可打扰),再 restartCodexAfterAuthModeChange(关会话 +
- *     dispose host,下一次发送按新设置重建),最后 onApplied 唤醒被 pending 门
+ *     dispose host,下一次发送按新设置重建),最后 onQueueReleased 唤醒被 pending 门
  *     挡住的输入队列。
- *   排队门:pending 期间参与重启的 Codex live 会话的输入队列被 coordinator 的
+ *   排队门:需要等待配置生效时，参与重启的 Codex live 会话输入队列被 coordinator 的
  *     hasPendingCredentialSwitch 谓词(register.ts 扩展)挡住 —— 否则排队消息
  *     会在旧 host 上接续开新 turn,重启被无限顺延(review P1 2026-07-23)。
- *     未 spawn 的会话不挡:fresh spawn 本来就读新设置。
+ *     未 spawn 的会话不挡:fresh spawn 本来就读新设置。新增 MCP 时旧配置仍可用，
+ *     等待空闲期间继续派发，仅在执行重启时暂停。
  *   自愈兜底:stop/interrupt 可能只发 status idle 不发 done/error,事件路径
  *   不触发 —— 周期定时器重试,杜绝「事件丢失 → 永不生效」。
  *
@@ -47,11 +48,11 @@ export interface DeferredCodexRestartDeps {
   hasBusyLocalCodexSession: () => boolean;
   /**
    * 兑现前采集当前参与重启的 Codex live 会话 id —— restart 会把它们全部关闭,收口后
-   * 通过 onApplied 逐个唤醒(它们的输入队列此前被 pending 门挡着,漏唤 = 冻结)。
+   * 通过 onQueueReleased 逐个唤醒(它们的输入队列此前被 pending 门挡着,漏唤 = 冻结)。
    */
   listLocalCodexSessionIds: () => string[];
-  /** 兑现成功后回调:唤醒被 pending 门挡住的会话输入队列。 */
-  onApplied?: (sessionIds: string[]) => void;
+  /** 派发恢复时唤醒受影响的会话队列。 */
+  onQueueReleased?: (sessionIds: string[]) => void;
   /** 自愈兜底重试间隔覆写(测试用)。 */
   retryDelayMs?: number;
   logger?: {
@@ -62,6 +63,10 @@ export interface DeferredCodexRestartDeps {
 
 export class DeferredCodexRestartService {
   private pending = false;
+  private blockInputWhilePending = false;
+  private restartInFlight: Promise<void> | null = null;
+  private requestVersion = 0;
+  private readonly sessionsToWake = new Set<string>();
   /** 兑现时机才执行的 runtime 变更(native setMemory 热推);最后一次登记生效。 */
   private pendingApplyRuntime: (() => Promise<void>) | null = null;
   /** 兑现串行化:turn done/error 双事件可能背靠背触发。 */
@@ -81,13 +86,23 @@ export class DeferredCodexRestartService {
     return this.pending;
   }
 
+  blocksInput(): boolean {
+    return this.pending && (this.blockInputWhilePending || this.restartInFlight !== null);
+  }
+
   /**
    * 登记一次延迟重启;已有 pending 时合并(重启是全局动作,一次兑现覆盖所有
    * 登记),applyRuntime 覆盖为最新(设置本身 last-write-wins)。
    */
-  schedule(reason: string, applyRuntime?: () => Promise<void>): void {
+  schedule(
+    reason: string,
+    applyRuntime?: () => Promise<void>,
+    options?: { blockInput: boolean },
+  ): void {
     const alreadyPending = this.pending;
     this.pending = true;
+    this.requestVersion += 1;
+    this.blockInputWhilePending ||= options?.blockInput !== false;
     // applyRuntime === undefined 表示「本域没有 runtime 工作」:**保留**已登记的
     // 回调而非清空 —— 跨设置域的调用方(子代理 spawn 配置)据此原子接续 Memory 域
     // 排队中的 native 同步/bridge 收敛工作;调用方侧 peek-then-schedule 会被自身
@@ -131,7 +146,12 @@ export class DeferredCodexRestartService {
    * (残余窗口:该新会话在旧 native 状态的 host 上运行,直至兑现后被关闭重建,
    * 见模块注释)。串行化冲突(别的边界正在兑现)同样放行,不让会话创建卡等。
    */
-  async flushBeforeLocalCodexSessionStart(): Promise<void> {
+  async applyWhenIdle(): Promise<void> {
+    // A fresh session must not read the old bridge once its teardown starts.
+    if (this.restartInFlight) {
+      await this.restartInFlight.catch(() => undefined);
+      return;
+    }
     if (!this.pending) return;
     await this.tryApply();
   }
@@ -144,6 +164,8 @@ export class DeferredCodexRestartService {
     this.generation += 1;
     this.clearRetry();
     this.pending = false;
+    this.blockInputWhilePending = false;
+    this.sessionsToWake.clear();
     this.pendingApplyRuntime = null;
   }
 
@@ -154,11 +176,12 @@ export class DeferredCodexRestartService {
    * 2026-07-23)。无 pending 时为空;facade 边界窗口抛错按空处理。
    */
   listGatedSessionIds(): string[] {
-    if (!this.pending) return [];
+    if (!this.blocksInput()) return [];
+    const ids = [...this.sessionsToWake];
     try {
-      return this.deps.listLocalCodexSessionIds();
+      return [...new Set([...ids, ...this.deps.listLocalCodexSessionIds()])];
     } catch {
-      return [];
+      return ids;
     }
   }
 
@@ -188,32 +211,24 @@ export class DeferredCodexRestartService {
         }
         if (gen !== this.generation) return;
       }
-      const sessionIds = this.deps.listLocalCodexSessionIds();
-      await this.deps.restart();
+      const version = this.requestVersion;
+      for (const id of this.deps.listLocalCodexSessionIds()) this.sessionsToWake.add(id);
+      this.restartInFlight = Promise.resolve().then(() => this.deps.restart());
+      await this.restartInFlight;
       if (gen !== this.generation) {
         // clear 与 restart 的 await 竞态:restart 副作用已发生(TOCTOU 无法避免,
         // owner 边界窗口内 facade 会抛、真正跨 owner 的 restart 到不了这里),
         // 但状态收口与唤醒都属于旧代,不再执行。
         return;
       }
-      if (this.pendingApplyRuntime) {
-        // restart await 期间又有新登记:重启已带最新 persist 值,但新登记的
-        // runtime 尚未应用 —— 本轮不收口(pending 保持,兜底定时器仍在),
-        // 下一边界把新 runtime 应用后再重启一次收口。
-        return;
-      }
+      // A setting saved during restart may have missed the runtime snapshot.
+      if (version !== this.requestVersion) return;
       this.pending = false;
+      this.blockInputWhilePending = false;
       this.clearRetry();
       this.deps.logger?.info('deferred codex restart applied', {
-        wokenSessions: sessionIds.length,
+        wokenSessions: this.sessionsToWake.size,
       });
-      try {
-        this.deps.onApplied?.(sessionIds);
-      } catch (err) {
-        this.deps.logger?.warn('deferred codex restart: onApplied hook failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
     } catch (err) {
       // busy:settle 与新 turn start 的竞态,静默保留 pending 等下一个边界。
       // 其它失败(close/dispose 异常 / owner 边界窗口):同样保留 pending 交给
@@ -224,7 +239,19 @@ export class DeferredCodexRestartService {
         });
       }
     } finally {
+      this.restartInFlight = null;
       this.applying = false;
+      if (gen === this.generation && !this.blocksInput() && this.sessionsToWake.size > 0) {
+        const sessionIds = [...this.sessionsToWake];
+        this.sessionsToWake.clear();
+        try {
+          this.deps.onQueueReleased?.(sessionIds);
+        } catch (err) {
+          this.deps.logger?.warn('deferred codex restart: queue wake failed', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
     }
   }
 

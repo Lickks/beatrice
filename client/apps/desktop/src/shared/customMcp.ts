@@ -38,6 +38,8 @@ export interface CustomMcpConfig {
   env?: Record<string, string>;
 }
 
+export type CustomMcpChangeKind = 'add' | 'modify';
+
 /** Whether new Codex sessions can already use the saved snapshot. */
 export interface CustomMcpChangeResult {
   codexMcpRefreshed: boolean;

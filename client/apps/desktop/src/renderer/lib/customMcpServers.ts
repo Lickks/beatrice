@@ -59,7 +59,7 @@ export async function createCustomMcpServer(
   // 第二次 invalidateCodex：消除「配置 IPC 完成→token 落盘」之间的竞态窗口——
   // 若 Codex 在该窗口内重建环境，会读到写入前的旧/空 token；token 落盘后再失效一次，
   // 返回本次刷新状态，忙碌时由 main 登记延后处理。
-  return window.electronAPI.maker.refreshCustomMcpCodex();
+  return window.electronAPI.maker.refreshCustomMcpCodex('add');
 }
 
 /**
@@ -96,7 +96,7 @@ export async function updateCustomMcpServer(
   }
   // 仅 token 实际发生变化时才触发第二次 invalidateCodex，消除竞态窗口（同 create 路径）。
   if (tokenChanged) {
-    result = await window.electronAPI.maker.refreshCustomMcpCodex();
+    result = await window.electronAPI.maker.refreshCustomMcpCodex('modify');
   }
   return result;
 }

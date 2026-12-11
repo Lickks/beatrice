@@ -88,7 +88,7 @@ describe('mcp:custom:* CRUD handlers', () => {
     const res = await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_CREATE, validConfig);
     expect(res).toEqual({ ok: true, codexMcpRefreshed: true });
     expect(await listCustomMcpServers()).toHaveLength(1);
-    expect(deps.applyChanges).toHaveBeenCalledOnce();
+    expect(deps.applyChanges).toHaveBeenCalledExactlyOnceWith('add');
     // Codex 侧失效:让新 codex 会话按新 MCP 配置重 spawn。
   });
 
@@ -101,7 +101,7 @@ describe('mcp:custom:* CRUD handlers', () => {
       ok: true, codexMcpRefreshed: false,
     });
     expect(await listCustomMcpServers()).toHaveLength(1);
-    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_REFRESH)).resolves.toEqual({
+    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_REFRESH, 'add')).resolves.toEqual({
       ok: true, codexMcpRefreshed: false,
     });
   });

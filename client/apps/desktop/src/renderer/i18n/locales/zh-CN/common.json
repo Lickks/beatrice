@@ -4331,7 +4331,7 @@
         "argsTooLong": "参数最多 64 行，每行最长 4000 字符"
       },
       "toast": {
-        "deferred": "已保存，Codex 刷新已排队，当前任务结束后自动生效",
+        "deferred": "已保存，Codex 空闲后自动加载",
         "created": "MCP 服务器已添加",
         "updated": "MCP 服务器已更新",
         "deleted": "MCP 服务器已删除",

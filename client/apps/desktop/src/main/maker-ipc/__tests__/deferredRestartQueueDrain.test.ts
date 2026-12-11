@@ -5,7 +5,7 @@
  * Issue 形态:全局 Codex 凭证/运行时变更被延期,已有会话里的后续消息进入
  * 持久化输入队列,但延期重启兑现、报告"唤醒 N 个会话"之后,消息既没落
  * `messages` 也没产生第二次派发 —— 静默滞留。此前 service 与 coordinator
- * 只各自有单元测试,唤醒链路(register 的 onApplied → wakeSession 接线、
+ * 只各自有单元测试,唤醒链路(register 的 onQueueReleased → wakeSession 接线、
  * hasPendingCredentialSwitch 的 isPending 联动)从未被串起来测过;drain 被
  * gate 挡住时也零日志,断点无从定位。
  *
@@ -28,8 +28,9 @@ import type {
 } from '../agent-input-coordinator.js';
 import { DeferredCodexRestartService } from '../deferredCodexRestart.js';
 import {
-  createDeferredRestartAppliedWake,
+  createDeferredRestartQueueWake,
   createDeferredRestartQueueGate,
+  DEFERRED_RESTART_WAKE_REASON,
 } from '../deferredRestartQueueWiring.js';
 import type {
   AgentInputProjection,
@@ -143,7 +144,7 @@ function sendSuccess(source = 'test'): AgentInputSendResult {
 
 /**
  * 真实 coordinator + 真实 DeferredCodexRestartService 的接线 harness。
- * gate 谓词与 onApplied 唤醒**直接复用生产接线工厂**
+ * gate 谓词与 onQueueReleased 唤醒**直接复用生产接线工厂**
  * (deferredRestartQueueWiring.ts,register.ts 同款 —— 不再照抄形状自行重
  * 实现,谓词/唤醒逻辑改变时本回归同步失败;register 侧确实经由工厂接线由
  * 下方源码断言锁住);restart 的实现由用例注入(默认模拟 register 的 close
@@ -151,8 +152,10 @@ function sendSuccess(source = 'test'): AgentInputSendResult {
  */
 function createRestartHarness(session = { remoteHostId: null as string | null, workDir: '/repo' }) {
   let running = false;
+  let live = true;
   let busyOtherSession = false;
   const projections: AgentInputProjection[] = [];
+  let screenUserMessage: AgentInputCoordinatorDeps['screenUserMessage'];
   let loadQueueSnapshot: ((sessionId: string) => Promise<AgentInputQueuedMessage[]>) | null = null;
 
   const sendToAgent = vi.fn<AgentInputCoordinatorDeps['sendToAgent']>(
@@ -172,9 +175,9 @@ function createRestartHarness(session = { remoteHostId: null as string | null, w
     restart: async () => {
       await restartImpl();
     },
-    hasBusyLocalCodexSession: () => busyOtherSession,
+    hasBusyLocalCodexSession: () => busyOtherSession || (live && coordinator.hasActiveTurnForRewind(SID)),
     listLocalCodexSessionIds: () => [SID],
-    onApplied: createDeferredRestartAppliedWake({
+    onQueueReleased: createDeferredRestartQueueWake({
       wakeSession: (sessionId, reason) => coordinator.wakeSession(sessionId, reason),
     }),
     retryDelayMs: 60_000,
@@ -191,6 +194,7 @@ function createRestartHarness(session = { remoteHostId: null as string | null, w
 
   coordinator = new AgentInputCoordinator({
     sendToAgent,
+    screenUserMessage: (...args) => screenUserMessage?.(...args) ?? Promise.resolve({ action: 'allow' }),
     steerToAgent: vi.fn(async () => {}),
     abortSession: vi.fn(async () => {}),
     isTurnRunning: () => running,
@@ -201,8 +205,8 @@ function createRestartHarness(session = { remoteHostId: null as string | null, w
     hasAssistantProgressAfter: () => Promise.resolve(false),
     hasPendingCredentialSwitch: createDeferredRestartQueueGate({
       hasPendingCredentialSwitchEntry: () => false,
-      isDeferredRestartPending: () => service.isPending(),
-      listActiveSessions: () => [{ id: SID, agentKind: 'codex', ...session }],
+      doesDeferredRestartBlockInput: () => service.blocksInput(),
+      listActiveSessions: () => live ? [{ id: SID, agentKind: 'codex', ...session }] : [],
     }),
     emitProjection: (projection) => {
       projections.push(projection);
@@ -220,11 +224,17 @@ function createRestartHarness(session = { remoteHostId: null as string | null, w
     sendToAgent,
     persistQueueSnapshot,
     projections,
+    setLive(value: boolean) {
+      live = value;
+    },
     setRunning(value: boolean) {
       running = value;
     },
     setBusyOtherSession(value: boolean) {
       busyOtherSession = value;
+    },
+    setScreenUserMessage(fn: AgentInputCoordinatorDeps['screenUserMessage']) {
+      screenUserMessage = fn;
     },
     setRestartImpl(fn: () => Promise<void>) {
       restartImpl = fn;
@@ -283,7 +293,7 @@ describe('deferred Codex restart × input queue drain (#2506)', () => {
       drainBlockedLogs().some((meta) => meta.gate === 'credential-switch-gate'),
     ).toBe(true);
 
-    // 挡路会话结束 → 延期重启兑现:关旧 Session → 清 pending 门 → onApplied 唤醒。
+    // 挡路会话结束 → 延期重启兑现:关旧 Session → 清 pending 门 → onQueueReleased 唤醒。
     h.setBusyOtherSession(false);
     h.service.onSessionSettled();
     await flush();
@@ -307,7 +317,7 @@ describe('deferred Codex restart × input queue drain (#2506)', () => {
 
     // 恢复读取挂起中,wake 恰好到达(如延期重启在 app 启动恢复窗口内兑现)。
     const restoring = h.coordinator.ensureQueueRestored(h.SID);
-    h.coordinator.wakeSession(h.SID, 'deferred-codex-restart-applied');
+    h.coordinator.wakeSession(h.SID, DEFERRED_RESTART_WAKE_REASON);
     await flush();
     expect(h.sendToAgent).not.toHaveBeenCalled();
     expect(
@@ -323,7 +333,7 @@ describe('deferred Codex restart × input queue drain (#2506)', () => {
 
     // 迟到的二次 wake 不越过暂停态,且必须留下 gate 诊断而不是静默无痕。
     mocks.logger.debug.mockClear();
-    h.coordinator.wakeSession(h.SID, 'deferred-codex-restart-applied');
+    h.coordinator.wakeSession(h.SID, DEFERRED_RESTART_WAKE_REASON);
     await flush();
     expect(h.sendToAgent).not.toHaveBeenCalled();
     expect(
@@ -361,14 +371,14 @@ describe('deferred Codex restart × input queue drain (#2506)', () => {
     // cancelScheduledDrain 会作废这次 wake —— 单靠这一次 wake 消息就永久滞留。
     h.setBusyOtherSession(false);
     h.service.clear();
-    h.coordinator.wakeSession(h.SID, 'deferred-codex-restart-applied');
+    h.coordinator.wakeSession(h.SID, DEFERRED_RESTART_WAKE_REASON);
     h.coordinator.onSessionClosed(h.SID);
     await flush();
     expect(h.sendToAgent).not.toHaveBeenCalled();
 
-    // register 接线的正确性前提正在于此:onApplied 严格发生在 restart(全部
+    // register 接线的正确性前提正在于此:onQueueReleased 严格发生在 restart(全部
     // close)之后,wake 不会落进 close 窗口。补一次 close 之后的 wake 即派发。
-    h.coordinator.wakeSession(h.SID, 'deferred-codex-restart-applied');
+    h.coordinator.wakeSession(h.SID, DEFERRED_RESTART_WAKE_REASON);
     await flush();
     expect(h.sendToAgent).toHaveBeenCalledTimes(1);
     expect(mocks.createMessage).toHaveBeenCalledTimes(1);
@@ -388,7 +398,7 @@ describe('deferred Codex restart × input queue drain (#2506)', () => {
     h.service.onSessionSettled();
     await flush();
     h.coordinator.wakeSession(h.SID, 'deferred-codex-restart-superseded');
-    h.coordinator.wakeSession(h.SID, 'deferred-codex-restart-applied');
+    h.coordinator.wakeSession(h.SID, DEFERRED_RESTART_WAKE_REASON);
     await flush();
     expect(h.sendToAgent).toHaveBeenCalledTimes(1);
     expect(mocks.createMessage).toHaveBeenCalledTimes(1);
@@ -401,7 +411,7 @@ describe('deferred Codex restart × input queue drain (#2506)', () => {
     await flush();
     h2.coordinator.remove(h2.SID, 'm-2');
     h2.service.clear();
-    h2.coordinator.wakeSession(h2.SID, 'deferred-codex-restart-applied');
+    h2.coordinator.wakeSession(h2.SID, DEFERRED_RESTART_WAKE_REASON);
     await flush();
     expect(h2.sendToAgent).not.toHaveBeenCalled();
   });
@@ -425,14 +435,14 @@ describe('register.ts 真实接线经由共享工厂(源码断言,#2506)', () =>
     );
     const gateHead = gateBlock.slice(0, 600);
     expect(gateHead).toContain('pendingCredentialSwitchHolder?.has(sessionId) === true');
-    expect(gateHead).toContain('deferredCodexRestartHolder?.isPending() === true');
+    expect(gateHead).toContain('deferredCodexRestartHolder?.blocksInput() === true');
     expect(gateHead).toContain('maker.listActiveSessions()');
   });
 
-  it('DeferredCodexRestartService 的 onApplied 经由 createDeferredRestartAppliedWake', () => {
-    expect(registerSource).toMatch(/onApplied:\s*createDeferredRestartAppliedWake\(\{/);
+  it('DeferredCodexRestartService 的 onQueueReleased 经由 createDeferredRestartQueueWake', () => {
+    expect(registerSource).toMatch(/onQueueReleased:\s*createDeferredRestartQueueWake\(\{/);
     const wakeBlock = registerSource.slice(
-      registerSource.indexOf('onApplied: createDeferredRestartAppliedWake'),
+      registerSource.indexOf('onQueueReleased: createDeferredRestartQueueWake'),
     );
     expect(wakeBlock.slice(0, 300)).toContain('inputCoordinator.wakeSession(sessionId, reason)');
   });
@@ -449,7 +459,7 @@ it.each([
     h.coordinator.enqueue(h.SID, makeItem('remote-follow-up', 'after refresh'));
     await flush();
     expect(h.sendToAgent).not.toHaveBeenCalled();
-    await h.service.flushBeforeLocalCodexSessionStart();
+    await h.service.applyWhenIdle();
     await flush();
     expect(h.service.isPending()).toBe(false);
     expect(h.sendToAgent).toHaveBeenCalledOnce();
@@ -457,10 +467,79 @@ it.each([
 });
 
 
+it.each([
+  { remoteHostId: 'awb', workDir: 'awb://ws' },
+  { remoteHostId: 'box', workDir: 'ssh://box/srv/app' },
+])('dispatches both turns in $workDir while a new MCP waits for refresh', async (session) => {
+  const h = createRestartHarness(session);
+  const restart = vi.fn(async () => {});
+  h.setRestartImpl(restart);
+  try {
+    await h.coordinator.ensureQueueRestored(h.SID);
+    h.setBusyOtherSession(true);
+    h.setLive(false);
+    h.service.schedule('custom MCP added', undefined, { blockInput: false });
+
+    h.coordinator.enqueue(h.SID, makeItem('first', 'first message on the new model'));
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+
+    h.setLive(true);
+    h.coordinator.enqueue(h.SID, makeItem('second', 'follow-up'));
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(h.SID, 'done');
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+    expect(latestSnapshotClientIds(h.persistQueueSnapshot)).toEqual([]);
+    expect(h.service.isPending()).toBe(true);
+    expect(restart).not.toHaveBeenCalled();
+
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(h.SID, 'done');
+    h.setBusyOtherSession(false);
+    h.service.onSessionSettled();
+    await flush();
+    expect(restart).toHaveBeenCalledOnce();
+    expect(h.service.isPending()).toBe(false);
+    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+  } finally { h.service.clear(); }
+});
+
+it('waits for a live session dispatch already in preparation before refreshing MCP', async () => {
+  const h = createRestartHarness({ remoteHostId: 'awb', workDir: 'awb://ws' });
+  const screening = deferred<{ action: 'allow' }>();
+  const screenUserMessage = vi.fn(() => screening.promise);
+  const restart = vi.fn(async () => {});
+  h.setScreenUserMessage(screenUserMessage);
+  h.setRestartImpl(restart);
+  try {
+    await h.coordinator.ensureQueueRestored(h.SID);
+    h.coordinator.enqueue(h.SID, makeItem('preparing', 'preparing on an idle session'));
+    await flush();
+    expect(screenUserMessage).toHaveBeenCalledOnce();
+    expect(h.sendToAgent).not.toHaveBeenCalled();
+
+    h.service.schedule('custom MCP added', undefined, { blockInput: false });
+    await h.service.applyWhenIdle();
+    expect(restart).not.toHaveBeenCalled();
+    screening.resolve({ action: 'allow' });
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledOnce();
+
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(h.SID, 'done');
+    await h.service.applyWhenIdle();
+    expect(restart).toHaveBeenCalledOnce();
+  } finally { h.service.clear(); }
+});
+
 it('does not gate a remote runtime without a Server-backed project mapping', () => {
   const gate = createDeferredRestartQueueGate({
     hasPendingCredentialSwitchEntry: () => false,
-    isDeferredRestartPending: () => true,
+    doesDeferredRestartBlockInput: () => true,
     listActiveSessions: () => [{ id: 'external', agentKind: 'codex', remoteHostId: 'external' }],
   });
   expect(gate('external')).toBe(false);

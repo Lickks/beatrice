@@ -49,6 +49,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '在设置或对话里管理外部 MCP，支持 HTTP、本机命令，以及仅 Claude 可用的 SSE。',
     detail: [
       '设置 → 工具 → 外部工具中添加；也可通过 beatrice_mcp 的 list_custom_mcp / add_custom_mcp / update_custom_mcp / remove_custom_mcp 管理。',
+      'Codex 忙时，新添加的 MCP 等空闲后自动加载，期间可以继续对话。',
       '配置跟随本机账号，个人 AWB 与 SSH 项目均可用；数字员工使用各自配置或团队空间分配的 MCP，不继承个人外部工具。',
       '本机命令型 MCP 可以在个人会话中显示交互卡片。应用主动保存的草稿和筛选状态在重新打开同一张卡片时恢复。应用通过 cindy/composer-attachment 提供的文件可用卡片按钮、键盘或拖拽添加到当前会话输入框，由用户决定何时发送。',
       'HTTP 从 Server 直连，stdio 在用户本机执行；SSE 仅 Claude 可用，Codex 需使用服务提供的 Streamable HTTP 端点。',

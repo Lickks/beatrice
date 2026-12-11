@@ -929,7 +929,7 @@ import {
   type MemoryChangeParts,
 } from './deferredCodexRestart.js';
 import {
-  createDeferredRestartAppliedWake,
+  createDeferredRestartQueueWake,
   createDeferredRestartQueueGate,
 } from './deferredRestartQueueWiring.js';
 import {
@@ -6989,15 +6989,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // Both the Settings IPC and conversation tools apply the same change workflow.
   setCustomMcpChangeEffects({
     broadcastChanged: () => broadcastToAllWindows(MAKER_PUSH.MCP_CHANGED, {}),
-    invalidateCodex: async () => {
-      const result = await refreshCodexMcpEnvironment({
-        restartCodex: restartCodexAfterAuthModeChange,
-        shutdownCodexEnvironment,
-        onDeferred: () => deferredCodexRestartHolder?.schedule('Custom MCP configuration changed'),
-        logger: log,
-      });
+    invalidateCodex: async (kind) => {
+      deferredCodexRestartService.schedule(
+        kind === 'add' ? 'Custom MCP added' : 'Custom MCP configuration changed',
+        undefined,
+        { blockInput: kind !== 'add' },
+      );
+      await deferredCodexRestartService.applyWhenIdle();
       invalidatePiEnvironment();
-      return result;
+      return { codexMcpRefreshed: !deferredCodexRestartService.isPending() };
     },
   });
   registerMcpHandlers(createElectronIpcHandlerRegistry(), {
@@ -14368,7 +14368,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     hasPendingCredentialSwitch: createDeferredRestartQueueGate({
       hasPendingCredentialSwitchEntry: (sessionId) =>
         pendingCredentialSwitchHolder?.has(sessionId) === true,
-      isDeferredRestartPending: () => deferredCodexRestartHolder?.isPending() === true,
+      doesDeferredRestartBlockInput: () => deferredCodexRestartHolder?.blocksInput() === true,
       listActiveSessions: () => maker.listActiveSessions(),
     }),
     emitProjection: (projection) => {
@@ -14631,9 +14631,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   pendingCredentialSwitchHolder = pendingCredentialSwitchService;
 
   // 设置变更撞上 Codex busy 时的延迟软重启登记(见 deferredCodexRestart.ts)。
-  // 与 pendingCredentialSwitchService 共用 turn 结束 / 会话关闭边界接线;pending
-  // 期间本地及 AWB / SSH 项目的 Codex live 会话的排队派发被上方 coordinator 的 hasPendingCredentialSwitch
-  // 谓词挡住,兑现后由 onApplied 逐个唤醒。
+  // turn 结束或会话关闭时尝试刷新。需要暂停派发的重启由 coordinator 拦截，
+  // 派发恢复后逐会话唤醒队列。
   const deferredCodexRestartService = new DeferredCodexRestartService({
     restart: async () => {
       await restartCodexAfterAuthModeChange();
@@ -14646,14 +14645,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .some(
           (session) =>
             isCodexSessionOnSwitchingHost(session, undefined) &&
-            isLocalSessionBusy(session, isSessionInTurn),
+            (isLocalSessionBusy(session, isSessionInTurn) ||
+              inputCoordinator.hasActiveTurnForRewind(session.id)),
         ),
     listLocalCodexSessionIds: () =>
       maker
         .listActiveSessions()
         .filter((session) => isCodexSessionOnSwitchingHost(session, undefined))
         .map((session) => session.id),
-    onApplied: createDeferredRestartAppliedWake({
+    onQueueReleased: createDeferredRestartQueueWake({
       wakeSession: (sessionId, reason) => inputCoordinator.wakeSession(sessionId, reason),
     }),
     logger: log,
@@ -14662,7 +14662,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // 新本地 Codex 会话加入 shared host 前先尝试兑现 pending 的延迟重启,
   // 让它直接在新状态的 fresh host 上起跑(maker-host onBeforeStart 接线)。
   setBeforeLocalCodexSessionStartHook(() =>
-    deferredCodexRestartService.flushBeforeLocalCodexSessionStart(),
+    deferredCodexRestartService.applyWhenIdle(),
   );
 
   const requireSessionId = (value: unknown): string => {

@@ -12,7 +12,7 @@ describe('custom MCP refresh while Codex is busy', () => {
       restart: async () => { await restart(); await shutdown(); },
       hasBusyLocalCodexSession: () => busy,
       listLocalCodexSessionIds: () => ['session'],
-      onApplied: () => { order.push('applied'); },
+      onQueueReleased: () => { order.push('applied'); },
     });
     try {
       const result = await refreshCodexMcpEnvironment({ restartCodex: restart,
@@ -21,7 +21,7 @@ describe('custom MCP refresh while Codex is busy', () => {
       expect(deferred.isPending()).toBe(true);
       expect(order).toEqual([]);
       busy = false;
-      await deferred.flushBeforeLocalCodexSessionStart();
+      await deferred.applyWhenIdle();
       expect(order).toEqual(['restart', 'shutdown', 'applied']);
       expect(deferred.isPending()).toBe(false);
     } finally { deferred.clear(); }

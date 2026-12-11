@@ -12,6 +12,7 @@
  */
 // Modified by the Beatrice project.
 
+import type { CustomMcpChangeKind } from '../../shared/customMcp.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
   createCustomMcpServer,
@@ -26,7 +27,7 @@ import { MAKER_INVOKE } from './channels.js';
 import type { IpcHandlerRegistry } from './ipcHandlerRegistry.js';
 
 export interface McpHandlerDeps {
-  applyChanges(): Promise<{ codexMcpRefreshed: boolean }>;
+  applyChanges(kind: CustomMcpChangeKind): Promise<{ codexMcpRefreshed: boolean }>;
   getReservedMcpIds(): string[];
 }
 
@@ -44,7 +45,7 @@ export function registerMcpHandlers(registry: IpcHandlerRegistry, deps: McpHandl
       throwIpcError('ALREADY_EXISTS', `custom mcp '${config.id}' already exists`);
     }
     await createCustomMcpServer(config);
-    return { ok: true, ...await deps.applyChanges() };
+    return { ok: true, ...await deps.applyChanges('add') };
   });
 
   registry.handle(MAKER_INVOKE.MCP_CUSTOM_UPDATE, async (_event, input: unknown) => {
@@ -53,7 +54,7 @@ export function registerMcpHandlers(registry: IpcHandlerRegistry, deps: McpHandl
     const config = input as CustomMcpConfig;
     const updated = await updateCustomMcpServer(config.id, config);
     if (!updated) throwIpcError('NOT_FOUND', `custom mcp '${config.id}' not found`);
-    return { ok: true, ...await deps.applyChanges() };
+    return { ok: true, ...await deps.applyChanges('modify') };
   });
 
   registry.handle(MAKER_INVOKE.MCP_CUSTOM_DELETE, async (_event, mcpId: unknown) => {
@@ -61,12 +62,15 @@ export function registerMcpHandlers(registry: IpcHandlerRegistry, deps: McpHandl
       throwIpcError('INVALID_PARAMS', 'mcpId required');
     }
     await deleteCustomMcpServer(mcpId);
-    return { ok: true, ...await deps.applyChanges() };
+    return { ok: true, ...await deps.applyChanges('modify') };
   });
 
   // token-only 后置刷新：renderer 在 safeStorage write/remove 完成后调用，消除竞态窗口。
   // 无 DB 改动；重新应用同一份保存后处理流程。
-  registry.handle(MAKER_INVOKE.MCP_CUSTOM_REFRESH, async () => {
-    return { ok: true, ...await deps.applyChanges() };
+  registry.handle(MAKER_INVOKE.MCP_CUSTOM_REFRESH, async (_event, kind: unknown) => {
+    if (kind !== 'add' && kind !== 'modify') {
+      throwIpcError('INVALID_PARAMS', 'MCP change kind must be add or modify');
+    }
+    return { ok: true, ...await deps.applyChanges(kind) };
   });
 }

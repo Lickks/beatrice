@@ -122,7 +122,7 @@ describe('beatrice_mcp MCP server', () => {
         note: '已保存。新建或重启的 Agent 会话使用新配置。',
       });
       expect(store.get('mytools')).toEqual(HTTP_CONFIG);
-      expect(afterMutate).toHaveBeenCalledTimes(1);
+      expect(afterMutate).toHaveBeenCalledExactlyOnceWith('add');
     });
 
     it('id 已存在 → ALREADY_EXISTS, 不调用 afterMutate', async () => {
@@ -160,7 +160,7 @@ describe('beatrice_mcp MCP server', () => {
         note: '已保存。新建或重启的 Agent 会话使用新配置。',
       });
       expect(store.get('mytools')).toEqual(updatedConfig);
-      expect(afterMutate).toHaveBeenCalledTimes(1);
+      expect(afterMutate).toHaveBeenCalledExactlyOnceWith('modify');
     });
 
     it('目标 id 不存在 → NOT_FOUND, 不调用 afterMutate', async () => {
@@ -198,7 +198,7 @@ describe('beatrice_mcp MCP server', () => {
       });
       expect(parse(res)).toEqual({ ok: true, id: 'mytools', removed: true, codexMcpRefreshed: true, note: '已保存。新建或重启的 Agent 会话使用新配置。' });
       expect(store.has('mytools')).toBe(false);
-      expect(afterMutate).toHaveBeenCalledTimes(1);
+      expect(afterMutate).toHaveBeenCalledExactlyOnceWith('modify');
     });
 
     it('幂等: 删除不存在的 id 仍然成功, 照常调用 afterMutate', async () => {
@@ -226,7 +226,7 @@ it('reports deferred refresh and SSE support instead of promising immediate Code
   const client = await connect(deps);
   const result = parse(await client.callTool({name: 'add_custom_mcp', arguments: {...HTTP_CONFIG, transport: 'sse'}}));
   expect(result.codexMcpRefreshed).toBe(false);
-  expect(result.note).toContain('当前任务结束');
+  expect(result.note).toContain('Codex 空闲后');
   expect(result.note).toContain('Codex 不支持');
   await client.close();
 });

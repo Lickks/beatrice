@@ -26,14 +26,14 @@ describe('DeferredCodexRestartService', () => {
     restart?: () => Promise<void>;
     hasBusyLocalCodexSession?: () => boolean;
     listLocalCodexSessionIds?: () => string[];
-    onApplied?: (sessionIds: string[]) => void;
+    onQueueReleased?: (sessionIds: string[]) => void;
   }) {
     const restart = overrides?.restart ?? vi.fn(async () => {});
     const service = new DeferredCodexRestartService({
       restart,
       hasBusyLocalCodexSession: overrides?.hasBusyLocalCodexSession ?? (() => false),
       listLocalCodexSessionIds: overrides?.listLocalCodexSessionIds ?? (() => []),
-      onApplied: overrides?.onApplied,
+      onQueueReleased: overrides?.onQueueReleased,
       retryDelayMs: 1_000,
       logger,
     });
@@ -58,6 +58,60 @@ describe('DeferredCodexRestartService', () => {
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps input blocked when an additive refresh merges with a blocking change', async () => {
+    const { service } = createService();
+    service.schedule('custom MCP added', undefined, { blockInput: false });
+    expect(service.blocksInput()).toBe(false);
+
+    service.schedule('MCP configuration edited');
+    service.schedule('another MCP added', undefined, { blockInput: false });
+    expect(service.blocksInput()).toBe(true);
+
+    await service.applyWhenIdle();
+    expect(service.blocksInput()).toBe(false);
+  });
+
+  it('releases input after a busy restart race and retries the pending addition', async () => {
+    let failRestart!: (error: Error) => void;
+    const restart = vi.fn(async () => {}).mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => { failRestart = reject; }),
+    );
+    const onQueueReleased = vi.fn();
+    const { service } = createService({ restart, onQueueReleased, listLocalCodexSessionIds: () => ['s1'] });
+    service.schedule('custom MCP added', undefined, { blockInput: false });
+
+    const applying = service.applyWhenIdle();
+    expect(service.blocksInput()).toBe(true);
+    await Promise.resolve();
+    failRestart(new Error('runtime still busy'));
+    await applying;
+    expect(service.blocksInput()).toBe(false);
+    expect(service.isPending()).toBe(true);
+    expect(onQueueReleased).toHaveBeenCalledWith(['s1']);
+
+    await vi.runOnlyPendingTimersAsync();
+    expect(restart).toHaveBeenCalledTimes(2);
+    expect(service.isPending()).toBe(false);
+  });
+
+  it('waits for the old bridge teardown before a fresh session can start', async () => {
+    let finishRestart!: () => void;
+    const restart = vi.fn(() => new Promise<void>((resolve) => { finishRestart = resolve; }));
+    const { service } = createService({ restart });
+    service.schedule('custom MCP added', undefined, { blockInput: false });
+    const refresh = service.applyWhenIdle();
+    const startFresh = vi.fn();
+    const fresh = service.applyWhenIdle().then(startFresh);
+    await Promise.resolve();
+    expect(restart).toHaveBeenCalledOnce();
+    expect(startFresh).not.toHaveBeenCalled();
+
+    finishRestart();
+    await Promise.all([refresh, fresh]);
+    expect(startFresh).toHaveBeenCalledOnce();
+    expect(service.isPending()).toBe(false);
+  });
+
   it('无 pending 时 settle 不触发重启', async () => {
     const restart = vi.fn(async () => {});
     const { service } = createService({ restart });
@@ -71,13 +125,13 @@ describe('DeferredCodexRestartService', () => {
     const restart = vi.fn(async () => {
       order.push('restart');
     });
-    const onApplied = vi.fn((ids: string[]) => {
+    const onQueueReleased = vi.fn((ids: string[]) => {
       order.push(`applied:${ids.join(',')}`);
     });
     const { service } = createService({
       restart,
       listLocalCodexSessionIds: () => ['s1', 's2'],
-      onApplied,
+      onQueueReleased,
     });
     service.schedule('memory-change', async () => {
       order.push('runtime');
@@ -264,8 +318,8 @@ describe('DeferredCodexRestartService', () => {
   it('in-flight 兑现在 clear 后失效: applyRuntime await 期间 clear → restart 不执行', async () => {
     let resolveRuntime: () => void = () => {};
     const restart = vi.fn(async () => {});
-    const onApplied = vi.fn();
-    const { service } = createService({ restart, onApplied });
+    const onQueueReleased = vi.fn();
+    const { service } = createService({ restart, onQueueReleased });
     service.schedule(
       'memory-change',
       () =>
@@ -280,30 +334,30 @@ describe('DeferredCodexRestartService', () => {
     resolveRuntime();
     await vi.runOnlyPendingTimersAsync();
     expect(restart).not.toHaveBeenCalled();
-    expect(onApplied).not.toHaveBeenCalled();
+    expect(onQueueReleased).not.toHaveBeenCalled();
     expect(service.isPending()).toBe(false);
   });
 
-  it('flushBeforeLocalCodexSessionStart: 空闲时先兑现再返回, 无 pending 时是 no-op', async () => {
+  it('applyWhenIdle: 空闲时先兑现再返回, 无 pending 时是 no-op', async () => {
     const restart = vi.fn(async () => {});
     const { service } = createService({ restart });
-    await service.flushBeforeLocalCodexSessionStart();
+    await service.applyWhenIdle();
     expect(restart).not.toHaveBeenCalled();
 
     service.schedule('memory-change');
-    await service.flushBeforeLocalCodexSessionStart();
+    await service.applyWhenIdle();
     expect(restart).toHaveBeenCalledTimes(1);
     expect(service.isPending()).toBe(false);
   });
 
-  it('flushBeforeLocalCodexSessionStart: 其它会话 busy 时立即放行不阻塞', async () => {
+  it('applyWhenIdle: 其它会话 busy 时立即放行不阻塞', async () => {
     const restart = vi.fn(async () => {});
     const { service } = createService({
       restart,
       hasBusyLocalCodexSession: () => true,
     });
     service.schedule('memory-change');
-    await service.flushBeforeLocalCodexSessionStart();
+    await service.applyWhenIdle();
     expect(restart).not.toHaveBeenCalled();
     expect(service.isPending()).toBe(true);
   });

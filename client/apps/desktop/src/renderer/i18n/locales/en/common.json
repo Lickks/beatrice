@@ -4333,7 +4333,7 @@
         "argsTooLong": "Up to 64 arguments, each line at most 4000 characters"
       },
       "toast": {
-        "deferred": "Saved. Codex will refresh automatically after the current task finishes.",
+        "deferred": "Saved. Codex will apply this change when idle.",
         "created": "MCP server added",
         "updated": "MCP server updated",
         "deleted": "MCP server deleted",
