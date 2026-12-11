@@ -196,7 +196,7 @@ def test_member_uses_employee_registered_ssh_without_project(cp: Cp, me: Node, t
 
             must(team("PATCH", f"/employees/{employee['id']}", me, {"access": "private"}), "收回调用权限")
             denied = team("POST", f"/spaces/{sid}/chats", member, {"employee_id": employee["id"]})
-            assert (denied.status, denied.code) == (403, "invocation_not_allowed")
+            assert (denied.status, denied.code) == (403, "team_employee_access_forbidden")
     finally:
         assert target_sh(f"rm -f {remote_dir}/task {remote_dir}/chat && rmdir {remote_dir}", user=TARGET_USER)[0] == 0
 
