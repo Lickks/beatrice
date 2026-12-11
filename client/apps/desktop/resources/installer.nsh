@@ -50,6 +50,8 @@
 !endif
 
 !macro customInstall
+  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME} - 导出个人会话.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "--export-solo-sessions"
+  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME} - 导入个人会话.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "--import-solo-sessions"
   ; 注册文件夹右键菜单 "通过 <区域名> 打开" (与 main/folderContextMenu.ts 写的是同一组键)。
   ; 双重保险:installer 写一次让首装即可用, app 启动时的 registerFolderContextMenu()
   ; 也会校验+修复, 覆盖 "升级后路径漂移" / "组策略清掉注册表" 等场景。
@@ -95,6 +97,8 @@
 !macroend
 
 !macro customUnInstall
+  Delete "$SMPROGRAMS\${SHORTCUT_NAME} - 导出个人会话.lnk"
+  Delete "$SMPROGRAMS\${SHORTCUT_NAME} - 导入个人会话.lnk"
   !insertmacro cindyRemoveLoginItemOnUninstall
   ; 卸载时清理本产品自己的快捷方式(不碰并存的老 XDMaker / 另一区域安装)
   Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"

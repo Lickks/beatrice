@@ -721,7 +721,7 @@ import {
   takePendingDeepLink,
 } from './deepLink.js';
 import { registerFolderContextMenu } from './folderContextMenu.js';
-import { healWindowsShortcuts } from './windowsShortcutSelfHeal.js';
+import { ensureWindowsSessionMigrationShortcuts, healWindowsShortcuts } from './windowsShortcutSelfHeal.js';
 import { CURRENT_APP_ID, CURRENT_CINDY_REGION } from '../shared/brandRegion.js';
 import {
   readWindowBehaviorSettings,
@@ -3065,6 +3065,7 @@ if (app.isPackaged) {
   // 品牌改名快捷方式自愈(XDMaker.lnk → Beatrice.lnk;差量更新不重跑安装器,
   // 存量用户靠这里换名)。同款 best-effort 口径,详见模块头注释。
   void healWindowsShortcuts();
+  void ensureWindowsSessionMigrationShortcuts();
 }
 
 const createWindow = () => {

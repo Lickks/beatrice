@@ -494,3 +494,19 @@ describe('readFile(读回一致性)', () => {
     ).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
+
+it('restoreBlob publishes verified streamed bytes and discards a corrupt stream', async () => {
+  const { buffer, hash, dest } = hashedPng('session-migration');
+  async function* truncated() {
+    yield buffer.subarray(0, 2);
+  }
+  await expect(blobStore.restoreBlob(hash, '.png', buffer.length, truncated())).rejects.toThrow('do not match');
+  expect(fs.existsSync(dest)).toBe(false);
+
+  async function* complete() {
+    yield buffer.subarray(0, 2);
+    yield buffer.subarray(2);
+  }
+  await blobStore.restoreBlob(hash, '.png', buffer.length, complete());
+  expect(fs.readFileSync(dest)).toEqual(buffer);
+});

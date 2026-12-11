@@ -302,6 +302,13 @@ if (!process.env.XDT_BROWSER_RUNTIME_DIR) {
 refreshBrowserRuntimeConfigDir();
 
 async function dispatch(): Promise<void> {
+  const migrationMode = process.argv[1];
+  if (app.isPackaged && process.platform === 'win32' &&
+      (migrationMode === '--export-solo-sessions' || migrationMode === '--import-solo-sessions')) {
+    const { runSoloSessionMigrationCommand } = await import('./awb/soloSessionMigrationCommand.js');
+    app.exit(await runSoloSessionMigrationCommand(migrationMode, process.argv[2]));
+    return;
+  }
   if (uiMockData) {
     const { startFreshProfileInLocalMode } = await import('./appSessionState.js');
     startFreshProfileInLocalMode();

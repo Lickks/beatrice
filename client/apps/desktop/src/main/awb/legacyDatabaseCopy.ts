@@ -45,7 +45,7 @@ function commonColumns(source: Database.Database, target: Database.Database, tab
     .filter((name) => old.has(name));
 }
 
-function copyRows(
+export function copyRows(
   source: Database.Database, target: Database.Database, table: string,
   where: string, args: unknown[], transform: (record: Record<string, unknown>) => boolean,
 ): void {

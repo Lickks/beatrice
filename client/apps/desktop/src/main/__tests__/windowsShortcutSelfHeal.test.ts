@@ -20,7 +20,7 @@ vi.mock('../logger', () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }),
 }));
 
-import { healWindowsShortcuts, type ShortcutSelfHealDeps } from '../windowsShortcutSelfHeal';
+import { ensureWindowsSessionMigrationShortcuts, healWindowsShortcuts, type ShortcutSelfHealDeps } from '../windowsShortcutSelfHeal';
 import { brandAppId, brandExecutableName } from '@cindy/maker-shared/brand-identity';
 
 // 本文件专测 CN 产物的历史快捷方式修复，显式固定区域，避免继承宿主环境。
@@ -174,4 +174,16 @@ describe('healWindowsShortcuts', () => {
     await expect(healWindowsShortcuts(deps)).resolves.toBeUndefined();
     expect(files.has(at(DESKTOP, 'XDMaker'))).toBe(true);
   });
+});
+
+it('Windows ZIP 升级补齐迁移快捷方式，再启动时不重复写入', async () => {
+  const { deps, writes } = makeHarness({});
+  await ensureWindowsSessionMigrationShortcuts(deps);
+  await ensureWindowsSessionMigrationShortcuts(deps);
+  expect(writes).toEqual([
+    { path: at(START_MENU, `${NEW_SHORTCUT_NAME} - 导出个人会话`), op: 'create',
+      details: { target: EXE, args: '--export-solo-sessions' } },
+    { path: at(START_MENU, `${NEW_SHORTCUT_NAME} - 导入个人会话`), op: 'create',
+      details: { target: EXE, args: '--import-solo-sessions' } },
+  ]);
 });

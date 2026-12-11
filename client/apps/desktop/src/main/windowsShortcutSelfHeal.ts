@@ -204,3 +204,28 @@ export async function healWindowsShortcuts(
     });
   }
 }
+
+/** ZIP updates skip NSIS, so install the migration entries on the first desktop launch too. */
+export async function ensureWindowsSessionMigrationShortcuts(
+  overrides?: Partial<ShortcutSelfHealDeps>,
+): Promise<void> {
+  const deps = { ...defaultDeps(), ...overrides };
+  if (deps.platform !== 'win32' || !deps.isPackaged) return;
+  const appData = deps.appDataDir();
+  if (!appData) return;
+  const directory = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  try {
+    for (const [label, args] of [
+      ['导出个人会话', '--export-solo-sessions'],
+      ['导入个人会话', '--import-solo-sessions'],
+    ]) {
+      const shortcut = path.join(directory, `${SHORTCUT_BASENAME} - ${label}.lnk`);
+      if (await deps.exists(shortcut)) continue;
+      if (!deps.writeShortcut(shortcut, 'create', { target: deps.execPath, args })) {
+        deps.logger?.warn('session migration shortcut could not be created', { label });
+      }
+    }
+  } catch (error) {
+    deps.logger?.warn('session migration shortcut setup failed', { error });
+  }
+}

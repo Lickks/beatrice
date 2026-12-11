@@ -17,7 +17,8 @@
 
 import { app } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants as fsConstants, type Stats } from 'node:fs';
+import { constants as fsConstants, createWriteStream, type Stats } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
@@ -115,8 +116,28 @@ export async function writeBlob(params: {
   }
 
   const hash = createHash('sha256').update(buffer).digest('hex');
-  const bytes = buffer.byteLength;
-  const { dir, dest } = await prepareBlobDestination(hash, ext, params.scope);
+  return publishBlob(hash, buffer.byteLength, ext, mimeType, params.scope,
+    temp => fs.writeFile(temp, buffer, { flag: 'wx' }));
+}
+
+/** Restore a ledger blob in bounded chunks and validate the bytes before publishing. */
+export async function restoreBlob(
+  hash: string, ext: string, bytes: number, source: AsyncIterable<Uint8Array>,
+): Promise<WrittenBlob> {
+  const { mimeType } = resolveHashRef(hash, ext);
+  return publishBlob(hash, bytes, ext, mimeType, undefined, async temp => {
+    await pipeline(source, createWriteStream(temp, { flags: 'wx' }));
+    if ((await inspectExistingBlob(temp, hash, bytes)).kind !== 'ok') {
+      throw new Error('cindy-media: restored bytes do not match the blob ledger');
+    }
+  });
+}
+
+async function publishBlob(
+  hash: string, bytes: number, ext: string, mimeType: string, scope: BlobScope | undefined,
+  stage: (tempPath: string) => Promise<void>,
+): Promise<WrittenBlob> {
+  const { dir, dest } = await prepareBlobDestination(hash, ext, scope);
 
   return withDestLock(dest, async () => {
     // 同目录 tmp + link/rename 发布:终点不以半截内容出现;已存在分支
@@ -124,7 +145,7 @@ export async function writeBlob(params: {
     let deduplicated = false;
     const tmpPath = path.join(dir, `.tmp-${hash}-${process.pid}-${randomUUID()}`);
     try {
-      await fs.writeFile(tmpPath, buffer, { flag: 'wx' });
+      await stage(tmpPath);
       try {
         await fs.link(tmpPath, dest);
       } catch (err) {
@@ -158,13 +179,13 @@ export async function writeBlob(params: {
           ? existingBlobError(finalState)
           : new Error('cindy-media: blob destination did not match input hash');
       }
-      await assertBlobPathContained(dest, params.scope);
+      await assertBlobPathContained(dest, scope);
       return {
         hash,
         ext,
         mimeType,
         bytes,
-        url: blobUrl(hash, ext, params.scope),
+        url: blobUrl(hash, ext, scope),
         deduplicated,
       };
     } finally {

@@ -223,6 +223,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '聊天历史查询(给 LLM 自助拉本地对话数据)',
     oneLiner: 'agent 通过 MCP 工具拉本地 SQLite 里所有 session / message 原始数据,适合做用户级 memory / 知识库整理。',
     detail: [
+      '【Windows 换机】完全退出客户端后，从 Windows 开始菜单打开「Beatrice - 导出个人会话」。新电脑登录同一套服务的同一账号，打开一次个人工作台并退出，再从开始菜单打开「Beatrice - 导入个人会话」，选择迁移包。同 ID 会话保留新电脑上的版本。团队会话随账号打开。',
       '【引用任务】任务元数据的 sessionUrl 是可直接引用的任务链接，用 [任务标题](sessionUrl) 返回给用户。',
       `【是什么】${BRAND_NAME} 的对话消息存在桌面客户端本地 SQLite(按 userId 物理隔离), 但用户原本看不到这些数据, 也无法让 agent 帮忙整理。beatrice_helper 的 history 类工具开放了五个只读查询入口, 让 agent 能拿到原始 raw data 与当前输入队列协助用户组织自己的 memory / 知识库系统。`,
       '【五个工具】(1)list_workdirs: 列出所有出现过的工作目录 + session 数 / 首末活动时间; (2)list_sessions: 按 workdir / 时间段 / agent_kind 过滤 session 元数据，并附当前 queuedCount; (3)list_session_queue: 按 session_id 查看尚未消费消息的位置、来源、入队时间、正文摘要与投递状态; (4)get_chat_history: 按 session_ids / workdir / 时间段 / role "按元数据精确捞"原始消息(content / agentMeta JSON 解析后透传); (5)search_chat_history: 跨 session "按内容语义找"——自然语言 query, FTS5 全文(全量、永远可用)+ 向量语义(开启"聊天记录语义索引"后生效)RRF 融合, 返回命中 + 上下文窗口。',
