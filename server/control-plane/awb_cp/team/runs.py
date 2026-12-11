@@ -1579,7 +1579,7 @@ class RunService:
         with self.ctx.session() as session:
             return {"allowed": self.delivery_allowed(session, self._node_run(session, node_id, run_id))}
 
-    def ssh_targets(self, node_id: str, run_id: str, token: Any) -> list[dict[str, Any]]:
+    def ssh_targets(self, node_id: str, run_id: str, token: Any) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
             if (run.status not in {"dispatched", "running"}
@@ -1588,13 +1588,17 @@ class RunService:
                     or self.access_failure(session, run)):
                 raise TeamNotFound("run not found", "team_run_not_found")
             employee = session.get(tm.TeamEmployee, run.employee_id)
-            if employee is None:
-                return []
+            if employee is None or not employee.ssh_enabled:
+                raise TeamForbidden("SSH tool is disabled", "team_ssh_forbidden")
             dispatched = (run.context_json or {}).get("ssh_resource_ids") or {}
-            return [
-                target for target in self._project_machines(session, run, employee)
-                if dispatched.get(target["resource_id"]) == self._ssh_target_identity(target)
-            ]
+            return {
+                "allow_registered_hosts": access.allows_registered_ssh(session, run),
+                "project_host_ids": [identity[0] for identity in dispatched.values()],
+                "project_targets": [
+                    target for target in self._project_machines(session, run, employee)
+                    if dispatched.get(target["resource_id"]) == self._ssh_target_identity(target)
+                ],
+            }
 
     def report_claim(self, node_id: str, run_id: str, token: str) -> dict[str, bool]:
         """先确认本次派发，节点获准后才能准备工位。未确认的派发可撤销并复用运行 ID。"""

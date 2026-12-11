@@ -450,6 +450,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '添加: 项目详情 → 资源 → 添加资源 → 「SSH 机器」, 填地址、端口、账号、登录方式(密码或私钥)和密码 / 私钥, 也可把「主机来源」切到「从 Solo 选择」，在下拉框里选当前账号已经登记的主机。可手填常用目录或点「选择目录」浏览远程机器(员工连上去默认在这里), 选好记得保存。保存时会以你的身份实际登录一次, 登不上就不保存。只有空间 owner / admin 和项目负责人能添加和修改; 密码和私钥存下以后谁都看不到原文, 改常用目录不用重填, 换了地址、账号或登录方式要重填。',
       '员工怎么用: 任务或对话所在项目挂的机器, 在这次运行里出现在员工的 beatrice_ssh 主机清单里, id 是 user@host(端口不是 22 时带 :端口), 第一台是默认目标; 每次调用都重验项目和主机权限，资源移除后后续调用立即失效。凭证只交给节点的私有 SSH 工具进程。上传和下载的本地路径须在本次工作目录内。机器不是工作目录: 员工照样在自己的工位里干活, 多个员工可以同时连同一台, 不排队; 在机器上怎么避免互相干扰(各用各的子目录、端口)写进项目描述或 Skill。员工的 SSH 工具开关关闭时，运行拿不到机器。',
+      '员工自有主机在员工详情 → 设置 → SSH 主机登记。开启 SSH 工具后，有权调用该员工的成员可以让它在任务或聊天中通过 beatrice_ssh 使用这些主机，无需关联项目。先用 ssh_list_hosts 查主机 id，再显式指定 host。旧 SVN 工作副本的隔离规则仍适用。',
       '老的 SSH 资源(以前当工作目录、没存凭证的)照旧按员工各自登记的同名主机去连, 编辑时补上登录信息就变成项目共用的。',
       '适合: 在测试机上装好浏览器 / Playwright 跑无头 UI 测试、截图录屏, 跑部署脚本、看日志; 跑出来的报告和截图要及时传成任务附件, 机器上的临时目录不算交付。',
       'agent 侧: beatrice_team 的 project_resource_add {project_id, kind: ssh, ref: {host, port?, user, auth, dir?}, secret, label?} / project_resource_update {resource_id, ref?, secret?, label?}(不带 secret 就沿用存的那份), 登录失败返回 team_ssh_login_failed, 没权限返回 team_ssh_machine_forbidden; project_resource_list 只回 has_secret, 不回凭证。',

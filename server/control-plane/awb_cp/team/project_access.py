@@ -273,6 +273,17 @@ def private_workspace_scope(session: Session, employee_id: str) -> tuple[frozens
     return private_scope(session, employee_id)
 
 
+def allows_registered_ssh(session: Session, run: tm.TeamRun) -> bool:
+    # Legacy SVN checkouts use the employee's registered SSH account. Unlike
+    # project SSH resources, that account can also access other remote copies.
+    from awb_cp.team import workspace_facts
+
+    if private_workspace_scope(session, run.employee_id)[1]:
+        return False
+    hidden = hidden_projects(session, run.space_id, for_run(session, run))
+    return not hidden or not workspace_facts.project_scope(session, run.employee_id, hidden)[1]
+
+
 def employee_workspace_scope(
     session: Session, employee: tm.TeamEmployee, *, workspace: str | None = None,
 ) -> tuple[frozenset[str], bool]:

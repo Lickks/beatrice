@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, CP_URL, HAND_IN, Cp, Node, acc_name, fake, http
+from lab import ASSIGNED_ISSUE, CP_URL, HAND_IN, Cp, Node, acc_name, fake, http, target_sh
 from test_team_chat import new_chat, send
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member
 from test_team_spaces import listen
@@ -152,6 +152,53 @@ def chat_project(node: Node, sid: str, kind: str, git_url: str) -> str:
                     "secret": TARGET_PASSWORD}
     must(team("POST", f"/projects/{project['id']}/resources", node, resource), "挂项目资源")
     return project["id"]
+
+
+@pytest.mark.case("W-1203")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_member_uses_employee_registered_ssh_without_project(cp: Cp, me: Node, tmp_account, engine: str) -> None:
+    from test_team_tools import need_docker
+
+    need_docker()
+    account = tmp_account()
+    member = account.login()
+    host = acc_name("employee-ssh")
+    discovered_host = r'{{recall:"id"\s*:\s*"(acc-employee-ssh-[0-9a-f]+)"}}'
+    remote_dir = f"/home/{TARGET_USER}/{host}"
+    assert target_sh(f"mkdir {remote_dir}", user=TARGET_USER)[0] == 0
+    try:
+        with team_space(cp, me, engine, fake=True) as (sid, employee):
+            add_member(me, sid, account.user_id)
+            hosts = f"/employees/{employee['id']}/ssh-hosts"
+            must(team("POST", hosts, me, {
+                "id": host, "host": TARGET_HOST, "port": 22,
+                "user": TARGET_USER, "auth": "password", "secret": TARGET_PASSWORD,
+            }), "登记员工主机")
+            assert team("GET", hosts, member).status == 403
+
+            issue = new_issue(member, sid, assignee_type="employee", assignee_id=employee["id"],
+                              description=fake({"tool": "ssh_list_hosts", "input": {}},
+                                               {"tool": "ssh_exec", "input": {
+                                                   "host": discovered_host, "command": f"printf task > {remote_dir}/task"}},
+                                               HAND_IN, {"text": "done"}))
+            run = wait_run(member, issue["id"])
+            assert run["status"] == "completed", run.get("error")
+
+            chat = new_chat(member, sid, employee)
+            run_id = send(member, chat["id"], fake(
+                {"tool": "ssh_list_hosts", "input": {}},
+                {"tool": "ssh_exec", "input": {"host": discovered_host, "command": f"printf chat > {remote_dir}/chat"}},
+                {"text": "done"},
+            ))["run_id"]
+            wait_finished(member, chat["id"], run_id)
+            for entry in ("task", "chat"):
+                assert target_sh(f"cat {remote_dir}/{entry}", user=TARGET_USER) == (0, entry)
+
+            must(team("PATCH", f"/employees/{employee['id']}", me, {"access": "private"}), "收回调用权限")
+            denied = team("POST", f"/spaces/{sid}/chats", member, {"employee_id": employee["id"]})
+            assert (denied.status, denied.code) == (403, "invocation_not_allowed")
+    finally:
+        assert target_sh(f"rm -f {remote_dir}/task {remote_dir}/chat && rmdir {remote_dir}", user=TARGET_USER)[0] == 0
 
 
 @pytest.mark.case("W-1000")

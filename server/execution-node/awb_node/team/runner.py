@@ -2523,19 +2523,25 @@ class TeamRunner:
         from awb_node.tools.sshhelper import SshHelperError
         from awb_node.workspace.fs import FsError, get_ssh_host_secret, list_ssh_hosts, read_operator_file, ssh_dir_fd
 
-        targets = self.cp.post(f"/node/v1/runs/{payload['run_id']}/ssh-targets",
-                               {"token": payload["run_token"]})
+        authorization = self.cp.post(f"/node/v1/runs/{payload['run_id']}/ssh-targets",
+                                     {"token": payload["run_token"]})
+        project_targets = authorization["project_targets"]
+        project_host_ids = set(authorization["project_host_ids"])
+        targets = list(project_targets)
         hosts = {}
         directories = {}
         ssh_dir = Path(op.home_dir) / ".ssh"
-        read_scope = payload.get("workspace_read_scope")
-        if payload.get("employee_access_user_id") and read_scope is not None and not read_scope["ssh_denied"]:
+        if authorization["allow_registered_hosts"] and internal_exec is None:
             from awb_common.fs_identity import as_operator
 
-            with as_operator(op.unix_uid, op.unix_gid):
-                registered = list_ssh_hosts(ssh_dir)
-            project_hosts = {target["host_id"] for target in targets}
-            targets += [{"host_id": host["id"]} for host in registered if host["id"] not in project_hosts]
+            try:
+                with as_operator(op.unix_uid, op.unix_gid):
+                    registered = list_ssh_hosts(ssh_dir)
+            except (FsError, OSError, ValueError):
+                registered = []
+            # A revoked project target must not switch to a registered host
+            # with the same id. Internal SVN commands use project targets only.
+            targets.extend({"host_id": host["id"]} for host in registered if host["id"] not in project_host_ids)
         fingerprints = None
         for target in targets:
             host_id = target["host_id"]
@@ -2558,7 +2564,8 @@ class TeamRunner:
             if login.get("secret"):
                 hosts[host_id] = {**login, "id": host_id}
                 directories[host_id] = target.get("dir")
-        target_id = (default or {}).get("host_id") or next(iter(hosts), None)
+        default_hosts = (host_id for host_id in hosts if not project_host_ids or host_id in project_host_ids)
+        target_id = (default or {}).get("host_id") or next(default_hosts, None)
         target = None
         if target_id in hosts:
             remote_cwd = (default or {}).get("dir") or directories[target_id]

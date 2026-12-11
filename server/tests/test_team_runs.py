@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import select
 
 from awb_cp import models as cm
@@ -1235,18 +1236,54 @@ def test_project_ssh_machines_go_with_every_run_and_are_no_working_directory() -
         run.context_json = {**run.context_json, "dispatch_received": True}
     route = f"runs/{run_id}/ssh-targets"
     received = node(h, route, token)
-    assert [(machine["host_id"], machine.get("secret")) for machine in received] == [
+    assert [(machine["host_id"], machine.get("secret")) for machine in received["project_targets"]] == [
         ("deploy@10.0.9.50", "pw"), ("lab-02", None),
     ]
     with h.ctx.session() as s:
         s.delete(s.get(tm.TeamProjectResource, "tpr_new"))
-    assert [machine["host_id"] for machine in node(h, route, token)] == ["lab-02"]
+    assert [machine["host_id"] for machine in node(h, route, token)["project_targets"]] == ["lab-02"]
 
     node(h, f"runs/{cmd['run_id']}/complete", {"output": "ok"})
     with h.ctx.session() as s:
         s.get(tm.TeamEmployee, x.emp).ssh_enabled = False
     assert enqueue(h, x, trigger_source="mention")["status"] != "blocked"
     assert poll(h)[0]["run"]["ssh_machines"] == []
+
+
+@pytest.mark.parametrize("role", ["owner", "member"])
+def test_registered_ssh_uses_invocation_permission_and_live_switch(role: str) -> None:
+    h = TeamHarness()
+    x = setup(h)
+    actor = x.alice if role == "owner" else x.bob
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).ssh_enabled = True
+    run_id = enqueue(h, x, originator_user_id=actor["id"], directly_requested=True)["run_id"]
+    dispatch = poll(h)[0]["run"]
+    assert bool(dispatch["employee_access_user_id"]) == (role == "owner")
+    h.start_dispatch(dispatch, {})
+    route = f"/team/node/v1/runs/{run_id}/ssh-targets"
+    headers = h.default_node["headers"]
+    payload = {"token": dispatch["run_token"]}
+    response = h.client.post(route, headers=headers, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == {
+        "allow_registered_hosts": True, "project_targets": [], "project_host_ids": [],
+    }
+    if role == "member":
+        with h.ctx.session() as s:
+            s.add(tm.TeamRunWorkspaceFact(run_id=run_id, employee_id=x.emp, kind="private_ssh", value=b""))
+        authorization = h.client.post(route, headers=headers, json=payload).json()["result"]
+        assert authorization["allow_registered_hosts"] is False
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).ssh_enabled = False
+    response = h.client.post(route, headers=headers, json=payload)
+    assert response.status_code == 403 and response.json()["code"] == "team_ssh_forbidden"
+    if role == "member":
+        with h.ctx.session() as s:
+            employee = s.get(tm.TeamEmployee, x.emp)
+            employee.ssh_enabled = True
+            employee.access = "private"
+        assert h.client.post(route, headers=headers, json=payload).status_code == 404
 
 
 def test_lost_unaccepted_dispatch_returns_to_queue_without_retry() -> None:

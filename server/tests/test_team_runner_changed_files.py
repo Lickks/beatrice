@@ -170,7 +170,8 @@ def test_project_ssh_credentials_stay_in_private_worker(tmp_path: Path, monkeypa
 
     def post(path, body):
         calls.append((path, body))
-        return [target] if len(calls) == 1 else []
+        return {"allow_registered_hosts": False, "project_host_ids": ["project"],
+                "project_targets": [target] if len(calls) == 1 else []}
 
     monkeypatch.setattr(runner.cp, "post", post)
     payload = {"run_id": "r1", "run_token": "run-token"}
@@ -182,6 +183,49 @@ def test_project_ssh_credentials_stay_in_private_worker(tmp_path: Path, monkeypa
     assert sent[1][3]["hosts"] == [] and sent[1][3]["target"] is None
     assert calls == [("/node/v1/runs/r1/ssh-targets", {"token": "run-token"})] * 2
     assert not (Path(op.personal_root) / "state").exists()
+
+
+def test_registered_ssh_is_read_for_ordinary_runs_without_replacing_project_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from awb_node.workspace.fs import add_ssh_host, remove_ssh_host
+
+    runner, op = _runner_with_home(tmp_path)
+    sent = []
+    monkeypatch.setattr(runner, "_ssh_helper", SimpleNamespace(
+        team_tool=lambda operator, run_id, cwd, frame: sent.append(frame) or {"content": []},
+    ), raising=False)
+    ssh_dir = Path(op.home_dir) / ".ssh"
+    for host_id in ("employee", "project"):
+        add_ssh_host(ssh_dir, id=host_id, host="employee.example", port=22, user="employee",
+                     auth="password", secret="registered-password", uid=op.unix_uid, gid=op.unix_gid)
+
+    project = {"host_id": "project", "host": "project.example", "port": 22, "user": "deploy",
+               "auth": "password", "secret": "project-password", "dir": "/srv/app"}
+    authorization = {"allow_registered_hosts": True, "project_host_ids": [], "project_targets": []}
+    monkeypatch.setattr(runner.cp, "post", lambda *_: authorization)
+    payload = {"run_id": "r1", "run_token": "run-token"}
+    runner._ssh_tool(op, payload, tmp_path, None, "ssh_list_hosts", {})
+    assert [host["id"] for host in sent[-1]["hosts"]] == ["employee", "project"]
+    assert sent[-1]["target"] == {"host": "employee"}
+
+    authorization.update(project_host_ids=["project"], project_targets=[project])
+    runner._ssh_tool(op, payload, tmp_path, None, "ssh_list_hosts", {})
+    assert [(host["id"], host["secret"]) for host in sent[-1]["hosts"]] == [
+        ("project", "project-password"), ("employee", "registered-password"),
+    ]
+    assert sent[-1]["target"] == {"host": "project", "cwd": "/srv/app"}
+
+    authorization["project_targets"] = []
+    runner._ssh_tool(op, payload, tmp_path, None, "ssh_list_hosts", {})
+    assert [host["id"] for host in sent[-1]["hosts"]] == ["employee"]
+    assert sent[-1]["target"] is None
+
+    runner._ssh_tool(op, payload, tmp_path, None, "ssh_exec", {}, internal_exec={"host": "employee"})
+    assert sent[-1]["hosts"] == []
+    remove_ssh_host(ssh_dir, id="employee", uid=op.unix_uid, gid=op.unix_gid)
+    runner._ssh_tool(op, payload, tmp_path, None, "ssh_list_hosts", {})
+    assert sent[-1]["hosts"] == []
 
 
 def test_concurrent_ssh_requests_reauthorize_after_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -199,7 +243,9 @@ def test_concurrent_ssh_requests_reauthorize_after_waiting(tmp_path: Path, monke
     inventory = [{"host_id": "project", "host": "example.test", "user": "deploy",
                   "auth": "password", "secret": "synthetic"}]
     received = []
-    monkeypatch.setattr(runner.cp, "post", lambda *_a, **_kw: list(inventory))
+    monkeypatch.setattr(runner.cp, "post", lambda *_a, **_kw: {
+        "allow_registered_hosts": False, "project_host_ids": ["project"], "project_targets": list(inventory),
+    })
 
     def team_tool(_op, _run_id, _cwd, frame):
         received.append(frame)

@@ -1201,14 +1201,19 @@ def test_run_only_ssh_uses_the_saved_project_and_rechecks_access(bound: bool, ss
     token = {"token": dispatch["run_token"]}
     headers = e.h.default_node["headers"]
     response = e.h.client.post(target_path, headers=headers, json=token)
+    if not ssh_enabled:
+        assert response.status_code == 403 and response.json()["code"] == "team_ssh_forbidden"
+        return
     assert response.status_code == 200, response.text
-    assert [(row["host_id"], row["secret"]) for row in response.json()["result"]] == (
+    authorization = response.json()["result"]
+    assert authorization["allow_registered_hosts"] is True
+    assert [(row["host_id"], row["secret"]) for row in authorization["project_targets"]] == (
         [("dev@lab-0", "test-password-0")] if granted else []
     )
     if granted:
         with e.h.ctx.session() as session:
             session.delete(session.get(tm.TeamProjectResource, "tpr_lab_0"))
-        assert e.h.client.post(target_path, headers=headers, json=token).json()["result"] == []
+        assert e.h.client.post(target_path, headers=headers, json=token).json()["result"]["project_targets"] == []
         with e.h.ctx.session() as session:
             member = session.get(tm.TeamProjectMember, (projects[0]["id"], e.alice["id"]))
             session.delete(member)
