@@ -27,3 +27,20 @@ for (const [source, destination] of [
   const text = await fs.readFile(path.join(import.meta.dir, source), 'utf8');
   await fs.writeFile(path.join(output, destination), text.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'));
 }
+
+const windowsRuntimeZip = process.argv[3];
+if (windowsRuntimeZip) {
+  const { default: JSZip } = await import('jszip');
+  const runtime = await JSZip.loadAsync(await fs.readFile(windowsRuntimeZip));
+  const exe = Object.keys(runtime.files).find(name => /^node-v[\d.]+-win-x64\/node\.exe$/.test(name));
+  if (!exe) throw new Error('Expected an official Node.js Windows x64 ZIP');
+  const license = runtime.file(exe.replace(/node\.exe$/, 'LICENSE'));
+  if (!license) throw new Error('Missing Node.js license');
+  const bundle = new JSZip();
+  bundle.file('node.exe', await runtime.file(exe).async('nodebuffer'));
+  bundle.file('LICENSE', await license.async('nodebuffer'));
+  bundle.file('migration.mjs', await fs.readFile(path.join(output, 'migration.mjs')));
+  await fs.writeFile(path.join(output, 'MigrationRuntime.zip'), await bundle.generateAsync({
+    type: 'nodebuffer', compression: 'DEFLATE',
+  }));
+}

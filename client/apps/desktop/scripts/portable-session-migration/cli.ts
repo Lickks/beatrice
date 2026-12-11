@@ -64,6 +64,8 @@ async function profiles() {
 }
 
 async function selectProfile(options: Profile[]) {
+  const selectedFile = process.env.BEATRICE_MIGRATION_PROFILE;
+  if (selectedFile) options = options.filter(option => option.dbFile === selectedFile);
   if (!options.length) {
     throw new Error('没有找到匹配的个人会话数据库。请用原服务的同一账号登录 Beatrice，打开一次个人工作台并退出。');
   }
@@ -98,7 +100,9 @@ async function exportHistory(profile: Profile) {
             throw error;
           }
         });
-        console.log(`已导出 ${result.sessions} 个个人会话。缺失的本机附件副本 ${result.missingMedia} 个。`);
+        if (!result.sessions) throw new Error('这个账号在本机没有可导出的个人会话。请确认这台是旧电脑，并选中正确的账号。');
+        const missing = result.missingMedia ? `有 ${result.missingMedia} 个附件的本机副本找不到。` : '';
+        console.log(`已导出 ${result.sessions} 个个人会话。${missing}`);
       } finally {
         bundle.close();
       }
@@ -140,12 +144,34 @@ async function importHistory(options: Profile[], suppliedFile?: string) {
   }
 }
 
+async function listProfiles(options: Profile[], file?: string) {
+  if (file) {
+    if (!file.toLowerCase().endsWith(extension)) throw new Error('请选择旧电脑导出的 .beatrice-migration 文件。');
+    const bundle = new DatabaseSync(file, { readOnly: true });
+    try {
+      const owner = readMigrationOwner(dbAdapter(bundle));
+      options = options.filter(option => option.owner === owner);
+    } finally {
+      bundle.close();
+    }
+  }
+  console.log(JSON.stringify(options.map(option => ({
+    dbFile: option.dbFile,
+    label: `${path.basename(option.directory)} · 账号 ${option.owner.slice(-8)} · 最近使用 ${option.modified.toLocaleString('zh-CN')}`,
+  }))));
+}
+
 try {
-  checkDesktopClosed();
-  const options = await profiles();
-  if (process.argv[2] === 'export') await exportHistory(await selectProfile(options));
-  else if (process.argv[2] === 'import') await importHistory(options, process.argv[3]);
-  else throw new Error('请从工具文件夹内运行「导出个人会话」或「导入个人会话」。');
+  const [mode, file] = process.argv.slice(2);
+  if (mode === 'profiles') {
+    await listProfiles(await profiles(), file);
+  } else {
+    checkDesktopClosed();
+    const options = await profiles();
+    if (mode === 'export') await exportHistory(await selectProfile(options));
+    else if (mode === 'import') await importHistory(options, file);
+    else throw new Error('请打开 Beatrice 换机助手，选择旧电脑或新电脑。');
+  }
 } catch (error) {
   const detail = error instanceof Error && !('code' in error) && /[\u4e00-\u9fff]/u.test(error.message)
     ? error.message
