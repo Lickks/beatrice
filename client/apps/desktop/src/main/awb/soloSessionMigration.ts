@@ -122,7 +122,9 @@ export async function importSoloSessions(bundle: Db, target: Db, owner: string, 
   bundle.pragma('trusted_schema = OFF');
   bundle.exec('BEGIN');
   try {
-    assertBundleOwner(bundle, owner);
+    if (readMigrationOwner(bundle) !== owner) {
+      throw new Error('请登录导出时使用的 Beatrice 服务和账号，再导入此迁移包。');
+    }
     // Keep the eligibility check and merge under the same write reservation.
     // The migration can await media I/O, so use explicit transaction boundaries.
     target.exec('BEGIN IMMEDIATE');
@@ -138,7 +140,8 @@ export async function importSoloSessions(bundle: Db, target: Db, owner: string, 
   }
 }
 
-function assertBundleOwner(bundle: Db, owner: string): void {
+export function readMigrationOwner(bundle: Db): string {
+  bundle.pragma('trusted_schema = OFF');
   const tables = new Map((bundle.pragma('table_list') as { schema: string; name: string; type: string }[])
     .filter(row => row.schema === 'main').map(row => [row.name, row.type]));
   for (const table of ['manifest', ...TABLES, 'media_files']) {
@@ -147,7 +150,8 @@ function assertBundleOwner(bundle: Db, owner: string): void {
   const manifest = bundle.prepare('SELECT version, owner FROM manifest LIMIT 1').get() as
     { version: number; owner: string } | undefined;
   if (manifest?.version !== FORMAT) throw new Error('迁移包版本不受支持。请更新两台电脑的 Beatrice 后重新导出。');
-  if (manifest.owner !== owner) throw new Error('请登录导出时使用的 Beatrice 服务和账号，再导入此迁移包。');
+  if (typeof manifest.owner !== 'string' || !manifest.owner) throw new Error('迁移包缺少账号信息。请重新导出。');
+  return manifest.owner;
 }
 
 async function mergeSessions(bundle: Db, target: Db, writeMedia: MediaWriter) {
@@ -190,7 +194,7 @@ async function mergeSessions(bundle: Db, target: Db, writeMedia: MediaWriter) {
     async function* chunks() {
       let expectedPart = 0;
       for (const { part, content } of parts) {
-        if (part !== expectedPart++ || !Buffer.isBuffer(content)) {
+        if (part !== expectedPart++ || !(content instanceof Uint8Array)) {
           throw new Error('迁移包中的附件内容不完整。请重新导出。');
         }
         yield content;
