@@ -199,11 +199,23 @@ describe('RsbWebviewAutomation snapshot', () => {
       },
     ]);
     expect(() =>
-      instance.assertResource('tab-1', 'https://cdn.example.test/image.png'),
+      instance.assertResource(harness.wc, 'https://cdn.example.test/image.png'),
     ).not.toThrow();
-    expect(() => instance.assertResource('tab-1', 'https://other.example.test/file.zip')).toThrow(
+    expect(() => instance.assertResource(harness.wc, 'https://other.example.test/file.zip')).toThrow(
       'not present in the latest page resource list',
     );
+  });
+
+  it('rejects refs from the previous guest even when the restored tab keeps its ID', async () => {
+    const instance = automation();
+    const first = debuggerHarness((method) => method === 'Accessibility.getFullAXTree' ? AX_TREE : {});
+    const restored = debuggerHarness(() => { throw new Error('must take a snapshot before resolving a ref'); });
+    await expect(instance.snapshot('tab-1', first.wc, { action: 'snapshot' }))
+      .resolves.toMatchObject({ refs: { e1: { name: 'Submit' } } });
+
+    await expect(instance.act('tab-1', restored.wc, { kind: 'click', ref: 'e1' }))
+      .rejects.toThrow('unknown or stale snapshot ref: e1; take a new snapshot');
+    expect(restored.sendCommand).not.toHaveBeenCalled();
   });
 
   it('returns a structured verification barrier without creating action refs', async () => {

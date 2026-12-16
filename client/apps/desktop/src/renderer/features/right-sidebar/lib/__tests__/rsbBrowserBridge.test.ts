@@ -21,6 +21,7 @@ import { browserWebviewPool } from '../browserWebviewPool';
 import {
   _resetRsbBrowserBridgeForTests,
   consumePendingKillCause,
+  eagerSpawnAndReport,
   forceKillBrowserTab,
   initRsbBrowserBridge,
   PENDING_KILL_CAUSE_TTL_MS,
@@ -158,6 +159,20 @@ describe('rsbBrowserBridge — report / release / snapshot forwarding', () => {
     const api = installFakeIpc();
     await releaseRsbBrowserTab('t1');
     expect(api.release).toHaveBeenCalledWith({ tabId: 't1' });
+  });
+
+  it('remembers the last navigated URL for a browser guest parked without a tab body', async () => {
+    installFakeIpc();
+    const tab = await addTab('background', 'web-browser', { url: 'https://example.test/first' });
+    const { webview } = browserWebviewPool.acquire(tab.id);
+    webview.getWebContentsId = () => 42;
+    await eagerSpawnAndReport('background', tab.id, 'https://example.test/first');
+
+    webview.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://example.test/next' }));
+    webview.dispatchEvent(Object.assign(new Event('did-navigate-in-page'), {
+      url: 'https://example.test/iframe', isMainFrame: false,
+    }));
+    expect(getBucket('background').tabs[0].state).toMatchObject({ url: 'https://example.test/next' });
   });
 
   it('report swallows IPC failures (resolves undefined)', async () => {

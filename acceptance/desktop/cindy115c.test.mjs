@@ -580,12 +580,19 @@ for (const engine of ['Claude', 'Codex']) {
         await page.evaluate(async (ids) => {
           for (const tabId of ids) await window.electronAPI.rsbBrowserBridge.release({ tabId });
         }, original.map((tab) => tab.id));
-        const first = original.find((tab) => tab.state.url === `${site.url}?page=first`);
         await sendChatMessage(page,
-          `先用浏览器工具 action=tabs 找到已有的 ${site.url}?page=first，然后用 action=snapshot 读取原页签 `
-          + `${first.id}。不要打开新页、切换模式或使用其他工具。只回复页面标题下方的暗号。`);
+          `先用浏览器工具 action=tabs 找到已有的 ${site.url}?page=first，再用返回的 targetId 做 action=snapshot。`
+          + '不要打开新页、切换模式或使用其他工具。只回复页面标题下方的暗号。');
         await stream().getByText(token, { exact: true }).last().waitFor({ timeout: 90_000 });
         await waitTurnDone(id);
+        await page.waitForFunction(async ({ id, tabIds }) => {
+          const messages = await window.electronAPI.localDb.messages.list(id, { limit: 30 });
+          return messages.some(({ role, content }) => {
+            if (role !== 'tool_result') return false;
+            const result = typeof content === 'string' ? content : JSON.stringify(content);
+            return /tabs/.test(result) && tabIds.every((tabId) => result.includes(tabId));
+          });
+        }, { id, tabIds: original.map((tab) => tab.id) });
         assert.deepEqual((await listBrowserTabs(id)).map((tab) => tab.id), original.map((tab) => tab.id));
         if (engine === 'Claude') assert.ok((await rightPanelWidth(page)) < 1, '读取原页不展开侧栏');
 

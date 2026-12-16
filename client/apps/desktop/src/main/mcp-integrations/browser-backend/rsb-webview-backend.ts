@@ -607,7 +607,6 @@ export class RsbWebviewBackend implements BrowserBackend {
       () => this.assertActive(),
     );
     if (!result.ok) return actionFailed(req.action, result.error);
-    this.automation.forgetTab(tabId);
     return actionOk(req.action, { tabId });
   }
 
@@ -621,7 +620,7 @@ export class RsbWebviewBackend implements BrowserBackend {
     const resolved = await this.resolveTabForDirectAction(req, tabId);
     if (!resolved.ok) return resolved.result;
     return this.withTabPin(tabId, async () => {
-      this.automation.forgetTab(tabId);
+      this.automation.forgetPage(resolved.wc);
       await this.tryObservePageSignals(resolved.wc, tabId);
       this.assertActive();
       await loadUrlWithTimeout(
@@ -755,7 +754,7 @@ export class RsbWebviewBackend implements BrowserBackend {
     const resolved = await this.resolveTabForDirectAction(requestWithInnerTarget, tabId);
     if (!resolved.ok) return resolved.result;
     const wc = resolved.wc;
-    const humanVerification = this.automation.getHumanVerificationBarrier(tabId);
+    const humanVerification = this.automation.getHumanVerificationBarrier(wc);
     if (humanVerification) {
       return actionOk(req.action, {
         tabId,
@@ -769,7 +768,7 @@ export class RsbWebviewBackend implements BrowserBackend {
       if (typeof inner.url !== 'string' || !isPublicHttpResourceUrl(inner.url)) {
         return actionFailed(req.action, 'saveResource.url must be an http(s) URL from snapshot(urls:true)');
       }
-      this.automation.assertResource(tabId, inner.url);
+      this.automation.assertResource(wc, inner.url);
       const sessionId = this.resolveSessionId(requestWithInnerTarget);
       if (!sessionId) return actionFailed(req.action, 'no active RSB session');
       return this.withTabPin(tabId, async () => {

@@ -33,6 +33,7 @@ import {
   addTab,
   closeTab as storeCloseTab,
   setActiveTab,
+  patchTabState,
   getBucket,
   ensureHydrated,
   findSessionIdByTabId,
@@ -586,6 +587,8 @@ function pickDefaultBrowserTab(
   return undefined;
 }
 
+const observedParkedGuests = new WeakSet<HTMLElement>();
+
 /**
  * open / ensure 共用的 webview 物化：acquire pool entry，已 attach 时尝试重报；
  * 否则 setAttribute('src')，在 did-attach / dom-ready 尝试 report 给 main。
@@ -604,6 +607,22 @@ export async function eagerSpawnAndReport(
   url: string,
 ): Promise<void> {
   const entry = browserWebviewPool.acquire(tabId);
+  if (!observedParkedGuests.has(entry.webview)) {
+    observedParkedGuests.add(entry.webview);
+    // Until a tab body mounts, the parked guest is the only observer of its URL.
+    const persistNavigation = (event: Electron.DidNavigateEvent | Electron.DidNavigateInPageEvent) => {
+      if ('isMainFrame' in event && !event.isMainFrame) return;
+      if (!event.url || !browserWebviewPool.isParked(entry)) return;
+      const state = getBucket(sessionId).tabs.find((tab) => tab.id === tabId)?.state as { url?: string } | undefined;
+      if (state?.url === event.url) return;
+      void patchTabState(sessionId, tabId, (current) => ({
+        ...(current as Record<string, unknown>),
+        url: event.url,
+      })).catch((err) => log.warn('failed to save parked browser tab URL', { tabId, err }));
+    };
+    entry.webview.addEventListener('did-navigate', persistNavigation);
+    entry.webview.addEventListener('did-navigate-in-page', persistNavigation);
+  }
   try {
     const webContentsId = entry.webview.getWebContentsId();
     // Fire-and-forget:report 失败不致命 —— agent 下一个动作会得到清晰的

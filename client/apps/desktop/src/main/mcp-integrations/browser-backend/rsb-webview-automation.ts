@@ -1610,9 +1610,9 @@ async function dispatchKey(
 }
 
 export class RsbWebviewAutomation {
-  private readonly refsByTab = new Map<string, Map<string, SnapshotRef>>();
-  private readonly resourcesByTab = new Map<string, Set<string>>();
-  private readonly barriersByTab = new Map<string, HumanVerificationBarrier>();
+  private readonly refsByGuest = new WeakMap<WebContents, Map<string, SnapshotRef>>();
+  private readonly resourcesByGuest = new WeakMap<WebContents, Set<string>>();
+  private readonly barriersByGuest = new WeakMap<WebContents, HumanVerificationBarrier>();
   private readonly ownedDebuggerLeases = new Map<DebuggerTransport, number>();
   private disposed = false;
 
@@ -1678,14 +1678,14 @@ export class RsbWebviewAutomation {
     }
   }
 
-  forgetTab(tabId: string): void {
-    this.refsByTab.delete(tabId);
-    this.resourcesByTab.delete(tabId);
-    this.barriersByTab.delete(tabId);
+  forgetPage(wc: WebContents): void {
+    this.refsByGuest.delete(wc);
+    this.resourcesByGuest.delete(wc);
+    this.barriersByGuest.delete(wc);
   }
 
-  getHumanVerificationBarrier(tabId: string): HumanVerificationBarrier | undefined {
-    const barrier = this.barriersByTab.get(tabId);
+  getHumanVerificationBarrier(wc: WebContents): HumanVerificationBarrier | undefined {
+    const barrier = this.barriersByGuest.get(wc);
     return barrier ? { kind: barrier.kind, evidence: [...barrier.evidence] } : undefined;
   }
 
@@ -1714,16 +1714,16 @@ export class RsbWebviewAutomation {
       } catch (err) {
         this.logger.warn('failed to inspect page state', { tabId, err });
       }
-      this.resourcesByTab.delete(tabId);
+      this.resourcesByGuest.delete(wc);
       if (inspection.resources.length > 0) {
-        this.resourcesByTab.set(
-          tabId,
+        this.resourcesByGuest.set(
+          wc,
           new Set(inspection.resources.map((resource) => resource.url)),
         );
       }
       if (inspection.barrier) {
-        this.refsByTab.set(tabId, new Map());
-        this.barriersByTab.set(tabId, inspection.barrier);
+        this.refsByGuest.set(wc, new Map());
+        this.barriersByGuest.set(wc, inspection.barrier);
         return {
           format: snapshotReq.snapshotFormat ?? 'ai',
           targetId: tabId,
@@ -1733,7 +1733,7 @@ export class RsbWebviewAutomation {
           stats: { lines: 0, chars: 0, refs: 0, interactive: 0 },
         };
       }
-      this.barriersByTab.delete(tabId);
+      this.barriersByGuest.delete(wc);
       await send('Accessibility.enable');
       let response: { nodes?: RawAxNode[] };
       const frame =
@@ -1807,7 +1807,7 @@ export class RsbWebviewAutomation {
       const rawLines = renderSnapshotTree(tree, roots, snapshotReq);
       const lines = truncateSnapshotLines(rawLines, snapshotReq.maxChars);
       const visible = visibleRefs(refs, lines);
-      this.refsByTab.set(tabId, new Map(Object.entries(visible)));
+      this.refsByGuest.set(wc, new Map(Object.entries(visible)));
       const snapshot = lines.join('\n');
       const format = snapshotReq.snapshotFormat ?? 'ai';
       const stats = {
@@ -1845,8 +1845,8 @@ export class RsbWebviewAutomation {
     });
   }
 
-  assertResource(tabId: string, url: string): void {
-    if (!this.resourcesByTab.get(tabId)?.has(url)) {
+  assertResource(wc: WebContents, url: string): void {
+    if (!this.resourcesByGuest.get(wc)?.has(url)) {
       throw new Error('resource is not present in the latest page resource list');
     }
   }
@@ -1866,7 +1866,7 @@ export class RsbWebviewAutomation {
         exceptionDetails?: { text?: string; exception?: { description?: string } };
       };
       if (request.ref) {
-        const snapshotRef = this.refsByTab.get(tabId)?.get(request.ref);
+        const snapshotRef = this.refsByGuest.get(wc)?.get(request.ref);
         if (!snapshotRef) {
           throw new Error(`unknown or stale snapshot ref: ${request.ref}; take a new snapshot`);
         }
@@ -1933,7 +1933,7 @@ export class RsbWebviewAutomation {
         if (typeof ref !== 'string' || ref === '') {
           throw new Error('upload requires inputRef, ref, element, or query');
         }
-        const snapshotRef = this.refsByTab.get(tabId)?.get(ref);
+        const snapshotRef = this.refsByGuest.get(wc)?.get(ref);
         if (!snapshotRef) {
           throw new Error(`unknown or stale snapshot ref: ${ref}; take a new snapshot`);
         }
@@ -2009,7 +2009,7 @@ export class RsbWebviewAutomation {
         if (typeof ref !== 'string' || ref === '') {
           throw new Error(`${request.kind} requires ref, selector, or query`);
         }
-        const target = this.refsByTab.get(tabId)?.get(ref);
+        const target = this.refsByGuest.get(wc)?.get(ref);
         if (!target) throw new Error(`unknown or stale snapshot ref: ${ref}; take a new snapshot`);
         return resolveRef(send, target);
       };

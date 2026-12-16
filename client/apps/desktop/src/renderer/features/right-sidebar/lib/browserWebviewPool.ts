@@ -156,6 +156,10 @@ class BrowserWebviewPoolImpl {
     return this.entries.get(tabId) ?? null;
   }
 
+  isParked(entry: PoolEntry): boolean {
+    return this.entries.get(entry.tabId) === entry && entry.wrapper.parentElement === this.container;
+  }
+
   /** 显式 touch LRU 时间戳(tab 激活时调,避免后台 tab 比前台还新)。 */
   touch(tabId: string): void {
     const e = this.entries.get(tabId);
