@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, PASSWORD, presetOpenDialog, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, node, PASSWORD, presetOpenDialog, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -39,10 +39,7 @@ async function createEmployee(token, spaceId) {
   const emp = await api('POST', `/team/v1/spaces/${spaceId}/employees`, {
     token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
-  cleanups.push(async () => {
-    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-    await admin('admin_operator_delete', { name: emp.username });
-  });
+  cleanups.push(() => api('DELETE', `/team/v1/employees/${emp.id}`, { token }));
   return emp;
 }
 
