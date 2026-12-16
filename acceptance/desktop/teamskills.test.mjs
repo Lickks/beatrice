@@ -406,7 +406,7 @@ test(acc.case('D-2292', '原生目录框一次导入多个团队技能，跳过�
   }
 });
 
-test(acc.case('D-2821', '技能库侧栏选二级目录，员工挂载可跨目录搜索'), async () => {
+test(acc.case('D-2821', '技能库侧栏调宽、右键建子目录和拖拽移动，员工可跨目录搜索'), async () => {
   const me = await login();
   const space = await createSpace(me.token);
   const employee = await createEmployee(me.token, space.id);
@@ -422,9 +422,23 @@ test(acc.case('D-2821', '技能库侧栏选二级目录，员工挂载可跨目�
   await press(dialog.getByRole('button', { name: '保存', exact: true }));
   await dialog.waitFor({ state: 'hidden' });
   const directoryPane = page.getByRole('complementary').filter({ has: page.getByRole('button', { name: '所有 Skill', exact: true }) });
-  await directoryPane.getByRole('button', { name: root.name, exact: true }).waitFor();
-  await press(page.getByRole('button', { name: '开发 的操作', exact: true }));
-  await press(page.getByRole('menuitem', { name: '新建文件夹', exact: true }));
+  const rootFolder = directoryPane.getByRole('button', { name: root.name, exact: true });
+  await rootFolder.waitFor();
+  const separator = directoryPane.getByRole('separator', { name: '调整文件夹栏宽度' });
+  await separator.dblclick();
+  const initial = await directoryPane.boundingBox();
+  const handle = await separator.boundingBox();
+  assert.ok(initial && handle, '目录栏分隔条不可见');
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 25);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 44, handle.y + 25, { steps: 5 });
+  await page.mouse.up();
+  await until(async () => (await directoryPane.boundingBox()).width > initial.width + 12, '拖动未改变目录栏宽度');
+  await separator.dblclick();
+  await until(async () => Math.abs((await directoryPane.boundingBox()).width - initial.width) < 2, '双击未还原默认宽度');
+
+  await rootFolder.click({ button: 'right' });
+  await press(page.getByRole('menuitem', { name: '新建子文件夹', exact: true }));
   await dialog.getByRole('textbox', { name: '文件夹名称' }).fill(child.name);
   await press(dialog.getByRole('button', { name: '保存', exact: true }));
   await dialog.waitFor({ state: 'hidden' });
@@ -435,17 +449,21 @@ test(acc.case('D-2821', '技能库侧栏选二级目录，员工挂载可跨目�
     folders.find((folder) => folder.name === root.name)?.id);
 
   const skillRow = page.getByRole('row').filter({ hasText: skill.name });
-  await skillRow.hover();
-  await press(skillRow.getByRole('button', { name: `${skill.name} 的操作`, exact: true }));
-  await press(page.getByRole('menuitem', { name: '移动到', exact: true }));
-  await press(dialog.getByRole('combobox', { name: '目标文件夹' }));
-  await press(page.getByRole('option', { name: '开发 / RTL 审查', exact: true }));
-  await press(dialog.getByRole('button', { name: '保存', exact: true }));
-  await dialog.waitFor({ state: 'hidden' });
-  await until(async () => (await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token })).folder_id === childId,
-    'Skill 不在目标文件夹');
   await press(directoryPane.getByRole('button', { name: '展开开发', exact: true }));
   const destination = directoryPane.getByRole('button', { name: child.name, exact: true });
+  await skillRow.dragTo(destination);
+  await until(async () => (await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token })).folder_id === childId,
+    '拖动 Skill 后没有移入目标目录');
+
+  await destination.dragTo(directoryPane.getByText('文件夹', { exact: true }).first());
+  await until(async () => (await api('GET', `${base}/folders`, { token: me.token }))
+    .find((folder) => folder.id === childId)?.parent_id === null, '拖动子目录后没有移到顶层');
+  await destination.and(directoryPane.locator('button[title="RTL 审查"]')).waitFor();
+  await destination.dragTo(rootFolder);
+  await until(async () => (await api('GET', `${base}/folders`, { token: me.token }))
+    .find((folder) => folder.id === childId)?.parent_id === folders.find((folder) => folder.name === root.name)?.id,
+    '拖动目录后没有放回开发目录');
+  await destination.and(directoryPane.locator('button[title="开发 / RTL 审查"]')).waitFor();
   await press(destination);
   assert.equal(await destination.getAttribute('aria-current'), 'true');
   await page.getByRole('table').getByText(skill.name, { exact: true }).waitFor();

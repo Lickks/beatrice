@@ -11,7 +11,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { BookOpenText, FolderPlus, FolderInput, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -42,7 +42,7 @@ import {
   useSelection,
   type ListView,
 } from '../components/ListToolbar';
-import { useContextMenu } from '../components/contextMenu';
+import { leaveToNative, useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { savedScrollOffset, useListScrollRestore } from '../components/scrollRestore';
@@ -59,6 +59,7 @@ import { employeeListOptions, workspaceKeys } from '../query/queries';
 import { CreateSkillDialog, SKILL_CREATE_METHODS, type SkillCreateMethod } from '../skills/CreateSkillDialog';
 import { FolderPath, SkillFolderBreadcrumb, SkillFolderDialog, SkillFolderSidebar, UNCATEGORIZED,
   useSkillFolderCatalog, useSkillFolders, type FolderAction, type SkillFolder } from '../skills/SkillFolders';
+import { useSkillDrag, type SkillDrag, type SkillDropTarget } from '../skills/useSkillDrag';
 import { useSpace } from '../spaces/useSpace';
 import { OriginLabel } from '../skills/OriginLabel';
 import { REFRESHABLE, skillErrorText, type TeamSkill } from '../skills/skills';
@@ -212,8 +213,7 @@ export function SkillsPage() {
   const scrollKey = `skills:${spaceId}`;
   const searching = !!q.trim();
   const catalog = useSkillFolderCatalog(folders, skills);
-  const activeFolder = selectedFolder !== null && catalog.byId.has(selectedFolder)
-    && (selectedFolder !== UNCATEGORIZED || catalog.counts.has(UNCATEGORIZED)) ? selectedFolder : null;
+  const activeFolder = folders.length && selectedFolder !== null && catalog.byId.has(selectedFolder) ? selectedFolder : null;
   const displayedSkills = useMemo(() => searching || activeFolder === null ? rows : rows.filter(
     (skill) => catalog.path(catalog.placement(skill)).some((folder) => folder.id === activeFolder),
   ), [activeFolder, catalog, rows, searching]);
@@ -307,19 +307,56 @@ export function SkillsPage() {
   const moveSkills = (chosen: TeamSkill[]) => setFolderAction({
     type: 'skills', ids: chosen.map((skill) => skill.id), folderId: chosen.length === 1 ? chosen[0].folder_id ?? null : null,
   });
-  const saveFolderAction = async (targetId: string | null, name: string) => {
-    if (folderAction?.type === 'folder') {
-      const body = { name, parent_id: targetId };
-      if (folderAction.folder) await teamApi.put(`${foldersUrl}/${encodeURIComponent(folderAction.folder.id)}`, body);
-      else await teamApi.post(foldersUrl, body);
-    } else if (folderAction?.type === 'skills') {
+  const move = async (source: SkillDrag, destination: SkillDropTarget) => {
+    if (source.kind === 'folder') {
+      await teamApi.put(`${foldersUrl}/${encodeURIComponent(source.id)}`, { parent_id: destination });
+    } else {
       await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/move`, {
-        skill_ids: folderAction.ids, folder_id: targetId,
+        skill_ids: source.ids, folder_id: destination === UNCATEGORIZED ? null : destination,
       });
       sel.clear();
     }
+    toast.success(t('folders.moved', { name: destination === null
+      ? t('folders.root')
+      : catalog.path(destination).map((part) => part.name).join(' / ') }));
     invalidateSkills();
   };
+  const canDrop = (source: SkillDrag, destination: SkillDropTarget) => {
+    if (destination !== null && !catalog.byId.has(destination)) return false;
+    if (source.kind === 'skills') {
+      return destination !== null && source.ids.some((id) => {
+        const skill = skills.find((item) => item.id === id);
+        return skill && catalog.placement(skill) !== destination;
+      });
+    }
+    const folder = catalog.byId.get(source.id);
+    if (!canManageFolders || !folder || destination === UNCATEGORIZED || folder.parent_id === destination) return false;
+    return !catalog.path(destination).some((part) => part.id === folder.id)
+      && !(catalog.children.get(destination) ?? []).some((sibling) => sibling.name.toLowerCase() === folder.name.toLowerCase());
+  };
+  const drag = useSkillDrag(canDrop, async (source, destination) => {
+    try {
+      await move(source, destination);
+    } catch (cause) {
+      toast.error(skillErrorText(t, cause));
+    }
+  });
+  const saveFolderAction = async (targetId: string | null, name: string) => {
+    if (folderAction?.type === 'folder') {
+      const body = { name, parent_id: targetId };
+      if (folderAction.folder) {
+        await teamApi.put(`${foldersUrl}/${encodeURIComponent(folderAction.folder.id)}`, { name });
+      } else {
+        await teamApi.post(foldersUrl, body);
+      }
+      invalidateSkills();
+    } else if (folderAction?.type === 'move-folder') {
+      await move({ kind: 'folder', id: folderAction.folder.id }, targetId);
+    } else if (folderAction?.type === 'skills') {
+      await move({ kind: 'skills', ids: folderAction.ids }, targetId ?? UNCATEGORIZED);
+    }
+  };
+  const newSkillIn = (id: string | null) => { setCreateIn(id || null); setCreating('chooser'); };
   const deleteFolder = async (folder: SkillFolder) => {
     const approved = await confirm({
       title: t('folders.deleteTitle', { name: folder.name }),
@@ -334,6 +371,34 @@ export function SkillsPage() {
       toast.error(skillErrorText(t, cause));
     }
   };
+  const folderItems = (folder?: SkillFolder, parentId?: string | null) => (
+    <>
+      <DropdownMenuItem onSelect={() => newSkillIn(folder?.id ?? parentId ?? null)}>{t('new')}</DropdownMenuItem>
+      {canManageFolders && <>
+        <DropdownMenuItem onSelect={() => setFolderAction({ type: 'folder', parentId: (folder?.id ?? parentId) || undefined })}>
+          {t(folder || parentId ? 'folders.createChild' : 'folders.create')}
+        </DropdownMenuItem>
+        {folder && <>
+          <DropdownMenuItem onSelect={() => setFolderAction({ type: 'folder', folder })}>{t('folders.rename')}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setFolderAction({ type: 'move-folder', folder })}>{t('folders.move')}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled={folders.some((item) => item.parent_id === folder.id) || skills.some((skill) => skill.folder_id === folder.id)}
+            onSelect={() => void deleteFolder(folder)}>{t('folders.delete')}</DropdownMenuItem>
+        </>}
+      </>}
+    </>
+  );
+  const folderCtx = useContextMenu();
+  const [folderMenuTarget, setFolderMenuTarget] = useState<{ folder?: SkillFolder; parentId?: string | null }>({});
+  const openFolderMenu = (event: MouseEvent, folder?: SkillFolder, parentId?: string | null) => {
+    if (leaveToNative(event)) return;
+    if (folder) event.stopPropagation();
+    setFolderMenuTarget({ folder, parentId });
+    folderCtx.onContextMenu(event);
+  };
+  const folderMenuKey = (event: KeyboardEvent, folder?: SkillFolder) =>
+    folderCtx.onMenuKey(event, () => setFolderMenuTarget({ folder, parentId: folder ? undefined : activeFolder }));
   const folderMenu = (folder: SkillFolder) => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -342,15 +407,7 @@ export function SkillsPage() {
           <MoreHorizontal size={16} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => { setCreateIn(folder.id); setCreating('chooser'); }}>{t('new')}</DropdownMenuItem>
-        {canManageFolders && <>
-          <DropdownMenuItem onSelect={() => setFolderAction({ type: 'folder', parentId: folder.id })}>{t('folders.create')}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setFolderAction({ type: 'folder', folder })}>{t('folders.edit')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={folders.some((item) => item.parent_id === folder.id) || skills.some((skill) => skill.folder_id === folder.id)}
-            onSelect={() => void deleteFolder(folder)}>{t('folders.delete')}</DropdownMenuItem>
-        </>}
-      </DropdownMenuContent>
+      <DropdownMenuContent align="end">{folderItems(folder)}</DropdownMenuContent>
     </DropdownMenu>
   );
   const newFolder = canManageFolders && (
@@ -441,7 +498,7 @@ export function SkillsPage() {
       count={loading ? undefined : t('count', { count: (data ?? []).length })}
       actions={!loading && (empty ? newFolder : createButton('md'))}
     >
-      <div className="flex h-full flex-col px-6 py-4">
+      <div className="skill-library flex h-full flex-col px-6 py-4">
         {error && skills.length === 0 ? (
           <LoadFailed title={t('loadFailedTitle')} message={skillErrorText(t, error)} onRetry={refresh} />
         ) : folderQuery.isError && folderQuery.data === undefined ? (
@@ -451,11 +508,13 @@ export function SkillsPage() {
         ) : empty ? (
           <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.description')} action={createButton('sm')} />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:gap-5">
+          <div className="skill-library-layout min-h-0 flex-1">
             {folders.length > 0 && <SkillFolderSidebar catalog={catalog} total={skills.length}
               current={searching ? null : activeFolder} onSelect={selectFolder} renderActions={folderMenu}
+              canManage={canManageFolders} drag={drag} onContextMenu={openFolderMenu} onMenuKey={folderMenuKey}
               onCreate={canManageFolders ? () => setFolderAction({ type: 'folder' }) : undefined} />}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col"
+              onContextMenu={(event) => openFolderMenu(event, undefined, searching ? null : activeFolder)}>
             {folders.length > 0 && !searching && <div className="mb-3 py-1.5">
               <SkillFolderBreadcrumb path={catalog.path(activeFolder)} onSelect={selectFolder} />
             </div>}
@@ -520,9 +579,16 @@ export function SkillsPage() {
                       const s = displayedSkills[v.index];
                       const placement = catalog.placement(s);
                       const showPath = searching || (folders.length > 0 && placement !== activeFolder);
+                      const draggedSkills = sel.selected.has(s.id) ? picked : [s];
+                      const draggable = folders.length > 0 && draggedSkills.every((skill) => skill.can_manage);
                       return (
                       <tr key={s.id} tabIndex={0} style={{ height: ROW_HEIGHT }} onClick={() => open(s.id)}
-                        onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.id)}
+                        draggable={draggable} onDragEnd={drag.finish}
+                        onDragStart={draggable ? (event) => drag.start(event, { kind: 'skills', ids: draggedSkills.map((skill) => skill.id) }) : undefined}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && e.target === e.currentTarget) open(s.id);
+                          else ctx.onMenuKey(e, () => setMenuId(s.id));
+                        }}
                         onContextMenu={(e) => {
                           setMenuId(s.id);
                           ctx.onContextMenu(e);
@@ -588,6 +654,7 @@ export function SkillsPage() {
         const menuSkill = skills.find((s) => s.id === menuId);
         return menuSkill && ctx.menu(rowItems(menuSkill));
       })()}
+      {folderCtx.menu(folderItems(folderMenuTarget.folder, folderMenuTarget.parentId))}
       <ListBatchBar count={picked.length} onClear={sel.clear}>
         <TeamTip text={attachable.length === 0 ? t('batch.attachNone') : null}>
           <span className="inline-flex">

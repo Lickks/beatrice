@@ -183,6 +183,12 @@
     "selfInstalled": "它自己裝的"
   },
   "folders": {
+    "resize": "調整資料夾欄寬度",
+    "ancestors": "查看上層資料夾",
+    "dropHint": "放開以移動到「{{name}}」",
+    "moved": "已移動到「{{name}}」",
+    "createChild": "新增子資料夾",
+    "rename": "重新命名",
     "heading": "資料夾",
     "all": "所有 Skill",
     "expand": "展開{{name}}",

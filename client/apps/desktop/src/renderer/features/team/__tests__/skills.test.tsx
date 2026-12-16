@@ -137,6 +137,33 @@ describe('SkillsPage', () => {
     expect(rtl.getAttribute('aria-current')).toBe('true');
   });
 
+  it('drops the checked skills together and uses the folder actions on right click', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/skills/folders')) return [{ id: 'development', name: 'Development', parent_id: null }];
+      if (path.includes('/employees')) return STAFF;
+      return LIST;
+    });
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
+    const sidebar = await screen.findByRole('complementary');
+    const folder = within(sidebar).getByRole('button', { name: 'Development' });
+    fireEvent.contextMenu(folder);
+    expect(await screen.findByTestId('team-context-menu')).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'new' })).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId('team-context-menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('team-context-menu')).toBeNull());
+
+    const heading = screen.getByRole('checkbox', { name: 'table.selectAll' });
+    fireEvent.click(heading);
+    const source = screen.getByText('review').closest('tr')!;
+    const dataTransfer = { types: ['application/x-beatrice-team-skill-move'], setData: vi.fn() };
+    fireEvent.dragStart(source, { dataTransfer });
+    fireEvent.dragOver(folder, { dataTransfer });
+    fireEvent.drop(folder, { dataTransfer });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/move', {
+      skill_ids: ['sk2', 'sk1'], folder_id: 'development',
+    }));
+  });
+
   it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
     serveList();
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);

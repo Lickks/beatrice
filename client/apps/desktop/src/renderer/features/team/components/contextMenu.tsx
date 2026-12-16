@@ -8,7 +8,7 @@
  *
  * 输入框、可编辑区、右键在选中的文字上时不拦，留给系统的复制 / 粘贴菜单；里层已经弹了自己菜单的（链接、图片）也不拦。
  */
-import { useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
@@ -36,12 +36,25 @@ export function PointAnchor({ at, ...props }: { at: MenuPoint } & ComponentProps
 
 export function useContextMenu() {
   const [at, setAt] = useState<MenuPoint | null>(null);
+  const [keyboardTarget, setKeyboardTarget] = useState<HTMLElement | null>(null);
   return {
     at,
     onContextMenu: (e: MouseEvent) => {
       if (leaveToNative(e)) return;
       e.preventDefault();
+      setKeyboardTarget(null);
       setAt({ x: e.clientX, y: e.clientY });
+    },
+    onMenuKey: (event: KeyboardEvent, select: () => void) => {
+      if (event.defaultPrevented || !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = target.getBoundingClientRect();
+      select();
+      setKeyboardTarget(target);
+      setAt({ x: rect.left, y: rect.bottom });
     },
     /** 菜单开着才渲染：里面的 hook（取数据）只在打开时跑 */
     menu: (items: ReactNode, props?: ComponentProps<typeof DropdownMenuContent>) =>
@@ -60,7 +73,7 @@ export function useContextMenu() {
               e.preventDefault();
               e.stopPropagation();
             }}
-            onCloseAutoFocus={(e) => e.preventDefault()}
+            onCloseAutoFocus={(e) => { e.preventDefault(); keyboardTarget?.focus(); }}
             {...props}
           >
             {items}

@@ -183,6 +183,12 @@
     "selfInstalled": "직접 설치함"
   },
   "folders": {
+    "resize": "폴더 창 너비 조절",
+    "ancestors": "상위 폴더 보기",
+    "dropHint": "놓아서 ‘{{name}}’으로 이동",
+    "moved": "‘{{name}}’으로 이동했습니다",
+    "createChild": "새 하위 폴더",
+    "rename": "이름 변경",
     "heading": "폴더",
     "all": "모든 Skill",
     "expand": "{{name}} 펼치기",

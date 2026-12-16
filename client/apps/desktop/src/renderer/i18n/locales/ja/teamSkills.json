@@ -183,6 +183,12 @@
     "selfInstalled": "自分でインストール"
   },
   "folders": {
+    "resize": "フォルダー欄の幅を調整",
+    "ancestors": "上位フォルダーを表示",
+    "dropHint": "ドロップして「{{name}}」へ移動",
+    "moved": "「{{name}}」へ移動しました",
+    "createChild": "サブフォルダーを作成",
+    "rename": "名前を変更",
     "heading": "フォルダー",
     "all": "すべての Skill",
     "expand": "{{name}}を展開",

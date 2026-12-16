@@ -1,11 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpenText, ChevronRight, Folder, FolderOpen, Plus } from 'lucide-react';
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { BookOpenText, ChevronRight, Folder, FolderOpen, MoreHorizontal, Plus } from 'lucide-react';
+import { useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { Input } from '@/components/ui/input';
 import { SelectField } from '@/components/ui/select';
 import { TreeRow } from '@/components/ui/tree-row';
@@ -14,6 +16,8 @@ import { cn } from '@/lib/utils';
 import { teamQueryClient } from '../query/client';
 import { skillFolderOptions } from '../query/pageQueries';
 import { filterSkills, skillErrorText } from './skills';
+import type { useSkillDrag } from './useSkillDrag';
+import './skillLibraryLayout.css';
 
 export interface SkillFolder {
   id: string;
@@ -74,10 +78,10 @@ export function useSkillFolderCatalog(folders: SkillFolder[], skills: readonly S
       const chain: SkillFolder[] = [];
       let folder = folderId === null ? undefined : byId.get(folderId);
       while (folder) {
-        chain.unshift(folder);
+        chain.push(folder);
         folder = folder.parent_id === null ? undefined : byId.get(folder.parent_id);
       }
-      return chain;
+      return chain.reverse();
     };
     return { byId, children, counts, placement, path };
   }, [folders, skills, i18n.language, t]);
@@ -86,13 +90,33 @@ export function useSkillFolderCatalog(folders: SkillFolder[], skills: readonly S
 export function SkillFolderBreadcrumb({ path, onSelect }: { path: SkillFolder[]; onSelect: (id: string | null) => void }) {
   const { t } = useTranslation('teamSkills');
   const parts = [{ id: null, name: t('folders.all') }, ...path];
+  const fullPath = parts.map((part) => part.name).join(' / ');
+  const hidden = parts.length > 4 ? parts.slice(1, -2) : [];
+  const shown = hidden.length ? [parts[0], ...parts.slice(-2)] : parts;
   return (
     <nav aria-label={t('folders.heading')} className="flex min-w-0 items-center gap-1.5 text-13">
-      {parts.map((part, index) => (
+      {shown.map((part, index) => (
         <div key={part.id ?? 'all'} className="flex min-w-0 items-center gap-1.5">
+          {index === 1 && hidden.length > 0 && <>
+            <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label={t('folders.ancestors')} title={fullPath} className="shrink-0 rounded">
+                  <MoreHorizontal size={14} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-64 max-w-72 overflow-auto">
+                {hidden.map((ancestor) => (
+                  <DropdownMenuItem key={ancestor.id} onSelect={() => onSelect(ancestor.id)} title={ancestor.name}>
+                    <span className="truncate">{ancestor.name}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>}
           {index > 0 && <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />}
-          {index === parts.length - 1
-            ? <span aria-current="location" title={part.name} className="truncate font-medium">{part.name}</span>
+          {index === shown.length - 1
+            ? <span aria-current="location" title={fullPath} className="truncate font-medium">{part.name}</span>
             : <button type="button" title={part.name} onClick={() => onSelect(part.id)}
                 className="truncate rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]">{part.name}</button>}
         </div>
@@ -101,18 +125,39 @@ export function SkillFolderBreadcrumb({ path, onSelect }: { path: SkillFolder[];
   );
 }
 
-export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate, renderActions }: {
+const SIDEBAR_DEFAULT_WIDTH = 208;
+const SIDEBAR_MIN_WIDTH = 160;
+const SIDEBAR_MAX_WIDTH = 384;
+
+export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate, renderActions, canManage,
+  drag, onContextMenu, onMenuKey }: {
   catalog: ReturnType<typeof useSkillFolderCatalog>;
   total: number;
   current: string | null;
   onSelect: (id: string | null) => void;
   onCreate?: () => void;
   renderActions: (folder: SkillFolder) => ReactNode;
+  canManage: boolean;
+  drag: ReturnType<typeof useSkillDrag>;
+  onContextMenu: (event: MouseEvent, folder?: SkillFolder) => void;
+  onMenuKey: (event: KeyboardEvent, folder?: SkillFolder) => void;
 }) {
   const { t } = useTranslation('teamSkills');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [showOnNarrow, setShowOnNarrow] = useState(false);
   const panelId = useId();
+  const resize = useHorizontalResize({
+    storageKey: 'team.skills.folderSidebarWidth',
+    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+    minWidth: SIDEBAR_MIN_WIDTH,
+    maxWidth: SIDEBAR_MAX_WIDTH,
+  });
+  const { over, hovered } = drag;
+  useEffect(() => {
+    if (!hovered || expanded.has(hovered) || !catalog.children.get(hovered)?.length) return;
+    const handle = window.setTimeout(() => setExpanded((previous) => new Set([...previous, hovered])), 550);
+    return () => window.clearTimeout(handle);
+  }, [catalog.children, expanded, hovered]);
   const select = (id: string | null) => {
     onSelect(id);
     setShowOnNarrow(false);
@@ -125,26 +170,33 @@ export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate
   const count = (value: number) => (
     <span aria-hidden className="shrink-0 text-11 tabular-nums text-[var(--text-secondary)]">{value}</span>
   );
-  const branch = (parentId: string | null, depth: number): ReactNode =>
-    (catalog.children.get(parentId) ?? []).map((folder) => {
-      const hasChildren = !!catalog.children.get(folder.id)?.length;
-      const open = expanded.has(folder.id);
-      return (
-        <div key={folder.id}>
-          <TreeRow label={folder.name} icon={open ? FolderOpen : Folder} depth={Math.min(depth, 8)} selected={current === folder.id}
-            expanded={hasChildren ? open : undefined} expandLabel={t(open ? 'folders.collapse' : 'folders.expand', { name: folder.name })}
-            onActivate={() => select(folder.id)} onExpand={hasChildren ? () => toggle(folder.id) : undefined}
-            trailing={count(catalog.counts.get(folder.id) ?? 0)} actions={folder.id ? renderActions(folder) : undefined} />
-          {open && branch(folder.id, depth + 1)}
-        </div>
-      );
-    });
+  const visible: { folder: SkillFolder; depth: number }[] = [];
+  const roots = catalog.children.get(null) ?? [];
+  const uncategorized = catalog.byId.get(UNCATEGORIZED)!;
+  const stack = (catalog.counts.has(UNCATEGORIZED) ? roots : [...roots, uncategorized])
+    .map((folder) => ({ folder, depth: 0 })).reverse();
+  while (stack.length) {
+    const row = stack.pop()!;
+    visible.push(row);
+    if (expanded.has(row.folder.id)) {
+      const children = catalog.children.get(row.folder.id) ?? [];
+      for (let i = children.length - 1; i >= 0; i--) stack.push({ folder: children[i], depth: row.depth + 1 });
+    }
+  }
+  const targetClass = 'rounded-md outline outline-1 -outline-offset-1 outline-[var(--focus-ring)] bg-[var(--surface-hover)]';
+
   return (
-    <aside className="min-w-0 shrink-0 border-b border-[var(--border-default)] pb-2 lg:w-52 lg:border-b-0 lg:border-e lg:pb-0 lg:pe-3">
-      <div className="mb-1 flex min-w-0 items-center justify-between gap-2 px-1">
-        <span className="hidden text-12 text-[var(--text-secondary)] lg:block">{t('folders.heading')}</span>
+    <aside
+      className={cn('skill-library-folders relative min-w-0 shrink-0 border-b border-[var(--border-default)] pb-2',
+        resize.isDragging && 'cursor-col-resize select-none')}
+      style={{ '--skill-folder-width': `${resize.width}px` } as CSSProperties}
+      onContextMenu={(event) => onContextMenu(event)}
+    >
+      <div className={cn('mb-1 flex min-w-0 items-center justify-between gap-2 px-1', over === null && targetClass)}
+        {...drag.targetProps(null)}>
+        <span className="skill-folder-title hidden text-12 text-[var(--text-secondary)]">{t('folders.heading')}</span>
         <Button type="button" variant="secondary" tone="quiet" size="xs" aria-controls={panelId}
-          aria-expanded={showOnNarrow} onClick={() => setShowOnNarrow(!showOnNarrow)} className="lg:hidden">
+          aria-expanded={showOnNarrow} onClick={() => setShowOnNarrow(!showOnNarrow)} className="skill-folder-toggle">
           <Folder size={13} />{t('folders.heading')}
         </Button>
         {onCreate && <Button type="button" variant="secondary" tone="quiet" size="xs" compact
@@ -152,11 +204,51 @@ export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate
           <Plus size={15} />
         </Button>}
       </div>
-      <div id={panelId} className={cn('max-h-64 overflow-auto lg:block lg:max-h-[calc(100vh-156px)]', !showOnNarrow && 'hidden')}>
+      <div id={panelId} className={cn('skill-folder-panel max-h-64 overflow-y-auto overflow-x-hidden', !showOnNarrow && 'hidden')}>
         <TreeRow label={t('folders.all')} icon={BookOpenText} selected={current === null} onActivate={() => select(null)} trailing={count(total)} />
         <div className="my-1 border-t border-[var(--border-default)]" />
-        {branch(null, 0)}
+        {visible.map(({ folder, depth }) => {
+          const hasChildren = !!catalog.children.get(folder.id)?.length;
+          const open = expanded.has(folder.id);
+          const draggable = canManage && folder.id !== UNCATEGORIZED;
+          return (
+            <div key={folder.id} {...drag.targetProps(folder.id)}
+              className={cn('min-w-0', over === folder.id && targetClass)}
+              draggable={draggable} onDragEnd={drag.finish}
+              onDragStart={draggable ? (event) => drag.start(event, { kind: 'folder', id: folder.id }) : undefined}
+              onContextMenu={folder.id ? (event) => onContextMenu(event, folder) : undefined}
+              onKeyDown={folder.id ? (event) => onMenuKey(event, folder) : undefined}>
+              <TreeRow label={folder.name} title={catalog.path(folder.id).map((part) => part.name).join(' / ')}
+                icon={open ? FolderOpen : Folder} depth={Math.min(depth, 3)} selected={current === folder.id}
+                expanded={hasChildren ? open : undefined} expandLabel={t(open ? 'folders.collapse' : 'folders.expand', { name: folder.name })}
+                onActivate={() => select(folder.id)} onExpand={hasChildren ? () => toggle(folder.id) : undefined}
+                trailing={count(catalog.counts.get(folder.id) ?? 0)} actions={folder.id ? renderActions(folder) : undefined} />
+            </div>
+          );
+        })}
       </div>
+      {over !== undefined && <p className="truncate px-1 py-1 text-12 text-[var(--text-secondary)]" role="status"
+        title={catalog.path(over).map((part) => part.name).join(' / ')}>
+        {t('folders.dropHint', { name: over === null ? t('folders.root') : catalog.byId.get(over)?.name })}
+      </p>}
+      <div role="separator" aria-orientation="vertical" aria-label={t('folders.resize')}
+        aria-valuemin={SIDEBAR_MIN_WIDTH} aria-valuemax={SIDEBAR_MAX_WIDTH} aria-valuenow={resize.width}
+        tabIndex={0} title={t('folders.resize')} onDoubleClick={resize.resetWidth}
+        onPointerDown={(event) => {
+          const width = event.currentTarget.parentElement?.getBoundingClientRect().width;
+          if (event.button === 0 && width && width < resize.width) resize.setWidth(Math.round(width));
+          resize.handleDragStart(event);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Home') resize.resetWidth();
+          else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const width = event.currentTarget.parentElement?.getBoundingClientRect().width || resize.width;
+            resize.setWidth(Math.round(width) + (event.key === 'ArrowLeft' ? -16 : 16));
+          }
+          else return;
+          event.preventDefault();
+        }}
+        className="skill-folder-resize absolute -end-1 inset-y-0 z-10 hidden w-2 cursor-col-resize touch-none hover:bg-[var(--border-default)] focus-visible:bg-[var(--border-default)]" />
     </aside>
   );
 }
@@ -243,6 +335,7 @@ export function SkillFolderSelect({ folders, value, onChange, label, rootLabel, 
 
 export type FolderAction =
   | { type: 'folder'; folder?: SkillFolder; parentId?: string }
+  | { type: 'move-folder'; folder: SkillFolder }
   | { type: 'skills'; ids: string[]; folderId: string | null };
 
 export function SkillFolderDialog({ action, folders, onClose, onSave }: {
@@ -252,17 +345,18 @@ export function SkillFolderDialog({ action, folders, onClose, onSave }: {
   onSave: (folderId: string | null, name: string) => Promise<void>;
 }) {
   const { t } = useTranslation('teamSkills');
-  const folder = action.type === 'folder' ? action.folder : undefined;
+  const folder = action.type === 'skills' ? undefined : action.folder;
   const [name, setName] = useState(folder?.name ?? '');
-  const [folderId, setFolderId] = useState(action.type === 'skills' ? action.folderId : folder?.parent_id ?? action.parentId ?? null);
+  const [folderId, setFolderId] = useState(action.type === 'skills' ? action.folderId : folder?.parent_id ?? (action.type === 'folder' ? action.parentId : null) ?? null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const editing = action.type === 'folder';
+  const chooseParent = action.type === 'move-folder' || (editing && !folder);
   const nameLength = Array.from(name.trim()).length;
   const invalidName = nameLength > FOLDER_NAME_MAX || name.trim() === '.' || name.trim() === '..'
     || Array.from(name.trim()).some((char) => char === '/' || char === '\\' || char.charCodeAt(0) < 32);
   const nameError = invalidName ? t('errors.team_skill_folder_invalid') : '';
-  const title = t(editing ? (folder ? 'folders.edit' : 'folders.create') : 'folders.move');
+  const title = t(editing ? (folder ? 'folders.rename' : 'folders.create') : 'folders.move');
   const submit = async () => {
     if (saving || (editing && (!nameLength || invalidName))) return;
     setSaving(true);
@@ -291,8 +385,9 @@ export function SkillFolderDialog({ action, folders, onClose, onSave }: {
                 {nameLength} / {FOLDER_NAME_MAX}
               </span>
             </label>}
-            <SkillFolderSelect folders={folders} value={folderId} onChange={setFolderId} excludedId={folder?.id} disabled={saving}
-              label={t(editing ? 'folders.parent' : 'folders.destination')} rootLabel={t(editing ? 'folders.root' : 'folders.uncategorized')} />
+            {(!editing || chooseParent) && <SkillFolderSelect folders={folders} value={folderId} onChange={setFolderId}
+              excludedId={folder?.id} disabled={saving} label={t(editing ? 'folders.parent' : 'folders.destination')}
+              rootLabel={t(chooseParent ? 'folders.root' : 'folders.uncategorized')} />}
             {(nameError || error) && <p role="alert" className="text-13 text-[var(--error-fg)]">{nameError || error}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>

@@ -183,6 +183,12 @@
     "selfInstalled": "Installed by itself"
   },
   "folders": {
+    "resize": "Resize folder pane",
+    "ancestors": "Show parent folders",
+    "dropHint": "Drop to move to “{{name}}”",
+    "moved": "Moved to “{{name}}”",
+    "createChild": "New subfolder",
+    "rename": "Rename",
     "heading": "Folders",
     "all": "All skills",
     "expand": "Expand {{name}}",

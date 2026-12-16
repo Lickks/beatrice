@@ -183,6 +183,12 @@
     "selfInstalled": "它自己装的"
   },
   "folders": {
+    "resize": "调整文件夹栏宽度",
+    "ancestors": "查看上级文件夹",
+    "dropHint": "释放以移动到「{{name}}」",
+    "moved": "已移动到「{{name}}」",
+    "createChild": "新建子文件夹",
+    "rename": "重命名",
     "heading": "文件夹",
     "all": "所有 Skill",
     "expand": "展开{{name}}",

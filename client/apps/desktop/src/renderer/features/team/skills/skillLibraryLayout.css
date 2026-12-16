@@ -1,0 +1,41 @@
+.skill-library {
+  container: skill-library / inline-size;
+}
+
+.skill-library-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+@container skill-library (min-width: 740px) {
+  .skill-library-layout {
+    flex-direction: row;
+    gap: 1.25rem;
+  }
+
+  .skill-library-folders {
+    width: min(var(--skill-folder-width, 208px), 42cqi);
+    border-bottom: 0;
+    border-inline-end: 1px solid var(--border-default);
+    padding-bottom: 0;
+    padding-inline-end: 0.75rem;
+  }
+
+  .skill-library-folders .skill-folder-toggle {
+    display: none;
+  }
+
+  .skill-folder-title {
+    display: block;
+  }
+
+  .skill-folder-panel {
+    display: block;
+    max-height: calc(100vh - 156px);
+  }
+
+  .skill-folder-resize {
+    display: block;
+  }
+}
