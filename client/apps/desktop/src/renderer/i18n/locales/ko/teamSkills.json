@@ -183,6 +183,13 @@
     "selfInstalled": "직접 설치함"
   },
   "folders": {
+    "heading": "폴더",
+    "all": "모든 Skill",
+    "expand": "{{name}} 펼치기",
+    "collapse": "{{name}} 접기",
+    "searchAll": "모든 Skill 검색",
+    "review": "선택한 항목 보기",
+    "empty": "이 폴더에 Skill이 없습니다",
     "uncategorized": "미분류",
     "create": "새 폴더",
     "edit": "폴더 편집",

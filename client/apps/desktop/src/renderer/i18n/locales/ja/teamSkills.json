@@ -183,6 +183,13 @@
     "selfInstalled": "自分でインストール"
   },
   "folders": {
+    "heading": "フォルダー",
+    "all": "すべての Skill",
+    "expand": "{{name}}を展開",
+    "collapse": "{{name}}を折りたたむ",
+    "searchAll": "すべての Skill を検索",
+    "review": "選択済みを表示",
+    "empty": "このフォルダーに Skill はありません",
     "uncategorized": "未分類",
     "create": "フォルダーを作成",
     "edit": "フォルダーを編集",

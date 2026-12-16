@@ -18,11 +18,12 @@ import { pickFileIcon } from '@/components/ui/file-type-icon';
  */
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, AlertTriangle, ArrowLeft, ArrowUp, Bot, CheckCircle, ChevronDown, ChevronRight, Folder, FolderOpen, Globe, type LucideIcon, Package, Pencil, Save, Search, SquareTerminal, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowLeft, ArrowUp, Bot, CheckCircle, Folder, FolderOpen, Globe, type LucideIcon, Package, Pencil, Save, Search, SquareTerminal, Trash2, Upload, X } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
+import { TreeRow } from '@/components/ui/tree-row';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { PlaintextEditor, type PlaintextEditorHandle } from '@/components/markdown/PlaintextEditor';
@@ -915,41 +916,14 @@ function FileTreeRow({ entry, parentDir, depth, currentPath, onSelectFile }: Fil
     }
   };
 
-  const Caret = expanded ? ChevronDown : ChevronRight;
   const TypeIcon = entry.kind === 'dir' ? (expanded ? FolderOpen : Folder) : pickFileIcon(entry.name);
   const isSelected = entry.kind !== 'dir' && currentPath === fullPath;
 
   return (
     <>
-      <button
-        type="button"
-        onClick={onRowClick}
-        style={{ paddingLeft: 4 + depth * 16 }}
-        className={cn(
-          'flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left',
-          'transition-colors',
-          isSelected
-            ? 'bg-[var(--settings-btn-secondary-bg)]'
-            : 'hover:bg-[var(--surface-hover)]',
-        )}
-        title={fullPath}
-      >
-        {entry.kind === 'dir' ? (
-          <Caret size={13} className="shrink-0 text-[var(--settings-theme-icon)]" />
-        ) : (
-          <span aria-hidden className="inline-block w-[13px] shrink-0" />
-        )}
-        <TypeIcon size={13} className="shrink-0 text-[var(--settings-theme-icon)]" />
-        <span className={cn(
-          'truncate font-mono text-sm',
-          isSelected
-            ? 'text-[var(--msg-assistant-text)]'
-            : 'text-[var(--msg-assistant-text)]',
-        )}>
-          {entry.name}
-          {entry.kind === 'dir' && '/'}
-        </span>
-      </button>
+      <TreeRow label={entry.kind === 'dir' ? `${entry.name}/` : entry.name} title={fullPath}
+        icon={TypeIcon} depth={depth} selected={isSelected} expanded={entry.kind === 'dir' ? expanded : undefined}
+        onActivate={onRowClick} mono />
       {entry.kind === 'dir' && expanded && (
         <>
           {loading && (

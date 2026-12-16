@@ -183,6 +183,13 @@
     "selfInstalled": "它自己裝的"
   },
   "folders": {
+    "heading": "資料夾",
+    "all": "所有 Skill",
+    "expand": "展開{{name}}",
+    "collapse": "收合{{name}}",
+    "searchAll": "搜尋全部 Skill",
+    "review": "查看已選",
+    "empty": "這個資料夾還沒有 Skill",
     "uncategorized": "未分類",
     "create": "新增資料夾",
     "edit": "編輯資料夾",

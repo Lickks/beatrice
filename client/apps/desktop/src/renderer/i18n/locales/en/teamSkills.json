@@ -183,6 +183,13 @@
     "selfInstalled": "Installed by itself"
   },
   "folders": {
+    "heading": "Folders",
+    "all": "All skills",
+    "expand": "Expand {{name}}",
+    "collapse": "Collapse {{name}}",
+    "searchAll": "Search all skills",
+    "review": "View selected",
+    "empty": "No skills in this folder",
     "uncategorized": "Uncategorized",
     "create": "New folder",
     "edit": "Edit folder",

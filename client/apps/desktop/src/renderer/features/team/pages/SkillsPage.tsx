@@ -57,8 +57,8 @@ import { skillKeys, skillListOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
 import { employeeListOptions, workspaceKeys } from '../query/queries';
 import { CreateSkillDialog, SKILL_CREATE_METHODS, type SkillCreateMethod } from '../skills/CreateSkillDialog';
-import { FolderPath, FolderToggle, SkillFolderDialog, skillFolderPath, useSkillFolders, useSkillTree,
-  type FolderAction, type SkillFolder } from '../skills/SkillFolders';
+import { FolderPath, SkillFolderBreadcrumb, SkillFolderDialog, SkillFolderSidebar, UNCATEGORIZED,
+  useSkillFolderCatalog, useSkillFolders, type FolderAction, type SkillFolder } from '../skills/SkillFolders';
 import { useSpace } from '../spaces/useSpace';
 import { OriginLabel } from '../skills/OriginLabel';
 import { REFRESHABLE, skillErrorText, type TeamSkill } from '../skills/skills';
@@ -127,6 +127,7 @@ export function SkillsPage() {
   const folderQuery = useSkillFolders(spaceId);
   const { folders } = folderQuery;
   const [folderAction, setFolderAction] = useState<FolderAction | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [createIn, setCreateIn] = useState<string | null>(null);
   const foldersUrl = `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/folders`;
   const [creating, setCreating] = useState<SkillCreateMethod | 'chooser' | null>(null);
@@ -210,20 +211,26 @@ export function SkillsPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollKey = `skills:${spaceId}`;
   const searching = !!q.trim();
-  const tree = useSkillTree(folders, rows, { flat: searching, showEmpty: !Object.values(view.filters).some((v) => v.length) });
-  const displayedSkills = tree.rows.flatMap((row) => row.kind === 'skill' ? [row.skill] : []);
+  const catalog = useSkillFolderCatalog(folders, skills);
+  const activeFolder = selectedFolder !== null && catalog.byId.has(selectedFolder)
+    && (selectedFolder !== UNCATEGORIZED || catalog.counts.has(UNCATEGORIZED)) ? selectedFolder : null;
+  const displayedSkills = useMemo(() => searching || activeFolder === null ? rows : rows.filter(
+    (skill) => catalog.path(catalog.placement(skill)).some((folder) => folder.id === activeFolder),
+  ), [activeFolder, catalog, rows, searching]);
+  const selectFolder = (id: string | null) => {
+    setSelectedFolder(id);
+    setQ('');
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
   const virtual = useVirtualizer({
-    count: tree.rows.length,
-    getItemKey: (index) => {
-      const row = tree.rows[index];
-      return row.kind === 'folder' ? `folder:${row.folder.id}` : row.skill.id;
-    },
+    count: displayedSkills.length,
+    getItemKey: (index) => displayedSkills[index].id,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => tree.rows[index].kind === 'folder' ? 38 : ROW_HEIGHT,
+    estimateSize: () => ROW_HEIGHT,
     overscan: 10,
     initialOffset: () => savedScrollOffset(scrollKey),
   });
-  const attachScroll = useListScrollRestore(scrollKey, scrollRef, !loading && tree.rows.length > 0);
+  const attachScroll = useListScrollRestore(scrollKey, scrollRef, !loading && displayedSkills.length > 0);
   const virtualRows = virtual.getVirtualItems();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
   const padBottom = virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0);
@@ -331,7 +338,7 @@ export function SkillsPage() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('folders.actions', { name: folder.name })}
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+          className="absolute end-0 top-1/2 -translate-y-1/2 bg-[var(--surface-hover)] pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100">
           <MoreHorizontal size={16} />
         </Button>
       </DropdownMenuTrigger>
@@ -404,7 +411,7 @@ export function SkillsPage() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
         {SKILL_CREATE_METHODS.map(({ key, icon: Icon }) => (
-          <DropdownMenuItem key={key} onSelect={() => { setCreateIn(null); setCreating(key); }}>
+          <DropdownMenuItem key={key} onSelect={() => { setCreateIn(searching ? null : activeFolder || null); setCreating(key); }}>
             <Icon size={15} className="mr-2 mt-0.5 shrink-0 self-start" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block">{t('create.' + key + '.title')}</span>
@@ -444,19 +451,26 @@ export function SkillsPage() {
         ) : empty ? (
           <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.description')} action={createButton('sm')} />
         ) : (
-          <>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:gap-5">
+            {folders.length > 0 && <SkillFolderSidebar catalog={catalog} total={skills.length}
+              current={searching ? null : activeFolder} onSelect={selectFolder} renderActions={folderMenu}
+              onCreate={canManageFolders ? () => setFolderAction({ type: 'folder' }) : undefined} />}
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {folders.length > 0 && !searching && <div className="mb-3 py-1.5">
+              <SkillFolderBreadcrumb path={catalog.path(activeFolder)} onSelect={selectFolder} />
+            </div>}
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <div className="w-72 max-w-full">
-                <Input size="md" value={q} onChange={setQ} placeholder={t('search')} ariaLabel={t('search')}
+                <Input size="md" value={q} onChange={setQ} placeholder={t('folders.searchAll')} ariaLabel={t('search')}
                   trailing={<Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />} />
               </div>
               {(filtered || q.trim()) && (
                 <span className="text-xs tabular-nums text-[var(--text-secondary)]" title={tl('list.resultTitle')}>
-                  {tl('list.resultCount', { shown: rows.length, total: skills.length })}
+                  {tl('list.resultCount', { shown: displayedSkills.length, total: skills.length })}
                 </span>
               )}
               <div className="ml-auto flex items-center gap-1">
-                {newFolder}
+                {folders.length === 0 && newFolder}
                 <ListFilterMenu dims={filterDims} filters={view.filters} onToggle={list.toggleFilter} onClear={list.clearFilters} />
                 <ListDisplayMenu<SortField, Column>
                   sorts={(['name', 'usedBy', 'updated', 'created'] as SortField[]).map((f) => ({ value: f, label: f === 'name' ? t('table.name') : columnLabel[f] }))}
@@ -470,7 +484,7 @@ export function SkillsPage() {
                 />
               </div>
             </div>
-            {tree.rows.length === 0 && (filtered || searching) ? (
+            {displayedSkills.length === 0 && (filtered || searching) ? (
               <NoMatches
                 title={t('noMatch')}
                 hasFilters={filtered}
@@ -480,6 +494,8 @@ export function SkillsPage() {
                   list.clearFilters();
                 }}
               />
+            ) : displayedSkills.length === 0 ? (
+              <EmptyState icon={BookOpenText} title={t('folders.empty')} />
             ) : (
               <div ref={attachScroll} className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-left text-sm">
@@ -501,18 +517,9 @@ export function SkillsPage() {
                   <tbody>
                     {padTop > 0 && <tr aria-hidden style={{ height: padTop }}><td colSpan={colSpan} /></tr>}
                     {virtualRows.map((v) => {
-                      const row = tree.rows[v.index];
-                      if (row.kind === 'folder') return (
-                        <tr key={v.key} className="group border-b border-[var(--border-default)]" style={{ height: 38 }}>
-                          <td colSpan={colSpan}>
-                            <div className="flex min-w-0 items-center gap-1 pr-2">
-                              <FolderToggle row={row} onToggle={tree.toggle} />
-                              {row.folder.id && folderMenu(row.folder)}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                      const s = row.skill;
+                      const s = displayedSkills[v.index];
+                      const placement = catalog.placement(s);
+                      const showPath = searching || (folders.length > 0 && placement !== activeFolder);
                       return (
                       <tr key={s.id} tabIndex={0} style={{ height: ROW_HEIGHT }} onClick={() => open(s.id)}
                         onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.id)}
@@ -526,14 +533,13 @@ export function SkillsPage() {
                           <SelectBox checked={sel.selected.has(s.id)} label={t('table.select', { name: s.name })} onChange={() => sel.toggle(s.id)} />
                         </td>
                         <td className="w-full max-w-0 px-2 py-2">
-                          <div className="min-w-[240px]" style={{ paddingInlineStart: Math.min(row.depth, 8) * 16 }}>
+                          <div className="min-w-[240px]">
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="truncate font-medium text-[var(--text-primary)]" title={s.name}>{s.name}</span>
                               {(s.labels ?? []).length > 0 && <LabelChips labels={s.labels} />}
                             </div>
-                            {searching && <FolderPath description={s.description} path={skillFolderPath(folders, s.folder_id).map((folder) => folder.name).join(' / ')
-                              || t('folders.uncategorized')} />}
-                            {s.description && !searching && (
+                            {showPath && <FolderPath description={s.description} path={catalog.path(placement).map((folder) => folder.name).join(' / ')} />}
+                            {s.description && !showPath && (
                               <div className="truncate text-12 text-[var(--text-secondary)]" title={s.description}>{s.description}</div>
                             )}
                           </div>
@@ -574,7 +580,8 @@ export function SkillsPage() {
                 </table>
               </div>
             )}
-          </>
+            </div>
+          </div>
         )}
       </div>
       {(() => {

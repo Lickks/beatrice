@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
+import { BookOpenText, ChevronRight, Folder, FolderOpen, Plus } from 'lucide-react';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -8,6 +8,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SelectField } from '@/components/ui/select';
+import { TreeRow } from '@/components/ui/tree-row';
 import { cn } from '@/lib/utils';
 
 import { teamQueryClient } from '../query/client';
@@ -28,7 +29,7 @@ export interface SkillPlacement {
 }
 
 const FOLDER_NAME_MAX = 128;
-const UNCATEGORIZED = '';
+export const UNCATEGORIZED = '';
 const EMPTY_FOLDERS: SkillFolder[] = [];
 
 export function useSkillFolders(spaceId: string, enabled = true) {
@@ -47,78 +48,116 @@ export function skillFolderPath(folders: SkillFolder[], id: string | null | unde
   return path;
 }
 
-export type SkillTreeRow<T> =
-  | { kind: 'folder'; folder: SkillFolder; depth: number; count: number; open: boolean }
-  | { kind: 'skill'; skill: T; depth: number };
-
-export function useSkillTree<T extends SkillPlacement>(
-  folders: SkillFolder[], skills: T[], { flat = false, showEmpty = false }: { flat?: boolean; showEmpty?: boolean } = {},
-) {
+export function useSkillFolderCatalog(folders: SkillFolder[], skills: readonly SkillPlacement[]) {
   const { t, i18n } = useTranslation('teamSkills');
-  // Regular folders start closed; unclassified items are visible on upgrade.
-  const [toggled, setToggled] = useState<Set<string>>(() => new Set());
-  const toggle = (id: string) => setToggled((previous) => {
-    const next = new Set(previous);
-    if (!next.delete(id)) next.add(id);
-    return next;
-  });
-  const rows = useMemo<SkillTreeRow<T>[]>(() => {
-    if (flat) return skills.map((skill) => ({ kind: 'skill', skill, depth: 0 }));
-    const ids = new Set(folders.map((folder) => folder.id));
+  return useMemo(() => {
+    const byId = new Map(folders.map((folder) => [folder.id, folder]));
     const children = new Map<string | null, SkillFolder[]>();
-    const items = new Map<string, T[]>();
     for (const folder of [...folders].sort((a, b) => a.name.localeCompare(b.name, i18n.language))) {
       const siblings = children.get(folder.parent_id) ?? [];
       siblings.push(folder);
       children.set(folder.parent_id, siblings);
     }
-    for (const skill of skills) {
-      const key = skill.folder_id && ids.has(skill.folder_id) ? skill.folder_id : UNCATEGORIZED;
-      const group = items.get(key) ?? [];
-      group.push(skill);
-      items.set(key, group);
-    }
     const counts = new Map<string, number>();
-    const count = (folder: SkillFolder): number => {
-      const total = (items.get(folder.id)?.length ?? 0) +
-        (children.get(folder.id) ?? []).reduce((sum, child) => sum + count(child), 0);
-      counts.set(folder.id, total);
-      return total;
+    const placement = (skill: SkillPlacement) => skill.folder_id && byId.has(skill.folder_id) ? skill.folder_id : UNCATEGORIZED;
+    for (const skill of skills) {
+      let id: string | null = placement(skill);
+      while (id !== null) {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        id = byId.get(id)?.parent_id ?? null;
+      }
+    }
+    const uncategorized = { id: UNCATEGORIZED, name: t('folders.uncategorized'), parent_id: null };
+    byId.set(UNCATEGORIZED, uncategorized);
+    if (counts.has(UNCATEGORIZED)) children.set(null, [...(children.get(null) ?? []), uncategorized]);
+    const path = (folderId: string | null) => {
+      const chain: SkillFolder[] = [];
+      let folder = folderId === null ? undefined : byId.get(folderId);
+      while (folder) {
+        chain.unshift(folder);
+        folder = folder.parent_id === null ? undefined : byId.get(folder.parent_id);
+      }
+      return chain;
     };
-    const roots = [...(children.get(null) ?? [])];
-    if (items.has(UNCATEGORIZED)) roots.push({ id: UNCATEGORIZED, parent_id: null, name: t('folders.uncategorized') });
-    roots.forEach(count);
-    const result: SkillTreeRow<T>[] = [];
-    const append = (folder: SkillFolder, depth: number) => {
-      const total = counts.get(folder.id) ?? 0;
-      if (!total && !showEmpty) return;
-      const open = folder.id === UNCATEGORIZED ? !toggled.has(folder.id) : toggled.has(folder.id);
-      result.push({ kind: 'folder', folder, depth, count: total, open });
-      if (!open) return;
-      for (const child of children.get(folder.id) ?? []) append(child, depth + 1);
-      for (const skill of items.get(folder.id) ?? []) result.push({ kind: 'skill', skill, depth: depth + 1 });
-    };
-    roots.forEach((folder) => append(folder, 0));
-    return result;
-  }, [flat, folders, skills, i18n.language, t, toggled, showEmpty]);
-  return { rows, toggle };
+    return { byId, children, counts, placement, path };
+  }, [folders, skills, i18n.language, t]);
 }
 
-export function FolderToggle({ row, onToggle, className }: {
-  row: Extract<SkillTreeRow<SkillPlacement>, { kind: 'folder' }>;
-  onToggle: (id: string) => void;
-  className?: string;
-}) {
-  const Chevron = row.open ? ChevronDown : ChevronRight;
+export function SkillFolderBreadcrumb({ path, onSelect }: { path: SkillFolder[]; onSelect: (id: string | null) => void }) {
+  const { t } = useTranslation('teamSkills');
+  const parts = [{ id: null, name: t('folders.all') }, ...path];
   return (
-    <button type="button" aria-expanded={row.open} onClick={() => onToggle(row.folder.id)}
-      style={{ paddingInlineStart: 12 + Math.min(row.depth, 8) * 16 }}
-      className={cn('flex min-w-0 flex-1 items-center gap-2 py-2 pr-3 text-left text-13 hover:bg-[var(--surface-hover)]', className)}>
-      <Chevron size={13} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
-      <Folder size={15} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
-      <span className="truncate font-medium" title={row.folder.name}>{row.folder.name}</span>
-      <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{row.count}</span>
-    </button>
+    <nav aria-label={t('folders.heading')} className="flex min-w-0 items-center gap-1.5 text-13">
+      {parts.map((part, index) => (
+        <div key={part.id ?? 'all'} className="flex min-w-0 items-center gap-1.5">
+          {index > 0 && <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />}
+          {index === parts.length - 1
+            ? <span aria-current="location" title={part.name} className="truncate font-medium">{part.name}</span>
+            : <button type="button" title={part.name} onClick={() => onSelect(part.id)}
+                className="truncate rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]">{part.name}</button>}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate, renderActions }: {
+  catalog: ReturnType<typeof useSkillFolderCatalog>;
+  total: number;
+  current: string | null;
+  onSelect: (id: string | null) => void;
+  onCreate?: () => void;
+  renderActions: (folder: SkillFolder) => ReactNode;
+}) {
+  const { t } = useTranslation('teamSkills');
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [showOnNarrow, setShowOnNarrow] = useState(false);
+  const panelId = useId();
+  const select = (id: string | null) => {
+    onSelect(id);
+    setShowOnNarrow(false);
+  };
+  const toggle = (id: string) => setExpanded((previous) => {
+    const next = new Set(previous);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  const count = (value: number) => (
+    <span aria-hidden className="shrink-0 text-11 tabular-nums text-[var(--text-secondary)]">{value}</span>
+  );
+  const branch = (parentId: string | null, depth: number): ReactNode =>
+    (catalog.children.get(parentId) ?? []).map((folder) => {
+      const hasChildren = !!catalog.children.get(folder.id)?.length;
+      const open = expanded.has(folder.id);
+      return (
+        <div key={folder.id}>
+          <TreeRow label={folder.name} icon={open ? FolderOpen : Folder} depth={Math.min(depth, 8)} selected={current === folder.id}
+            expanded={hasChildren ? open : undefined} expandLabel={t(open ? 'folders.collapse' : 'folders.expand', { name: folder.name })}
+            onActivate={() => select(folder.id)} onExpand={hasChildren ? () => toggle(folder.id) : undefined}
+            trailing={count(catalog.counts.get(folder.id) ?? 0)} actions={folder.id ? renderActions(folder) : undefined} />
+          {open && branch(folder.id, depth + 1)}
+        </div>
+      );
+    });
+  return (
+    <aside className="min-w-0 shrink-0 border-b border-[var(--border-default)] pb-2 lg:w-52 lg:border-b-0 lg:border-e lg:pb-0 lg:pe-3">
+      <div className="mb-1 flex min-w-0 items-center justify-between gap-2 px-1">
+        <span className="hidden text-12 text-[var(--text-secondary)] lg:block">{t('folders.heading')}</span>
+        <Button type="button" variant="secondary" tone="quiet" size="xs" aria-controls={panelId}
+          aria-expanded={showOnNarrow} onClick={() => setShowOnNarrow(!showOnNarrow)} className="lg:hidden">
+          <Folder size={13} />{t('folders.heading')}
+        </Button>
+        {onCreate && <Button type="button" variant="secondary" tone="quiet" size="xs" compact
+          aria-label={t('folders.create')} title={t('folders.create')} onClick={onCreate}>
+          <Plus size={15} />
+        </Button>}
+      </div>
+      <div id={panelId} className={cn('max-h-64 overflow-auto lg:block lg:max-h-[calc(100vh-156px)]', !showOnNarrow && 'hidden')}>
+        <TreeRow label={t('folders.all')} icon={BookOpenText} selected={current === null} onActivate={() => select(null)} trailing={count(total)} />
+        <div className="my-1 border-t border-[var(--border-default)]" />
+        {branch(null, 0)}
+      </div>
+    </aside>
   );
 }
 
@@ -127,34 +166,52 @@ export function FolderPath({ path, description }: { path: string; description?: 
   return <span className="block truncate text-12 text-[var(--text-secondary)]" title={text}>{text}</span>;
 }
 
-export function SkillChoiceList<T extends SkillPlacement>({ skills, folders, renderSkill, maxHeight, searchLabel, noMatch }: {
+export function SkillChoiceList<T extends SkillPlacement>({ skills, folders, renderSkill, maxHeight, searchLabel, noMatch, selected }: {
   skills: T[];
   folders: SkillFolder[];
   renderSkill: (skill: T, path: string | undefined) => ReactNode;
   maxHeight: string;
   searchLabel: string;
   noMatch: string;
+  selected: (id: string) => boolean;
 }) {
   const { t } = useTranslation('teamSkills');
   const [query, setQuery] = useState('');
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [review, setReview] = useState(false);
+  const catalog = useSkillFolderCatalog(folders, skills);
+  const browsing = folders.length > 0;
+  const current = folderId !== null && catalog.counts.has(folderId) ? folderId : null;
   const searching = !!query.trim();
-  const shown = useMemo(() => filterSkills(skills, query), [skills, query]);
-  const { rows, toggle } = useSkillTree(folders, shown, { flat: searching });
+  const flat = searching || review || !browsing;
+  const picked = skills.filter((skill) => selected(skill.id));
+  const shown = flat ? filterSkills(review ? picked : skills, query)
+    : skills.filter((skill) => catalog.placement(skill) === current);
+  const directories = flat ? [] : (catalog.children.get(current) ?? []).filter((folder) => catalog.counts.has(folder.id));
   return (
     <>
-      <Input size="sm" value={query} onChange={setQuery} placeholder={searchLabel} ariaLabel={searchLabel} />
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <Input size="sm" value={query} onChange={setQuery} placeholder={searchLabel} ariaLabel={searchLabel} />
+        </div>
+        {(picked.length > 0 || review) && <Button type="button" size="xs" variant="secondary" tone="quiet"
+          aria-pressed={review} onClick={() => { setReview(!review); setQuery(''); }}>{t('folders.review')}</Button>}
+      </div>
+      {!flat && <div className="mt-2 px-1"><SkillFolderBreadcrumb path={catalog.path(current)} onSelect={setFolderId} /></div>}
       <ul className={cn('mt-2 overflow-auto rounded-lg border border-[var(--border-default)]', maxHeight)}>
-        {rows.map((row) => row.kind === 'folder' ? (
-          <li key={`folder:${row.folder.id}`} className="flex border-b border-[var(--border-default)]">
-            <FolderToggle row={row} onToggle={toggle} />
-          </li>
-        ) : (
-          <li key={row.skill.id} style={{ paddingInlineStart: Math.min(row.depth, 8) * 16 }}>
-            {renderSkill(row.skill, searching ? skillFolderPath(folders, row.skill.folder_id).map((folder) => folder.name).join(' / ')
-              || t('folders.uncategorized') : undefined)}
+        {directories.map((folder) => (
+          <li key={folder.id} className="border-b border-[var(--border-default)] px-2 py-1">
+            <TreeRow label={folder.name} icon={Folder} onActivate={() => setFolderId(folder.id)}
+              trailing={<ChevronRight size={13} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />} />
           </li>
         ))}
-        {!rows.length && <li className="px-3 py-4 text-center text-13 text-[var(--text-secondary)]">{noMatch}</li>}
+        {shown.map((skill) => (
+          <li key={skill.id}>{renderSkill(skill, searching || review
+            ? catalog.path(catalog.placement(skill)).map((folder) => folder.name).join(' / ')
+            : undefined)}</li>
+        ))}
+        {!shown.length && !directories.length &&
+          <li className="px-3 py-4 text-center text-13 text-[var(--text-secondary)]">{noMatch}</li>}
       </ul>
     </>
   );

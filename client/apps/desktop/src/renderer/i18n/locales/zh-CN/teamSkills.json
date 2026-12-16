@@ -183,6 +183,13 @@
     "selfInstalled": "它自己装的"
   },
   "folders": {
+    "heading": "文件夹",
+    "all": "所有 Skill",
+    "expand": "展开{{name}}",
+    "collapse": "收起{{name}}",
+    "searchAll": "搜索全部 Skill",
+    "review": "查看已选",
+    "empty": "这个文件夹还没有 Skill",
     "uncategorized": "未分类",
     "create": "新建文件夹",
     "edit": "编辑文件夹",

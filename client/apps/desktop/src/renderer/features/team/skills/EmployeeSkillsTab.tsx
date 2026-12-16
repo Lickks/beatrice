@@ -200,11 +200,11 @@ function AddSkillsDialog({ spaceId, employeeName, attached, onClose, onCreate, o
           ) : (
             <div className="mt-4">
               <SkillChoiceList skills={options} folders={folderQuery.folders} maxHeight="max-h-72"
-                searchLabel={t('employeeTab.search')} noMatch={t('employeeTab.noMatch')} renderSkill={(skill, path) => (
+                searchLabel={t('employeeTab.search')} noMatch={t('employeeTab.noMatch')} selected={(id) => picked.has(id)} renderSkill={(skill, path) => (
                   <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
                     <input type="checkbox" className="mt-1" checked={picked.has(skill.id)} onChange={() => toggle(skill.id)} />
                     <span className="min-w-0">
-                      <span className="block text-13 font-medium">{skill.name}</span>
+                      <span className="block truncate text-13 font-medium" title={skill.name}>{skill.name}</span>
                       {path ? <FolderPath path={path} description={skill.description} /> : skill.description &&
                         <span className="block truncate text-12 text-muted-foreground">{skill.description}</span>}
                     </span>

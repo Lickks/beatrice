@@ -571,7 +571,7 @@ export function SkillChecklist({
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   return (
     <div role="group" aria-label={t('form.skills')} className="flex flex-col">
-      <SkillChoiceList skills={skills} folders={folderQuery.folders} maxHeight="max-h-64" searchLabel={t('form.skillSearch')} noMatch={t('form.skillNoMatch')}
+      <SkillChoiceList skills={skills} folders={folderQuery.folders} maxHeight="max-h-64" searchLabel={t('form.skillSearch')} noMatch={t('form.skillNoMatch')} selected={(id) => selected.includes(id)}
         renderSkill={(skill, path) => (
           <SkillRow skill={skill} path={path} checked={selected.includes(skill.id)} onToggle={() => toggle(skill.id)} />
         )} />

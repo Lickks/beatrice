@@ -110,6 +110,33 @@ describe('SkillsPage', () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('/skills/folders') ? [] : path.includes('/employees') ? STAFF : skills));
   const names = () => screen.getAllByRole('row').filter((r) => r.tabIndex === 0).map((r) => within(r).getAllByRole('cell')[1].querySelector('span')?.textContent);
 
+  it('selects a folder separately from expanding it and returns there after a global search', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/skills/folders')) return [
+        { id: 'development', name: 'Development', parent_id: null },
+        { id: 'rtl', name: 'RTL', parent_id: 'development' },
+      ];
+      if (path.includes('/employees')) return STAFF;
+      return [{ ...LIST[0], folder_id: 'rtl' }, LIST[1]];
+    });
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
+    const scope = await screen.findByRole('complementary');
+    const expand = within(scope).getByRole('button', { name: 'folders.expand' });
+    fireEvent.click(expand);
+    expect(expand.getAttribute('aria-expanded')).toBe('true');
+    const rtl = within(scope).getByRole('button', { name: 'RTL' });
+    fireEvent.click(rtl);
+    expect(rtl.getAttribute('aria-current')).toBe('true');
+    expect(names()).toEqual(['review']);
+
+    const search = screen.getByLabelText('search');
+    fireEvent.change(search, { target: { value: 'lint' } });
+    expect(names()).toEqual(['lint']);
+    fireEvent.change(search, { target: { value: '' } });
+    expect(names()).toEqual(['review']);
+    expect(rtl.getAttribute('aria-current')).toBe('true');
+  });
+
   it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
     serveList();
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
@@ -709,7 +736,7 @@ describe('EmployeeSkillsTab', () => {
   it('lists attached skills, toggles, detaches and adds', async () => {
     const attached = [{ id: 'sk1', name: 'review', description: 'Review code', enabled: true, origin: null }];
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/employees/e1/skills'
-      ? attached : path.endsWith('/local-skills') ? [] : [SKILL, { ...SKILL, id: 'sk2', name: 'lint' }]));
+      ? attached : path.endsWith('/local-skills') || path.endsWith('/skills/folders') ? [] : [SKILL, { ...SKILL, id: 'sk2', name: 'lint' }]));
     api.put.mockResolvedValue([{ ...attached[0], enabled: false }]);
     api.post.mockResolvedValue([...attached, { id: 'sk2', name: 'lint', description: '', enabled: true, origin: null }]);
     api.del.mockResolvedValue([]);
@@ -730,7 +757,7 @@ describe('EmployeeSkillsTab', () => {
 
   it('添加 Skill 弹窗里能搜：按名称、说明筛，没有命中时给提示，已勾选的不丢', async () => {
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/employees/e1/skills' ? []
-      : path.endsWith('/local-skills') ? []
+      : path.endsWith('/local-skills') || path.endsWith('/skills/folders') ? []
         : [SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: 'Style checks' }, { ...SKILL, id: 'sk3', name: '代码审查', description: '' }]));
     render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" employeeName="Eve" canManage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('employeeTab.add'));

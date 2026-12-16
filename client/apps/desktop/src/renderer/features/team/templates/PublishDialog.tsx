@@ -8,7 +8,7 @@ import { ShieldOff, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { FolderToggle, useSkillFolders, useSkillTree } from '../skills/SkillFolders';
+import { FolderPath, SkillChoiceList, useSkillFolders } from '../skills/SkillFolders';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
@@ -199,7 +199,7 @@ export function PublishDialog({
   const { loading, failed, retry, options, deps, loadingMembers } = useSpaceCatalog(spaceId, open, selection);
   const hasFolderSkills = options.skill.some((skill) => skill.folder_id);
   const folderQuery = useSkillFolders(spaceId, open && hasFolderSkills);
-  const skillTree = useSkillTree(folderQuery.folders, options.skill);
+  const { t: ts } = useTranslation('teamSkills');
   const { template: detail } = useTemplateDetail(open && template ? template.id : '');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -324,25 +324,29 @@ export function PublishDialog({
                   {selection[kind].length}/{options[kind].length}
                 </span>
               </legend>
-              <div className="flex max-h-40 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
-                {kind === 'skill' ? skillTree.rows.map((row) => row.kind === 'folder' ? (
-                  <div key={`folder:${row.folder.id}`} className="flex border-b border-[var(--border-default)]">
-                    <FolderToggle row={row} onToggle={skillTree.toggle} />
-                  </div>
-                ) : (
-                  <label key={row.skill.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-13 hover:bg-[var(--surface-hover)]"
-                    style={{ paddingInlineStart: 12 + Math.min(row.depth, 8) * 16 }}>
-                    <input type="checkbox" checked={selection.skill.includes(row.skill.id)} onChange={() => toggle('skill', row.skill.id)} />
-                    <span className="min-w-0 flex-1 truncate">{row.skill.name}</span>
-                  </label>
-                )) : options[kind].map((o) => (
-                  <label key={o.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-13 hover:bg-[var(--surface-hover)]">
-                    <input type="checkbox" checked={selection[kind].includes(o.id)} onChange={() => toggle(kind, o.id)} />
-                    {(kind === 'employee' || kind === 'squad') && <ActorFace type={kind} id={o.id} name={o.name} />}
-                    <span className="min-w-0 flex-1 truncate">{o.name}</span>
-                  </label>
-                ))}
-              </div>
+              {kind === 'skill' ? (
+                <SkillChoiceList skills={options.skill} folders={folderQuery.folders} maxHeight="max-h-40"
+                  searchLabel={ts('folders.searchAll')} noMatch={ts('employeeTab.noMatch')}
+                  selected={(id) => selection.skill.includes(id)} renderSkill={(skill, path) => (
+                    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-13 hover:bg-[var(--surface-hover)]">
+                      <input type="checkbox" aria-label={skill.name} checked={selection.skill.includes(skill.id)} onChange={() => toggle('skill', skill.id)} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate" title={skill.name}>{skill.name}</span>
+                        {path && <FolderPath path={path} />}
+                      </span>
+                    </label>
+                  )} />
+              ) : (
+                <div className="flex max-h-40 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
+                  {options[kind].map((o) => (
+                    <label key={o.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-13 hover:bg-[var(--surface-hover)]">
+                      <input type="checkbox" checked={selection[kind].includes(o.id)} onChange={() => toggle(kind, o.id)} />
+                      {(kind === 'employee' || kind === 'squad') && <ActorFace type={kind} id={o.id} name={o.name} />}
+                      <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
             </fieldset>
           ))}
         </div>
