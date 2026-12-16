@@ -583,7 +583,7 @@ export function SkillsPage() {
                       const draggable = folders.length > 0 && draggedSkills.every((skill) => skill.can_manage);
                       return (
                       <tr key={s.id} tabIndex={0} style={{ height: ROW_HEIGHT }} onClick={() => open(s.id)}
-                        draggable={draggable} onDragEnd={drag.finish}
+                        draggable={draggable} data-skill-drag-source={draggable || undefined} onDragEnd={drag.finish}
                         onDragStart={draggable ? (event) => drag.start(event, { kind: 'skills', ids: draggedSkills.map((skill) => skill.id) }) : undefined}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && e.target === e.currentTarget) open(s.id);

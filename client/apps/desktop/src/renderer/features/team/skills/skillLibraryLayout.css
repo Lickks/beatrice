@@ -39,3 +39,10 @@
     display: block;
   }
 }
+
+/* The desktop base stylesheet disables native element dragging, including
+   labels inside draggable rows. Only opt in approved sources in this library. */
+.skill-library [data-skill-drag-source='true'],
+.skill-library [data-skill-drag-source='true'] * {
+  -webkit-user-drag: element;
+}

@@ -214,7 +214,7 @@ export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate
           return (
             <div key={folder.id} {...drag.targetProps(folder.id)}
               className={cn('min-w-0', over === folder.id && targetClass)}
-              draggable={draggable} onDragEnd={drag.finish}
+              draggable={draggable} data-skill-drag-source={draggable || undefined} onDragEnd={drag.finish}
               onDragStart={draggable ? (event) => drag.start(event, { kind: 'folder', id: folder.id }) : undefined}
               onContextMenu={folder.id ? (event) => onContextMenu(event, folder) : undefined}
               onKeyDown={folder.id ? (event) => onMenuKey(event, folder) : undefined}>
