@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import time
 
 import pytest
 
@@ -109,8 +110,6 @@ def test_employee_host_tools_reach_only_originating_device(cp: Cp, me: Node, eng
 @pytest.mark.weekly
 @pytest.mark.parametrize("engine", ENGINES)
 def test_scheduled_autopilot_waits_for_the_authorized_desktop(cp: Cp, me: Node, engine: str) -> None:
-    import time
-
     root = f"{CP_URL}/team/v1"
     device = {"X-Beatrice-Host-Device": secrets.token_hex(32)}
     another = {"X-Beatrice-Host-Device": secrets.token_hex(32)}
@@ -148,20 +147,26 @@ def test_scheduled_autopilot_waits_for_the_authorized_desktop(cp: Cp, me: Node, 
         assert {row["run_status"] for row in history()} == {"queued"}
 
         for row in (earlier, later):
-            while True:
+            deadline = time.monotonic() + 100
+            while time.monotonic() < deadline:
                 request = must(http("POST", poll, token=me.token, headers=device,
                                     json_body={"host_enabled": True}, timeout=26), "授权电脑领取本机工具调用")
-                assert request and request["tool"] == "host" and request["runId"] == row["run_id"], request
+                if request is None:
+                    continue
+                assert request["tool"] == "host" and request["runId"] == row["run_id"], request
                 call = f"{root}/desktop-host/{request['id']}"
                 if request["method"] == "tools/list":
                     must(http("POST", f"{call}/result", token=me.token, headers=device, json_body={"result": tools}), "返回工具列表")
                     continue
-                assert request["params"] == {"name": "host_exec", "arguments": {"command": command}}
+                assert request["params"]["name"] == "host_exec"
+                assert request["params"]["arguments"] == {"command": command}
                 must(http("POST", f"{call}/prepare", token=me.token, headers=device), "电脑准备执行")
                 must(http("POST", f"{call}/result", token=me.token, headers=device, json_body={
                     "result": {"content": [{"type": "text", "text": "acc-scheduled-desktop"}]},
                 }), "返回本机命令结果")
                 break
+            else:
+                pytest.fail(f"授权电脑未收到运行 {row['run_id']} 的本机命令：{history()}")
             assert wait_run(me, row["issue_id"], timeout=45)["status"] == "completed"
         result = {row["id"]: row for row in history()}
         for row in (earlier, later):
