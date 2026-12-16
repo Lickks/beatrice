@@ -113,6 +113,7 @@ describe('SkillsPage', () => {
 
   it('selects a folder separately from expanding it and returns there after a global search', async () => {
     api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Demo', role: 'owner' };
       if (path.endsWith('/skills/folders')) return [
         { id: 'development', name: 'Development', parent_id: null },
         { id: 'rtl', name: 'RTL', parent_id: 'development' },
@@ -125,6 +126,10 @@ describe('SkillsPage', () => {
     const reviewRow = (await screen.findByText('review')).closest('tr')!;
     expect(within(reviewRow).getByTitle('Development / RTL').textContent).toBe('Development › RTL');
     expect(within(reviewRow).getByText('Review code')).toBeTruthy();
+    const root = within(scope).getByRole('button', { name: 'folders.all' });
+    const rootBranch = within(root.closest('li')!);
+    expect(await rootBranch.findByRole('button', { name: 'folders.create' })).toBeTruthy();
+    const unfiled = rootBranch.getByRole('button', { name: 'folders.uncategorized' });
     const expand = within(scope).getByRole('button', { name: 'folders.expand' });
     fireEvent.click(expand);
     expect(expand.getAttribute('aria-expanded')).toBe('true');
@@ -139,6 +144,12 @@ describe('SkillsPage', () => {
     fireEvent.change(search, { target: { value: '' } });
     expect(names()).toEqual(['review']);
     expect(rtl.getAttribute('aria-current')).toBe('true');
+
+    fireEvent.click(unfiled);
+    expect(names()).toEqual(['lint']);
+    fireEvent.click(root);
+    expect(names()).toEqual(['lint', 'review']);
+    expect(root.getAttribute('aria-current')).toBe('true');
   });
 
   it('opens the badge directory from a global search without opening the skill', async () => {

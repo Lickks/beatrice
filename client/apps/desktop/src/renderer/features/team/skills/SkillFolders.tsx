@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpenText, Check, ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Plus } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Folder, FolderOpen, Inbox, MoreHorizontal, Plus } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -131,11 +131,11 @@ export function SkillFolderBreadcrumb({ path, onSelect }: { path: SkillFolder[];
 const SIDEBAR_DEFAULT_WIDTH = 208;
 const SIDEBAR_MIN_WIDTH = 160;
 const SIDEBAR_MAX_WIDTH = 384;
+const SIDEBAR_MAX_INDENT = 3;
 
-export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate, renderActions, canManage,
+export function SkillFolderSidebar({ catalog, current, onSelect, onCreate, renderActions, canManage,
   drag, onContextMenu, onMenuKey }: {
   catalog: ReturnType<typeof useSkillFolderCatalog>;
-  total: number;
   current: string | null;
   onSelect: (id: string | null) => void;
   onCreate?: () => void;
@@ -180,20 +180,38 @@ export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate
   const count = (value: number) => (
     <span aria-hidden className="shrink-0 text-11 tabular-nums text-[var(--text-secondary)]">{value}</span>
   );
-  const visible: { folder: SkillFolder; depth: number }[] = [];
   const roots = catalog.children.get(null) ?? [];
-  const uncategorized = catalog.byId.get(UNCATEGORIZED)!;
-  const stack = (catalog.counts.has(UNCATEGORIZED) ? roots : [...roots, uncategorized])
-    .map((folder) => ({ folder, depth: 0 })).reverse();
-  while (stack.length) {
-    const row = stack.pop()!;
-    visible.push(row);
-    if (expanded.has(row.folder.id)) {
-      const children = catalog.children.get(row.folder.id) ?? [];
-      for (let i = children.length - 1; i >= 0; i--) stack.push({ folder: children[i], depth: row.depth + 1 });
-    }
-  }
+  const topLevel = catalog.counts.has(UNCATEGORIZED) ? roots : [...roots, catalog.byId.get(UNCATEGORIZED)!];
   const targetClass = 'rounded-md outline outline-1 -outline-offset-1 outline-[var(--focus-ring)] bg-[var(--surface-hover)]';
+  const renderBranch = (folders: SkillFolder[], depth: number): ReactNode => (
+    <ul className={cn('skill-folder-branch', depth <= SIDEBAR_MAX_INDENT && 'skill-folder-branch-indented')}>
+      {folders.map((folder) => {
+        const children = catalog.children.get(folder.id);
+        const hasChildren = !!children?.length;
+        const open = expanded.has(folder.id);
+        const isFolder = folder.id !== UNCATEGORIZED;
+        const draggable = canManage && isFolder;
+        return (
+          <li key={folder.id} className="relative min-w-0">
+            <div {...drag.targetProps(folder.id)}
+              className={cn('min-w-0', over === folder.id && targetClass)}
+              draggable={draggable} data-skill-drag-source={draggable || undefined} onDragEnd={drag.finish}
+              onDragStart={draggable ? (event) => drag.start(event, { kind: 'folder', id: folder.id }) : undefined}
+              onContextMenu={isFolder ? (event) => onContextMenu(event, folder) : undefined}
+              onKeyDown={isFolder ? (event) => onMenuKey(event, folder) : undefined}>
+              <TreeRow label={folder.name} title={catalog.path(folder.id).map((part) => part.name).join(' / ')}
+                icon={isFolder ? (open ? FolderOpen : Folder) : Inbox} selected={current === folder.id}
+                expanded={hasChildren ? open : undefined} expandLabel={t(open ? 'folders.collapse' : 'folders.expand', { name: folder.name })}
+                onActivate={() => select(folder.id)} onExpand={hasChildren ? () => toggle(folder.id) : undefined}
+                trailing={count(catalog.counts.get(folder.id) ?? 0)} actions={isFolder ? renderActions(folder) : undefined} />
+            </div>
+            {open && children?.length ? renderBranch(children, depth + 1) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const NarrowCaret = showOnNarrow ? ChevronDown : ChevronRight;
 
   return (
     <aside
@@ -202,41 +220,28 @@ export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate
       style={{ '--skill-folder-width': `${resize.width}px` } as CSSProperties}
       onContextMenu={(event) => onContextMenu(event)}
     >
-      <div className={cn('mb-1 flex min-w-0 items-center justify-between gap-2 px-1', over === null && targetClass)}
-        {...drag.targetProps(null)}>
-        <span className="skill-folder-title hidden text-12 text-[var(--text-secondary)]">{t('folders.heading')}</span>
-        <Button type="button" variant="secondary" tone="quiet" size="xs" aria-controls={panelId}
-          aria-expanded={showOnNarrow} onClick={() => setShowOnNarrow(!showOnNarrow)} className="skill-folder-toggle">
-          <Folder size={13} />{t('folders.heading')}
-        </Button>
-        {onCreate && <Button type="button" variant="secondary" tone="quiet" size="xs" compact
-          aria-label={t('folders.create')} title={t('folders.create')} onClick={onCreate}>
-          <Plus size={15} />
-        </Button>}
-      </div>
-      <div id={panelId} className={cn('skill-folder-panel max-h-64 overflow-y-auto overflow-x-hidden', !showOnNarrow && 'hidden')}>
-        <TreeRow label={t('folders.all')} icon={BookOpenText} selected={current === null} onActivate={() => select(null)} trailing={count(total)} />
-        <div className="my-1 border-t border-[var(--border-default)]" />
-        {visible.map(({ folder, depth }) => {
-          const hasChildren = !!catalog.children.get(folder.id)?.length;
-          const open = expanded.has(folder.id);
-          const draggable = canManage && folder.id !== UNCATEGORIZED;
-          return (
-            <div key={folder.id} {...drag.targetProps(folder.id)}
-              className={cn('min-w-0', over === folder.id && targetClass)}
-              draggable={draggable} data-skill-drag-source={draggable || undefined} onDragEnd={drag.finish}
-              onDragStart={draggable ? (event) => drag.start(event, { kind: 'folder', id: folder.id }) : undefined}
-              onContextMenu={folder.id ? (event) => onContextMenu(event, folder) : undefined}
-              onKeyDown={folder.id ? (event) => onMenuKey(event, folder) : undefined}>
-              <TreeRow label={folder.name} title={catalog.path(folder.id).map((part) => part.name).join(' / ')}
-                icon={open ? FolderOpen : Folder} depth={Math.min(depth, 3)} selected={current === folder.id}
-                expanded={hasChildren ? open : undefined} expandLabel={t(open ? 'folders.collapse' : 'folders.expand', { name: folder.name })}
-                onActivate={() => select(folder.id)} onExpand={hasChildren ? () => toggle(folder.id) : undefined}
-                trailing={count(catalog.counts.get(folder.id) ?? 0)} actions={folder.id ? renderActions(folder) : undefined} />
-            </div>
-          );
-        })}
-      </div>
+      <ul aria-label={t('folders.heading')}>
+        <li>
+          <div className={cn('mb-0.5', over === null && targetClass)} {...drag.targetProps(null)}>
+            <TreeRow label={t('folders.all')} icon={FolderOpen} selected={current === null} onActivate={() => select(null)}
+              reserveExpandSpace={false}
+              actions={<>
+                <Button variant="secondary" tone="quiet" size="xs" aria-controls={panelId}
+                  aria-label={t('folders.heading')} title={t('folders.heading')} aria-expanded={showOnNarrow}
+                  onClick={() => setShowOnNarrow(!showOnNarrow)} className="skill-folder-toggle w-6 px-0">
+                  <NarrowCaret size={13} />
+                </Button>
+                {onCreate && <Button variant="secondary" tone="quiet" size="xs" className="w-6 px-0"
+                  aria-label={t('folders.create')} title={t('folders.create')} onClick={onCreate}>
+                  <Plus size={15} />
+                </Button>}
+              </>} />
+          </div>
+          <div id={panelId} className={cn('skill-folder-panel max-h-64 overflow-y-auto overflow-x-hidden', !showOnNarrow && 'hidden')}>
+            {renderBranch(topLevel, 1)}
+          </div>
+        </li>
+      </ul>
       {over !== undefined && <p className="truncate px-1 py-1 text-12 text-[var(--text-secondary)]" role="status"
         title={catalog.path(over).map((part) => part.name).join(' / ')}>
         {t('folders.dropHint', { name: over === null ? t('folders.root') : catalog.byId.get(over)?.name })}

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 export function TreeRow({ label, title = label, icon: Icon, depth = 0, selected, expanded, expandLabel,
-  onActivate, onExpand, mono, trailing, actions }: {
+  onActivate, onExpand, reserveExpandSpace = true, mono, trailing, actions }: {
   label: string;
   title?: string;
   icon: LucideIcon;
@@ -14,6 +14,7 @@ export function TreeRow({ label, title = label, icon: Icon, depth = 0, selected,
   expandLabel?: string;
   onActivate: () => void;
   onExpand?: () => void;
+  reserveExpandSpace?: boolean;
   mono?: boolean;
   trailing?: ReactNode;
   actions?: ReactNode;
@@ -32,7 +33,7 @@ export function TreeRow({ label, title = label, icon: Icon, depth = 0, selected,
       <button type="button" onClick={onActivate} aria-current={selected || undefined}
         aria-expanded={onExpand ? undefined : expanded} title={title}
         className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 text-left leading-5 text-[var(--msg-assistant-text)]">
-        {!onExpand && caret}
+        {!onExpand && (expanded !== undefined || reserveExpandSpace) && caret}
         <Icon size={13} className="shrink-0 text-[var(--settings-theme-icon)]" aria-hidden />
         <span className={cn('min-w-0 flex-1 truncate', mono ? 'font-mono text-sm' : 'text-13', 'leading-5')}>{label}</span>
         {trailing && <span className={cn('shrink-0', actions && 'group-hover:invisible')}>{trailing}</span>}

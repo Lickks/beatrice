@@ -509,7 +509,7 @@ export function SkillsPage() {
           <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.description')} action={createButton('sm')} />
         ) : (
           <div className="skill-library-layout min-h-0 flex-1">
-            {folders.length > 0 && <SkillFolderSidebar catalog={catalog} total={skills.length}
+            {folders.length > 0 && <SkillFolderSidebar catalog={catalog}
               current={searching ? null : activeFolder} onSelect={selectFolder} renderActions={folderMenu}
               canManage={canManageFolders} drag={drag} onContextMenu={openFolderMenu} onMenuKey={folderMenuKey}
               onCreate={canManageFolders ? () => setFolderAction({ type: 'folder' }) : undefined} />}
