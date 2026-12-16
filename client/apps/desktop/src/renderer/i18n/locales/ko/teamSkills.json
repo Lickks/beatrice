@@ -183,6 +183,10 @@
     "selfInstalled": "직접 설치함"
   },
   "folders": {
+    "searchFolders": "폴더 검색",
+    "noFoldersFound": "일치하는 폴더 없음",
+    "targetPath": "대상 · {{path}}",
+    "commitMove": "이동",
     "resize": "폴더 창 너비 조절",
     "ancestors": "상위 폴더 보기",
     "dropHint": "놓아서 ‘{{name}}’으로 이동",

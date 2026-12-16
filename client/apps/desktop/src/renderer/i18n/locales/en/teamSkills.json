@@ -183,6 +183,10 @@
     "selfInstalled": "Installed by itself"
   },
   "folders": {
+    "searchFolders": "Search folders",
+    "noFoldersFound": "No matching folders",
+    "targetPath": "Destination · {{path}}",
+    "commitMove": "Move",
     "resize": "Resize folder pane",
     "ancestors": "Show parent folders",
     "dropHint": "Drop to move to “{{name}}”",

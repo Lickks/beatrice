@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpenText, ChevronRight, Folder, FolderOpen, MoreHorizontal, Plus } from 'lucide-react';
-import { useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { BookOpenText, Check, ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Plus } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { Input } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { selectTriggerClass } from '@/components/ui/select';
 import { TreeRow } from '@/components/ui/tree-row';
 import { cn } from '@/lib/utils';
 
@@ -35,6 +36,7 @@ export interface SkillPlacement {
 const FOLDER_NAME_MAX = 128;
 export const UNCATEGORIZED = '';
 const EMPTY_FOLDERS: SkillFolder[] = [];
+const EMPTY_SKILLS: SkillPlacement[] = [];
 
 export function useSkillFolders(spaceId: string, enabled = true) {
   const query = useQuery(skillFolderOptions(spaceId, enabled), teamQueryClient);
@@ -310,7 +312,7 @@ export function SkillChoiceList<T extends SkillPlacement>({ skills, folders, ren
   );
 }
 
-export function SkillFolderSelect({ folders, value, onChange, label, rootLabel, excludedId, disabled }: {
+interface SkillFolderSelectProps {
   folders: SkillFolder[];
   value: string | null;
   onChange: (value: string | null) => void;
@@ -318,18 +320,104 @@ export function SkillFolderSelect({ folders, value, onChange, label, rootLabel, 
   rootLabel: string;
   excludedId?: string;
   disabled?: boolean;
-}) {
+  inline?: boolean;
+}
+
+function FolderDestinationTree({ folders, value, onChange, rootLabel, excludedId, disabled }: SkillFolderSelectProps) {
+  const { t } = useTranslation('teamSkills');
+  const catalog = useSkillFolderCatalog(folders, EMPTY_SKILLS);
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(() => new Set(catalog.path(value).slice(0, -1).map((folder) => folder.id)));
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    const selected = list?.querySelector('[aria-current="true"]');
+    if (!list || !selected) return;
+    const bounds = list.getBoundingClientRect();
+    const row = selected.getBoundingClientRect();
+    if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+    else if (row.top < bounds.top) list.scrollTop -= bounds.top - row.top;
+  }, [value]);
+  const needle = query.trim().toLocaleLowerCase();
+  const visible: { folder: SkillFolder; depth: number }[] = [];
+  if (needle) {
+    for (const folder of folders) {
+      const path = catalog.path(folder.id);
+      if (excludedId && path.some((part) => part.id === excludedId)) continue;
+      if (path.map((part) => part.name).join(' / ').toLocaleLowerCase().includes(needle)) visible.push({ folder, depth: 0 });
+    }
+  } else {
+    const stack = (catalog.children.get(null) ?? []).map((folder) => ({ folder, depth: 0 })).reverse();
+    while (stack.length) {
+      const row = stack.pop()!;
+      if (row.folder.id === excludedId) continue;
+      visible.push(row);
+      if (!expanded.has(row.folder.id)) continue;
+      const children = catalog.children.get(row.folder.id) ?? [];
+      for (let i = children.length - 1; i >= 0; i--) stack.push({ folder: children[i], depth: row.depth + 1 });
+    }
+  }
+
+  const toggle = (id: string) => setExpanded((previous) => {
+    const next = new Set(previous);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  const check = <Check size={14} className="shrink-0 text-[var(--settings-theme-icon-active)]" aria-hidden />;
+  const select = (id: string | null) => { if (!disabled) onChange(id); };
+  const showRoot = !needle || rootLabel.toLocaleLowerCase().includes(needle);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Input size="sm" value={query} onChange={setQuery} ariaLabel={t('folders.searchFolders')}
+        placeholder={t('folders.searchFolders')} disabled={disabled}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
+      <div ref={listRef} className="max-h-56 overflow-y-auto overflow-x-hidden rounded-lg border border-[var(--border-default)] p-1.5">
+        {showRoot && <TreeRow label={rootLabel} icon={Folder} selected={value === null}
+          onActivate={() => select(null)} trailing={value === null ? check : undefined} />}
+        {visible.map(({ folder, depth }) => {
+          const open = expanded.has(folder.id);
+          const children = !needle && catalog.children.get(folder.id)?.some((child) => child.id !== excludedId);
+          const path = catalog.path(folder.id).map((part) => part.name).join(' / ');
+          return <TreeRow key={folder.id} label={needle ? path : folder.name} title={path}
+            icon={open ? FolderOpen : Folder} depth={Math.min(depth, 5)} selected={value === folder.id}
+            onActivate={() => select(folder.id)} expanded={children ? open : undefined}
+            expandLabel={t(open ? 'folders.collapse' : 'folders.expand', { name: folder.name })}
+            onExpand={children ? () => toggle(folder.id) : undefined} trailing={value === folder.id ? check : undefined} />;
+        })}
+        {!showRoot && !visible.length && <p className="px-2 py-3 text-center text-12 text-[var(--text-secondary)]">{t('folders.noFoldersFound')}</p>}
+      </div>
+    </div>
+  );
+}
+
+export function SkillFolderSelect(props: SkillFolderSelectProps) {
+  const { folders, value, onChange, label, rootLabel, disabled, inline } = props;
+  const { t } = useTranslation('teamSkills');
   const inputId = useId();
-  const options = folders.flatMap((folder) => {
-    const path = skillFolderPath(folders, folder.id);
-    if (excludedId && path.some((part) => part.id === excludedId)) return [];
-    return [{ value: folder.id, label: path.map((part) => part.name).join(' / ') }];
-  }).sort((a, b) => a.label.localeCompare(b.label));
+  const [open, setOpen] = useState(false);
+  const path = (value !== null && skillFolderPath(folders, value).map((part) => part.name).join(' / ')) || rootLabel;
+  if (inline) {
+    return (
+      <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-2 text-13">
+        <FolderDestinationTree {...props} />
+        <span className="truncate text-12 text-[var(--text-secondary)]" title={path}>{t('folders.targetPath', { path })}</span>
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-13">
       <label htmlFor={inputId}>{label}</label>
-      <SelectField id={inputId} ariaLabel={label} value={value ?? ''} onValueChange={(id) => onChange(id || null)}
-        disabled={disabled} options={[{ value: '', label: rootLabel }, ...options]} />
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button id={inputId} type="button" aria-label={label} disabled={disabled} title={path} className={selectTriggerClass()}>
+            <span className="min-w-0 flex-1 truncate text-left">{path}</span>
+            <ChevronDown size={14} className="shrink-0 text-[var(--settings-eye-icon)]" aria-hidden />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="z-[10010] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-40px)] p-2">
+          <FolderDestinationTree {...props} onChange={(id) => { onChange(id); setOpen(false); }} />
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -375,7 +463,7 @@ export function SkillFolderDialog({ action, folders, onClose, onSave }: {
     <Dialog.Root open onOpenChange={(open) => !open && !saving && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
-        <Dialog.Content className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[440px] max-w-[calc(100vw-32px)] p-5"
+        <Dialog.Content className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[440px] max-w-[calc(100vw-32px)] max-h-[calc(100vh-32px)] overflow-y-auto p-5"
           style={WINDOW_NO_DRAG_STYLE} aria-describedby={undefined}>
           <Dialog.Title className="text-lg font-medium">{title}</Dialog.Title>
           <form className="mt-4 flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
@@ -387,12 +475,12 @@ export function SkillFolderDialog({ action, folders, onClose, onSave }: {
               </span>
             </label>}
             {(!editing || chooseParent) && <SkillFolderSelect folders={folders} value={folderId} onChange={setFolderId}
-              excludedId={folder?.id} disabled={saving} label={t(editing ? 'folders.parent' : 'folders.destination')}
+              excludedId={folder?.id} disabled={saving} inline={!editing} label={t(editing ? 'folders.parent' : 'folders.destination')}
               rootLabel={t(chooseParent ? 'folders.root' : 'folders.uncategorized')} />}
             {(nameError || error) && <p role="alert" className="text-13 text-[var(--error-fg)]">{nameError || error}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>
-              <Button type="submit" variant="primary" loading={saving} disabled={saving || (editing && (!nameLength || invalidName))}>{t('folders.save')}</Button>
+              <Button type="submit" variant="primary" loading={saving} disabled={saving || (editing && (!nameLength || invalidName))}>{t(editing ? 'folders.save' : 'folders.commitMove')}</Button>
             </div>
           </form>
         </Dialog.Content>

@@ -183,6 +183,10 @@
     "selfInstalled": "它自己装的"
   },
   "folders": {
+    "searchFolders": "搜索文件夹",
+    "noFoldersFound": "没有匹配的文件夹",
+    "targetPath": "目标 · {{path}}",
+    "commitMove": "移动",
     "resize": "调整文件夹栏宽度",
     "ancestors": "查看上级文件夹",
     "dropHint": "释放以移动到「{{name}}」",

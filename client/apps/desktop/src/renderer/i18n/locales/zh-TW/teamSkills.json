@@ -183,6 +183,10 @@
     "selfInstalled": "它自己裝的"
   },
   "folders": {
+    "searchFolders": "搜尋資料夾",
+    "noFoldersFound": "沒有符合的資料夾",
+    "targetPath": "目的地 · {{path}}",
+    "commitMove": "移動",
     "resize": "調整資料夾欄寬度",
     "ancestors": "查看上層資料夾",
     "dropHint": "放開以移動到「{{name}}」",

@@ -183,6 +183,10 @@
     "selfInstalled": "自分でインストール"
   },
   "folders": {
+    "searchFolders": "フォルダーを検索",
+    "noFoldersFound": "一致するフォルダーがありません",
+    "targetPath": "移動先 · {{path}}",
+    "commitMove": "移動",
     "resize": "フォルダー欄の幅を調整",
     "ancestors": "上位フォルダーを表示",
     "dropHint": "ドロップして「{{name}}」へ移動",

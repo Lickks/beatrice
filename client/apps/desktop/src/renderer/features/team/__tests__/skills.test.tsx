@@ -39,6 +39,7 @@ import { mockViewport } from './virtualViewport';
 import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
+import { SkillFolderDialog } from '../skills/SkillFolders';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { originSourceUrl, placeholderKey, skillErrorText, skillLinkTarget } from '../skills/skills';
 
@@ -756,6 +757,33 @@ describe('skill helpers', () => {
     expect(placeholderKey('references/api.md')).toBe('detail.placeholder.doc');
     expect(placeholderKey('scripts/check.sh')).toBe('detail.placeholder.script');
     expect(placeholderKey('agents/openai.yaml')).toBe('detail.placeholder.file');
+  });
+});
+
+describe('SkillFolderDialog', () => {
+  const development = { id: 'development', name: 'Development', parent_id: null };
+  const rtl = { id: 'rtl', name: 'RTL', parent_id: development.id };
+  const cdc = { id: 'cdc', name: 'CDC', parent_id: rtl.id };
+  const folders = [development, rtl, cdc];
+
+  it('reveals the current folder in the tree and allows selecting a search result', async () => {
+    const save = vi.fn(async () => {});
+    render(<SkillFolderDialog action={{ type: 'skills', ids: ['sk1'], folderId: rtl.id }}
+      folders={folders} onClose={() => {}} onSave={save} />);
+    expect(screen.getByRole('button', { name: 'RTL' }).getAttribute('aria-current')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'CDC' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'folders.searchFolders' }), { target: { value: 'CDC' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Development / RTL / CDC' }));
+    fireEvent.click(screen.getByRole('button', { name: 'folders.commitMove' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(cdc.id, ''));
+  });
+
+  it('excludes a folder and its descendants even when searching by path', () => {
+    render(<SkillFolderDialog action={{ type: 'move-folder', folder: rtl }}
+      folders={folders} onClose={() => {}} onSave={async () => {}} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'folders.searchFolders' }), { target: { value: 'CDC' } });
+    expect(screen.queryByRole('button', { name: /CDC/ })).toBeNull();
+    expect(screen.getByText('folders.noFoldersFound')).toBeTruthy();
   });
 });
 
