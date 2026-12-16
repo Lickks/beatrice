@@ -96,7 +96,8 @@ export function SkillFolderBreadcrumb({ path, onSelect }: { path: SkillFolder[];
   return (
     <nav aria-label={t('folders.heading')} className="flex min-w-0 items-center gap-1.5 text-13">
       {shown.map((part, index) => (
-        <div key={part.id ?? 'all'} className="flex min-w-0 items-center gap-1.5">
+        <div key={part.id ?? 'all'} className={cn('flex min-w-0 items-center gap-1.5',
+          index === shown.length - 1 ? 'flex-1' : index === 0 ? 'max-w-[30%] shrink-0' : 'max-w-[32%]')}>
           {index === 1 && hidden.length > 0 && <>
             <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
             <DropdownMenu>
