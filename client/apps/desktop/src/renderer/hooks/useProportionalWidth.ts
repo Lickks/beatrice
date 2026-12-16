@@ -7,7 +7,7 @@ import { useWideChatWidth } from './useChatLayoutPreference';
  * 主区域内容宽度 hook
  *
  * maxWidth 为标准模式的内容上限（首参）。不传时回落到 MAX_MESSAGE_WIDTH(1200) 的历史默认。新建任务、普通任务、
- * 伙伴私聊和群聊以 914px 为标准上限。宽屏模式按留白后的可用宽度取比例，小窗保留紧凑栏能提供的行宽。
+ * Solo 会话以 914px 为标准上限，团队会话沿用消息流的上限。宽屏模式按留白后的可用宽度取比例，小窗保留紧凑栏能提供的行宽。
  * 正文、表格与代码使用同一列，气泡内的内容仍受气泡宽度约束。
  *
  * - 消息流侧 (50px)：MessageStream 是 overflow-y-auto 的原生滚动容器,占满
@@ -142,6 +142,7 @@ export function useProportionalWidth(
     const el = containerRef.current;
     if (!el) return;
     compute(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
       compute(entries[0].contentRect.width);
     });

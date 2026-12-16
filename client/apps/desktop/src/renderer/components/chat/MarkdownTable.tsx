@@ -239,9 +239,10 @@ export function TableExpand({ children, buttonClass }: { children: ReactNode; bu
         onClick={() => setOpen(true)}
         aria-label={t('chat.markdownTable.expand')}
         title={t('chat.markdownTable.expand')}
-        className={buttonClass}
+        className={cn(buttonClass, 'w-auto max-w-full gap-1.5 px-2 text-xs')}
       >
-        <Maximize2 className="h-3.5 w-3.5" />
+        <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+        {t('chat.markdownTable.expand')}
       </button>
       {open ? <TableDialog model={model} onClose={() => setOpen(false)} /> : null}
     </>

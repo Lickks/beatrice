@@ -84,6 +84,7 @@ export function ChatLayoutSettings() {
         id="settings-chat-layout"
         className="cindy-segmented-row"
         title={t(layout.titleKey)}
+        hint={t(layout.descriptionKey)}
         trailing={
           <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
             <DefaultOverrideControls isCustomized={mode === 'wide'} onReset={() => setMode('standard')} />

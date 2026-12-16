@@ -6,6 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
 import { toggleAtScrollAnchor } from '../components/scrollAnchorToggle';
 import { teamScrollBehavior } from '../components/motion';
 import { ArrowUp, PauseCircle, Target } from 'lucide-react';
@@ -415,6 +416,7 @@ export function GoalDetailPage({ extraActions, back }: { extraActions?: ReactNod
 }
 
 function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extraActions?: ReactNode; back?: BackLink }) {
+  const maxWidth = useContentLayoutMaxWidth();
   const { t } = useTranslation('teamGoals');
   const goalId = useParams<{ goalId: string }>().goalId ?? '';
   const navigate = useNavigate();
@@ -558,16 +560,16 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
   return (
     <TeamPage title={crumb} actions={actions} aside={aside}>
-      <div className="mx-auto max-w-4xl px-6 pb-10 pt-4">
+      <div className="mx-auto w-full min-w-0 max-w-4xl px-6 pb-10 pt-4" style={{ maxWidth }}>
         {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
 
         <div className="flex items-start gap-2">
           <Target size={20} className="mt-1 shrink-0 text-[var(--text-tertiary)]" />
-          <h1 className="min-w-0 flex-1 text-xl font-semibold leading-snug">{goal.title}</h1>
+          <h1 className="min-w-0 flex-1 break-words text-xl font-semibold leading-snug">{goal.title}</h1>
         </div>
         <StatusLine goal={goal} />
         {goal.description && (
-          <div className="mt-3 pl-7 text-sm">
+          <div className="mt-3 pl-7 text-sm [&_p]:max-w-[848px]">
             <MarkdownRenderer content={goal.description} workingDir="" />
           </div>
         )}

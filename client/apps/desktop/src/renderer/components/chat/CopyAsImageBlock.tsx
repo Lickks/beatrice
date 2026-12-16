@@ -92,16 +92,17 @@ export function CopyAsImageBlock({
   );
 
   return (
-    <div className={cn('group relative', className)}>
+    <div className={cn('group relative', renderActions && 'flex flex-col', className)}>
       <div ref={contentRef} className={contentClassName}>
         {children}
       </div>
       <div
         data-chat-copy-exclude
         className={cn(
-          'absolute right-2 top-2 flex gap-1 select-none',
-          'opacity-0 transition-opacity duration-150',
-          'group-hover:opacity-100 focus-within:opacity-100',
+          'flex gap-1 select-none',
+          renderActions
+            ? 'order-first flex-wrap justify-end pb-1'
+            : 'absolute right-2 top-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100',
         )}
       >
         {renderActions?.(buttonClass)}

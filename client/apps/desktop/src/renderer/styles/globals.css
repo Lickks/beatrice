@@ -2808,3 +2808,9 @@ html[data-wallpaper-blur='true'] .app-wallpaper-video video {
     animation: none !important;
   }
 }
+
+/* Keep many-column Markdown tables readable in a narrow pane. Their own wrapper scrolls. */
+.chat-markdown-table:has(tr > :nth-child(5)) th,
+.chat-markdown-table:has(tr > :nth-child(5)) td {
+  min-width: 9ch;
+}

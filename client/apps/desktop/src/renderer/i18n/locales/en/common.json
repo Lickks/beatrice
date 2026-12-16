@@ -637,11 +637,12 @@
         "failed": "Could not change the Dock icon."
       },
       "chatLayout": {
-        "label": "Chat layout",
+        "label": "Content layout",
         "standard": "Standard",
         "wide": "Wide",
-        "width": "Content width",
-        "hint": "A share of the space between the chat margins. Narrow panes adjust automatically."
+        "width": "Wide mode width",
+        "hint": "Percentage of the available content area. Narrow panes adjust automatically.",
+        "scope": "Applies to conversations and workspace pages that support wide layout."
       },
       "title": "Appearance",
       "modeLabel": "Appearance Mode",

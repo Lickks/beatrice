@@ -1,8 +1,16 @@
-import type { ReactNode } from 'react';
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
+import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-export function IssueDetailContent({ children }: { children: ReactNode }) {
-  return <div className="mx-auto max-w-3xl px-6 py-4">{children}</div>;
+export function IssueDetailContent(props: Omit<ComponentPropsWithoutRef<'div'>, 'className' | 'style'>) {
+  const maxWidth = useContentLayoutMaxWidth();
+  return (
+    <div
+      {...props}
+      className="mx-auto w-full min-w-0 max-w-3xl px-6 py-4 [&_p]:max-w-[720px]"
+      style={{ maxWidth }}
+    />
+  );
 }
 
 export function IssueDiscussion({ actions, children, timeline = false }: {

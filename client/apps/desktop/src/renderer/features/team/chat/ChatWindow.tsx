@@ -27,6 +27,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ConversationMessageBackendProvider } from '@/components/chat/ConversationMessageBackend';
+import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, selectVisibleMessages, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { applyConversationRunMetadata, chatMetadataIndex, completedNativeWorkDetails, messagesByIdMap, nativeWorkTranscript, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
@@ -114,11 +115,6 @@ function appendLocal(chatId: string, message: ChatMessage) {
     appendMessage(prev ?? { messages: [], cursor: null }, message),
   );
 }
-
-/** 输入框每侧比消息流宽 10px，与 Solo 的 useProportionalWidth（INPUT_OUTSET=20）一致 */
-const COMPOSER_OUTSET = 10;
-/** 输入框宽 = 消息流宽 + 两侧 outset；消息流宽 = min(880, 容器宽)，所以这里写成 min(...) + calc(100% + ...) */
-const COMPOSER_WIDTH = `min(${DEFAULT_CONTENT_MAX_WIDTH + 2 * COMPOSER_OUTSET}px, calc(100% + ${2 * COMPOSER_OUTSET}px))`;
 
 /** 输入框：草稿订阅在这一层，打字只重渲染它自己，不牵动上面的整串消息 */
 function DraftChatComposer({
@@ -241,6 +237,8 @@ export function ChatWindow({
   onSendStart?: () => void;
 }) {
   const { t } = useTranslation('teamChat');
+  const { containerRef, messageWidth, inputWidth } = useProportionalWidth(DEFAULT_CONTENT_MAX_WIDTH);
+  const columnWidth = messageWidth || DEFAULT_CONTENT_MAX_WIDTH;
   const navigate = useNavigate();
   const chatId = chat?.id ?? null;
   const foreground = useTeamWindowForeground() && viewActive;
@@ -933,7 +931,7 @@ export function ChatWindow({
   </>);
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col [container-type:size]">
+    <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col [container-type:size]">
       {!hideHeader && <header
         className={cn(
           'flex h-[46px] shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
@@ -1081,8 +1079,8 @@ export function ChatWindow({
 
       {empty && empId && !onQuoteToMain ? (
         // 照 Solo 新会话：说明、输入框、开场建议整组放在页面中部
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4">
-          <div className="m-auto flex w-full flex-col py-8" style={{ maxWidth: DEFAULT_CONTENT_MAX_WIDTH }} aria-label={t('starters.title')}>
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+          <div className="m-auto flex w-full flex-col py-8" style={{ maxWidth: inputWidth || columnWidth }} aria-label={t('starters.title')}>
             <div className="mb-4 flex items-center gap-3">
               <EmployeeHoverCard employeeId={empId}><ActorFace type="employee" id={empId} name={name} size="xl" /></EmployeeHoverCard>
               <div className="min-w-0">
@@ -1131,14 +1129,14 @@ export function ChatWindow({
               </div>
             )}
             <div ref={annotation.cardRef as React.RefObject<HTMLDivElement>}
-              data-annotation-thread={draftKey} className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
+              data-annotation-thread={draftKey} className="min-h-0 flex-1" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
               <ConversationMessageBackendProvider value={conversation}>
               <PreviewSequenceProvider items={attachmentSequence} portalContainer={document.body} localSequenceKeys>
                 {recoveringHistory && olderError ? (
                   <LoadFailed message={olderError} onRetry={() => { setOlderError(null); void loadOlder(); }} />
                 ) : showSkeleton || (recoveringHistory && projectedMessages.length === 0) ? (
-                  <div className="mx-auto" style={{ maxWidth: DEFAULT_CONTENT_MAX_WIDTH }}>
+                  <div className="mx-auto" style={{ maxWidth: columnWidth }}>
                     <ChatMessageSkeleton />
                   </div>
                 ) : (
@@ -1162,6 +1160,7 @@ export function ChatWindow({
                     isSessionStreaming={Boolean(headRun)}
                     onInlinePlanVisibilityChange={onInlinePlanVisibilityChange}
                     conversation={conversation}
+                    contentWidth={columnWidth}
                   />
                   </AttachmentImageSizes>
                 )}
@@ -1172,8 +1171,8 @@ export function ChatWindow({
             </div>
           </div>
 
-          <div className={cn('shrink-0 px-4', constrainComposer ? 'pb-6' : 'pb-4')}>
-            <div className="mx-auto" style={{ width: COMPOSER_WIDTH, maxWidth: constrainComposer ? '100%' : undefined }}>
+          <div className={cn('shrink-0', constrainComposer ? 'pb-6' : 'pb-4')}>
+            <div className="mx-auto" style={{ width: inputWidth || columnWidth, maxWidth: '100%' }}>
               {chatId && <ChatWakeupsPanel key={chatId} chatId={chatId} archived={chat?.status === 'archived'}
                 canCreate={Boolean(chat && !blocked && chat.status !== 'archived')} />}
               {pending && pending.queued.length > 0 && (
@@ -1239,7 +1238,7 @@ export function ChatWindow({
                       messages={streamMessages}
                       animated={Boolean(headRun)}
                       streaming={Boolean(headRun)}
-                      width={dock ? 400 : DEFAULT_CONTENT_MAX_WIDTH}
+                      width={columnWidth}
                       inlinePlanVisibility={inlinePlanVisibility}
                       taskHistoryMayBeIncomplete={!native.loaded || Boolean(cursor)}
                       className="mb-0"
@@ -1247,7 +1246,7 @@ export function ChatWindow({
                   </div>
                 </TeamConversationInteractions>
               )}
-              {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={DEFAULT_CONTENT_MAX_WIDTH} barWidth={dock ? 400 : DEFAULT_CONTENT_MAX_WIDTH + 2 * COMPOSER_OUTSET} /> : composer}
+              {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={columnWidth} barWidth={inputWidth || columnWidth} /> : composer}
             </div>
           </div>
         </>

@@ -13,6 +13,8 @@
  * 头部右侧写「时区偏移 · 更新于 HH:MM」（按个人资料里的时区，时间是最近一次取数成功的时刻）；
  * 第一次取数前画骨架块（不画 0 值 KPI 和空状态），取数失败给「加载失败 + 重试」，不把失败当成「没有用量」。
  */
+import '../components/contentLayout.css';
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
 import { ArrowDown, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -143,7 +145,7 @@ function UsageSkeleton() {
     <div role="status" aria-label={t('state.loading')} className="flex flex-col gap-3.5">
       <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
         <Skeleton className="mb-3 h-4 w-32" />
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div className="team-usage-kpis grid grid-cols-2 gap-2">
           {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[74px]" />)}
         </div>
       </div>
@@ -160,6 +162,7 @@ function UsageSkeleton() {
 }
 
 export function UsagePage() {
+  const maxWidth = useContentLayoutMaxWidth();
   const { t } = useTranslation('teamUsage');
   const tabList = useRef<HTMLDivElement>(null);
   const spaceId = useTeamSpaceId();
@@ -240,7 +243,7 @@ export function UsagePage() {
           </div>
         </div>
       </div>
-      <div className="mx-auto flex max-w-6xl flex-col gap-3.5 p-6">
+      <div className="team-usage-content mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-3.5 p-6" style={{ maxWidth }}>
         {failed ? (
           <LoadFailed onRetry={reload} />
         ) : !data ? (
@@ -297,7 +300,7 @@ function UsageTab({ data, onShowAll }: { data: UsagePageData; onShowAll: () => v
   return (
     <>
       <Card title={t('kpi.title')} subtitle={t('range.days', { count: days })}>
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div className="team-usage-kpis grid grid-cols-2 gap-2">
           <Kpi reserveHint label={t('kpi.cost', { count: days })}
             value={!unpriced ? fmtCost(totals.cost_usd) : hasTokens ? t('kpi.unpriced') : '—'}
             muted={unpriced} hint={unpriced && hasTokens ? t('kpi.unpricedHint') : undefined} />
@@ -607,7 +610,7 @@ function ErrorsTab({ data }: { data: UsagePageData }) {
         <BarChart ariaLabel={t('errors.trend')} tone="error" format={String} integer emptyText={t('errors.none')}
           buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, activeGrain)} />
       </Card>
-      <div className="grid gap-3.5 lg:grid-cols-2">
+      <div className="team-usage-failure-charts grid gap-3.5">
         <Card title={t('errors.mix')} subtitle={failed > 0 ? t('errors.mixCount', { count: failed }) : undefined}>
           {reasonRows.length === 0 ? (
             <p className="text-12 text-[var(--text-tertiary)]">{t('errors.none')}</p>

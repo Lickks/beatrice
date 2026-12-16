@@ -36,6 +36,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
 
 import { STATE } from '../stateColors';
 import { TeamTip } from '../components/TeamTip';
@@ -122,9 +123,10 @@ function PersonChip({ userId, name, note }: { userId: string; name: string; note
 
 /** 加载中：属性 / 触发器 / 运行历史三段（照 Multica 自动化详情的骨架） */
 function DetailSkeleton() {
+  const maxWidth = useContentLayoutMaxWidth();
   const { t } = useTranslation('team');
   return (
-    <div role="status" aria-label={t('state.loading')} className="mx-auto flex max-w-4xl flex-col gap-7 px-6 py-5">
+    <div role="status" aria-label={t('state.loading')} className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-7 px-6 py-5" style={{ maxWidth }}>
       {[4, 2, 3].map((rows, i) => (
         <div key={i} className="flex flex-col gap-2">
           <Skeleton className="h-4 w-20" />
@@ -194,6 +196,16 @@ export function AutopilotDetailPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
   const { t: tRuns } = useTranslation('teamRuns');
   const narrow = useNarrowWindow();
+  const maxWidth = useContentLayoutMaxWidth();
+  const [historyTable, setHistoryTable] = useState<HTMLDivElement | null>(null);
+  const [historyWidth, setHistoryWidth] = useState<number>();
+  useEffect(() => {
+    if (!historyTable || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setHistoryWidth(entry.contentRect.width));
+    observer.observe(historyTable);
+    return () => observer.disconnect();
+  }, [historyTable]);
+  const compactHistory = historyWidth === undefined ? narrow : historyWidth < 740;
   const { confirm } = useConfirmDialog();
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
@@ -368,7 +380,7 @@ export function AutopilotDetailPage() {
     document.getElementById(HISTORY_ID)?.scrollIntoView({ behavior: teamScrollBehavior(), block: 'start' });
   };
   const openIssue = (issueId: string) => navigate(teamPath(spaceId, `issues/${issueId}`));
-  const cols = narrow ? 5 : 6;
+  const cols = compactHistory ? 5 : 6;
   const deliveries = runs.filter((r) => r.source === 'webhook');
   const replay = (d: AutopilotRun) =>
     act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed')).then((ok) => { if (ok) revealHistory(); return ok; });
@@ -414,7 +426,7 @@ export function AutopilotDetailPage() {
         </>
       ) : undefined}
     >
-      <div className="mx-auto flex max-w-4xl flex-col gap-7 px-6 py-5">
+      <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-7 px-6 py-5" style={{ maxWidth }}>
         {ap.pause_reason === 'project_archived' && ap.status === 'paused' && (
           <p role="status" className="rounded-md bg-[var(--surface-hover)] px-3 py-2 text-13">
             {t('detail.projectArchivePaused')}
@@ -469,7 +481,7 @@ export function AutopilotDetailPage() {
 
         <Section title={t('detail.runbook')}>
           {ap.description
-            ? <div className={RUNBOOK_CLASS}><TeamMarkdown content={ap.description} /></div>
+            ? <div className={cn(RUNBOOK_CLASS, '[&_p]:max-w-[848px]')}><TeamMarkdown content={ap.description} /></div>
             : <span className="text-14 text-muted-foreground">{t('detail.none')}</span>}
         </Section>
 
@@ -479,11 +491,11 @@ export function AutopilotDetailPage() {
           {history.length === 0 ? (
             <div className={CARD}><p className={EMPTY_LINE}>{t('detail.noRuns')}</p></div>
           ) : (
-            <div className={cn(CARD, 'overflow-x-auto')}>
+            <div ref={setHistoryTable} className={cn(CARD, 'overflow-x-auto')}>
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
-                    {(['source', 'time', 'status', 'target', ...(narrow ? [] : ['reason' as const])] as const)
+                    {(['source', 'time', 'status', 'target', ...(compactHistory ? [] : ['reason' as const])] as const)
                       .map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-normal">{t(`runs.${c}`)}</th>)}
                     <th aria-label={t('runs.actions')} />
                   </tr>
@@ -515,7 +527,7 @@ export function AutopilotDetailPage() {
                     const reason = running ? '' : reasonText(r);
                     // 失败的、重试过的、Webhook 带事件内容的可以展开；窄窗口没有原因列，有原因的也能展开看
                     const payload = r.source === 'webhook' && r.trigger_payload != null;
-                    const expandable = failed || attempts.length > 1 || payload || Boolean(r.group_delivery?.length) || (narrow && Boolean(reason));
+                    const expandable = failed || attempts.length > 1 || payload || Boolean(r.group_delivery?.length) || (compactHistory && Boolean(reason));
                     const open = expandable && expanded === r.id;
                     const status = running ? 'running' : r.status;
                     const fix = failed ? repoFix(ap, r.failure_code) : null;
@@ -533,16 +545,16 @@ export function AutopilotDetailPage() {
                           <span className="inline-flex items-center gap-1">
                             <RunStatusMark status={status} label={t(`runStatus.${status}`)} />
                             {/* 窄窗口没有原因列，能展开的行在状态后挂 › */}
-                            {narrow && expandable && (open
+                            {compactHistory && expandable && (open
                               ? <ChevronDown size={12} className="text-muted-foreground" />
                               : <ChevronRight size={12} className="text-muted-foreground" />)}
                           </span>
                         </td>
                         {/* 窄窗口任务列单行截断，把宽度留给它 */}
-                        <td className={cn('px-3 py-2 text-12', narrow && 'w-full max-w-0')}>
+                        <td className={cn('px-3 py-2 text-12', compactHistory && 'w-full max-w-0')}>
                           {r.issue_id ? (
-                            <button type="button" className={cn(LINK, 'text-left', narrow && 'block max-w-full truncate')}
-                              title={narrow ? `${r.issue_identifier ?? ''} ${r.issue_title ?? ''}` : undefined}
+                            <button type="button" className={cn(LINK, 'text-left', compactHistory && 'block max-w-full truncate')}
+                              title={compactHistory ? `${r.issue_identifier ?? ''} ${r.issue_title ?? ''}` : undefined}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openIssue(r.issue_id!);
@@ -550,12 +562,12 @@ export function AutopilotDetailPage() {
                               {r.issue_identifier} {r.issue_title}
                             </button>
                           ) : r.run_id ? (
-                            <span className={cn(narrow && 'block truncate')} title={r.result ?? undefined}>
+                            <span className={cn(compactHistory && 'block truncate')} title={r.result ?? undefined}>
                               {t('runs.run', { status: r.run_status ?? '' })}
                             </span>
                           ) : '--'}
                         </td>
-                        {!narrow && (
+                        {!compactHistory && (
                           // 原因最多两行，不截成「…」
                           <td className="min-w-[220px] px-3 py-2 text-12 text-muted-foreground">
                             <span className="flex min-w-0 items-start gap-1">

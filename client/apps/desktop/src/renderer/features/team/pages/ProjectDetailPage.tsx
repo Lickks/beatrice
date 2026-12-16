@@ -8,6 +8,7 @@
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开概览、滚到那张标红的资源卡（能看到原因和「编辑」）。
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertCircle, ChevronDown, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -331,13 +332,14 @@ function ProjectActivityList({ activity, onOpen, compact = false }: {
   const { t } = useTranslation('teamProjects');
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
+  const maxWidth = useContentLayoutMaxWidth();
   const { entries, data, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = activity;
   if (compact && !entries.length && data && !isError) return <p className="text-xs text-[var(--text-secondary)]">{t('activity.empty')}</p>;
   if (isError) return <LoadFailed message={t('activity.loadFailed')} onRetry={() => void refetch()} />;
   if (!data) return <SkeletonDetail />;
   if (!entries.length && !hasNextPage) return <EmptyState icon={ListTodo} title={t('activity.empty')} />;
   return (
-    <div className={compact ? undefined : 'mx-auto w-full max-w-3xl px-5'}>
+    <div className={compact ? undefined : 'mx-auto w-full max-w-3xl px-5'} style={compact ? undefined : { maxWidth }}>
       <ol data-testid={compact ? 'project-activity-summary' : 'project-activity'} className="divide-y divide-[var(--border-default)]">
         {(compact ? entries.slice(0, 5) : entries).map((entry) => {
           if (!entry.issue) return <ProjectChangeRow key={entry.id} entry={entry} />;
@@ -386,6 +388,7 @@ export function ProjectDetailPage() {
 }
 
 function ProjectDetail({ spaceId, projectId }: { spaceId: string; projectId: string }) {
+  const maxWidth = useContentLayoutMaxWidth();
   const { t } = useTranslation('teamProjects');
   const ti = useTranslation('teamIssues').t;
   const navigate = useNavigate();
@@ -722,11 +725,13 @@ function ProjectDetail({ spaceId, projectId }: { spaceId: string; projectId: str
           </WhenAsideHidden>}
           {tab === 'overview' && (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <div className="mx-auto flex max-w-3xl flex-col gap-4">
+              <div className="mx-auto flex max-w-3xl flex-col gap-4" style={{ maxWidth }}>
                 <Section title={t('field.description')} actions={
                   <span className="shrink-0 text-xs text-[var(--text-secondary)]">{t('insights.descriptionContext')}</span>
                 }>
-                  <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} compact />
+                  <div className="[&_p]:max-w-[720px]">
+                    <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} compact />
+                  </div>
                 </Section>
                 <div className="border-t border-[var(--border-default)] pt-3">{resourceSection}</div>
                 <WhenAsideHidden><div className="space-y-3">{insights}</div></WhenAsideHidden>

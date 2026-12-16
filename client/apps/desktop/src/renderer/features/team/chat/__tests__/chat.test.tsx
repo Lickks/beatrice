@@ -667,6 +667,33 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('textbox', { name: 'menu.rename' })).toBeTruthy();
   });
 
+  it('updates both the message column and composer when the shared layout preference changes', async () => {
+    const getRect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.classList.contains('[container-type:size]') ? { ...rect, width: 1600 } : getRect.call(this);
+    });
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'user', 'earlier', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    const input = await screen.findByRole('textbox', { name: 'input.label' });
+    const column = container.querySelector<HTMLElement>('[data-scroll-container] > div');
+    const composer = input.closest('[data-chat-composer]')?.parentElement;
+
+    expect(column?.style.maxWidth).toBe('880px');
+    expect(composer?.style.width).toBe('900px');
+    act(() => {
+      localStorage.setItem('chat.layoutMode', 'wide');
+      localStorage.setItem('chat.layoutWidthPercent', '100');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'chat.layoutMode' }));
+    });
+    expect(column?.style.maxWidth).toBe('1500px');
+    expect(composer?.style.width).toBe('1520px');
+  });
+
   it('sending clears the input at once and shows the bubble before the server answers', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=active': [chat('c1')],

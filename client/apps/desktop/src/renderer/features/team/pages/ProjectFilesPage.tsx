@@ -8,6 +8,8 @@
  * - Git 仓库：经空间连的 GitLab 只读浏览默认分支；SSH 机器经执行节点只读浏览常用目录
  * - 别人（含数字员工运行结束同步）改了共享文件夹：实时事件 project_files:changed 到了就刷新
  */
+import '../components/contentLayout.css';
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, Download, File, Folder, FolderPlus, History, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
@@ -71,7 +73,7 @@ interface FileVersion {
 
 const NO_RESOURCES: TeamProjectResource[] = [];
 const NO_ENTRIES: FileEntry[] = [];
-const ROW = 'grid grid-cols-[minmax(0,1fr)_88px_minmax(0,140px)_120px_32px] items-center gap-3 px-3';
+const ROW = 'team-project-file-row grid items-center gap-3 px-3';
 
 type GitFileSizes = Record<string, number>;
 const GIT_SIZE_BATCH = 50;
@@ -140,6 +142,7 @@ function useGitFileSizes(resourceId: string | null, path: string, listingUpdated
 }
 
 export function ProjectFilesPage() {
+  const maxWidth = useContentLayoutMaxWidth();
   const { t } = useTranslation('teamProjects');
   const common = useTranslation().t;
   const spaceId = useTeamSpaceId();
@@ -335,18 +338,18 @@ export function ProjectFilesPage() {
         ) : undefined
       }
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 p-6">
+      <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-6" style={{ maxWidth }}>
         <div className="flex flex-wrap items-center gap-2">
           {resources.length > 1 && resource && (
             <SelectField
-              className="w-60"
+              className="w-60 max-w-full"
               ariaLabel={t('files.resource')}
               value={resource.id}
               onValueChange={(id) => go({ resource: id })}
               options={resources.map((r) => ({ value: r.id, label: resourceTitle(r) || resourceSummary(r, t).kind }))}
             />
           )}
-          <nav aria-label={t('files.path')} className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+          <nav aria-label={t('files.path')} className="flex min-w-0 flex-wrap items-center gap-1 text-sm [overflow-wrap:anywhere]">
             <button type="button" className="font-medium hover:underline" onClick={() => go({ path: '' })}>
               {resource ? resourceTitle(resource) || resourceSummary(resource, t).kind : t('files.title')}
             </button>
@@ -391,7 +394,7 @@ export function ProjectFilesPage() {
         {resource && browsable && !listing.error && (
           <div
             className={cn(
-              'overflow-hidden rounded-xl border border-[var(--border-default)]',
+              'team-project-file-list overflow-hidden rounded-xl border border-[var(--border-default)]',
               dragging && 'ring-2 ring-[var(--focus-ring)]',
             )}
             ref={listRef}
@@ -404,7 +407,7 @@ export function ProjectFilesPage() {
             onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
           >
-            <div className={cn(ROW, 'h-9 border-b border-[var(--border-default)] text-xs text-[var(--text-secondary)]')}>
+            <div className={cn(ROW, 'team-project-file-header h-9 border-b border-[var(--border-default)] text-xs text-[var(--text-secondary)]')}>
               <span>{t('files.name')}</span>
               <span>{t('files.size')}</span>
               <span>{t('files.updatedBy')}</span>
@@ -422,7 +425,7 @@ export function ProjectFilesPage() {
               <p className="px-3 py-10 text-center text-sm text-[var(--text-secondary)]">{shared ? t('files.emptyShared') : t('files.empty')}</p>
             )}
             {entries.map((entry) => (
-              <div key={entry.path} className={cn(ROW, 'h-10 text-sm hover:bg-[var(--surface-hover)]')} data-testid="project-file"
+              <div key={entry.path} className={cn(ROW, 'team-project-file-entry min-h-10 text-sm hover:bg-[var(--surface-hover)]')} data-testid="project-file"
                 data-git-size-path={entry.blob_oid ? entry.path : undefined}>
                 <button
                   type="button"
@@ -432,7 +435,7 @@ export function ProjectFilesPage() {
                   {entry.kind === 'dir' ? <Folder size={15} className="shrink-0 text-[var(--text-secondary)]" /> : <File size={15} className="shrink-0 text-[var(--text-secondary)]" />}
                   <span className="truncate" title={entry.name}>{entry.name}</span>
                   {entry.conflict_of && (
-                    <span className="shrink-0 rounded-full bg-[var(--warning-bg-soft)] px-1.5 text-[11px] text-[var(--warning-fg)]"
+                    <span className="max-w-[50%] shrink-0 truncate rounded-full bg-[var(--warning-bg-soft)] px-1.5 text-[11px] text-[var(--warning-fg)]"
                       title={t('files.conflictCopyHint', { of: entry.conflict_of, who: who(entry) })}>
                       {t('files.conflictCopy')}
                     </span>
@@ -451,7 +454,7 @@ export function ProjectFilesPage() {
                     </button>
                   )}
                 </span>
-                <span className="text-xs text-[var(--text-secondary)]">{when(entry.updated_at)}</span>
+                <span className="min-w-0 text-xs text-[var(--text-secondary)]">{when(entry.updated_at)}</span>
                 {shared ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

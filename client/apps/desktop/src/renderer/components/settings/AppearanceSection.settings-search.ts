@@ -7,6 +7,7 @@ export const appearanceChatSettings = {
     tab: 'appearance',
     targetId: 'settings-chat-layout',
     titleKey: 'settings.appearance.chatLayout.label',
+    descriptionKey: 'settings.appearance.chatLayout.scope',
     sectionKey: 'settings.appearance.sidebarAndPanels',
     aliases: ['conversationWidth', 'conversation-width'],
     options: [

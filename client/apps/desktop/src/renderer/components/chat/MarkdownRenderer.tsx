@@ -633,8 +633,7 @@ const baseComponents: Components = {
     return renderMarkdownPre({ ...props, children }, false, null);
   },
 
-  // Tables (GFM)。外层 CopyAsImageBlock 承载「复制为图片 / 标注」hover 工具栏,
-  // overflow 容器下沉为内层(工具栏挂 overflow 容器内会被裁剪并随横滚漂移)。
+  // 表格独立横向滚动，展开和复制工具栏固定在表格上方。
   table({ children, ...props }) {
     return (
       <CopyAsImageBlock
@@ -645,7 +644,7 @@ const baseComponents: Components = {
       >
         <table
           className={cn(
-            'w-full border-collapse',
+            'chat-markdown-table w-full border-collapse',
             'text-14',
           )}
           {...props}

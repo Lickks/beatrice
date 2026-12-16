@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import { Skeleton } from '../../components/LoadStates';
+import { IssueDetailContent } from './IssueDetailContent';
 import type { TeamIssue } from '../types';
 
 export type IssueOpeningSummary = Pick<TeamIssue, 'id' | 'space_id' | 'title' | 'status' | 'status_category' | 'status_name'>
@@ -25,7 +26,7 @@ export function issueOpeningSummary(issue: Omit<IssueOpeningSummary, 'viewerId'>
 export function IssueBodySkeleton({ heading }: { heading?: ReactNode } = {}) {
   const { t } = useTranslation('team');
   return (
-    <div role="status" aria-label={t('state.loading')} data-testid="issue-detail-skeleton" className="mx-auto max-w-3xl px-6 py-4">
+    <IssueDetailContent role="status" aria-label={t('state.loading')} data-testid="issue-detail-skeleton">
       {heading ?? <Skeleton className="h-7 w-2/3" />}
       <div className="mt-5 flex flex-col gap-2.5">
         <Skeleton className="h-3.5 w-full" />
@@ -36,7 +37,7 @@ export function IssueBodySkeleton({ heading }: { heading?: ReactNode } = {}) {
         <Skeleton className="mb-3 h-4 w-16" />
         <TimelineSkeleton />
       </div>
-    </div>
+    </IssueDetailContent>
   );
 }
 

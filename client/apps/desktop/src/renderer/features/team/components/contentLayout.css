@@ -1,0 +1,63 @@
+/* Measure the pane that contains the data, after navigation and split panels. */
+.team-usage-content {
+  container: team-usage / inline-size;
+}
+
+@container team-usage (min-width: 38rem) {
+  .team-usage-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container team-usage (min-width: 56rem) {
+  .team-usage-failure-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.team-project-file-list {
+  container: team-project-files / inline-size;
+}
+
+.team-project-file-row {
+  grid-template-columns: minmax(0, 1fr) 88px minmax(0, 140px) 120px 32px;
+}
+
+@container team-project-files (max-width: 32rem) {
+  .team-project-file-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+  }
+
+  .team-project-file-header > :not(:first-child) {
+    display: none;
+  }
+
+  .team-project-file-entry {
+    row-gap: 2px;
+    padding-block: 6px;
+  }
+
+  .team-project-file-entry > :first-child,
+  .team-project-file-entry > :nth-child(3) {
+    grid-column: 1 / -2;
+  }
+
+  .team-project-file-entry > :nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .team-project-file-entry > :nth-child(4) {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+
+  .team-project-file-entry > :nth-child(3):empty {
+    display: none;
+  }
+
+  .team-project-file-entry > :last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}

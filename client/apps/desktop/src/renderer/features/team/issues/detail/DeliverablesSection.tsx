@@ -4,6 +4,7 @@
  * 没有文件时不显示。点文件是应用内预览（AttachmentPreview），右上角可以改用系统程序打开。
  * 数据在 `issueDetailKeys.deliverables` 缓存里，本任务的评论事件和 `reset` 由实时层失效重取。
  */
+import { useContentLayoutMaxWidth } from '@/hooks/useContentLayoutMaxWidth';
 import * as Dialog from '@radix-ui/react-dialog';
 import { File, FileArchive, FileAudio, FileCode, FileSpreadsheet, FileText, FileVideo, ImageIcon, LayoutGrid, X, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -202,6 +203,7 @@ function DeliverablesOverview({
   files: DeliverableFile[];
   onLocate?: (commentId: string) => void;
 }) {
+  const maxWidth = useContentLayoutMaxWidth();
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const [filter, setFilter] = useState<FileFilter>('all');
@@ -253,7 +255,7 @@ function DeliverablesOverview({
         </header>
         <div inert={Boolean(preview)} data-deliverables-scroll className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           {groups.size === 0 && <p className="pt-12 text-center text-sm text-[var(--text-secondary)]">{t('deliverables.empty')}</p>}
-          <div className="mx-auto max-w-6xl space-y-6">
+          <div className="mx-auto w-full max-w-6xl space-y-6" style={{ maxWidth }}>
             {[...groups].reverse().map(([commentId, group]) => {
               const first = group[group.length - 1].latest;
               const author = catalog.actorName(first.uploader_type, first.uploader_id) || t('deliverables.comment');
