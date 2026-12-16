@@ -63,7 +63,7 @@ import { splitStreamingMarkdownChunks } from './streamingMarkdownChunks';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useStreamFadeEnabled } from '@/hooks/useStreamFadePreference';
 import { CopyAsImageBlock, mathBlockToLatex, tableToTsv } from './CopyAsImageBlock';
-import { TableExpand } from './MarkdownTable';
+import { getTextContent, TableExpand } from './MarkdownTable';
 import type { Components, UrlTransform } from 'react-markdown';
 import type { PluggableList } from 'unified';
 import { Check, Copy, FolderOpen, ArrowUpRight } from 'lucide-react';
@@ -618,6 +618,10 @@ function CodeBlockPre({ children, ...props }: HTMLAttributes<HTMLPreElement>) {
   );
 }
 
+function longTableCellClass(children: ReactNode) {
+  return getTextContent(children).trim().length >= 48 && 'chat-markdown-table-long-cell';
+}
+
 const baseComponents: Components = {
   // NOTE: the `code` renderer is NOT defined here at module level anymore.
   // Inline-code path detection (text-lightbox-trigger-extension v2) needs
@@ -638,7 +642,7 @@ const baseComponents: Components = {
     return (
       <CopyAsImageBlock
         className="my-3 w-[var(--cindy-markdown-table-width,100%)] max-w-full"
-        contentClassName="overflow-x-auto"
+        contentClassName="chat-markdown-table-scroll overflow-x-auto"
         extractPlainText={tableToTsv}
         renderActions={(buttonClass) => <TableExpand buttonClass={buttonClass}>{children}</TableExpand>}
       >
@@ -678,6 +682,7 @@ const baseComponents: Components = {
           // 视觉上像被右边截断。anywhere 让浏览器在任意位置可断行。
           'break-words [overflow-wrap:anywhere]',
           '[.chat-rail-compact_&]:whitespace-nowrap',
+          longTableCellClass(children),
         )}
         {...props}
       >
@@ -692,6 +697,7 @@ const baseComponents: Components = {
         className={cn(
           'border border-[var(--msg-table-border)] px-3 py-2',
           'break-words [overflow-wrap:anywhere]',
+          longTableCellClass(children),
         )}
         {...props}
       >

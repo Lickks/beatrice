@@ -17,6 +17,32 @@ import { sortRowIndexes, tableToCsv, tableToMarkdown } from '../MarkdownTable';
 
 const TABLE = '| name | n |\n| --- | --- |\n| b | 10 |\n| a | 9 |\n| c |  |\n| d | 2 |\n';
 
+it.each([false, true])('identifies long inline table content for narrow layout (cached comment: %s)', (cacheStaticComment) => {
+  const description = '这是一段较长的说明文字，用来复现列宽问题。'.repeat(4);
+  const content = [
+    '| 项目 | 内容 | 备注 |',
+    '| --- | --- | --- |',
+    `| A1 | **${description}** | \`build123456\` |`,
+  ].join('\n');
+
+  render(
+    <MarkdownRenderer
+      workingDir=""
+      allowPrivilegedLinks={false}
+      cacheStaticComment={cacheStaticComment}
+      content={content}
+    />,
+  );
+
+  const table = screen.getByRole('table');
+  const cells = within(table).getAllByRole('cell');
+  expect(table.parentElement?.classList.contains('chat-markdown-table-scroll')).toBe(true);
+  expect(cells.map((cell) => cell.classList.contains('chat-markdown-table-long-cell')))
+    .toEqual([false, true, false]);
+  expect(cells[1].querySelector('strong')?.textContent).toBe(description);
+  expect(cells[2].querySelector('code')?.textContent).toBe('build123456');
+});
+
 describe('table helpers', () => {
   const rows = [['b', '10'], ['a', '9'], ['c', ''], ['d', '2']];
   it('sorts numerically, keeps empty cells last in both directions', () => {

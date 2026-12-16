@@ -2809,8 +2809,23 @@ html[data-wallpaper-blur='true'] .app-wallpaper-video video {
   }
 }
 
-/* Keep many-column Markdown tables readable in a narrow pane. Their own wrapper scrolls. */
-.chat-markdown-table:has(tr > :nth-child(5)) th,
-.chat-markdown-table:has(tr > :nth-child(5)) td {
-  min-width: 9ch;
+/* Fit-content tables need their cells to contribute to the wrapper's intrinsic width. */
+@container not style(--cindy-markdown-table-width: fit-content) {
+  .chat-markdown-table-scroll {
+    container: chat-markdown-table / inline-size;
+  }
+}
+
+.chat-markdown-table:has(tr > :nth-child(5)) {
+  --chat-markdown-cell-min-width: 9ch;
+}
+
+.chat-markdown-table :is(th, td) {
+  min-width: var(--chat-markdown-cell-min-width, 0px);
+}
+
+@container chat-markdown-table (max-width: 24rem) {
+  .chat-markdown-table .chat-markdown-table-long-cell {
+    min-width: max(var(--chat-markdown-cell-min-width, 0px), min(12em, 70cqi));
+  }
 }
