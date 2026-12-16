@@ -22,7 +22,7 @@ export function TreeRow({ label, title = label, icon: Icon, depth = 0, selected,
   const caret = expanded === undefined ? <span aria-hidden className="w-[13px] shrink-0" />
     : <Caret size={13} className="shrink-0 text-[var(--settings-theme-icon)]" aria-hidden />;
   return (
-    <div className={cn('group relative flex min-w-0 items-center rounded-md transition-colors',
+    <div className={cn('group relative flex h-7 min-w-0 items-center rounded-md transition-colors',
       selected ? 'bg-[var(--settings-btn-secondary-bg)]' : 'hover:bg-[var(--surface-hover)]')}
       style={{ paddingInlineStart: 4 + depth * 16 }}>
       {onExpand && <button type="button" className="inline-flex h-7 w-[19px] shrink-0 items-center rounded"
@@ -31,7 +31,7 @@ export function TreeRow({ label, title = label, icon: Icon, depth = 0, selected,
       </button>}
       <button type="button" onClick={onActivate} aria-current={selected || undefined}
         aria-expanded={onExpand ? undefined : expanded} title={title}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1 text-left leading-5 text-[var(--msg-assistant-text)]">
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 text-left leading-5 text-[var(--msg-assistant-text)]">
         {!onExpand && caret}
         <Icon size={13} className="shrink-0 text-[var(--settings-theme-icon)]" aria-hidden />
         <span className={cn('min-w-0 flex-1 truncate', mono ? 'font-mono text-sm' : 'text-13', 'leading-5')}>{label}</span>
