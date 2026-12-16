@@ -487,6 +487,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Team 从任务列表或看板打开任务时，已有的标题和状态先显示，正文和讨论随后加载。收件箱更多菜单的「紧凑显示」把通知改为单行，偏好保存在本机。已归档首屏会在打开收件箱后预加载。Team 成员的收件箱在鼠标停留或键盘聚焦通知时提前读取对应任务及目标讨论，预取不会标记已读。',
       '团队任务侧栏和 issue_pull_requests 支持 GitHub PR 与 GitLab MR，line_stats 为 null 代表暂不能确认增删行数。可用 GitHub PR、GitLab MR 链接或记录 ID 进行关联，解除时也支持任务中唯一的编号。GitHub 自动关联要求目标仓库登记在任务项目中。可以调整该任务合并后的自动完成。Webhook 支持事件动作与载荷字段条件，投递详情会显示未满足的条件与实际值，运行历史可停止有管理权限的仅运行自动化。用 autopilot_get 查看当前配置和触发器，用 autopilot_runs 查看运行历史。',
       '任务视图的「显示」可打开合并请求徽标或表格列，查看已关联 MR 的状态与剩余数量。',
+      '团队自动化可由用户在 Beatrice 桌面授权使用指定电脑的 beatrice_host。适用于数字员工按时间表创建任务，也可由授权人在界面立即运行。电脑离线时任务保留，原电脑以同一账号上线后按顺序补跑。autopilot_get 可查已绑定的电脑，autopilot_runs 可查等待原因、计划和实际开始时间。',
       '团队自动化的关联项目适用于「创建任务」和「仅运行」。通过 autopilot_create 或 autopilot_update 关联项目后，获得该项目访问权限且开启 SSH 的执行者可以使用项目登记的 SSH 主机。',
       '项目可仅向项目成员开放。私有项目里的任务、评论、附件和文件都按项目名单授权。数字员工访问时，运行发起人和员工所有者都需要在名单。Solo 以用户本人权限调用 project_list / project_get，可用 project_create / project_update 设置 visibility 和初始 member_ids，用 project_member_list / project_member_add / project_member_remove 管理名单；团队空间所有者可在空间信息页主动加入私有项目。项目列表的表格、看板和显示偏好按用户同步。',
       '项目可归档或恢复，归档后保留任务和文件历史，并暂停向该项目建任务的自动化。项目列表支持批量归档和恢复，归档时有影响提示及撤销入口。project_set_archived 返回本次暂停的 paused_autopilot_ids；恢复项目后自动化继续保持暂停，需手动恢复。批量任务更新可以改项目、父任务、标签、日期、子任务阶段和自定义属性，并返回逐条结果。Team 批量工具栏直接提供标签、项目和截止日期，其余操作在「更多操作」。工具 issue_batch_update 支持 validate_only 预检字段。',

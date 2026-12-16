@@ -420,9 +420,11 @@ export function AutopilotDetailPage() {
               <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
             </Button>
           </TeamTip>
-          <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
-            <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
-          </Button>
+          {ap.can_run_now !== false && (
+            <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
+              <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
+            </Button>
+          )}
         </>
       ) : undefined}
     >
@@ -468,6 +470,13 @@ export function AutopilotDetailPage() {
             </Prop>
             {ap.execution_mode === 'create_issue' && ap.issue_title_template && (
               <Prop label={t('detail.titleTemplate')}><span className="font-mono text-12">{ap.issue_title_template}</span></Prop>
+            )}
+            {ap.desktop_host && (
+              <Prop label={t('desktop.label')}>
+                <span className="block min-w-0 truncate" title={ap.desktop_host.label}>
+                  {ap.desktop_host.label || t('desktop.bound')}
+                </span>
+              </Prop>
             )}
             <Prop label={t('detail.subscribers')}>
               {ap.subscribers.length ? (
@@ -524,7 +533,8 @@ export function AutopilotDetailPage() {
                     const running = Boolean(r.active || pending);
                     const failed = r.status === 'failed' && !running;
                     const attempts = r.attempts ?? [];
-                    const reason = running ? '' : reasonText(r);
+                    const waitingForDesktop = r.wait_reason === 'desktop_host_offline' && r.run_status === 'queued' && running;
+                    const reason = waitingForDesktop ? t('desktop.waiting') : running ? '' : reasonText(r);
                     // 失败的、重试过的、Webhook 带事件内容的可以展开；窄窗口没有原因列，有原因的也能展开看
                     const payload = r.source === 'webhook' && r.trigger_payload != null;
                     const expandable = failed || attempts.length > 1 || payload || Boolean(r.group_delivery?.length) || (compactHistory && Boolean(reason));
@@ -539,11 +549,19 @@ export function AutopilotDetailPage() {
                           !open && 'last:border-b-0', expandable && 'cursor-pointer hover:bg-[var(--surface-hover)]')}>
                         <td className="whitespace-nowrap px-3 py-2">{t(`source.${r.source}`)}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-12 text-muted-foreground">
-                          {formatShortDateTime(pending?.at ?? r.last_attempt_at ?? r.triggered_at, i18n.language)}
+                          {r.uses_desktop_host ? (
+                            <>
+                              {t('desktop.plannedAt', { time: formatShortDateTime(r.planned_at ?? r.triggered_at, i18n.language) })}
+                              {r.started_at && (
+                                <div>{t('desktop.startedAt', { time: formatShortDateTime(r.started_at, i18n.language) })}</div>
+                              )}
+                            </>
+                          ) : formatShortDateTime(pending?.at ?? r.last_attempt_at ?? r.triggered_at, i18n.language)}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-12">
                           <span className="inline-flex items-center gap-1">
-                            <RunStatusMark status={status} label={t(`runStatus.${status}`)} />
+                            <RunStatusMark status={waitingForDesktop ? 'issue_created' : status}
+                              label={waitingForDesktop ? t('desktop.waiting') : t(`runStatus.${status}`)} />
                             {/* 窄窗口没有原因列，能展开的行在状态后挂 › */}
                             {compactHistory && expandable && (open
                               ? <ChevronDown size={12} className="text-muted-foreground" />

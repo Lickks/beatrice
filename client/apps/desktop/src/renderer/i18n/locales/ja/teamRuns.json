@@ -271,6 +271,7 @@
   "byModel": "モデル別",
   "runList": "実行一覧",
   "inline": {
+    "desktopOffline": "コンピューターの接続待ち",
     "label": "{{name}} の実行",
     "queued": "空いているデジタル社員を待っています。",
     "nodeBusy": "ノードが混雑しています。メモリが空くまで待機中です。",

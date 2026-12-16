@@ -76,6 +76,22 @@
     "paused": "一時停止中",
     "archived": "アーカイブ済み"
   },
+  "desktop": {
+    "label": "デスクトップツール",
+    "off": "使用しない",
+    "on": "指定のコンピューターを使用",
+    "current": "このコンピューター",
+    "bound": "許可済みのコンピューター",
+    "switch": "このコンピューターに変更",
+    "wait": "オフライン中の実行は待機し、再接続後に順番に実行されます。",
+    "waiting": "コンピューターの接続待ち",
+    "authorizeTitle": "このコンピューターを許可",
+    "authorizeDescription": "自動化はこのコンピューターで beatrice_host を使用し、コマンドの実行やファイルの読み書きができます。",
+    "authorize": "許可して保存",
+    "invalid": "デスクトップツールにはデジタル従業員、タスクの作成、スケジュールのみが必要です。",
+    "plannedAt": "予定 {{time}}",
+    "startedAt": "開始 {{time}}"
+  },
   "dialog": {
     "createTitle": "オートパイロットを作成",
     "editTitle": "オートパイロットを編集",
@@ -122,6 +138,10 @@
     "save": "保存"
   },
   "errors": {
+    "team_autopilot_desktop_invalid": "デスクトップツールにはデジタル従業員、タスクの作成、スケジュールのみが必要です。",
+    "team_autopilot_desktop_required": "許可するコンピューターの Beatrice デスクトップで保存してください。",
+    "team_autopilot_desktop_reauthorize": "実行内容を変更したら、コンピューターを再度許可してください。",
+    "team_autopilot_desktop_owner_required": "コンピューターを許可したユーザーのみ操作できます。",
     "generic": "問題が発生しました",
     "team_invoke_forbidden": "このデジタル社員を使用する権限がありません",
     "team_autopilot_write_forbidden": "作成者、コラボレーター、またはチームスペースのオーナー / 管理者のみ実行できます",
@@ -438,6 +458,7 @@
     }
   },
   "skipReason": {
+    "host_employee_disabled": "デジタル従業員のデスクトップツールが無効です。",
     "invocation_not_allowed": "未トリガー — この自動化で使うデジタル従業員の利用権限がありません",
     "target_unavailable": "未トリガー — 担当のデジタル従業員は利用できません",
     "attribution_blocked": "未トリガー — この実行の責任メンバーを特定できません",

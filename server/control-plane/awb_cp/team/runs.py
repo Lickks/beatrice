@@ -25,7 +25,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from starlette.responses import Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -186,6 +186,11 @@ def retry_delay(reason: str, failed_attempt: int, error: str = "") -> float:
 def retry_wanted(run: tm.TeamRun, reason: str) -> bool:
     """这次失败（原因 ``reason``）该不该自动重试：原因可重试、不是自动化、运行有可回的去处（任务 / 对话 / 快速创建 / 目标）。
     任务运行另有「已有后继」判断，不在这里。:meth:`RunService.fail` 和 :func:`will_retry` 共用这一份。"""
+    if desktop_host.autopilot_grant(run):
+        if (run.context_json or {}).get("autopilot_host_called"):
+            return False
+        if reason == "autopilot_desktop_disconnected":
+            return True
     if reason != QUOTA_EXHAUSTED and not (reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)):
         return False
     return run.kind != "autopilot" and bool(run.issue_id or run.chat_id or run.kind in ("quick_create", "goal"))
@@ -541,6 +546,7 @@ class RunService:
         inherit_host: bool = True,
         issue_host_handoff: bool = False,
         directly_requested: bool = False,
+        autopilot_desktop_grant: dict | None = None,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
@@ -549,6 +555,8 @@ class RunService:
         context.pop("usage_squad_id", None)
         context.pop("employee_full_access", None)
         context.pop("full_employee_workspace", None)
+        context.pop(desktop_host.AUTOPILOT_GRANT, None)
+        context.pop("autopilot_host_called", None)
         full_access = directly_requested and has_full_employee_workspace_access(session, employee, originator_user_id)
         if full_access:
             context["full_employee_workspace"] = True
@@ -564,7 +572,11 @@ class RunService:
             host_source = desktop_host.issue_handoff_source(
                 session, space_id=employee.space_id, issue_id=issue_id, originator_user_id=originator_user_id,
             )
-        device = desktop_host.attach_to_context(context, originator_user_id, continuation=host_source)
+        if autopilot_desktop_grant:
+            device = desktop_host.apply_autopilot_grant(context, autopilot_desktop_grant)
+            force_fresh_session = True
+        else:
+            device = desktop_host.attach_to_context(context, originator_user_id, continuation=host_source)
         if device and issue_id and (bound_issue := session.get(tm.TeamIssue, issue_id)) is not None:
             context["desktop_host_project_id"] = bound_issue.project_id
         usage_squad = squad_id
@@ -633,6 +645,7 @@ class RunService:
             if pending is not None and (str((pending.context_json or {}).get("head_sha") or "") != head_sha
                                         or run_has_full_employee_workspace_access(pending) != full_access
                                         or (full_access and pending.originator_user_id != originator_user_id)
+                                        or desktop_host.autopilot_grant(pending)
                                         or desktop_host.bound_device(pending) != device
                                         or (device is not None and pending.originator_user_id != originator_user_id)
                                         or (workflow_step is not None and pending.workflow_step != workflow_step)):
@@ -666,6 +679,8 @@ class RunService:
             chat_id=chat_id,
             autopilot_run_id=autopilot_run_id,
             status=status,
+            wait_reason=(desktop_host.WAIT_DESKTOP if autopilot_desktop_grant
+                         and (originator_user_id, device) not in desktop_host.ready_targets(self.ctx) else None),
             priority=int(priority),
             trigger_source=trigger_source,
             trigger_comment_id=trigger_comment_id,
@@ -833,6 +848,14 @@ class RunService:
         if employee is None or not can_invoke_employee(session, employee, actor_type=actor_type, actor_id=actor_id,
                                                        originator_user_id=originator_user_id):
             raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+        grant = None
+        if desktop_host.autopilot_grant(run):
+            if actor_type != ACTOR_MEMBER or actor_id != run.originator_user_id:
+                raise TeamForbidden("只有授权这台电脑的人可以重试。", "team_autopilot_desktop_owner_required")
+            if not desktop_host.autopilot_grant_valid(session, run):
+                raise TeamForbidden("本次运行的电脑授权已变更，请从自动化发起新运行。", "autopilot_desktop_revoked")
+            rule = session.get(tm.TeamAutopilot, desktop_host.autopilot_grant(run)["autopilot_id"])
+            grant = rule.desktop_host_json
         # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行。
         # 先锁住这条失败运行的行，并发的重试排队等到前一个提交；再查要用当前读，
         # REPEATABLE READ 的快照在前面的普通读时就定了，看不到前一个刚提交的新运行
@@ -851,7 +874,8 @@ class RunService:
             originator_user_id=originator_user_id, rerun_of_run_id=run.id, workflow_step=run.workflow_step,
             autopilot_run_id=run.autopilot_run_id, goal_id=run.goal_id,
             delegated_from_run_id=run.delegated_from_run_id, handoff_source_run_id=run.handoff_source_run_id,
-            force_fresh_session=fresh, directly_requested=actor_type == ACTOR_MEMBER,
+            force_fresh_session=fresh, directly_requested=actor_type == ACTOR_MEMBER and not grant,
+            autopilot_desktop_grant=grant,
         )
 
     def rerun_issue(self, session: Session, issue: tm.TeamIssue, *, actor_type: str, actor_id: str,
@@ -885,7 +909,7 @@ class RunService:
 
     def steer(self, session: Session, run: tm.TeamRun, comment: tm.TeamComment, author_id: str) -> tm.TeamRunSupplement | None:
         """把评论绑成运行中这一轮的插话（人在评论框里选的，或数字员工 @ 它）；运行不在跑就返回 None（调用方走普通触发）。"""
-        if run.status != "running":
+        if run.status != "running" or desktop_host.autopilot_grant(run):
             return None
         employee = session.get(tm.TeamEmployee, run.employee_id)
         full_access = employee is not None and has_full_employee_workspace_access(session, employee, author_id)
@@ -997,7 +1021,25 @@ class RunService:
 
         节点放不下所有人时，不让一个空间一次派上百条就把别人挡在后面；节点有空时谁都能用满。
         """
-        waiting = (tm.TeamRun.status.in_(("queued", "waiting_local_directory")), tm.TeamRun.employee_id.in_(employees))
+        R = tm.TeamRun
+        grant = R.context_json[desktop_host.AUTOPILOT_GRANT]["id"].as_string()
+        earlier = aliased(R)
+        earlier_grant = earlier.context_json[desktop_host.AUTOPILOT_GRANT]["id"].as_string()
+        planned = R.context_json["autopilot_desktop_order"].as_string()
+        earlier_planned = earlier.context_json["autopilot_desktop_order"].as_string()
+        waiting = (
+            R.status.in_(("queued", "waiting_local_directory")), R.employee_id.in_(employees),
+            or_(grant.is_(None), and_(
+                tuple_(R.originator_user_id, R.context_json["desktop_host"].as_string()).in_(desktop_host.ready_targets(self.ctx)),
+                ~select(earlier.id).where(
+                    earlier.employee_id == R.employee_id, earlier_grant == grant,
+                    earlier.status.in_(PENDING + ACTIVE),
+                    or_(earlier_planned < planned,
+                        and_(earlier_planned == planned, or_(earlier.created_at < R.created_at,
+                             and_(earlier.created_at == R.created_at, earlier.id < R.id)))),
+                ).exists(),
+            )),
+        )
         rank = func.row_number().over(
             partition_by=tm.TeamRun.space_id,
             order_by=(tm.TeamRun.priority.desc(), tm.TeamRun.created_at, tm.TeamRun.id),
@@ -1056,6 +1098,13 @@ class RunService:
                 if failure := self.access_failure(session, run):
                     self.fail(session, run, *failure)
                     continue
+                if grant := desktop_host.autopilot_grant(run):
+                    rule = session.get(tm.TeamAutopilot, grant["autopilot_id"])
+                    if rule.status != "active":
+                        continue
+                    if (run.originator_user_id, desktop_host.bound_device(run)) not in desktop_host.ready_targets(self.ctx):
+                        _mark_waiting(session, run, desktop_host.WAIT_DESKTOP)
+                        continue
                 if run.chat_id:
                     from awb_cp.team.chat import has_open_guidance
                     if has_open_guidance(session, run.chat_id):
@@ -1203,7 +1252,8 @@ class RunService:
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": memory_scope},
             "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled),
                               "host": bool(employee.host_enabled) and desktop_host.bound_device(run) is not None,
-                              "browser": desktop_host.bound_device(run) is not None},
+                              "browser": desktop_host.bound_device(run) is not None
+                              and not desktop_host.autopilot_grant(run)},
             "workspace_read_scope": (run.context_json or {}).get("workspace_read_scope") if full_access else None,
             "ssh_machines": [
                 {k: v for k, v in m.items() if k in ("host_id", "label", "dir")}
@@ -1622,7 +1672,8 @@ class RunService:
                 or run.status not in ("dispatched", "running")):
             return
         if (run.status == "dispatched" and run.started_at is None
-                and (run.context_json or {}).get("dispatch_received") is False):
+                and (run.context_json or {}).get("dispatch_received") is False
+                and not (run.context_json or {}).get("autopilot_host_called")):
             # 只有新协议明确记录为未接单时才复用 ID，旧数据无法证明未执行。
             self._revoke_tokens(session, run.id)
             self._set_status(session, run, "queued", node_id=None, dispatched_at=None, last_seen_at=None,
@@ -1836,7 +1887,9 @@ class RunService:
                 originator_user_id=run.originator_user_id, attempt=run.attempt if quota else run.attempt + 1,
                 max_attempts=run.max_attempts if quota else retry_ceiling(reason, run.max_attempts),
                 parent_run_id=run.id, retry_of_run_id=run.id,
-                force_fresh_session=reason == "codex_semantic_inactivity", engine=run.engine, model=run.model,
+                force_fresh_session=bool(desktop_host.autopilot_grant(run)) or reason == "codex_semantic_inactivity",
+                wait_reason=desktop_host.WAIT_DESKTOP if reason == "autopilot_desktop_disconnected" else None,
+                engine=run.engine, model=run.model,
                 workflow_step=run.workflow_step, issue_snapshot_json={}, result_output="",
                 work_dir=run.work_dir, fire_at=iso_after(delay) if delay else None, created_at=iso(),
                 goal_id=run.goal_id, delegated_from_run_id=run.delegated_from_run_id,
@@ -2127,6 +2180,12 @@ class RunService:
     @staticmethod
     def access_failure(session: Session, run: tm.TeamRun) -> tuple[str, str] | None:
         context = run.context_json or {}
+        if desktop_host.autopilot_grant(run):
+            if not desktop_host.autopilot_grant_valid(session, run):
+                return "autopilot_desktop_revoked", "本次运行的电脑授权或任务归属已变更。"
+            employee = session.get(tm.TeamEmployee, run.employee_id)
+            if not employee or not employee.host_enabled:
+                return "host_employee_disabled", "数字员工的本机命令执行已关闭。"
         if context.get("employee_full_access") is True:
             return "invocation_not_allowed", "the previous employee grant is no longer supported"
         if run_has_full_employee_workspace_access(run):

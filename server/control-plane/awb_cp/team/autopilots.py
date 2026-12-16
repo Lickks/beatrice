@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session, defer
 from awb_common import json_codec
 from awb_common.json_response import JSONResponse
 from awb_cp import models as cm
-from awb_cp.team import group_delivery
+from awb_cp.team import desktop_host, group_delivery
 from awb_cp.team import models as tm, project_access as access
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -81,7 +81,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.cron import CronError, parse as parse_cron, zone
-from awb_cp.team.runs import ACTIVE, PENDING, RETRYABLE, retry_ceiling, run_view as task_view
+from awb_cp.team.runs import ACTIVE, PENDING, RETRYABLE, retry_ceiling, retry_wanted, run_view as task_view
 from awb_cp.team.statuses import effective_status
 
 log = logging.getLogger("awb.cp.team.autopilots")
@@ -590,6 +590,9 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         "status": ap.status,
         "pause_reason": ap.pause_reason,
         "execution_mode": ap.execution_mode,
+        "desktop_host": ({"label": ap.desktop_host_json["label"],
+                          "user_id": ap.desktop_host_json["user_id"]}
+                         if ap.desktop_host_json else None),
         "issue_title_template": ap.issue_title_template or None,
         "project_id": ap.project_id,
         "project_title": project.title if project else None,
@@ -614,6 +617,8 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
     }
     if viewer_id:
         view["can_write"] = can_write(session, ap, viewer_id)
+        view["can_run_now"] = view["can_write"] and (
+            not ap.desktop_host_json or ap.desktop_host_json["user_id"] == viewer_id)
         view["can_manage_access"] = can_manage_access(session, ap, viewer_id)
     return view
 
@@ -671,6 +676,7 @@ _SKIP_CODES = (
     ("this trigger's owner lacks", "attribution_blocked"),
     ("recent duplicate", "already_active"),
     ("assignee ", "target_unavailable"),
+    ("host_employee_disabled", "host_employee_disabled"),
 )
 
 
@@ -685,6 +691,8 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
     task = session.get(tm.TeamRun, row.run_id) if row.run_id else None
     failed = _failed_task(session, row)
     attempts = _attempts(session, row)
+    uses_desktop = bool(task and desktop_host.autopilot_grant(task))
+    current_attempt = attempts[-1] if uses_desktop and attempts else task
     return {
         "id": row.id,
         "autopilot_id": row.autopilot_id,
@@ -695,7 +703,10 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "issue_identifier": issues.identifier(session, issue) if issue is not None and issues else None,
         "issue_title": issue.title if issue is not None else None,
         "run_id": row.run_id,
-        "run_status": task.status if task is not None else None,
+        "run_status": current_attempt.status if current_attempt is not None else None,
+        "wait_reason": current_attempt.wait_reason if current_attempt is not None else None,
+        "started_at": next((a.started_at for a in reversed(attempts) if a.started_at), None),
+        "uses_desktop_host": uses_desktop,
         "group_delivery": group_delivery.results(session, attempts[-1] if attempts else task) if task is not None else [],
         "result": (task.result_output or None) if task is not None and row.issue_id is None else None,
         "planned_at": row.planned_at,
@@ -875,6 +886,39 @@ class AutopilotService:
     # CRUD
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _configure_desktop(ap: tm.TeamAutopilot, user_id: str, body: dict, *, has_webhook: bool) -> None:
+        if "desktop_host" not in body:
+            return
+        choice = body["desktop_host"]
+        if choice is None:
+            ap.desktop_host_json = None
+            return
+        if choice != "current":
+            raise _bad("请选择当前电脑。", "team_autopilot_desktop_invalid")
+        if ap.assignee_type != ACTOR_EMPLOYEE or ap.execution_mode != "create_issue" or has_webhook:
+            raise _bad("本机工具适用于由数字员工执行、创建任务且使用时间表的自动化。",
+                       "team_autopilot_desktop_invalid")
+        device = desktop_host.device_for(user_id)
+        if not device:
+            raise _bad("请在要授权的 Beatrice 桌面上保存。", "team_autopilot_desktop_required")
+        label = body.get("desktop_label", "")
+        if not isinstance(label, str) or any(ord(char) < 32 for char in label):
+            raise _bad("电脑名称格式无效。", "team_autopilot_desktop_invalid")
+        ap.desktop_host_json = {"id": new_id("tadh"), "autopilot_id": ap.id, "user_id": user_id,
+                                "device": device, "label": check_len(label.strip(), "desktop_label", 128,
+                                                                    "team_autopilot_desktop_invalid")}
+
+    def _cancel_desktop_runs(self, session: Session, ap: tm.TeamAutopilot, grant: dict) -> None:
+        runs = self.ctx.services["runs"]
+        R = tm.TeamRun
+        ids = list(session.scalars(select(R.id).where(
+            R.space_id == ap.space_id, R.status.in_(PENDING + ACTIVE),
+            R.context_json[desktop_host.AUTOPILOT_GRANT]["id"].as_string() == grant["id"],
+        )))
+        for run_id in ids:
+            runs.cancel(session, run_id, actor_type=ACTOR_SYSTEM, actor_id="", reason="autopilot_desktop_revoked")
+
     def create(self, session: Session, space_id: str, user_id: str, body: dict[str, Any], *,
                via_employee: str | None = None, principals: access.Principals = None) -> dict[str, Any]:
         title = str(body.get("title") or "").strip()
@@ -903,6 +947,9 @@ class AutopilotService:
                 session, self.ctx, ap, body["group_targets"], user_id=user_id if not via_employee else None,
                 project_id=ap.project_id, employee_id=group_delivery.executor_id(session, space_id, a_type, a_id),
             )
+        if via_employee and body.get("desktop_host"):
+            raise _bad("请在要授权的 Beatrice 桌面上保存。", "team_autopilot_desktop_required")
+        self._configure_desktop(ap, user_id, body, has_webhook=False)
         session.add(ap)
         session.flush()
         created = [self.add_trigger(session, ap, user_id, t, publish_event=False) for t in body.get("triggers") or []]
@@ -925,7 +972,10 @@ class AutopilotService:
                                      and body.get("execution_mode", ap.execution_mode) == "create_issue")):
             # 项目归档先锁项目、再暂停规则。先验证目标项目，避免刷新规则时倒过来拿锁。
             next_project = self._validate_project(session, ap.space_id, next_project, user_id, history_principals)
+        session.refresh(ap, with_for_update=True)
         before = {k: getattr(ap, k) for k in VERSIONED}
+        previous_host = ap.desktop_host_json
+        previous_title = ap.title
         old_location = (ap.assignee_type, ap.assignee_id, ap.project_id)
         if "title" in body:
             title = str(body["title"] or "").strip()
@@ -970,6 +1020,19 @@ class AutopilotService:
         elif old_location != (ap.assignee_type, ap.assignee_id, ap.project_id):
             ap.group_delivery_json = None
         changed = [k for k in VERSIONED if getattr(ap, k) != before[k]]
+        if previous_host and "desktop_host" not in body and (
+            any(key != "status" for key in changed) or previous_title != ap.title
+            or old_location != (ap.assignee_type, ap.assignee_id, ap.project_id)
+        ):
+            raise _bad("修改执行内容后，请在授权电脑上重新授权。", "team_autopilot_desktop_reauthorize")
+        has_webhook = body.get("desktop_host") == "current" and session.scalar(select(tm.TeamAutopilotTrigger.id).where(
+            tm.TeamAutopilotTrigger.autopilot_id == ap.id, tm.TeamAutopilotTrigger.kind == "webhook",
+        ).limit(1).with_for_update()) is not None
+        self._configure_desktop(ap, user_id, body, has_webhook=has_webhook)
+        if previous_host != ap.desktop_host_json:
+            changed.append("desktop_host")
+            if previous_host:
+                self._cancel_desktop_runs(session, ap, previous_host)
         if changed:
             _record_version(session, ap, user_id, changed)
         _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
@@ -991,6 +1054,8 @@ class AutopilotService:
         self.require_write(session, ap, user_id)
         if ap.status != "archived":
             ap.status = "archived"
+            if ap.desktop_host_json:
+                self._cancel_desktop_runs(session, ap, ap.desktop_host_json)
             _record_version(session, ap, user_id, ["status"])
             _touch(session, ap, "autopilot:archived", actor_type=ACTOR_MEMBER, actor_id=user_id)
         return autopilot_view(session, ap, user_id, principals=history_principals)
@@ -1036,7 +1101,10 @@ class AutopilotService:
 
     def add_trigger(self, session: Session, ap: tm.TeamAutopilot, user_id: str, body: dict[str, Any], *,
                     publish_event: bool = True) -> dict[str, Any]:
+        session.refresh(ap, with_for_update=True)
         self._writable(session, ap, user_id)
+        if ap.desktop_host_json and ap.desktop_host_json["user_id"] != user_id:
+            raise TeamForbidden("只有授权这台电脑的人可以管理时间表。", "team_autopilot_desktop_owner_required")
         if not isinstance(body, dict):
             raise _bad("trigger must be an object")
         kind = body.get("kind")
@@ -1055,6 +1123,8 @@ class AutopilotService:
             row.cron_expression, row.timezone = _validate_cron(body.get("cron_expression"), body.get("timezone"))
             row.next_run_at = next_run(row)
         elif kind == "webhook":
+            if ap.desktop_host_json:
+                raise _bad("使用本机工具的自动化只能添加时间表。", "team_autopilot_desktop_invalid")
             if body.get("cron_expression"):
                 raise _bad("cron_expression is only valid for schedule triggers")
             row.event_filters_json = _validate_filters(body.get("event_filters"))
@@ -1079,7 +1149,10 @@ class AutopilotService:
 
     def update_trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str,
                        body: dict[str, Any]) -> dict[str, Any]:
+        session.refresh(ap, with_for_update=True)
         self._writable(session, ap, user_id)
+        if ap.desktop_host_json and ap.desktop_host_json["user_id"] != user_id:
+            raise TeamForbidden("只有授权这台电脑的人可以管理时间表。", "team_autopilot_desktop_owner_required")
         row = self._trigger(session, ap, trigger_id)
         before = [getattr(row, k) for k in TRIGGER_VERSIONED]
         if "enabled" in body:
@@ -1199,13 +1272,19 @@ class AutopilotService:
                 row.status, row.failure_reason, row.completed_at = "skipped", "this project is archived", now
                 _publish_run(session, ap, row)
                 return row
-        principal = actor_user_id or (trigger.created_by if trigger else None)
+        grant = ap.desktop_host_json
+        principal = grant["user_id"] if grant else actor_user_id or (trigger.created_by if trigger else None)
         emp, squad_id, reason = self._resolve_executor(session, ap)
         if emp is not None:
             reason = self._admission(session, ap, emp, principal, bool(actor_user_id), trigger is not None)
             if not reason and not access.allows(session, ap.space_id, ap.project_id, access.employee_principals(emp, principal)):
                 reason = "project_access_blocked"
-        if not reason and emp is not None:
+        if grant and not reason and (source not in ("schedule", "manual") or (
+                source == "manual" and actor_user_id != grant["user_id"])):
+            reason = "autopilot_desktop_owner_required"
+        if grant and not reason and emp is not None and not emp.host_enabled:
+            reason = "host_employee_disabled"
+        if not grant and not reason and emp is not None:
             reason = self._node_reason(session, emp)
         if not reason:
             tz = trigger.timezone if trigger is not None and trigger.kind == "schedule" else DEFAULT_TZ
@@ -1234,7 +1313,7 @@ class AutopilotService:
         title = render_title(ap, row.triggered_at, tz)
         since = iso(now_dt() - DUPLICATE_WINDOW)
         project_cond = (tm.TeamIssue.project_id == ap.project_id) if ap.project_id else tm.TeamIssue.project_id.is_(None)
-        dup = session.scalar(select(tm.TeamIssue.id).where(
+        dup = None if ap.desktop_host_json and row.source == "schedule" else session.scalar(select(tm.TeamIssue.id).where(
             tm.TeamIssue.space_id == ap.space_id, tm.TeamIssue.origin_type == "autopilot",
             tm.TeamIssue.origin_id == ap.id, project_cond, tm.TeamIssue.title == title,
             tm.TeamIssue.status.notin_(("done", "cancelled")), tm.TeamIssue.created_at >= since).limit(1))
@@ -1244,7 +1323,10 @@ class AutopilotService:
         # 私有数字员工也能接自动化的活；任务本身的触发照常（suppress_run，入队已在这里做了）
         queued = runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="autopilot",
                               is_leader=squad_id is not None, squad_id=squad_id, originator_user_id=principal,
-                              priority=0, context={"trigger_summary": title, "group_delivery_autopilot_id": ap.id})
+                              priority=0, context={"trigger_summary": title, "group_delivery_autopilot_id": ap.id,
+                                                   **({"autopilot_desktop_order": row.planned_at or row.triggered_at}
+                                                      if ap.desktop_host_json else {})},
+                              autopilot_desktop_grant=ap.desktop_host_json)
         if not queued.get("run_id"):
             return f"assignee unavailable: {queued.get('reason') or 'blocked'}"
         issue = issues.create_issue(
@@ -1259,6 +1341,8 @@ class AutopilotService:
         )
         task = session.get(tm.TeamRun, queued["run_id"])
         task.issue_id, task.workflow_step = issue.id, issue.status
+        if ap.desktop_host_json:
+            task.handoff_note = build_issue_description(ap, row, tz)[:LONG_TEXT_MAX]
         publish(session, "run:queued", task_view(session, task), space_id=task.space_id)
         row.issue_id, row.run_id = issue.id, task.id
         inbox = self.ctx.services.get("inbox")
@@ -1290,6 +1374,8 @@ class AutopilotService:
         self.require_write(session, ap, user_id)
         if ap.status != "active":
             raise _bad("autopilot is not active", "team_autopilot_not_active")
+        if ap.desktop_host_json and ap.desktop_host_json["user_id"] != user_id:
+            raise TeamForbidden("只有授权这台电脑的人可以立即运行。", "team_autopilot_desktop_owner_required")
         return run_view(session, self.ctx, self.dispatch(session, ap, source="manual", actor_user_id=user_id))
 
     # ------------------------------------------------------------------
@@ -1317,8 +1403,14 @@ class AutopilotService:
             self._reopen_for_rerun(session, run.issue_id)
             return
         if run.status not in ("completed", "failed", "cancelled"):
+            if desktop_host.autopilot_grant(run) and run.issue_id:
+                row = self._open_run_for_issue(session, run.issue_id)
+                if row is not None:
+                    _publish_run(session, session.get(tm.TeamAutopilot, row.autopilot_id), row)
             return
         reason = (run.error or "").strip() or (run.failure_reason or "").strip() or "task failed"
+        if run.failure_reason == "autopilot_desktop_revoked":
+            reason = "本次运行的电脑授权已变更。"
         if run.autopilot_run_id:  # SyncRunFromTask（仅运行）
             row = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
             if row is not None:
@@ -1336,12 +1428,15 @@ class AutopilotService:
             return
         if run.status == "failed":
             # 这条运行会自己重试（重试刚入队、或还在延迟里），或链上还有别的尝试在跑：等最后一次
-            retrying = (run.failure_reason in RETRYABLE and run.kind != "autopilot"
+            retrying = (retry_wanted(run, run.failure_reason or "") if desktop_host.autopilot_grant(run)
+                        else run.failure_reason in RETRYABLE and run.kind != "autopilot"
                         and run.attempt < retry_ceiling(run.failure_reason, run.max_attempts))
             if retrying or any(t.id != run.id and t.status in PENDING + ACTIVE for t in chain):
                 return
             self._finish(session, row, "failed", reason)
             return
+        if run.status == "cancelled" and desktop_host.autopilot_grant(run):
+            self._finish(session, row, "failed", reason)
         if run.status == "completed":
             # 派发任务跑完了：这就是运行成功。之后的 blocked / cancelled 不再动它。
             self._finish(session, row, "completed")
@@ -1423,6 +1518,9 @@ class AutopilotService:
             self._finish(session, row, "completed")
         elif status == "cancelled":
             self._finish(session, row, "failed", f"issue {issue.status}")
+            for task in self._dispatch_chain(session, row):
+                if desktop_host.autopilot_grant(task) and task.status in PENDING + ACTIVE:
+                    self.ctx.services["runs"].cancel(session, task.id, actor_type=ACTOR_SYSTEM, actor_id="")
 
     # ------------------------------------------------------------------
     # 后台：时间表、失败自动暂停
@@ -1863,7 +1961,8 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         return {"autopilots": svc.list(session, ident.space_id, _viewer(ident), args.get("status"), access.for_identity(session, ident))}
 
     @tool("autopilot_get", "Current autopilot configuration and triggers (multica autopilot get). "
-          "For execution history, use autopilot_runs. Webhook URLs are never returned; "
+          "For execution history, use autopilot_runs. A desktop_host value identifies a desktop-authorized rule; "
+          "bind devices and run those rules immediately from the desktop UI. Webhook URLs are never returned; "
           "triggers carry has_webhook_token / webhook_token_hint instead.", {"autopilot_id": ap_ref}, ("autopilot_id",))
     def autopilot_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         principals = access.for_identity(session, ident)
@@ -1876,7 +1975,8 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
           "wakeups are only for reminders on an existing issue. Uses your acting user and run project permissions. An autopilot "
           "without a trigger never runs by itself: when "
           "the user gives a time or a recurrence, pass it as a schedule trigger here (cron + timezone, default "
-          f"{DEFAULT_TZ}); pass a webhook trigger when they want an external system to start it." + reply_rule,
+          f"{DEFAULT_TZ}); pass a webhook trigger when they want an external system to start it. "
+          "A user must authorize desktop tools in the Beatrice editor." + reply_rule,
           {**common, "triggers": _p("array", "Triggers to create with the autopilot", items=trigger_schema)},
           ("title", "mode"))
     def autopilot_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -1952,9 +2052,13 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     @tool("autopilot_trigger", "Run an autopilot once now (multica autopilot trigger).", {"autopilot_id": ap_ref},
           ("autopilot_id",))
     def autopilot_trigger(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return svc.run_now(session, svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident)), _owner(session, ident))
+        ap = svc.get(session, args["autopilot_id"], ident.space_id, access.for_identity(session, ident))
+        if ap.desktop_host_json:
+            raise TeamForbidden("请由电脑授权人在 Beatrice 桌面上点击立即运行。", "team_autopilot_desktop_owner_required")
+        return svc.run_now(session, ap, _owner(session, ident))
 
-    @tool("autopilot_runs", "Run history of an autopilot, newest first (multica autopilot runs).",
+    @tool("autopilot_runs", "Run history of an autopilot, newest first (multica autopilot runs), including planned and "
+          "actual start times and whether a run is waiting for its authorized desktop.",
           {"autopilot_id": ap_ref, "limit": _p("integer", "Max runs (default 20)", minimum=1),
            "offset": _p("integer", "Pagination offset", minimum=0)}, ("autopilot_id",))
     def autopilot_runs(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -2018,7 +2122,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.patch("/v1/autopilots/{autopilot_id}")
     def update_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)) -> Any:
-        with ctx.session() as session:
+        with svc.lock, ctx.session() as session:
             return ok(svc.update(session, svc.load(session, autopilot_id, user["id"]), user["id"], body))
 
     @router.delete("/v1/autopilots/{autopilot_id}")

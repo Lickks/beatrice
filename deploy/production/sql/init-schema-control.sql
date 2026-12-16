@@ -295,6 +295,7 @@ CREATE TABLE IF NOT EXISTS team_autopilots (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
 	group_delivery_json JSON,
+	desktop_host_json JSON,
 	title VARCHAR(256) NOT NULL, 
 	description TEXT NOT NULL, 
 	assignee_type VARCHAR(16) NOT NULL, 

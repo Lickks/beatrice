@@ -207,7 +207,7 @@ export function startTeamDesktopHost(options: {
   async function poll(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
-        const request = await teamDesktopHostRequest<HostRequest | null>('poll', undefined, signal);
+        const request = await teamDesktopHostRequest<HostRequest | null>('poll', { host_enabled: options.hostEnabled() }, signal);
         if (request) {
           void handle(request, signal).catch(() => { /* Call stopped or endpoint unavailable. */ });
         }

@@ -271,6 +271,7 @@
   "byModel": "按模型",
   "runList": "每次執行",
   "inline": {
+    "desktopOffline": "等待電腦上線",
     "label": "{{name}} 的執行",
     "queued": "等待可用的數位員工。",
     "nodeBusy": "節點繁忙，排隊中。",

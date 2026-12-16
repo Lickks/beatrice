@@ -12,3 +12,8 @@ CREATE TABLE IF NOT EXISTS team_skill_folders (
 SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_skills' AND COLUMN_NAME = 'folder_id'),
     'DO 0', 'ALTER TABLE team_skills ADD COLUMN folder_id VARCHAR(64) NULL');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 自动化绑定的桌面授权，存量规则继续在服务端运行。
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_autopilots' AND COLUMN_NAME = 'desktop_host_json'),
+    'DO 0', 'ALTER TABLE team_autopilots ADD COLUMN desktop_host_json JSON NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

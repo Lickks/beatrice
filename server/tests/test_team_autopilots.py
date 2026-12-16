@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import null, select
 
-from awb_cp.team import models as tm
+from awb_cp.team import desktop_host, models as tm
 from awb_cp.team.autopilots import RULE_VERSION_ACTION
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
 from awb_cp.team.cron import CronError, parse
@@ -481,6 +481,101 @@ def test_schedule_dispatch_is_idempotent_and_collapses_missed_fires() -> None:
         s.get(tm.TeamAutopilotTrigger, trig).last_planned_at = None
     assert svc.schedule_tick(now + timedelta(minutes=1)) == 0
     assert len(e.runs(ap["id"])) == 2
+
+
+def test_desktop_autopilot_keeps_each_offline_schedule_and_releases_in_order() -> None:
+    e = Env()
+    node = e.h.default_node["id"]
+    e.h.store.assign_user(e.emp, node)
+    with e.h.ctx.session() as session:
+        employee = session.get(tm.TeamEmployee, e.emp)
+        employee.host_enabled = True
+        employee.max_concurrent = 4
+    device_key = "a" * 64
+    desktop = {**e.alice, "headers": {**e.alice["headers"], "X-Beatrice-Host-Device": device_key}}
+    ap = e.autopilot(desktop, desktop_host="current", desktop_label="My computer")
+    assert ap["desktop_host"] == {"label": "My computer", "user_id": e.alice["id"]}
+    svc = e.h.ctx.services["autopilots"]
+    runs = e.h.ctx.services["runs"]
+    now = datetime.now(UTC).replace(second=30, microsecond=0)
+    _schedule(e, ap["id"], "* * * * *", created_ago=timedelta(hours=2), last_planned=now - timedelta(minutes=1))
+    assert svc.schedule_tick(now) == 1
+    assert svc.schedule_tick(now) == 0
+    assert svc.schedule_tick(now + timedelta(minutes=1)) == 1
+    earlier, later = sorted(e.runs(ap["id"]), key=lambda row: row["planned_at"])
+    assert earlier["issue_id"] != later["issue_id"]
+    assert earlier["issue_title"] == later["issue_title"]
+    assert earlier["wait_reason"] == later["wait_reason"] == desktop_host.WAIT_DESKTOP
+    assert runs.claim_for_node(node, None) == []
+
+    ready = {(e.bob["id"], sha256_hex(device_key)), (e.alice["id"], sha256_hex("b" * 64))}
+    e.h.ctx.services["desktop_host_ready"] = lambda: frozenset(ready)
+    assert runs.claim_for_node(node, None) == []
+    ready.add((e.alice["id"], sha256_hex(device_key)))
+
+    (first,) = runs.claim_for_node(node, None)
+    assert first["run_id"] == earlier["run_id"]
+    assert first["builtin_tools"]["host"] and not first["builtin_tools"]["browser"]
+    assert "Summarise yesterday." in first["prompt"]
+    assert runs.claim_for_node(node, None) == []
+    with e.h.ctx.session() as session:
+        run = session.get(tm.TeamRun, first["run_id"])
+        runs._set_status(session, run, "running", started_at=iso())
+        runs._set_status(session, run, "completed")
+    earlier = next(row for row in e.runs(ap["id"]) if row["id"] == earlier["id"])
+    assert earlier["started_at"] and earlier["status"] == "completed"
+    (second,) = runs.claim_for_node(node, None)
+    assert second["run_id"] == later["run_id"]
+
+
+def test_desktop_autopilot_requires_owner_to_trigger_and_withdraws_queued_grant() -> None:
+    e = Env()
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).host_enabled = True
+    device = {**e.alice, "headers": {**e.alice["headers"], "X-Beatrice-Host-Device": "a" * 64}}
+    ap = e.autopilot(device, desktop_host="current")
+    path = f"/autopilots/{ap['id']}"
+    e.call("POST", path + "/collaborators", json={"user_id": e.bob["id"]})
+    assert e.raw("POST", path + "/trigger", e.bob).status_code == 403
+    assert e.raw("PATCH", path, e.bob, json={"description": "different instructions"}).status_code == 400
+    assert e.raw("POST", path + "/triggers", json={"kind": "webhook"}).status_code == 400
+    created = e.call("POST", path + "/trigger")
+    assert created["wait_reason"] == desktop_host.WAIT_DESKTOP
+    assert e.raw("PATCH", path, json={"desktop_host": "current"}).status_code == 400
+    e.call("PATCH", path, json={"desktop_host": None})
+    assert e.task(created["run_id"]).status == "cancelled"
+    assert e.runs(ap["id"])[0]["status"] == "failed"
+
+
+@pytest.mark.parametrize("called", [False, True])
+def test_bound_run_disconnect_requeues_only_before_the_desktop_operation(called: bool) -> None:
+    e = Env()
+    node = e.h.default_node
+    e.h.store.assign_user(e.emp, node["id"])
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).host_enabled = True
+    key = "a" * 64
+    binding = {**e.alice, "headers": {**e.alice["headers"], "X-Beatrice-Host-Device": key}}
+    ap = e.autopilot(binding, desktop_host="current")
+    row = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    e.h.ctx.services["desktop_host_ready"] = lambda: frozenset({(e.alice["id"], sha256_hex(key))})
+    runs = e.h.ctx.services["runs"]
+    (claim,) = runs.claim_for_node(node["id"], None)
+    if called:
+        with e.h.ctx.session() as session:
+            run = session.get(tm.TeamRun, row["run_id"])
+            run.context_json = {**run.context_json, "autopilot_host_called": True}
+    response = e.h.client.post("/team/node/v1/desktop-host", headers=node["headers"], json={
+        "token": claim["run_token"], "tool": "host", "method": "tools/list",
+    })
+    assert response.status_code == 503, response.text
+    (history,) = e.runs(ap["id"])
+    if called:
+        assert history["status"] == "failed"
+        assert len(history["attempts"]) == 1
+    else:
+        assert history["status"] == "issue_created" and history["wait_reason"] == desktop_host.WAIT_DESKTOP
+        assert [a["status"] for a in history["attempts"]] == ["failed", "queued"]
 
 
 def test_schedule_lateness_window_and_pause() -> None:

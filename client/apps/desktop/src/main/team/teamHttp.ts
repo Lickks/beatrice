@@ -9,6 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import nodePath from 'node:path';
+import { hostname } from 'node:os';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { gunzip } from 'node:zlib';
@@ -179,6 +180,9 @@ export function teamDesktopHostRequest<T>(action: string, body: unknown, signal?
 /** JSON 请求，返回服务端 `{result}` 里的值。 */
 export function teamRequest<T = unknown>(method: TeamMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   assertTeamPath(path);
+  if (body && typeof body === 'object' && 'desktop_host' in body && body.desktop_host === 'current') {
+    body = { ...body, desktop_label: Array.from(hostname()).slice(0, 128).join('') };
+  }
   return requestTeamJson<T>(method, path, body, signal);
 }
 

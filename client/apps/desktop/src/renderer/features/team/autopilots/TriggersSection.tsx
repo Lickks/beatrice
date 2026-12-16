@@ -369,7 +369,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
   const { confirm } = useConfirmDialog();
   const [scheduleFor, setScheduleFor] = useState<AutopilotTrigger | 'new' | null>(null);
   const [webhookFor, setWebhookFor] = useState<AutopilotTrigger | 'new' | null>(null);
-  const canWrite = Boolean(autopilot.can_write) && autopilot.status !== 'archived';
+  const canWrite = Boolean(autopilot.can_write) && autopilot.can_run_now !== false && autopilot.status !== 'archived';
   const paused = autopilot.status === 'paused';
   const base = `${autopilotPath(autopilot.id)}/triggers`;
 
@@ -411,9 +411,11 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
             <Button size="xs" variant="secondary" onClick={() => setScheduleFor('new')}>
               <Plus size={12} className="mr-1" />{t('triggers.addSchedule')}
             </Button>
-            <Button size="xs" variant="secondary" onClick={() => setWebhookFor('new')}>
-              <Plus size={12} className="mr-1" />{t('triggers.addWebhook')}
-            </Button>
+            {!autopilot.desktop_host && (
+              <Button size="xs" variant="secondary" onClick={() => setWebhookFor('new')}>
+                <Plus size={12} className="mr-1" />{t('triggers.addWebhook')}
+              </Button>
+            )}
           </>
         )}
       </div>

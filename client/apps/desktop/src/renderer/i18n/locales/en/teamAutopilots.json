@@ -76,6 +76,22 @@
     "paused": "Paused",
     "archived": "Archived"
   },
+  "desktop": {
+    "label": "Desktop tools",
+    "off": "Off",
+    "on": "Use a specific computer",
+    "current": "This computer",
+    "bound": "Authorized computer",
+    "switch": "Use this computer",
+    "wait": "Runs wait while this computer is offline and resume in order when it reconnects.",
+    "waiting": "Waiting for the computer",
+    "authorizeTitle": "Authorize this computer",
+    "authorizeDescription": "This automation can use beatrice_host on this computer, including running commands and reading or writing files.",
+    "authorize": "Authorize and save",
+    "invalid": "Desktop tools require a digital employee, task creation, and schedule triggers only.",
+    "plannedAt": "Scheduled {{time}}",
+    "startedAt": "Started {{time}}"
+  },
   "dialog": {
     "createTitle": "New autopilot",
     "editTitle": "Edit autopilot",
@@ -122,6 +138,10 @@
     "save": "Save"
   },
   "errors": {
+    "team_autopilot_desktop_invalid": "Desktop tools require a digital employee, task creation, and schedule triggers only.",
+    "team_autopilot_desktop_required": "Save from the Beatrice desktop you want to authorize.",
+    "team_autopilot_desktop_reauthorize": "Authorize the computer again after changing what the automation does.",
+    "team_autopilot_desktop_owner_required": "Only the person who authorized the computer can do this.",
     "generic": "Something went wrong",
     "team_invoke_forbidden": "You don't have access to this digital employee",
     "team_autopilot_write_forbidden": "Only the creator, collaborators or a team space owner / admin can do this",
@@ -441,6 +461,7 @@
     }
   },
   "skipReason": {
+    "host_employee_disabled": "The digital employee’s desktop tools are disabled.",
     "invocation_not_allowed": "Not triggered — you don't have permission to use this autopilot's employee",
     "target_unavailable": "Not triggered — the assignee is unavailable",
     "attribution_blocked": "Not triggered — couldn't determine who this run belongs to",

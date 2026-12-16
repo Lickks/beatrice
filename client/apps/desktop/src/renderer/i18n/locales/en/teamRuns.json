@@ -271,6 +271,7 @@
   "byModel": "By model",
   "runList": "Runs",
   "inline": {
+    "desktopOffline": "Waiting for the computer",
     "label": "{{name}}'s run",
     "queued": "Waiting for an available digital employee.",
     "nodeBusy": "The node is busy; queued until memory frees up.",

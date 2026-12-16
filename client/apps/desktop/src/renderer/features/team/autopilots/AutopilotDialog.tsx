@@ -166,6 +166,7 @@ interface Form {
   assignee: string;
   projectId: string;
   mode: ExecutionMode;
+  desktopHost: "off" | "saved" | "current";
   titleTemplate: string;
   subscribers: string[];
   kind: TriggerKind;
@@ -173,7 +174,7 @@ interface Form {
 }
 
 const blank = (): Form => ({
-  groups: [], title: '', runbook: '', assignee: '', projectId: '', mode: 'create_issue', titleTemplate: '', subscribers: [],
+  groups: [], title: '', runbook: '', assignee: '', projectId: '', mode: 'create_issue', desktopHost: 'off', titleTemplate: '', subscribers: [],
   kind: 'schedule', schedule: { cron: '0 9 * * *', timezone: localTimezone() },
 });
 
@@ -248,6 +249,7 @@ export function AutopilotDialog({
         assignee: `${editing.assignee_type}:${editing.assignee_id}`,
         projectId: editing.project_id ?? '',
         mode: editing.execution_mode,
+        desktopHost: editing.desktop_host ? 'saved' : 'off',
         titleTemplate: editing.issue_title_template ?? '',
         subscribers: editing.subscribers.map((s) => s.user_id),
       };
@@ -294,6 +296,8 @@ export function AutopilotDialog({
     setView('blank');
   };
 
+  const desktopAvailable = form.mode === 'create_issue' && form.kind === 'schedule'
+    && form.assignee.startsWith('employee:') && !editing?.triggers.some((tr) => tr.kind === 'webhook');
   const titleMissing = form.title.trim() === '';
   const assigneeMissing = form.assignee === '';
   const scheduleMissing = editingSchedule && form.kind === 'schedule' && !form.schedule.cron.trim();
@@ -309,9 +313,25 @@ export function AutopilotDialog({
       setShowErrors(true);
       return;
     }
+    const desktopChoice = form.desktopHost;
+    if (desktopChoice !== 'off' && !desktopAvailable) {
+      setError(t('desktop.invalid'));
+      return;
+    }
     const [assigneeType, assigneeId] = form.assignee.split(':');
+    const needsReauthorization = desktopChoice === 'saved' && editing && (
+      form.runbook !== editing.description || form.title.trim() !== editing.title
+      || assigneeId !== editing.assignee_id || form.projectId !== (editing.project_id ?? '')
+      || form.titleTemplate !== (editing.issue_title_template ?? '')
+    );
+    if ((desktopChoice === 'current' || needsReauthorization) && !(await confirm({
+      title: t('desktop.authorizeTitle'), description: t('desktop.authorizeDescription'),
+      confirmText: t('desktop.authorize'), cancelText: t('dialog.keepEditing'),
+    }))) return;
     const body: Record<string, unknown> = {
       title: form.title.trim(), description: form.runbook, assignee_type: assigneeType, assignee_id: assigneeId,
+      ...(desktopChoice === 'current' || needsReauthorization ? { desktop_host: 'current' }
+        : desktopChoice === 'off' && editing?.desktop_host ? { desktop_host: null } : {}),
       ...(form.groups.length || editing?.group_targets?.length ? { group_targets: groupDestinationRefs(form.groups) } : {}),
       project_id: form.projectId || null, execution_mode: form.mode, issue_title_template: form.titleTemplate,
       // 已不在空间成员里的人服务端会拒绝（400），只发还在的
@@ -476,6 +496,34 @@ export function AutopilotDialog({
                       { value: 'run_only', label: t('mode.run_only') },
                     ]} />
                 </div>
+
+                {(desktopAvailable || form.desktopHost !== 'off') && (
+                  <div>
+                    <GroupLabel sticky>{t('desktop.label')}</GroupLabel>
+                    <SegmentedControl aria-label={t('desktop.label')} value={form.desktopHost === 'off' ? 'off' : 'on'}
+                      onValueChange={(value) => set('desktopHost', value === 'off' ? 'off' : editing?.desktop_host ? 'saved' : 'current')}
+                      fullWidth options={[
+                        { value: 'off', label: t('desktop.off') },
+                        { value: 'on', label: t('desktop.on'), disabled: !desktopAvailable },
+                      ]} />
+                    {form.desktopHost !== 'off' && (
+                      <>
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="min-w-0 truncate text-13" title={editing?.desktop_host?.label}>
+                            {form.desktopHost === 'saved' ? editing?.desktop_host?.label || t('desktop.bound') : t('desktop.current')}
+                          </span>
+                          {form.desktopHost === 'saved' && (
+                            <Button type="button" size="xs" variant="secondary" tone="quiet" className="shrink-0"
+                              onClick={() => set('desktopHost', 'current')}>
+                              {t('desktop.switch')}
+                            </Button>
+                          )}
+                        </div>
+                        <p className="mt-1 text-12 text-muted-foreground">{t(desktopAvailable ? 'desktop.wait' : 'desktop.invalid')}</p>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {form.mode === 'create_issue' && (
                   <>

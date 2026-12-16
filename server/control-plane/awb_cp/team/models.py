@@ -1310,6 +1310,7 @@ class TeamAutopilot(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     group_delivery_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    desktop_host_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     #: Runbook
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")

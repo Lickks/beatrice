@@ -271,6 +271,7 @@
   "byModel": "모델별",
   "runList": "실행 목록",
   "inline": {
+    "desktopOffline": "컴퓨터 연결 대기",
     "label": "{{name}}의 실행",
     "queued": "사용 가능한 디지털 직원을 기다리는 중입니다.",
     "nodeBusy": "노드가 혼잡합니다. 메모리가 확보될 때까지 대기 중입니다.",
