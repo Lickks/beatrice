@@ -182,7 +182,27 @@
     "fromSpace": "Team space",
     "selfInstalled": "Installed by itself"
   },
+  "folders": {
+    "uncategorized": "Uncategorized",
+    "create": "New folder",
+    "edit": "Edit folder",
+    "move": "Move to folder",
+    "delete": "Delete folder",
+    "deleteTitle": "Delete “{{name}}”?",
+    "actions": "Actions for {{name}}",
+    "name": "Folder name",
+    "parent": "Parent folder",
+    "destination": "Destination folder",
+    "root": "Top level",
+    "save": "Save",
+    "loading": "Loading skills…"
+  },
   "errors": {
+    "team_skill_folder_invalid": "Use 1–128 characters. Slashes, control characters, \".\" and \"..\" are unavailable.",
+    "team_skill_folder_not_found": "This folder no longer exists.",
+    "team_skill_folder_cycle": "Choose a destination outside the folder and its subfolders.",
+    "team_skill_folder_name_taken": "A folder at this level already has that name.",
+    "team_skill_folder_not_empty": "Move the skills and subfolders out before deleting this folder.",
     "generic": "Something went wrong. Try again.",
     "team_skill_name_taken": "A skill with this name already exists in this team space.",
     "team_skill_manage_forbidden": "Only the skill's creator or a team space owner/admin can change it.",

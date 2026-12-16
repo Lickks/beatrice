@@ -688,3 +688,53 @@ def test_startup_drops_retired_install_columns() -> None:
         assert (old.template_version, old.status) == (1, "installed")
         s.add(tm.TeamTemplateInstall(id="ttpi_new", template_id="t", space_id="s", installed_by="u",
                                      created_json={}, created_at=iso()))
+
+
+def test_template_skill_folder_snapshot_install_and_undo(env: Env) -> None:
+    src = f"/spaces/{env.src}/skills"
+    dst = f"/spaces/{env.dst}/skills"
+    root = env.req("POST", f"{src}/folders", json={"name": "Development"})
+    rtl = env.req("POST", f"{src}/folders", json={"parent_id": root["id"], "name": "RTL"})
+    docs = env.req("POST", f"{src}/folders", json={"parent_id": root["id"], "name": "Docs"})
+    skills = [
+        env.req("POST", src, json={"name": name, "folder_id": folder["id"]})
+        for name, folder in [("Copy", rtl), ("Keep", rtl), ("Reuse", docs), ("Skip", docs)]
+    ]
+    tpl = env.req("POST", f"/spaces/{env.src}/templates",
+                  json={"name": "Folders", "skill_ids": [skill["id"] for skill in skills]})
+    env.req("PUT", f"{src}/folders/{root['id']}", json={"name": "Renamed after publication"})
+    target_root = env.req("POST", f"{dst}/folders", json={"name": "Development"})
+    existing = env.req("POST", dst, json={"name": "Reuse", "folder_id": target_root["id"]})
+
+    endpoint = f"/templates/{tpl['id']}"
+    preview = env.req("POST", f"{endpoint}/preview", json={"space_id": env.dst})
+    items = {item["name"]: item for item in preview["items"]}
+    assert items["Copy"]["folder_path"] == ["Development", "RTL"]
+    assert preview["existing"]["skill"][0]["folder_path"] == ["Development"]
+    assert env.call("POST", dst, json={"name": "Foreign folder", "folder_id": rtl["id"]}).status_code == 404
+    made = env.req("POST", f"{endpoint}/install", json={"space_id": env.dst, "items": {
+        items["Copy"]["key"]: {"action": "create", "name": "Copy"},
+        items["Keep"]["key"]: {"action": "create", "name": "Keep"},
+        items["Reuse"]["key"]: {"action": "use", "id": existing["id"]},
+        items["Skip"]["key"]: {"action": "skip"},
+    }})
+    installed = {skill["name"]: skill for skill in env.req("GET", dst)}
+    assert installed["Reuse"]["folder_id"] == target_root["id"]
+    folders = {folder["name"]: folder for folder in env.req("GET", f"{dst}/folders")}
+    assert set(folders) == {"Development", "RTL"}
+    assert folders["RTL"]["parent_id"] == target_root["id"] and installed["Copy"]["folder_id"] == folders["RTL"]["id"]
+
+    own_skill = env.req("POST", dst, json={"name": "Other", "folder_id": folders["RTL"]["id"]})
+    env.req("POST", f"/template-installs/{made['install_id']}/undo")
+    assert {folder["id"] for folder in env.req("GET", f"{dst}/folders")} == {target_root["id"], folders["RTL"]["id"]}
+    assert {skill["id"] for skill in env.req("GET", dst)} == {existing["id"], own_skill["id"]}
+    env.req("POST", f"{dst}/move",
+            json={"skill_ids": [own_skill["id"]], "folder_id": None})
+    env.req("DELETE", f"{dst}/folders/{folders['RTL']['id']}")
+
+    again = env.req("POST", f"{endpoint}/install", json={"space_id": env.dst, "items": {
+        item["key"]: {"action": "create", "name": name} if name == "Copy" else {"action": "skip"}
+        for name, item in items.items()
+    }})
+    env.req("POST", f"/template-installs/{again['install_id']}/undo")
+    assert env.req("GET", f"{dst}/folders") == [target_root]

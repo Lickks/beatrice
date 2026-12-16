@@ -91,6 +91,8 @@
     "newVersion": "Publish new version"
   },
   "install": {
+    "skillFolder": "Folder · {{path}}",
+    "skillsUncategorized": "Uncategorized",
     "title": "Install \"{{name}}\"",
     "pickTitle": "Install from a template",
     "pick": "Choose",

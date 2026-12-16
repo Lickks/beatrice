@@ -408,3 +408,58 @@ test(acc.case('D-2292', '原生目录框一次导入多个团队技能，跳过�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(acc.case('D-2821', '技能库创建二级目录，员工挂载可从折叠目录跨级搜索'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const employee = await createEmployee(me.token, space.id);
+  const base = `/team/v1/spaces/${space.id}/skills`;
+  const skill = await api('POST', base, { token: me.token, body: { name: accName('rtl-review'), content: '# RTL 审查' } });
+  const root = { name: '开发' };
+  const child = { name: 'RTL 审查' };
+
+  await go(page, `#/team/${space.id}/skills`);
+  await press(page.getByRole('button', { name: '新建文件夹', exact: true }));
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: '文件夹名称' }).fill(root.name);
+  await press(dialog.getByRole('button', { name: '保存', exact: true }));
+  await dialog.waitFor({ state: 'hidden' });
+  const rootToggle = page.getByRole('button', { name: /^开发\s/ });
+  await rootToggle.waitFor();
+  await press(page.getByRole('button', { name: '开发 的操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '新建文件夹', exact: true }));
+  await dialog.getByRole('textbox', { name: '文件夹名称' }).fill(child.name);
+  await press(dialog.getByRole('button', { name: '保存', exact: true }));
+  await dialog.waitFor({ state: 'hidden' });
+  const folders = await api('GET', `${base}/folders`, { token: me.token });
+  const childId = folders.find((folder) => folder.name === child.name)?.id;
+  assert.ok(childId, '没有创建子目录');
+  assert.equal(folders.find((folder) => folder.id === childId)?.parent_id,
+    folders.find((folder) => folder.name === root.name)?.id);
+
+  const skillRow = page.getByRole('row').filter({ hasText: skill.name });
+  await skillRow.hover();
+  await press(skillRow.getByRole('button', { name: `${skill.name} 的操作`, exact: true }));
+  await press(page.getByRole('menuitem', { name: '移动到', exact: true }));
+  await press(dialog.getByRole('combobox', { name: '目标文件夹' }));
+  await press(page.getByRole('option', { name: '开发 / RTL 审查', exact: true }));
+  await press(dialog.getByRole('button', { name: '保存', exact: true }));
+  await dialog.waitFor({ state: 'hidden' });
+  await until(async () => (await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token })).folder_id === childId,
+    'Skill 不在目标文件夹');
+  await press(rootToggle);
+  await press(page.getByRole('button', { name: /^RTL 审查\s/ }));
+  await page.getByText(skill.name, { exact: true }).waitFor();
+
+  await go(page, `#/team/${space.id}/employees/${employee.id}`);
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: /^Skills?$/i }));
+  await press(page.getByRole('button', { name: '添加 Skill', exact: true }));
+  assert.equal(await dialog.getByText(skill.name, { exact: true }).count(), 0);
+  await dialog.getByRole('textbox').fill(skill.name);
+  await dialog.getByText('开发 / RTL 审查', { exact: true }).waitFor();
+  await dialog.getByRole('checkbox', { name: new RegExp(skill.name) }).check();
+  await press(dialog.getByRole('button', { name: '添加（1）', exact: true }));
+  await until(async () => (await api('GET', `/team/v1/employees/${employee.id}/skills`, { token: me.token }))
+    .some((entry) => entry.id === skill.id), '数字员工没有挂上搜索选中的 Skill');
+});

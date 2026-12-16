@@ -39,4 +39,26 @@ describe('新建员工的 Skill 清单搜索', () => {
     expect(screen.getByText('form.skillNoMatch')).toBeTruthy();
     expect(screen.queryByRole('switch')).toBeNull();
   });
+
+  it('跨折叠目录搜索，显示路径并保留当前勾选和展开状态', async () => {
+    api.get.mockImplementation(async (path: string) => path.endsWith('/skills/folders') ? [
+      { id: 'dev', name: '开发', parent_id: null },
+      { id: 'rtl', name: 'RTL 审查', parent_id: 'dev' },
+    ] : [{ id: 'review', name: 'rtl-review', description: '检查改动', folder_id: 'rtl' }]);
+    render(<SkillChecklist spaceId="folders-space" selected={['review']} onChange={vi.fn()} />);
+    const dev = await screen.findByRole('button', { name: /开发/ });
+    expect(dev.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('rtl-review')).toBeNull();
+    fireEvent.click(dev);
+    expect(screen.getByRole('button', { name: /RTL 审查/ }).getAttribute('aria-expanded')).toBe('false');
+
+    const search = screen.getByPlaceholderText('form.skillSearch');
+    fireEvent.change(search, { target: { value: '检查改动' } });
+    expect(screen.getByText('开发 / RTL 审查 · 检查改动')).toBeTruthy();
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getByRole('button', { name: /开发/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByText('rtl-review')).toBeNull();
+  });
+
 });

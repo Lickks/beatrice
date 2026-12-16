@@ -32,6 +32,7 @@ import {
   type OnConflict,
   type TeamSkillDetail,
 } from './skills';
+import { SkillFolderSelect, useSkillFolders } from './SkillFolders';
 
 export type SkillCreateMethod = 'manual' | 'local' | 'url' | 'machine' | 'solo' | 'employee';
 type Method = 'chooser' | SkillCreateMethod;
@@ -66,17 +67,24 @@ export function CreateSkillDialog({
   spaceId,
   onCreated,
   initialMethod = 'chooser',
+  initialFolderId = null,
 }: {
   open: boolean;
   initialMethod?: Method;
+  initialFolderId?: string | null;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
   onCreated: (skill: TeamSkillDetail) => void;
 }) {
   const { t } = useTranslation('teamSkills');
   const [method, setMethod] = useState<Method>(initialMethod);
+  const { folders } = useSkillFolders(spaceId, open);
+  const [folderId, setFolderId] = useState(initialFolderId);
   const close = (next: boolean) => {
-    if (!next) setMethod(initialMethod);
+    if (!next) {
+      setMethod(initialMethod);
+      setFolderId(initialFolderId);
+    }
     onOpenChange(next);
   };
   /** 多选复制成功不止一个时不带 skill：只关对话框，留在列表页 */
@@ -84,7 +92,7 @@ export function CreateSkillDialog({
     close(false);
     if (skill) onCreated(skill);
   };
-  const props = { spaceId, onDone: done, onCancel: () => close(false) };
+  const props = { spaceId, folderParams: folderId ? { folder_id: folderId } : {}, onDone: done, onCancel: () => close(false) };
 
   return (
     <Dialog.Root open={open} onOpenChange={close}>
@@ -114,6 +122,12 @@ export function CreateSkillDialog({
             </Dialog.Close>
           </div>
           <div className="mt-5">
+            {method !== 'chooser' && folders.length > 0 && (
+              <div className="mb-4">
+                <SkillFolderSelect folders={folders} value={folderId} onChange={setFolderId}
+                  label={t('folders.destination')} rootLabel={t('folders.uncategorized')} />
+              </div>
+            )}
             {method === 'chooser' && <Chooser onPick={setMethod} />}
             {method === 'manual' && <ManualForm {...props} />}
             {method === 'local' && <LocalForm {...props} />}
@@ -152,6 +166,7 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
 
 interface FormProps {
   spaceId: string;
+  folderParams: { folder_id?: string };
   onDone: (skill?: TeamSkillDetail) => void;
   onCancel: () => void;
 }
@@ -177,7 +192,7 @@ function ErrorLine({ text }: { text: string }) {
   return text ? <p className="mt-3 text-13 text-[var(--error-fg)]" role="alert">{text}</p> : null;
 }
 
-function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
+function ManualForm({ spaceId, folderParams, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -193,7 +208,7 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
     setNameError('');
     try {
       const skill = await teamApi.post<TeamSkillDetail>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, {
-        name: name.trim(), description: description.trim(), content,
+        name: name.trim(), description: description.trim(), content, ...folderParams,
       });
       toast.success(t('create.manual.created'));
       onDone(skill);
@@ -238,7 +253,7 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
 }
 
 /** 导入请求 + 撞名处理：撞名时展示已有 skill 和三种处理方式，选了就带 on_conflict 重发。 */
-function useImport(spaceId: string, onDone: FormProps['onDone']) {
+function useImport(spaceId: string, onDone: FormProps['onDone'], folderParams: FormProps['folderParams']) {
   const { t } = useTranslation('teamSkills');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -250,7 +265,7 @@ function useImport(spaceId: string, onDone: FormProps['onDone']) {
     setConflict(null);
     try {
       const result = await teamApi.post<ImportResult>(
-        `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/${path}`, { ...body, on_conflict: onConflict });
+        `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/${path}`, { ...body, ...folderParams, on_conflict: onConflict });
       if (result.status === 'skipped' || !result.skill) {
         toast.success(t('import.skipped'));
         setBusy(false);
@@ -286,7 +301,7 @@ function useImport(spaceId: string, onDone: FormProps['onDone']) {
 
 type LocalSelection = { key: string; name: string; file?: File; folder?: string };
 
-function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
+function LocalForm({ spaceId, folderParams, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const input = useRef<HTMLInputElement>(null);
   const [selection, setSelection] = useState<LocalSelection[]>([]);
@@ -336,7 +351,7 @@ function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
       blobs.current.set(key, blobId);
     }
     return teamApi.post<ImportResult>('/team/v1/spaces/' + encodeURIComponent(spaceId) + '/skills/import',
-      { blob_id: blobId, on_conflict: onConflict });
+      { blob_id: blobId, ...folderParams, on_conflict: onConflict });
   };
 
   return (
@@ -367,10 +382,10 @@ function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
   );
 }
 
-function UrlForm({ spaceId, onDone, onCancel }: FormProps) {
+function UrlForm({ spaceId, folderParams, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const [url, setUrl] = useState('');
-  const imp = useImport(spaceId, onDone);
+  const imp = useImport(spaceId, onDone, folderParams);
   return (
     <>
       <FormField label={t('create.url.label')} hint={t('create.url.supported')}>
@@ -543,7 +558,7 @@ function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, on
 }
 
 /** 从这台电脑的 Skill 目录复制：main 扫目录，选中的文件夹打成 zip 传成 blob 再走导入。 */
-function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
+function MachineForm({ spaceId, folderParams, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const [items, setItems] = useState<PickItem[] | null>(null);
   const [listError, setListError] = useState('');
@@ -576,7 +591,7 @@ function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
       blobs.current.set(folder, blobId);
     }
     return teamApi.post<ImportResult>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import`,
-      { blob_id: blobId, on_conflict: onConflict });
+      { blob_id: blobId, ...folderParams, on_conflict: onConflict });
   };
 
   return (
@@ -589,7 +604,7 @@ function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
 }
 
 /** 从自己 Solo 的个人 HOME（Server 上的 ~/.claude、~/.codex、~/.agents/skills）复制，不用选人。 */
-function SoloForm({ spaceId, onDone, onCancel }: FormProps) {
+function SoloForm({ spaceId, folderParams, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const [local, setLocal] = useState<LocalSkill[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
@@ -618,12 +633,12 @@ function SoloForm({ spaceId, onDone, onCancel }: FormProps) {
         submitLabel={t('create.solo.submit')} onDone={onDone} onCancel={onCancel}
         importOne={(path, onConflict) => teamApi.post<ImportResult>(
           `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import-local`,
-          { mine: true, path, on_conflict: onConflict })} />
+          { mine: true, path, ...folderParams, on_conflict: onConflict })} />
     </>
   );
 }
 
-function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
+function EmployeeForm({ spaceId, folderParams, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const { myId } = useSpace(spaceId);
   const employees = (useQuery(employeeListOptions(spaceId), teamQueryClient).data ?? []).filter((e) => !e.archived_at) as EmployeeLite[];
@@ -674,7 +689,7 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
         submitLabel={t('create.employee.submit')} onDone={onDone} onCancel={onCancel}
         importOne={(path, onConflict) => teamApi.post<ImportResult>(
           `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import-local`,
-          { employee_id: employeeId, path, on_conflict: onConflict })} />
+          { employee_id: employeeId, path, ...folderParams, on_conflict: onConflict })} />
     </>
   );
 }

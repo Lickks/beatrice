@@ -91,6 +91,8 @@
     "newVersion": "新しいバージョンを公開"
   },
   "install": {
+    "skillFolder": "フォルダー · {{path}}",
+    "skillsUncategorized": "未分類",
     "title": "「{{name}}」をインストール",
     "pickTitle": "テンプレートからインストール",
     "pick": "これを選択",

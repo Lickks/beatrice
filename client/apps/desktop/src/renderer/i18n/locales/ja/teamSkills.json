@@ -182,7 +182,27 @@
     "fromSpace": "チームスペース",
     "selfInstalled": "自分でインストール"
   },
+  "folders": {
+    "uncategorized": "未分類",
+    "create": "フォルダーを作成",
+    "edit": "フォルダーを編集",
+    "move": "フォルダーに移動",
+    "delete": "フォルダーを削除",
+    "deleteTitle": "「{{name}}」を削除しますか？",
+    "actions": "{{name}} の操作",
+    "name": "フォルダー名",
+    "parent": "親フォルダー",
+    "destination": "移動先フォルダー",
+    "root": "最上位",
+    "save": "保存",
+    "loading": "Skill を読み込み中…"
+  },
   "errors": {
+    "team_skill_folder_invalid": "フォルダー名は 1～128 文字です。スラッシュ、制御文字、「.」「..」は使えません。",
+    "team_skill_folder_not_found": "このフォルダーは存在しません。",
+    "team_skill_folder_cycle": "フォルダー自身やその子フォルダーには移動できません。",
+    "team_skill_folder_name_taken": "同じ階層に同名のフォルダーがあります。",
+    "team_skill_folder_not_empty": "Skill と子フォルダーを移動してから削除してください。",
     "generic": "問題が発生しました。もう一度お試しください。",
     "team_skill_name_taken": "このチームスペースには同じ名前の Skill が既にあります。",
     "team_skill_manage_forbidden": "Skill の作成者、またはチームスペースの owner/admin のみ変更できます。",

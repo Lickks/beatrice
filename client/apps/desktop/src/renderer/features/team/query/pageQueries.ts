@@ -24,6 +24,7 @@ import type { SquadUsage } from '../usage/model';
 import { viewerTz } from '../usage/model';
 import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData';
 import { mcpApi } from '../mcp/mcp';
+import type { SkillFolder } from '../skills/SkillFolders';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
 import type { QuickAction } from '../quick-actions/model';
 import type { InstallRecord, TeamTemplate } from '../templates/model';
@@ -49,6 +50,7 @@ export const projectFileKeys = {
 export const skillKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'skills'] as const,
   list: (spaceId: string) => ['workspaces', spaceId, 'skills', 'list'] as const,
+  folders: (spaceId: string) => ['workspaces', spaceId, 'skills', 'folders'] as const,
   detail: (spaceId: string, skillId: string) => ['workspaces', spaceId, 'skills', 'detail', skillId] as const,
   versions: (spaceId: string, skillId: string) => ['workspaces', spaceId, 'skills', 'versions', skillId] as const,
   detailAll: (spaceId: string) => ['workspaces', spaceId, 'skills', 'detail'] as const,
@@ -66,6 +68,12 @@ export const skillListOptions = (spaceId: string) =>
     queryKey: skillKeys.list(spaceId),
     queryFn: async () => array(await teamApi.get<TeamSkill[]>(`${base(spaceId)}/skills`)),
     enabled: !!spaceId,
+  });
+export const skillFolderOptions = (spaceId: string, enabled = true) =>
+  queryOptions({
+    queryKey: skillKeys.folders(spaceId),
+    queryFn: async () => array(await teamApi.get<SkillFolder[]>(`${base(spaceId)}/skills/folders`)),
+    enabled: !!spaceId && enabled,
   });
 export const skillDetailOptions = (spaceId: string, skillId: string) =>
   queryOptions({

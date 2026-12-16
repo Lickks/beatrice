@@ -55,6 +55,7 @@ export interface TemplateEmployee {
   engine?: string;
 }
 export interface TemplateSkill {
+  folder_path?: string[];
   key: string;
   name: string;
   description?: string;
@@ -151,6 +152,7 @@ export interface TemplateContent {
 }
 
 export interface PreviewItem {
+  folder_path?: string[];
   kind: TemplateKind;
   key: string;
   name: string;
@@ -168,6 +170,7 @@ export interface PreviewItem {
 }
 
 export interface ExistingOption {
+  folder_path?: string[];
   id: string;
   name: string;
 }
@@ -311,6 +314,7 @@ export function normalizePreview(raw: unknown): PreviewItem[] {
       new_name: str(r.new_name) || name,
       conflict: Boolean(r.conflict),
       existing_id: str(r.existing_id) || null,
+      ...(kind === 'skill' && Array.isArray(r.folder_path) && { folder_path: r.folder_path.map(str).filter(Boolean) }),
       needs: Array.isArray(r.needs) ? r.needs.map(str).filter(Boolean) : [],
       ...(Array.isArray(r.bindings) && { bindings: r.bindings as TemplateBinding[] }),
       ...(kind === 'employee' && {
@@ -329,7 +333,10 @@ export function normalizeFullPreview(raw: unknown): Preview {
     Object.keys(ex).map((kind) => [
       kind,
       (Array.isArray(ex[kind]) ? (ex[kind] as Record<string, unknown>[]) : [])
-        .map((o) => ({ id: str(o?.id), name: str(o?.name) }))
+        .map((o) => ({
+          id: str(o?.id), name: str(o?.name),
+          ...(Array.isArray(o?.folder_path) && { folder_path: o.folder_path.map(str).filter(Boolean) }),
+        }))
         .filter((o) => o.id),
     ]),
   ) as Record<UsableKind, ExistingOption[]>;

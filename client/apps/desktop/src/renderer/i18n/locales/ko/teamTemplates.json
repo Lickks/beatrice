@@ -91,6 +91,8 @@
     "newVersion": "새 버전 게시"
   },
   "install": {
+    "skillFolder": "폴더 · {{path}}",
+    "skillsUncategorized": "미분류",
     "title": "“{{name}}” 설치",
     "pickTitle": "템플릿에서 설치",
     "pick": "선택",

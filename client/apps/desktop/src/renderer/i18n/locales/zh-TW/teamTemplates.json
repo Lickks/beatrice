@@ -79,6 +79,8 @@
     "newVersion": "發布新版本"
   },
   "install": {
+    "skillFolder": "資料夾 · {{path}}",
+    "skillsUncategorized": "未分類",
     "title": "安裝「{{name}}」",
     "pickTitle": "從模板安裝",
     "pick": "選這個",

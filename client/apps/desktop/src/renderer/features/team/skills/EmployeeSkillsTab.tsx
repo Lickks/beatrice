@@ -8,6 +8,7 @@
  *
  *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} employeeName={employee.name} canManage={employee.can_manage} />
  */
+import { LoadFailed } from '../components/LoadStates';
 import { EmployeeTabHeader } from '../employees/EmployeeTabHeader';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
@@ -18,7 +19,6 @@ import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -29,9 +29,9 @@ import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { employeeSkillsOptions, localSkillsOptions, skillKeys, skillListOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
+import { FolderPath, SkillChoiceList, useSkillFolders } from './SkillFolders';
 import { CreateSkillDialog } from './CreateSkillDialog';
 import {
-  filterSkills,
   originKey,
   skillErrorText,
   type EmployeeSkill,
@@ -165,12 +165,12 @@ function AddSkillsDialog({ spaceId, employeeName, attached, onClose, onCreate, o
   onAdd: (ids: string[]) => Promise<void>;
 }) {
   const { t } = useTranslation('teamSkills');
-  const { data } = useQuery(skillListOptions(spaceId), teamQueryClient);
+  const library = useQuery(skillListOptions(spaceId), teamQueryClient);
+  const { data } = library;
+  const folderQuery = useSkillFolders(spaceId);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [query, setQuery] = useState('');
   const options = (Array.isArray(data) ? data : []).filter((s) => !attached.has(s.id));
-  const shown = filterSkills(options, query);
   const toggle = (id: string) => setPicked((prev) => {
     const next = new Set(prev);
     if (!next.delete(id)) next.add(id);
@@ -187,29 +187,30 @@ function AddSkillsDialog({ spaceId, employeeName, attached, onClose, onCreate, o
           aria-describedby={undefined}
         >
           <Dialog.Title className="text-lg font-medium">{t('employeeTab.addTitle', { name: employeeName })}</Dialog.Title>
-          {options.length === 0 ? (
+          {library.isError && data === undefined ? (
+            <LoadFailed onRetry={() => void library.refetch()} />
+          ) : folderQuery.isError && !folderQuery.data ? (
+            <LoadFailed onRetry={() => void folderQuery.refetch()} />
+          ) : library.isPending || folderQuery.isPending ? (
+            <p className="mt-4 text-13 text-[var(--text-secondary)]">{t('folders.loading')}</p>
+          ) : options.length === 0 ? (
             <p className="mt-4 rounded-xl border border-dashed border-[var(--settings-theme-card-border)] px-4 py-5 text-13 text-[var(--text-secondary)]">
               {t('employeeTab.noneLeft')}
             </p>
           ) : (
-            <>
-            <Input size="sm" className="mt-4" value={query} onChange={setQuery}
-              placeholder={t('employeeTab.search')} aria-label={t('employeeTab.search')} />
-            <ul className="mt-2 max-h-72 overflow-auto rounded-lg border border-[var(--border-default)]">
-              {shown.map((s) => (
-                <li key={s.id}>
+            <div className="mt-4">
+              <SkillChoiceList skills={options} folders={folderQuery.folders} maxHeight="max-h-72"
+                searchLabel={t('employeeTab.search')} noMatch={t('employeeTab.noMatch')} renderSkill={(skill, path) => (
                   <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
-                    <input type="checkbox" className="mt-1" checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
+                    <input type="checkbox" className="mt-1" checked={picked.has(skill.id)} onChange={() => toggle(skill.id)} />
                     <span className="min-w-0">
-                      <span className="block text-13 font-medium">{s.name}</span>
-                      {s.description && <span className="block truncate text-12 text-muted-foreground">{s.description}</span>}
+                      <span className="block text-13 font-medium">{skill.name}</span>
+                      {path ? <FolderPath path={path} description={skill.description} /> : skill.description &&
+                        <span className="block truncate text-12 text-muted-foreground">{skill.description}</span>}
                     </span>
                   </label>
-                </li>
-              ))}
-              {shown.length === 0 && <li className="px-3 py-4 text-center text-13 text-muted-foreground">{t('employeeTab.noMatch')}</li>}
-            </ul>
-            </>
+                )} />
+            </div>
           )}
           <div className="mt-4 flex items-center gap-2">
             <Button variant="secondary" tone="quiet" onClick={onCreate}>

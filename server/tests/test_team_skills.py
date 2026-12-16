@@ -774,3 +774,44 @@ def test_file_path_rules_and_512_cap_on_single_file_upsert() -> None:
     assert r.status_code == 413 and r.json()["code"] == "team_skill_too_large", r.text
     # 更新已有的文件不受上限影响
     assert e.ok("PUT", base, e.alice, {"path": "refs/3.md", "content": "y"})["content"] == "y"
+
+
+@pytest.fixture
+def folder_env():
+    env = Env()
+    yield env
+    env.h.close()
+
+
+def test_skill_folders_move_is_atomic_and_import_keeps_existing_location(folder_env: Env) -> None:
+    env = folder_env
+    base = f"/team/v1/spaces/{env.space}/skills"
+    folders = f"{base}/folders"
+    assert env.req("POST", folders, env.bob, {"name": "Development"}).status_code == 403
+    root = env.ok("POST", folders, env.alice, {"name": " Development "})
+    nested = env.ok("POST", folders, env.alice, {"name": "RTL", "parent_id": root["id"]})
+    assert root["name"] == "Development"
+    assert env.req("POST", folders, env.alice, {"name": "development"}).status_code == 409
+    assert env.req("PUT", f"{folders}/{root['id']}", env.alice, {"parent_id": nested["id"]}).json()["code"] == "team_skill_folder_cycle"
+    assert env.req("POST", folders, env.alice, {"name": "bad/path"}).status_code == 400
+    assert env.req("POST", folders, env.alice, {"name": "中" * 129}).status_code == 400
+
+    alice_skill = env.skill(env.alice, "review", folder_id=nested["id"], content="original")
+    bob_skill = env.skill(env.bob, "lint")
+    assert bob_skill["folder_id"] is None
+    emp = env.employee(env.alice, skill_ids=[alice_skill["id"]])
+    assert env.req("POST", f"{base}/move", env.bob, {
+        "skill_ids": [bob_skill["id"], alice_skill["id"]], "folder_id": root["id"],
+    }).status_code == 403
+    assert env.ok("GET", f"/team/v1/skills/{bob_skill['id']}", env.bob)["folder_id"] is None
+    env.ok("POST", f"{base}/move", env.carol, {
+        "skill_ids": [alice_skill["id"], bob_skill["id"]], "folder_id": root["id"],
+    })
+    assert env.req("DELETE", f"{folders}/{root['id']}", env.alice).status_code == 409
+    blob = env.upload(env.alice, _zip({"SKILL.md": "---\nname: review\n---\nupdated"}))
+    request = {"blob_id": blob, "folder_id": nested["id"]}
+    overwritten = env.ok("POST", f"{base}/import", env.alice, {**request, "on_conflict": "overwrite"})["skill"]
+    assert (overwritten["id"], overwritten["folder_id"]) == (alice_skill["id"], root["id"])
+    assert overwritten["employees"][0]["id"] == emp["id"]
+    renamed = env.ok("POST", f"{base}/import", env.alice, {**request, "on_conflict": "rename"})["skill"]
+    assert (renamed["name"], renamed["folder_id"]) == ("review-2", nested["id"])

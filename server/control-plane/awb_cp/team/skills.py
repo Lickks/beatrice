@@ -60,7 +60,7 @@ from awb_common.skill_md import ensure_frontmatter, parse_frontmatter
 from awb_common.team_attachments import MAX_SKILL_ARCHIVE_BYTES as MAX_ARCHIVE_BYTES
 from awb_cp.team import project_access
 from awb_cp.team import models as tm
-from awb_cp.team import revisions
+from awb_cp.team import revisions, skill_folders
 from awb_cp.team.blobs import read_blob
 from awb_cp.team.core import (
     LONG_TEXT_MAX,
@@ -84,6 +84,7 @@ from awb_cp.team.core import (
     new_id,
     ok,
     publish,
+    require_admin,
     require_member,
     user_dependency,
 )
@@ -628,6 +629,7 @@ def skill_view(
     view: dict[str, Any] = {
         "id": row.id,
         "space_id": row.space_id,
+        "folder_id": row.folder_id,
         "name": row.name,
         "description": row.description,
         "config": config,
@@ -826,9 +828,10 @@ def _replace_files(session: Session, skill_id: str, files: dict[str, str]) -> No
 
 def create_skill(
     session: Session, *, space_id: str, creator_id: str, name: str, description: str = "", content: str = "",
-    files: dict[str, str] | None = None, config: dict[str, Any] | None = None,
+    files: dict[str, str] | None = None, config: dict[str, Any] | None = None, folder_id: str | None = None,
     actor_type: str = ACTOR_MEMBER, actor_id: str = "", run_id: str | None = None,
 ) -> tm.TeamSkill:
+    skill_folders.validate_placement(session, space_id, folder_id)
     name = _text(name, "name", MAX_NAME, required=True)
     if (existing := _name_free(session, space_id, name)) is not None:
         raise _taken(existing, creator_id)
@@ -836,7 +839,7 @@ def create_skill(
     _validate_write_budget(content, files or {})
     now = iso()
     row = tm.TeamSkill(id=new_id("tskill"), space_id=space_id, name=name, description=_text(description, "description", LONG_TEXT_MAX),
-                       content=content, config_json=config or {}, version=1, created_by=creator_id,
+                       content=content, config_json=config or {}, folder_id=folder_id, version=1, created_by=creator_id,
                        created_at=now, updated_at=now)
     session.add(row)
     _replace_files(session, row.id, files or {})
@@ -946,14 +949,15 @@ def _overwrite(session: Session, row: tm.TeamSkill, bundle: Bundle, *, rename: b
     update_skill(session, row, body, actor_type=actor_type, actor_id=actor_id)
 
 
-def import_bundle(session: Session, *, space_id: str, user_id: str, bundle: Bundle, on_conflict: str) -> dict[str, Any]:
+def import_bundle(session: Session, *, space_id: str, user_id: str, bundle: Bundle, on_conflict: str,
+                  folder_id: str | None = None) -> dict[str, Any]:
     """照 Multica finishSkillImport：同名时按 fail / overwrite（仅创建者）/ rename / skip。"""
     name = _text(bundle.name, "name", MAX_NAME, required=True)
     config = {"origin": bundle.origin} if bundle.origin else {}
     existing = _name_free(session, space_id, name)
     if existing is None:
         row = create_skill(session, space_id=space_id, creator_id=user_id, name=name, description=bundle.description,
-                           content=bundle.content, files=bundle.files, config=config)
+                           content=bundle.content, files=bundle.files, config=config, folder_id=folder_id)
         return {"status": "created", "skill": skill_view(session, row, user_id, detail=True)}
     if on_conflict == "skip":
         return {"status": "skipped", "reason": "a skill with this name already exists",
@@ -971,7 +975,7 @@ def import_bundle(session: Session, *, space_id: str, user_id: str, bundle: Bund
             if _name_free(session, space_id, candidate) is None:
                 row = create_skill(session, space_id=space_id, creator_id=user_id, name=candidate,
                                    description=bundle.description, content=bundle.content, files=bundle.files,
-                                   config=config)
+                                   config=config, folder_id=folder_id)
                 return {"status": "created", "reason": "renamed to avoid an existing skill",
                         "skill": skill_view(session, row, user_id, detail=True),
                         "existing_skill": _existing(existing, user_id)}
@@ -1102,6 +1106,29 @@ def _on_conflict(raw: Any) -> str:
     return value
 
 
+def _move_skills(session: Session, space_id: str, body: dict[str, Any], user_id: str,
+                 actor_type: str, actor_id: str) -> dict[str, Any]:
+    ids = body.get("skill_ids")
+    if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not 0 < len(i) <= 64 for i in ids)
+            or "folder_id" not in body):
+        raise TeamError("give skill_ids and folder_id (null for uncategorized)", "team_skill_folder_invalid")
+    skill_folders.lock_space(session, space_id)
+    folder_id = body["folder_id"]
+    skill_folders.get(skill_folders.folders(session, space_id, locked=True), folder_id)
+    rows = list(session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id,
+                                tm.TeamSkill.id.in_(ids)).order_by(tm.TeamSkill.id).with_for_update()))
+    if len(rows) != len(set(ids)):
+        raise TeamNotFound("skill not found in this space", "team_skill_not_found")
+    if any(not can_manage_skill(session, row, user_id) for row in rows):
+        raise TeamForbidden("only the skill creator or a team space owner/admin can move this skill",
+                            "team_skill_manage_forbidden")
+    if any(row.folder_id != folder_id for row in rows):
+        for row in rows:
+            row.folder_id = folder_id
+        skill_folders.changed(session, space_id, actor_type, actor_id)
+    return {"skill_ids": list(dict.fromkeys(ids)), "folder_id": folder_id}
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     from awb_cp.team.employees import _managed as managed_employee, _node, _visible as visible_employee
 
@@ -1110,6 +1137,51 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     _register_tools(ctx)
 
     # ------------------------------------------------------------------ 列表、新建、导入
+
+    @router.get("/v1/spaces/{space_id}/skills/folders")
+    def list_folders(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok([skill_folders.view(row) for row in skill_folders.folders(session, space_id).values()])
+
+    @router.post("/v1/spaces/{space_id}/skills/folders")
+    def create_folder(space_id: str, body: dict[str, Any] = Body(...), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            skill_folders.lock_space(session, space_id)
+            tree = skill_folders.folders(session, space_id, locked=True)
+            row = skill_folders.save(session, tree, space_id, name=body.get("name"), parent_id=body.get("parent_id"))
+            skill_folders.changed(session, space_id, ACTOR_MEMBER, user["id"])
+            return ok(skill_folders.view(row))
+
+    @router.put("/v1/spaces/{space_id}/skills/folders/{folder_id}")
+    def edit_folder(space_id: str, folder_id: str, body: dict[str, Any] = Body(...),
+                    user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            skill_folders.lock_space(session, space_id)
+            tree = skill_folders.folders(session, space_id, locked=True)
+            row = skill_folders.get(tree, folder_id)
+            row = skill_folders.save(session, tree, space_id, row=row, name=body.get("name", row.name),
+                                     parent_id=body.get("parent_id", row.parent_id))
+            skill_folders.changed(session, space_id, ACTOR_MEMBER, user["id"])
+            return ok(skill_folders.view(row))
+
+    @router.delete("/v1/spaces/{space_id}/skills/folders/{folder_id}")
+    def delete_folder(space_id: str, folder_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            skill_folders.lock_space(session, space_id)
+            tree = skill_folders.folders(session, space_id, locked=True)
+            skill_folders.delete_empty(session, tree, skill_folders.get(tree, folder_id))
+            skill_folders.changed(session, space_id, ACTOR_MEMBER, user["id"])
+            return ok({"id": folder_id})
+
+    @router.post("/v1/spaces/{space_id}/skills/move")
+    def move_skills(space_id: str, body: dict[str, Any] = Body(...), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(_move_skills(session, space_id, body, user["id"], ACTOR_MEMBER, user["id"]))
 
     @router.get("/v1/spaces/{space_id}/skills")
     def list_skills(space_id: str, user: dict = Depends(current_user)):
@@ -1131,7 +1203,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamError("config must be an object", "team_skill_invalid")
             row = create_skill(session, space_id=space_id, creator_id=user["id"], name=body.get("name"),
                                description=body.get("description"), content=body.get("content"),
-                               files=_file_list(body.get("files")), config=config)
+                               files=_file_list(body.get("files")), config=config, folder_id=body.get("folder_id"))
             return ok(skill_view(session, row, user["id"], detail=True))
 
     @router.post("/v1/spaces/{space_id}/skills/import")
@@ -1157,7 +1229,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
-                                    on_conflict=on_conflict))
+                                    on_conflict=on_conflict, folder_id=body.get("folder_id")))
 
     @router.post("/node/v1/skill-archives")
     async def upload_skill_archive(
@@ -1174,7 +1246,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         except (ValueError, RecursionError):
             raise TeamError("invalid skill archive metadata", "INVALID_ARGS") from None
         if (not isinstance(options, dict)
-                or any(key not in {"filename", "space", "on_conflict"} or not isinstance(value, str)
+                or any(key not in {"filename", "space", "on_conflict", "folder_id"} or not isinstance(value, str)
                        for key, value in options.items())):
             raise TeamError("invalid skill archive metadata", "INVALID_ARGS")
         filename = options.get("filename") or "skill.zip"
@@ -1227,7 +1299,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             with ctx.session() as session:
                 if target(session) != (space_id, user_id):
                     raise TeamForbidden("skill import authority changed", "team_skill_manage_forbidden")
-                return import_bundle(session, space_id=space_id, user_id=user_id, bundle=bundle, on_conflict=on_conflict)
+                return import_bundle(session, space_id=space_id, user_id=user_id, bundle=bundle, on_conflict=on_conflict,
+                                     folder_id=options.get("folder_id"))
 
         return ok(await asyncio.to_thread(commit))
 
@@ -1313,7 +1386,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
-                                    on_conflict=on_conflict))
+                                    on_conflict=on_conflict, folder_id=body.get("folder_id")))
 
     # ------------------------------------------------------------------ 单个
 
@@ -1538,6 +1611,43 @@ def _register_tools(ctx: TeamContext) -> None:
             view["content"] = row.content
         return view
 
+    folder_prop = _p("string", "Destination folder ID from skill_folder_list")
+    placement_prop = {"type": ["string", "null"], "description": "Destination folder ID; null moves to uncategorized"}
+
+    @tool("skill_folder_list", "skill", "List the team skill folders with their parent IDs.", {})
+    def folder_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return {"folders": [skill_folders.view(row) for row in skill_folders.folders(session, ident.space_id).values()]}
+
+    @tool("skill_folder_save", "skill", "Create a skill folder, or rename/move an existing folder. "
+          "Owner/admin only. Omit parent_id to create at the root or keep the current parent; null moves to root.",
+          {"folder_id": folder_prop, "parent_id": placement_prop, "name": _p("string", "Folder name (1–128 characters; no slashes)")})
+    def folder_save(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        require_admin(session, ident.space_id, _tool_owner(session, ident))
+        skill_folders.lock_space(session, ident.space_id)
+        tree = skill_folders.folders(session, ident.space_id, locked=True)
+        row = skill_folders.get(tree, args.get("folder_id"))
+        row = skill_folders.save(session, tree, ident.space_id, row=row,
+                                 name=args.get("name", row.name if row else None),
+                                 parent_id=args.get("parent_id", row.parent_id if row else None))
+        skill_folders.changed(session, ident.space_id, **_actor(ident))
+        return skill_folders.view(row)
+
+    @tool("skill_folder_delete", "skill", "Delete an empty skill folder. Owner/admin only.",
+          {"folder_id": folder_prop}, ("folder_id",))
+    def folder_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        require_admin(session, ident.space_id, _tool_owner(session, ident))
+        skill_folders.lock_space(session, ident.space_id)
+        tree = skill_folders.folders(session, ident.space_id, locked=True)
+        skill_folders.delete_empty(session, tree, skill_folders.get(tree, args["folder_id"]))
+        skill_folders.changed(session, ident.space_id, **_actor(ident))
+        return {"id": args["folder_id"]}
+
+    @tool("skill_move", "skill", "Move skills to a folder without changing their names or employee assignments.",
+          {"skill_ids": _p("array", "Skill IDs", items={"type": "string"}), "folder_id": placement_prop},
+          ("skill_ids", "folder_id"))
+    def skill_move(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return _move_skills(session, ident.space_id, args, _tool_owner(session, ident), **_actor(ident))
+
     @tool("skill_list", "skill", "Skills of this team space, without bodies (multica skill list).", {})
     def skill_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         rows = session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == ident.space_id)
@@ -1553,11 +1663,11 @@ def _register_tools(ctx: TeamContext) -> None:
     @tool("skill_create", "skill", "Create a team-space skill; the employee's owner becomes its creator "
           "(multica skill create).", {"name": _p("string", "Skill name (unique in the team space)"),
                                       "description": _p("string", "What the skill is for"),
-                                      "content": _p("string", "SKILL.md body"), "files": files_prop}, ("name",))
+                                      "content": _p("string", "SKILL.md body"), "files": files_prop, "folder_id": folder_prop}, ("name",))
     def skill_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = create_skill(session, space_id=ident.space_id, creator_id=_tool_owner(session, ident), name=args["name"],
                            description=args.get("description"), content=args.get("content"),
-                           files=_file_list(args.get("files")), **_actor(ident),
+                           files=_file_list(args.get("files")), folder_id=args.get("folder_id"), **_actor(ident),
                            run_id=ident.run_id)
         return full(session, row, True)
 
@@ -1617,7 +1727,7 @@ def _register_tools(ctx: TeamContext) -> None:
            "path": _p("string", "Local .skill / .zip archive, relative to your working directory"),
            "content_base64": _p("string", "The archive's content, base64"),
            "filename": _p("string", "Archive file name (defaults to the basename of path)"),
-           "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT))})
+           "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT)), "folder_id": folder_prop})
     def skill_import(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         if args.get("path"):
             raise TeamError("path must be uploaded through the MCP bridge", "INVALID_ARGS")
@@ -1635,7 +1745,7 @@ def _register_tools(ctx: TeamContext) -> None:
             session.commit()  # 外网下载最长几十秒，不占着事务（同 HTTP 导入）
             bundle = fetch_url(args["url"])
         return import_bundle(session, space_id=ident.space_id, user_id=user_id, bundle=bundle,
-                             on_conflict=on_conflict)
+                             on_conflict=on_conflict, folder_id=args.get("folder_id"))
 
     @tool("skill_search", "skill", "Search ClawHub for skills to import (multica skill search). Each hit has a url "
           "that skill_import accepts.", {"query": _p("string", "Search words")}, ("query",))

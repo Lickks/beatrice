@@ -27,7 +27,7 @@ from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from awb_cp import avatar_store, models as cm
-from awb_cp.team import employees, models as tm, project_access as access, projects, skills, squads, template_extras, workflows
+from awb_cp.team import employees, models as tm, project_access as access, projects, skill_folders, skills, squads, template_extras, workflows
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -182,11 +182,13 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any],
         return {"type": a_type, "key": ref(kind, a_id, by_kind, by_row, required=True)}
 
     content: dict[str, Any] = {kind: [] for kind in KINDS}
+    folder_tree = skill_folders.folders(session, space_id)
     skill_labels = skills._labels(session, [s.id for s in rows["skills"]])
     for s in rows["skills"]:
         files = session.scalars(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == s.id)
                                 .order_by(tm.TeamSkillFile.path))
         content["skills"].append({"key": keys[("skills", s.id)], "name": s.name, "description": s.description,
+                                  "folder_path": skill_folders.path(folder_tree, s.folder_id),
                                   "label_keys": [ref("skill_labels", label["id"], "skills", s, required=True)
                                                  for label in skill_labels.get(s.id, [])],
                                   "content": s.content, "files": [{"path": f.path, "content": f.content} for f in files]})
@@ -340,11 +342,15 @@ def _taken(session: Session, space_id: str, kind: str, principals: access.Princi
     return set(session.scalars(q))
 
 
-def _existing(session: Session, space_id: str, kind: str, principals: access.Principals) -> list[dict[str, str]]:
+def _existing(session: Session, space_id: str, kind: str, principals: access.Principals) -> list[dict[str, Any]]:
     """目标空间里能被「用已有的」接上的对象：没归档、没删的。"""
     model, pk, attr = MODEL[kind]
     q = select(getattr(model, pk), getattr(model, attr)).where(model.space_id == space_id,
                                                              _object_scope(kind, space_id, principals))
+    if kind == "skills":
+        tree = skill_folders.folders(session, space_id)
+        return [{"id": i, "name": n, "folder_path": skill_folders.path(tree, folder_id)}
+                for i, n, folder_id in session.execute(q.add_columns(tm.TeamSkill.folder_id).order_by(tm.TeamSkill.name))]
     if kind == "employees":
         q = q.where(model.deleted_at.is_(None), model.archived_at.is_(None))
     elif kind == "squads":
@@ -413,6 +419,8 @@ def preview(session: Session, space_id: str, row: tm.TeamTemplate, principals: a
         item["needs"] = needs.get(item["key"], [])
         item["existing_id"] = by_name[kind].get(item["name"].casefold()) if kind in existing and item["conflict"] else None
         obj = objects[item["key"]]
+        if kind == "skills":
+            item["folder_path"] = obj.get("folder_path", [])
         if kind == "employees":
             item["engine"], item["env_keys"] = obj.get("engine") or "", list(obj.get("env_keys") or [])
         item["bindings"] = obj.get("bindings", [])
@@ -539,11 +547,18 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
         label_id = template_extras.install(ctx, session, "skill_labels", space_id, user_id, obj, choice, ids, principals)
         done("skill_labels", obj["key"], label_id)
 
-    for s, c in todo("skills"):
+    skill_choices = todo("skills")
+    made_folders: list[str] = []
+    folder_tree = {}
+    if any(s.get("folder_path") for s, _ in skill_choices):
+        skill_folders.lock_space(session, space_id)
+        folder_tree = skill_folders.folders(session, space_id, locked=True)
+    for s, c in skill_choices:
+        folder_id = skill_folders.ensure_path(session, folder_tree, space_id, s.get("folder_path", []), made_folders)
         # 第 29 项的版本在 create_skill 里写（REST 新建同一入口）
         row = skills.create_skill(session, space_id=space_id, creator_id=user_id, name=c["name"],
                                   description=s["description"], content=s["content"],
-                                  files={f["path"]: f["content"] for f in s.get("files") or []})
+                                  files={f["path"]: f["content"] for f in s.get("files") or []}, folder_id=folder_id)
         for label_id in dict.fromkeys(ids[k] for k in s.get("label_keys") or []):
             skills.set_label(session, row, label_id, True, actor_type=ACTOR_MEMBER, actor_id=user_id)
         done("skills", s["key"], row.id)
@@ -620,10 +635,13 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
 
     session.execute(update(tm.TeamTemplate).where(tm.TeamTemplate.id == tpl.id)
                     .values(install_count=tm.TeamTemplate.install_count + 1))
+    if made_folders:
+        skill_folders.changed(session, space_id, ACTOR_MEMBER, user_id)
     record = tm.TeamTemplateInstall(
         id=new_id("ttpi"), template_id=tpl.id, space_id=space_id, installed_by=user_id,
         template_version=int(tpl.version), status="installed",
         created_json={**{kind: {c["key"]: c["id"] for c in entries} for kind, entries in created.items()},
+                      **({"skill_folders": made_folders} if made_folders else {}),
                       **({"workflows": made_workflows} if made_workflows else {})},
         created_at=iso())
     session.add(record)
@@ -695,6 +713,9 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
     from awb_cp.team import goals as goals_mod
 
     made = rec.created_json or {}
+    made_folders = made.get("skill_folders") or []
+    if made_folders:
+        skill_folders.lock_space(session, rec.space_id)
     removed: list[dict[str, Any]] = []
     kept: list[dict[str, Any]] = []
 
@@ -810,6 +831,17 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
     for _, label in rows("skill_labels"):
         reason = template_extras.undo(session, "skill_labels", label, user_id)
         note(kept if reason else removed, "skill_labels", label, reason)
+
+    if made_folders:
+        tree = skill_folders.folders(session, rec.space_id, locked=True)
+        candidates = sorted((tree[fid] for fid in made_folders if fid in tree),
+                            key=lambda folder: len(skill_folders.path(tree, folder.id)), reverse=True)
+        removed_folder = False
+        for folder in candidates:
+            if skill_folders.remove_empty(session, tree, folder):
+                removed_folder = True
+        if removed_folder:
+            skill_folders.changed(session, rec.space_id, ACTOR_MEMBER, user_id)
 
     return removed, kept, doomed
 

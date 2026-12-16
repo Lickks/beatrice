@@ -224,3 +224,17 @@ SET @stmt := IF(EXISTS (
 PREPARE stmt FROM @stmt;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- 团队技能库目录，存量 Skill 的 folder_id 为 NULL（未分类）。
+CREATE TABLE IF NOT EXISTS team_skill_folders (
+    id VARCHAR(64) NOT NULL,
+    space_id VARCHAR(64) NOT NULL,
+    parent_id VARCHAR(64),
+    name VARCHAR(128) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_team_skill_folders_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @stmt := IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_skills' AND COLUMN_NAME = 'folder_id'),
+    'DO 0', 'ALTER TABLE team_skills ADD COLUMN folder_id VARCHAR(64) NULL');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

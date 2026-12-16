@@ -582,7 +582,7 @@ USER_TOOLS = GUEST_TOOLS | frozenset({
     "squad_member_remove", "squad_member_set_role", "squad_member_brief", "squad_update",
     "skill_create", "skill_delete", "skill_files_delete", "skill_files_list", "skill_files_upsert", "skill_get",
     "skill_import", "skill_label_add", "skill_label_list", "skill_label_remove", "skill_list", "skill_refresh",
-    "skill_search", "skill_update",
+    "skill_search", "skill_update", "skill_folder_list", "skill_folder_save", "skill_folder_delete", "skill_move",
     "autopilot_create", "autopilot_delete", "autopilot_get", "autopilot_list", "autopilot_runs",
     "autopilot_trigger", "autopilot_trigger_add", "autopilot_trigger_delete", "autopilot_trigger_rotate_url",
     "autopilot_trigger_update", "autopilot_update",
