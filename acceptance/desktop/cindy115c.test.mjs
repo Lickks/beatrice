@@ -570,7 +570,7 @@ for (const engine of ['Claude', 'Codex']) {
           }
           assert.ok(detachedSidebar, '应打开独立侧栏窗口');
           sidebar = detachedSidebar;
-          await sidebar.getByText('打开文件浏览器', { exact: true }).first().waitFor({ timeout: 30_000 });
+          await sidebar.getByText('开始一个面板', { exact: true }).waitFor({ timeout: 30_000 });
           await go(page, `#/cc-agent/${id}`);
           await page.waitForFunction(async (id) => (
             await window.electronAPI.rightSidebarWindow.getContext()
