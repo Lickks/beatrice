@@ -122,6 +122,9 @@ describe('SkillsPage', () => {
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     const scope = await screen.findByRole('complementary');
+    const reviewRow = (await screen.findByText('review')).closest('tr')!;
+    expect(within(reviewRow).getByTitle('Development / RTL').textContent).toBe('Development › RTL');
+    expect(within(reviewRow).getByText('Review code')).toBeTruthy();
     const expand = within(scope).getByRole('button', { name: 'folders.expand' });
     fireEvent.click(expand);
     expect(expand.getAttribute('aria-expanded')).toBe('true');

@@ -10,7 +10,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { BookOpenText, FolderPlus, FolderInput, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { BookOpenText, Folder, FolderPlus, FolderInput, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -57,7 +57,7 @@ import { skillKeys, skillListOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
 import { employeeListOptions, workspaceKeys } from '../query/queries';
 import { CreateSkillDialog, SKILL_CREATE_METHODS, type SkillCreateMethod } from '../skills/CreateSkillDialog';
-import { FolderPath, SkillFolderBreadcrumb, SkillFolderDialog, SkillFolderSidebar, UNCATEGORIZED,
+import { SkillFolderBreadcrumb, SkillFolderDialog, SkillFolderSidebar, UNCATEGORIZED,
   useSkillFolderCatalog, useSkillFolders, type FolderAction, type SkillFolder } from '../skills/SkillFolders';
 import { useSkillDrag, type SkillDrag, type SkillDropTarget } from '../skills/useSkillDrag';
 import { useSpace } from '../spaces/useSpace';
@@ -578,7 +578,9 @@ export function SkillsPage() {
                     {virtualRows.map((v) => {
                       const s = displayedSkills[v.index];
                       const placement = catalog.placement(s);
-                      const showPath = searching || (folders.length > 0 && placement !== activeFolder);
+                      const path = searching || (folders.length > 0 && placement !== activeFolder)
+                        ? catalog.path(placement).map((folder) => folder.name)
+                        : [];
                       const draggedSkills = sel.selected.has(s.id) ? picked : [s];
                       const draggable = folders.length > 0 && draggedSkills.every((skill) => skill.can_manage);
                       return (
@@ -602,10 +604,16 @@ export function SkillsPage() {
                           <div className="min-w-[240px]">
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="truncate font-medium text-[var(--text-primary)]" title={s.name}>{s.name}</span>
+                              {path.length > 0 && (
+                                <span title={path.join(' / ')}
+                                  className="inline-flex min-w-0 max-w-[60%] items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--settings-btn-secondary-bg)] px-1.5 text-xs font-medium leading-4 text-[var(--text-primary)]">
+                                  <Folder size={12} className="shrink-0" aria-hidden />
+                                  <span className="truncate">{path.join(' › ')}</span>
+                                </span>
+                              )}
                               {(s.labels ?? []).length > 0 && <LabelChips labels={s.labels} />}
                             </div>
-                            {showPath && <FolderPath description={s.description} path={catalog.path(placement).map((folder) => folder.name).join(' / ')} />}
-                            {s.description && !showPath && (
+                            {s.description && (
                               <div className="truncate text-12 text-[var(--text-secondary)]" title={s.description}>{s.description}</div>
                             )}
                           </div>
