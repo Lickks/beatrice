@@ -155,6 +155,13 @@ export function SkillFolderSidebar({ catalog, total, current, onSelect, onCreate
     minWidth: SIDEBAR_MIN_WIDTH,
     maxWidth: SIDEBAR_MAX_WIDTH,
   });
+  useEffect(() => {
+    if (current === null) return;
+    const parents = catalog.path(current).slice(0, -1);
+    setExpanded((previous) => parents.every((parent) => previous.has(parent.id))
+      ? previous
+      : new Set([...previous, ...parents.map((parent) => parent.id)]));
+  }, [catalog, current]);
   const { over, hovered } = drag;
   useEffect(() => {
     if (!hovered || expanded.has(hovered) || !catalog.children.get(hovered)?.length) return;

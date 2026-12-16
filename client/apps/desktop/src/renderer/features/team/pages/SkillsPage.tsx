@@ -605,11 +605,12 @@ export function SkillsPage() {
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="truncate font-medium text-[var(--text-primary)]" title={s.name}>{s.name}</span>
                               {path.length > 0 && (
-                                <span title={path.join(' / ')}
-                                  className="inline-flex min-w-0 max-w-[60%] items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--settings-btn-secondary-bg)] px-1.5 text-xs font-medium leading-4 text-[var(--text-primary)]">
+                                <button type="button" title={path.join(' / ')}
+                                  onClick={(event) => { event.stopPropagation(); selectFolder(placement); }}
+                                  className="inline-flex min-w-0 max-w-[60%] items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--settings-btn-secondary-bg)] px-1.5 text-xs font-medium leading-4 text-[var(--text-primary)] hover:border-[var(--text-secondary)] focus-visible:ring-1 focus-visible:ring-[var(--focus-ring)]">
                                   <Folder size={12} className="shrink-0" aria-hidden />
                                   <span className="truncate">{path.join(' › ')}</span>
-                                </span>
+                                </button>
                               )}
                               {(s.labels ?? []).length > 0 && <LabelChips labels={s.labels} />}
                             </div>

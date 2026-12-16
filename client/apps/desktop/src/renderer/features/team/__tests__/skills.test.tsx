@@ -141,6 +141,31 @@ describe('SkillsPage', () => {
     expect(rtl.getAttribute('aria-current')).toBe('true');
   });
 
+  it('opens the badge directory from a global search without opening the skill', async () => {
+    const rows = [
+      { ...LIST[0], folder_id: 'rtl' },
+      { ...LIST[1], folder_id: 'rtl' },
+      { ...LIST[1], id: 'sk3', name: 'outside' },
+    ];
+    api.get.mockImplementation(async (path: string) => path.endsWith('/skills/folders') ? [
+      { id: 'development', name: 'Development', parent_id: null },
+      { id: 'rtl', name: 'RTL', parent_id: 'development' },
+    ] : path.includes('/employees') ? STAFF : rows);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
+    await screen.findByText('review');
+    const search = screen.getByLabelText('search');
+    fireEvent.change(search, { target: { value: 'review' } });
+    const sidebar = screen.getByRole('complementary');
+    expect(within(sidebar).queryByRole('button', { name: 'RTL' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Development › RTL' }));
+
+    expect(search).toHaveProperty('value', '');
+    expect(names()).toEqual(['lint', 'review']);
+    expect(within(sidebar).getByRole('button', { name: 'RTL' }).getAttribute('aria-current')).toBe('true');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('drops the checked skills together and uses the folder actions on right click', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/skills/folders')) return [{ id: 'development', name: 'Development', parent_id: null }];
