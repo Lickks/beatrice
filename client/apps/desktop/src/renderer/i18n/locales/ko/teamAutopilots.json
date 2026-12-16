@@ -77,20 +77,18 @@
     "archived": "보관됨"
   },
   "desktop": {
+    "tools": "디지털 직원이 이 컴퓨터에서 명령을 실행하고 파일을 읽거나 쓸 수 있습니다.",
     "label": "데스크톱 도구",
     "off": "사용 안 함",
-    "on": "지정한 컴퓨터 사용",
-    "current": "이 컴퓨터",
-    "bound": "승인된 컴퓨터",
+    "on": "이 컴퓨터 사용",
+    "bound": "연결된 컴퓨터",
     "switch": "이 컴퓨터로 변경",
     "wait": "컴퓨터가 오프라인이면 대기하고 다시 연결되면 순서대로 실행합니다.",
     "waiting": "컴퓨터 연결 대기",
-    "authorizeTitle": "이 컴퓨터 승인",
-    "authorizeDescription": "자동화가 이 컴퓨터의 beatrice_host로 명령을 실행하고 파일을 읽거나 쓸 수 있습니다.",
-    "authorize": "승인하고 저장",
     "invalid": "데스크톱 도구는 디지털 직원이 일정을 통해 작업을 생성할 때 사용할 수 있습니다.",
     "plannedAt": "예정 {{time}}",
-    "startedAt": "시작 {{time}}"
+    "startedAt": "시작 {{time}}",
+    "rebind": "만든 사람이 자신의 컴퓨터를 다시 연결한 후 자동화를 재개하세요."
   },
   "dialog": {
     "createTitle": "새 오토파일럿",
@@ -139,9 +137,8 @@
   },
   "errors": {
     "team_autopilot_desktop_invalid": "데스크톱 도구는 디지털 직원이 일정을 통해 작업을 생성할 때 사용할 수 있습니다.",
-    "team_autopilot_desktop_required": "승인할 컴퓨터의 Beatrice 데스크톱에서 저장하세요.",
-    "team_autopilot_desktop_reauthorize": "실행 내용을 변경한 후 컴퓨터를 다시 승인하세요.",
-    "team_autopilot_desktop_owner_required": "컴퓨터를 승인한 사람만 실행할 수 있습니다.",
+    "team_autopilot_desktop_required": "사용할 컴퓨터에서 Beatrice를 열고 저장하세요.",
+    "team_autopilot_desktop_owner_required": "자동화를 만든 사람만 데스크톱 도구를 설정하고 사용할 수 있습니다.",
     "generic": "문제가 발생했습니다",
     "team_invoke_forbidden": "이 디지털 직원을 사용할 권한이 없습니다",
     "team_autopilot_write_forbidden": "생성자, 협업자 또는 팀 스페이스 소유자 / 관리자만 할 수 있습니다",

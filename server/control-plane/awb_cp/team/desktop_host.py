@@ -88,7 +88,7 @@ def autopilot_grant_valid(session: Session, run: tm.TeamRun) -> bool:
     current = (rule.desktop_host_json or {}) if rule else {}
     issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
     return bool(rule and rule.status != "archived" and current.get("id") == grant["id"]
-                and current["user_id"] == run.originator_user_id
+                and current["user_id"] == rule.created_by == run.originator_user_id
                 and current["device"] == bound_device(run)
                 and rule.assignee_id == run.employee_id and issue and issue.project_id == rule.project_id
                 and issue.assignee_type == rule.assignee_type and issue.assignee_id == rule.assignee_id)

@@ -369,7 +369,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
   const { confirm } = useConfirmDialog();
   const [scheduleFor, setScheduleFor] = useState<AutopilotTrigger | 'new' | null>(null);
   const [webhookFor, setWebhookFor] = useState<AutopilotTrigger | 'new' | null>(null);
-  const canWrite = Boolean(autopilot.can_write) && autopilot.can_run_now !== false && autopilot.status !== 'archived';
+  const canWrite = Boolean(autopilot.can_write) && autopilot.can_edit !== false && autopilot.status !== 'archived';
   const paused = autopilot.status === 'paused';
   const base = `${autopilotPath(autopilot.id)}/triggers`;
 

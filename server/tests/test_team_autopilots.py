@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import null, select
 
 from awb_cp.team import desktop_host, models as tm
-from awb_cp.team.autopilots import RULE_VERSION_ACTION
+from awb_cp.team.autopilots import RULE_VERSION_ACTION, pause_non_creator_desktops
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
 from awb_cp.team.cron import CronError, parse
 from team_harness import TeamHarness
@@ -494,7 +494,7 @@ def test_desktop_autopilot_keeps_each_offline_schedule_and_releases_in_order() -
     device_key = "a" * 64
     desktop = {**e.alice, "headers": {**e.alice["headers"], "X-Beatrice-Host-Device": device_key}}
     ap = e.autopilot(desktop, desktop_host="current", desktop_label="My computer")
-    assert ap["desktop_host"] == {"label": "My computer", "user_id": e.alice["id"]}
+    assert ap["desktop_host"] == {"label": "My computer", "user_id": e.alice["id"], "needs_rebind": False}
     svc = e.h.ctx.services["autopilots"]
     runs = e.h.ctx.services["runs"]
     now = datetime.now(UTC).replace(second=30, microsecond=0)
@@ -537,7 +537,7 @@ def test_desktop_autopilot_requires_owner_to_trigger_and_withdraws_queued_grant(
     path = f"/autopilots/{ap['id']}"
     e.call("POST", path + "/collaborators", json={"user_id": e.bob["id"]})
     assert e.raw("POST", path + "/trigger", e.bob).status_code == 403
-    assert e.raw("PATCH", path, e.bob, json={"description": "different instructions"}).status_code == 400
+    assert e.raw("PATCH", path, e.bob, json={"description": "different instructions"}).status_code == 403
     assert e.raw("POST", path + "/triggers", json={"kind": "webhook"}).status_code == 400
     created = e.call("POST", path + "/trigger")
     assert created["wait_reason"] == desktop_host.WAIT_DESKTOP
@@ -545,6 +545,42 @@ def test_desktop_autopilot_requires_owner_to_trigger_and_withdraws_queued_grant(
     e.call("PATCH", path, json={"desktop_host": None})
     assert e.task(created["run_id"]).status == "cancelled"
     assert e.runs(ap["id"])[0]["status"] == "failed"
+
+
+def test_only_creator_can_bind_or_change_computers_and_legacy_rule_pauses() -> None:
+    e = Env()
+    with e.h.ctx.session() as session:
+        session.get(tm.TeamEmployee, e.emp).host_enabled = True
+    creator = {**e.alice, "headers": {**e.alice["headers"], "X-Beatrice-Host-Device": "a" * 64}}
+    collaborator = {**e.bob, "headers": {**e.bob["headers"], "X-Beatrice-Host-Device": "b" * 64}}
+    ap = e.autopilot()
+    path = f"/autopilots/{ap['id']}"
+    e.call("POST", path + "/collaborators", json={"user_id": e.bob["id"]})
+    assert not e.call("GET", path, e.bob)["can_bind_desktop"]
+    assert e.raw("PATCH", path, collaborator, json={"desktop_host": "current"}).status_code == 403
+    e.call("PATCH", path, creator, json={"desktop_host": "current"})
+    assert e.raw("PATCH", path, collaborator, json={"desktop_host": "current"}).status_code == 403
+    assert not e.call("GET", path, e.bob)["can_edit"]
+    edit = e.tool(e.token(), "autopilot_update", {"autopilot_id": ap["id"], "description": "Change via MCP"})
+    assert edit.status_code == 403, edit.text
+
+    with e.h.ctx.session() as session:
+        rule = session.get(tm.TeamAutopilot, ap["id"])
+        rule.desktop_host_json = {**rule.desktop_host_json, "user_id": e.bob["id"], "device": sha256_hex("b" * 64)}
+        pause_non_creator_desktops(session)
+    legacy = e.call("GET", path)
+    assert legacy["status"] == "paused"
+    assert legacy["desktop_host"]["needs_rebind"]
+    assert e.raw("PATCH", path, json={"status": "active"}).status_code == 400
+    rebound = e.call("PATCH", path, creator, json={"desktop_host": "current"})
+    assert not rebound["desktop_host"]["needs_rebind"]
+    assert rebound["status"] == "paused"
+    e.call("PATCH", path, json={"status": "active"})
+    queued = e.call("POST", path + "/trigger")
+    e.call("PATCH", path, json={"description": "A new runbook saved from any device."})
+    assert e.task(queued["run_id"]).status == "cancelled"
+    with e.h.ctx.session() as session:
+        assert session.get(tm.TeamAutopilot, ap["id"]).desktop_host_json["device"] == sha256_hex("a" * 64)
 
 
 @pytest.mark.parametrize("called", [False, True])

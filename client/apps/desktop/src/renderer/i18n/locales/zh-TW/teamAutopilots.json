@@ -77,20 +77,18 @@
     "archived": "已歸檔"
   },
   "desktop": {
+    "tools": "數位員工可在這台電腦執行命令及讀寫檔案。",
     "label": "本機工具",
     "off": "不使用",
-    "on": "使用指定電腦",
-    "current": "這台電腦",
-    "bound": "已授權的電腦",
+    "on": "使用這台電腦",
+    "bound": "已綁定的電腦",
     "switch": "改用這台電腦",
     "wait": "電腦離線時保留任務，上線後依序補跑。",
     "waiting": "等待電腦上線",
-    "authorizeTitle": "授權這台電腦",
-    "authorizeDescription": "自動化可使用這台電腦的 beatrice_host，包括執行命令和讀寫檔案。",
-    "authorize": "授權並儲存",
     "invalid": "本機工具適用於由數位員工執行、建立任務且僅使用排程的自動化。",
     "plannedAt": "計畫 {{time}}",
-    "startedAt": "開始 {{time}}"
+    "startedAt": "開始 {{time}}",
+    "rebind": "請由建立者在自己的電腦上重新綁定，然後恢復自動化。"
   },
   "dialog": {
     "createTitle": "新建自動化",
@@ -139,9 +137,8 @@
   },
   "errors": {
     "team_autopilot_desktop_invalid": "本機工具適用於由數位員工執行、建立任務且僅使用排程的自動化。",
-    "team_autopilot_desktop_required": "請在要授權的 Beatrice 桌面上儲存。",
-    "team_autopilot_desktop_reauthorize": "修改執行內容後，請在授權電腦上重新授權。",
-    "team_autopilot_desktop_owner_required": "只有電腦授權人可以操作。",
+    "team_autopilot_desktop_required": "請在要使用的電腦上開啟 Beatrice 並儲存。",
+    "team_autopilot_desktop_owner_required": "只有自動化建立者可以設定和使用本機工具。",
     "generic": "操作失敗",
     "team_invoke_forbidden": "你沒有這個數字員工的使用權限",
     "team_autopilot_write_forbidden": "只有創建者、協作者或团隊空間 owner / admin 可以這樣做",

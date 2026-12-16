@@ -205,25 +205,19 @@ describe('AutopilotsPage', () => {
     });
   });
 
-  it('only binds the current desktop after the user confirms', async () => {
+  it('binds the creator’s current desktop on save', async () => {
     const path = '/team/v1/spaces/s1/autopilots';
     serve({ [path]: [] });
     render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     fireEvent.click(await screen.findByText('templates.daily_news.title'));
     const dialog = within(await screen.findByRole('dialog'));
     fireEvent.click(await dialog.findByRole('radio', { name: 'desktop.on' }));
-    expect(dialog.getByText('desktop.current')).toBeTruthy();
-    confirm.mockResolvedValueOnce(false);
-    fireEvent.click(dialog.getByRole('button', { name: 'dialog.create' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'desktop.authorizeTitle' })));
-    expect(api.post.mock.calls.some(([p]) => p === path)).toBe(false);
-
-    confirm.mockResolvedValueOnce(true);
     api.post.mockImplementationOnce(async () => autopilot());
     fireEvent.click(dialog.getByRole('button', { name: 'dialog.create' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(path, expect.objectContaining({
       desktop_host: 'current', execution_mode: 'create_issue', triggers: [expect.objectContaining({ kind: 'schedule' })],
     })));
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it('builds a yearly schedule from the repeat picker and asks before throwing away edits', async () => {

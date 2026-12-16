@@ -77,20 +77,18 @@
     "archived": "已归档"
   },
   "desktop": {
+    "tools": "数字员工可以在这台电脑执行命令、读写文件。",
     "label": "本机工具",
     "off": "不使用",
-    "on": "使用指定电脑",
-    "current": "这台电脑",
-    "bound": "已授权的电脑",
+    "on": "使用这台电脑",
+    "bound": "已绑定的电脑",
     "switch": "改用这台电脑",
     "wait": "电脑离线时保留任务，上线后按顺序补跑。",
     "waiting": "等待电脑上线",
-    "authorizeTitle": "授权这台电脑",
-    "authorizeDescription": "自动化可使用这台电脑的 beatrice_host，包括执行命令和读写文件。",
-    "authorize": "授权并保存",
     "invalid": "本机工具适用于由数字员工执行、创建任务且仅使用时间表的自动化。",
     "plannedAt": "计划 {{time}}",
-    "startedAt": "开始 {{time}}"
+    "startedAt": "开始 {{time}}",
+    "rebind": "请由创建人在自己的电脑上重新绑定，然后恢复自动化。"
   },
   "dialog": {
     "createTitle": "新建自动化",
@@ -139,9 +137,8 @@
   },
   "errors": {
     "team_autopilot_desktop_invalid": "本机工具适用于由数字员工执行、创建任务且仅使用时间表的自动化。",
-    "team_autopilot_desktop_required": "请在要授权的 Beatrice 桌面上保存。",
-    "team_autopilot_desktop_reauthorize": "修改执行内容后，请在授权电脑上重新授权。",
-    "team_autopilot_desktop_owner_required": "只有电脑授权人可以操作。",
+    "team_autopilot_desktop_required": "请在要使用的电脑上打开 Beatrice 并保存。",
+    "team_autopilot_desktop_owner_required": "只有自动化创建人可以设置和使用本机工具。",
     "generic": "操作失败",
     "team_invoke_forbidden": "你没有这个数字员工的使用权限",
     "team_autopilot_write_forbidden": "只有创建者、协作者、空间所有者和管理员可以这样做",

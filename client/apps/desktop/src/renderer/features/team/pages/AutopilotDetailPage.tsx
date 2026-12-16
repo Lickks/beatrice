@@ -177,7 +177,7 @@ type RepoFix = 'repo' | 'project';
 function repoFix(ap: Autopilot, code: string | null | undefined): RepoFix | null {
   if (code !== 'environment_prepare_failed') return null;
   if (ap.project_id) return 'repo';
-  return ap.can_write && ap.status !== 'archived' ? 'project' : null;
+  return ap.can_write && ap.can_edit !== false && ap.status !== 'archived' ? 'project' : null;
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -393,7 +393,7 @@ export function AutopilotDetailPage() {
         <span className="flex min-w-0 items-center gap-2.5">
           <span className="truncate">{ap.title}</span>
           {!archived && (
-            <Switch checked={ap.status === 'active'} disabled={!canWrite || busy} aria-label={t('detail.statusSwitch')}
+            <Switch checked={ap.status === 'active'} disabled={!canWrite || busy || ap.desktop_host?.needs_rebind} aria-label={t('detail.statusSwitch')}
               onCheckedChange={(on: boolean) => void act(() => teamApi.patch(base, { status: on ? 'active' : 'paused' }),
                 on ? t('detail.resumed') : t('detail.paused'))} />
           )}
@@ -413,13 +413,14 @@ export function AutopilotDetailPage() {
       )}
       actions={canWrite ? (
         <>
-          {/* 壁纸上默认描边几乎看不见，加深一档 */}
-          <TeamTip text={narrow ? t('detail.edit') : null}>
-            <Button size="md" variant="secondary" compact onClick={() => setEditing({})} aria-label={narrow ? t('detail.edit') : undefined}
-              className="[--button-face-border:var(--text-tertiary-stone)]">
-              <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
-            </Button>
-          </TeamTip>
+          {ap.can_edit !== false && (
+            <TeamTip text={narrow ? t('detail.edit') : null}>
+              <Button size="md" variant="secondary" compact onClick={() => setEditing({})} aria-label={narrow ? t('detail.edit') : undefined}
+                className="[--button-face-border:var(--text-tertiary-stone)]">
+                <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
+              </Button>
+            </TeamTip>
+          )}
           {ap.can_run_now !== false && (
             <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
               <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
@@ -441,6 +442,11 @@ export function AutopilotDetailPage() {
         {ap.pause_reason === 'auto_paused_high_failure_rate' && ap.status === 'paused' && (
           <p role="alert" className="rounded-md bg-[var(--error-bg)] px-3 py-2 text-13 text-[var(--error-fg)]">
             {t('detail.autoPaused')}
+          </p>
+        )}
+        {ap.desktop_host?.needs_rebind && (
+          <p role="status" className="rounded-md bg-[var(--surface-hover)] px-3 py-2 text-13">
+            {t('desktop.rebind')}
           </p>
         )}
         <Section title={t('detail.properties')}>

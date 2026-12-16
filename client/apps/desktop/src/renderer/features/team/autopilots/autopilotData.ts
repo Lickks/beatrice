@@ -68,7 +68,7 @@ export interface Autopilot {
   status: AutopilotStatus;
   pause_reason: string | null;
   execution_mode: ExecutionMode;
-  desktop_host?: { label: string; user_id: string } | null;
+  desktop_host?: { label: string; user_id: string; needs_rebind?: boolean } | null;
   issue_title_template: string | null;
   project_id: string | null;
   project_title: string | null;
@@ -93,6 +93,8 @@ export interface Autopilot {
   updated_at: string;
   can_write?: boolean;
   can_run_now?: boolean;
+  can_edit?: boolean;
+  can_bind_desktop?: boolean;
   can_manage_access?: boolean;
 }
 

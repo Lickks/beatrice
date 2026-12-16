@@ -851,7 +851,7 @@ class RunService:
         grant = None
         if desktop_host.autopilot_grant(run):
             if actor_type != ACTOR_MEMBER or actor_id != run.originator_user_id:
-                raise TeamForbidden("只有授权这台电脑的人可以重试。", "team_autopilot_desktop_owner_required")
+                raise TeamForbidden("只有自动化创建人可以重试。", "team_autopilot_desktop_owner_required")
             if not desktop_host.autopilot_grant_valid(session, run):
                 raise TeamForbidden("本次运行的电脑授权已变更，请从自动化发起新运行。", "autopilot_desktop_revoked")
             rule = session.get(tm.TeamAutopilot, desktop_host.autopilot_grant(run)["autopilot_id"])
