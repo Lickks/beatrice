@@ -79,6 +79,8 @@
     "newVersion": "发布新版本"
   },
   "install": {
+    "skillFolder": "文件夹 · {{path}}",
+    "skillsUncategorized": "未分类",
     "title": "安装「{{name}}」",
     "pickTitle": "从模板安装",
     "pick": "选这个",

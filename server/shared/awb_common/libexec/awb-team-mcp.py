@@ -254,9 +254,9 @@ def upload_employee_file(args: dict):
 
 
 def upload_skill_archive(args: dict):
-    if any(k not in {"path", "filename", "on_conflict", "space"} or not isinstance(v, str)
+    if any(k not in {"path", "filename", "on_conflict", "space", "folder_id"} or not isinstance(v, str)
            for k, v in args.items()):
-        raise ToolError("use path with optional filename, on_conflict or space", "INVALID_ARGS")
+        raise ToolError("use path with optional filename, on_conflict, space or folder_id", "INVALID_ARGS")
     path = args["path"]
     metadata = {k: v for k, v in args.items() if k != "path"}
     metadata.setdefault("filename", os.path.basename(path))
@@ -525,6 +525,13 @@ def list_tools(arguments: dict) -> dict:
                 "Select area=home for shared HOME when shared_home=true, area=workspace with a workspace name, "
                 "or area=ssh with a registered host ID and an absolute remote path. "
                 "Transfers use files inside your current Solo workspace. Your own existing worksite permissions apply."
+            )
+        if "skill_folder_list" in names:
+            result.setdefault("rules", {})["skill-folders"] = (
+                "Use skill_folder_list to find folder IDs. Folders only organize the team's catalog. "
+                "Owners and admins can manage folders; only empty folders can be deleted. "
+                "Skill creators and owners/admins can move skills. "
+                "Creating or importing may specify folder_id; overwriting an import keeps the current folder."
             )
         if "issue_status_list" in names:
             result.setdefault("rules", {})["issue-status-catalog"] = (

@@ -182,7 +182,27 @@
     "fromSpace": "團隊空間",
     "selfInstalled": "它自己裝的"
   },
+  "folders": {
+    "uncategorized": "未分類",
+    "create": "新增資料夾",
+    "edit": "編輯資料夾",
+    "move": "移動到",
+    "delete": "刪除資料夾",
+    "deleteTitle": "刪除「{{name}}」？",
+    "actions": "{{name}} 的操作",
+    "name": "資料夾名稱",
+    "parent": "上層資料夾",
+    "destination": "目的地資料夾",
+    "root": "最上層",
+    "save": "儲存",
+    "loading": "正在載入 Skill…"
+  },
   "errors": {
+    "team_skill_folder_invalid": "資料夾名稱須為 1–128 個字元，且不得包含斜線、控制字元或單獨的點號路徑。",
+    "team_skill_folder_not_found": "此資料夾已不存在。",
+    "team_skill_folder_cycle": "無法將資料夾移到自身或其子資料夾。",
+    "team_skill_folder_name_taken": "同層已有同名資料夾。",
+    "team_skill_folder_not_empty": "請先移出這個資料夾中的 Skill 和子資料夾。",
     "generic": "出了點問題，請重試。",
     "team_skill_name_taken": "本團隊空間已經有同名 Skill。",
     "team_skill_manage_forbidden": "只有 Skill 的創建者和團隊空間 owner/admin 能修改它。",

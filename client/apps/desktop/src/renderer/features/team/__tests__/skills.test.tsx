@@ -107,8 +107,8 @@ describe('SkillsPage', () => {
     { id: 'e3', name: 'Zoe', avatar: '', engine: 'codex', can_manage: false, archived_at: null, skills: [] },
   ];
   const serveList = (skills: unknown[] = LIST) =>
-    api.get.mockImplementation(async (path: string) => (path.includes('/employees') ? STAFF : skills));
-  const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].querySelector('span')?.textContent);
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/skills/folders') ? [] : path.includes('/employees') ? STAFF : skills));
+  const names = () => screen.getAllByRole('row').filter((r) => r.tabIndex === 0).map((r) => within(r).getAllByRole('cell')[1].querySelector('span')?.textContent);
 
   it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
     serveList();
@@ -226,7 +226,7 @@ describe('SkillsPage', () => {
   it('取失败：显示失败页和重试，不写空状态；重试成功后列出', async () => {
     let fail = true;
     api.get.mockImplementation(async (path: string) => {
-      if (path.includes('/employees')) return [];
+      if (path.includes('/employees') || path.endsWith('/skills/folders')) return [];
       if (fail) throw new TeamApiError('node busy', 'x', 500);
       return [SKILL];
     });

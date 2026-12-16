@@ -51,6 +51,9 @@ def render() -> str:
                           "team_chat_guidance", "team_chat_wakeups", "team_issue_unread", "team_members",
                           "team_run_workspace_facts", "team_github_repository_connections"}:
             rendered = "\n".join(line.rstrip() for line in rendered.splitlines())
+        if table.name in {"team_skill_folders", "team_skills"}:
+            rendered = "\n".join(line.rstrip() if table.name == "team_skill_folders" or line.lstrip().startswith("folder_id ")
+                                 else line for line in rendered.splitlines())
         if table.name in {"team_github_installations", "team_github_setups", "team_github_deliveries", "team_pull_requests"}:
             rendered = "\n".join(line.rstrip() if table.name != "team_pull_requests"
                                  or line.lstrip().startswith(("provider ", "github_")) else line

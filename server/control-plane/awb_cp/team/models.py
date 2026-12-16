@@ -885,12 +885,23 @@ class TeamSoloToken(ControlBase):
 # ---------------------------------------------------------------------------
 
 
+class TeamSkillFolder(ControlBase):
+    __tablename__ = "team_skill_folders"
+    __table_args__ = (Index("idx_team_skill_folders_space", "space_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    parent_id: Mapped[str | None] = _id(nullable=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
 class TeamSkill(ControlBase):
     __tablename__ = "team_skills"
     __table_args__ = (UniqueConstraint("space_id", "name", name="uq_team_skills_name"), {**_TABLE_ARGS})
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
+    folder_id: Mapped[str | None] = _id(nullable=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: SKILL.md 正文（常见 50–200KB，MySQL 用 MEDIUMTEXT）

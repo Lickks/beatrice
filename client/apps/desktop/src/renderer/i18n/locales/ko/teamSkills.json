@@ -182,7 +182,27 @@
     "fromSpace": "팀 스페이스",
     "selfInstalled": "직접 설치함"
   },
+  "folders": {
+    "uncategorized": "미분류",
+    "create": "새 폴더",
+    "edit": "폴더 편집",
+    "move": "폴더로 이동",
+    "delete": "폴더 삭제",
+    "deleteTitle": "‘{{name}}’을(를) 삭제할까요?",
+    "actions": "{{name}} 작업",
+    "name": "폴더 이름",
+    "parent": "상위 폴더",
+    "destination": "대상 폴더",
+    "root": "최상위",
+    "save": "저장",
+    "loading": "Skill 불러오는 중…"
+  },
   "errors": {
+    "team_skill_folder_invalid": "폴더 이름은 1~128자여야 하며 슬래시, 제어 문자, \".\" 및 \"..\"는 사용할 수 없습니다.",
+    "team_skill_folder_not_found": "이 폴더는 더 이상 존재하지 않습니다.",
+    "team_skill_folder_cycle": "폴더 자체 또는 하위 폴더로 이동할 수 없습니다.",
+    "team_skill_folder_name_taken": "같은 위치에 같은 이름의 폴더가 있습니다.",
+    "team_skill_folder_not_empty": "삭제하려면 먼저 Skill과 하위 폴더를 옮겨 주세요.",
     "generic": "문제가 발생했습니다. 다시 시도하세요.",
     "team_skill_name_taken": "이 팀 공간에 같은 이름의 Skill이 이미 있습니다.",
     "team_skill_manage_forbidden": "Skill을 만든 사람이나 팀 공간 소유자/관리자만 수정할 수 있습니다.",

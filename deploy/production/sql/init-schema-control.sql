@@ -1459,6 +1459,15 @@ CREATE TABLE IF NOT EXISTS team_skill_files (
 	CONSTRAINT uq_team_skill_files UNIQUE (skill_id, path)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_skill_folders (
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	parent_id VARCHAR(64),
+	name VARCHAR(128) NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_team_skill_folders_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_skill_labels (
 	skill_id VARCHAR(64) NOT NULL, 
 	label_id VARCHAR(64) NOT NULL, 
@@ -1488,6 +1497,7 @@ CREATE TABLE IF NOT EXISTS team_skill_versions (
 CREATE TABLE IF NOT EXISTS team_skills (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
+	folder_id VARCHAR(64),
 	name VARCHAR(128) NOT NULL, 
 	description TEXT NOT NULL, 
 	content MEDIUMTEXT NOT NULL, 

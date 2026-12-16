@@ -30,7 +30,8 @@ import { InstructionsEditor } from '../components/InstructionsEditor';
 import { StarterList, useShownStarters } from '../chat/StarterList';
 import { teamQueryClient } from '../query/client';
 import { skillListOptions } from '../query/pageQueries';
-import { filterSkills, type TeamSkill } from '../skills/skills';
+import type { TeamSkill } from '../skills/skills';
+import { FolderPath, SkillChoiceList, useSkillFolders } from '../skills/SkillFolders';
 import { ACCESS_ICON } from './EmployeeBits';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
 import {
@@ -561,37 +562,30 @@ export function SkillChecklist({
 }) {
   const { t } = useTranslation('teamEmployees');
   const { data, isPending: loading, isError, refetch } = useQuery(skillListOptions(spaceId), teamQueryClient);
-  const [query, setQuery] = useState('');
+  const folderQuery = useSkillFolders(spaceId);
   const skills = data ?? [];
   // 一次都没取到时不能显示成「还没有 skill」
   if (isError && data === undefined) return <LoadFailed onRetry={() => void refetch()} />;
+  if (folderQuery.isError && !folderQuery.data) return <LoadFailed onRetry={() => void folderQuery.refetch()} />;
   if (!loading && skills.length === 0) return <p className="text-13 text-[var(--text-secondary)]">{t('form.skillsEmpty')}</p>;
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
-  const shown = filterSkills(skills, query);
   return (
-    <div className="flex flex-col gap-2">
-      <Input size="sm" value={query} onChange={setQuery} placeholder={t('form.skillSearch')} aria-label={t('form.skillSearch')} />
-      <div
-        role="group"
-        aria-label={t('form.skills')}
-        className="flex max-h-64 flex-col divide-y divide-[var(--settings-theme-card-border)] overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]"
-      >
-        {shown.map((s) => (
-          <SkillRow key={s.id} skill={s} checked={selected.includes(s.id)} onToggle={() => toggle(s.id)} />
-        ))}
-        {shown.length === 0 && <p className="px-3 py-4 text-center text-13 text-[var(--text-secondary)]">{t('form.skillNoMatch')}</p>}
-      </div>
+    <div role="group" aria-label={t('form.skills')} className="flex flex-col">
+      <SkillChoiceList skills={skills} folders={folderQuery.folders} maxHeight="max-h-64" searchLabel={t('form.skillSearch')} noMatch={t('form.skillNoMatch')}
+        renderSkill={(skill, path) => (
+          <SkillRow skill={skill} path={path} checked={selected.includes(skill.id)} onToggle={() => toggle(skill.id)} />
+        )} />
     </div>
   );
 }
 
-function SkillRow({ skill, checked, onToggle }: { skill: TeamSkill; checked: boolean; onToggle: () => void }) {
+function SkillRow({ skill, path, checked, onToggle }: { skill: TeamSkill; path?: string; checked: boolean; onToggle: () => void }) {
   const id = useId();
   return (
     <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-[var(--surface-hover)]">
       <span id={id} className="min-w-0 flex-1">
         <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{skill.name}</span>
-        {skill.description && <span className="block truncate text-12 text-[var(--text-secondary)]">{skill.description}</span>}
+        {path ? <FolderPath path={path} description={skill.description} /> : skill.description && <span className="block truncate text-12 text-[var(--text-secondary)]">{skill.description}</span>}
       </span>
       <Switch checked={checked} onCheckedChange={onToggle} aria-labelledby={id} />
     </label>

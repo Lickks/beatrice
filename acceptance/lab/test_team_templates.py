@@ -348,3 +348,34 @@ def test_solo_tools_list_install_and_undo_templates(cp: Cp, me: Node) -> None:
             withdraw(me, tpl["id"])
             for e in gone:
                 cp.admin("admin_operator_delete", {"name": e["username"]})
+
+
+@pytest.mark.case("W-1204")
+def test_install_uses_skill_folder_paths_and_undo_removes_empty_created_folders(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (src, _), space_with_employees(cp, me) as (dst, _):
+        source = f"/spaces/{src}/skills"
+        target = f"/spaces/{dst}/skills"
+        base_name = acc_name("development")
+        root = must(team("POST", f"{source}/folders", me, {"name": base_name}), "建立来源目录")
+        rtl = must(team("POST", f"{source}/folders", me, {"name": "RTL", "parent_id": root["id"]}), "建立子目录")
+        existing_root = must(team("POST", f"{target}/folders", me, {"name": base_name}), "建立目标已有目录")
+        name = acc_name("skill")
+        skill = must(team("POST", source, me, {"name": name}), "建立未分类 Skill")
+        must(team("POST", f"{source}/move", me, {"skill_ids": [skill["id"]], "folder_id": rtl["id"]}), "移动 Skill")
+        tpl = must(publish(me, src, skill_ids=[skill["id"]]), "发布模板")
+        try:
+            must(team("PUT", f"{source}/folders/{root['id']}", me, {"name": acc_name("renamed")}), "改来源目录名")
+            [item] = preview(me, tpl["id"], dst)["items"]
+            assert item["folder_path"] == [base_name, "RTL"]
+            installed = must(team("POST", f"/templates/{tpl['id']}/install", me, {
+                "space_id": dst, "items": {item["key"]: {"action": "create", "name": name}},
+            }), "安装模板")
+            [created] = must(team("GET", target, me), "列出目标 Skill")
+            folders = {folder["id"]: folder for folder in must(team("GET", f"{target}/folders", me), "列出目标目录")}
+            assert folders[created["folder_id"]]["parent_id"] == existing_root["id"]
+            assert folders[created["folder_id"]]["name"] == "RTL"
+            must(team("POST", f"/template-installs/{installed['install_id']}/undo", me), "撤销模板安装")
+            assert must(team("GET", f"{target}/folders", me), "核对目录") == [existing_root]
+            assert must(team("GET", target, me), "核对 Skill") == []
+        finally:
+            withdraw(me, tpl["id"])

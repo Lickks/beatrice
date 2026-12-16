@@ -19,6 +19,7 @@ export interface SkillOrigin {
 export interface TeamSkill {
   id: string;
   space_id: string;
+  folder_id: string | null;
   name: string;
   description: string;
   origin: SkillOrigin | null;

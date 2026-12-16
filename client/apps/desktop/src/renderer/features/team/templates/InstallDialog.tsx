@@ -333,7 +333,7 @@ function ChoiceRow({
 }: {
   item: PreviewItem;
   choice: Choice;
-  existing: { id: string; name: string }[];
+  existing: ExistingOption[];
   /** 它离不开、但被设成不装的项（它因此也不装） */
   skippedNeeds: string[];
   needed: string[];
@@ -370,6 +370,9 @@ function ChoiceRow({
   const create = choice.action === 'create' ? choice : null;
   const showName = !!create && (item.conflict || create.name !== item.name);
   const envKeys = item.env_keys ?? [];
+  const skillPath = item.kind === 'skill' && choice.action !== 'skip'
+    ? (choice.action === 'use' ? existing.find((skill) => skill.id === choice.id)?.folder_path : item.folder_path)
+    : undefined;
   return (
     <li data-testid="template-preview-row" data-key={item.key} className="flex flex-col gap-2 px-3 py-2 text-13">
       <div className="flex items-center gap-3">
@@ -386,6 +389,11 @@ function ChoiceRow({
           onValueChange={pick}
         />
       </div>
+      {skillPath && (
+        <p className="min-w-0 truncate pl-[92px] text-12 text-[var(--text-secondary)]" title={skillPath.join(' / ')}>
+          {t('install.skillFolder', { path: skillPath.join(' / ') || t('install.skillsUncategorized') })}
+        </p>
+      )}
       {create && needed.length > 0 && (
         <p className="text-12 text-[var(--text-tertiary)]">{t('install.needs', { names: needed.join('、') })}</p>
       )}

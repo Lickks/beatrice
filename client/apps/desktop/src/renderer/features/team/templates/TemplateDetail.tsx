@@ -324,6 +324,7 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
           const users = employees.filter((e) => e.skill_keys?.includes(s.key));
           return (
             <Item key={s.key} lead={pick(s.key, s.name)} className={dim(s.key)} icon={<TemplateIcon size={28} />} title={s.name}>
+              {s.folder_path?.length ? <Desc text={s.folder_path.join(' / ')} /> : null}
               <Desc text={s.description} />
               {!!s.label_keys?.length && (
                 <div className="mt-1 flex flex-wrap gap-1">

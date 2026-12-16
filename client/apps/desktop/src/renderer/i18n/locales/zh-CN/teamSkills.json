@@ -182,7 +182,27 @@
     "fromSpace": "团队空间",
     "selfInstalled": "它自己装的"
   },
+  "folders": {
+    "uncategorized": "未分类",
+    "create": "新建文件夹",
+    "edit": "编辑文件夹",
+    "move": "移动到",
+    "delete": "删除文件夹",
+    "deleteTitle": "删除「{{name}}」？",
+    "actions": "{{name}} 的操作",
+    "name": "文件夹名称",
+    "parent": "上级文件夹",
+    "destination": "目标文件夹",
+    "root": "顶层",
+    "save": "保存",
+    "loading": "正在加载 Skill…"
+  },
   "errors": {
+    "team_skill_folder_invalid": "文件夹名须为 1–128 个字符，不能使用斜杠、控制字符或单独的点号路径。",
+    "team_skill_folder_not_found": "该文件夹已不存在。",
+    "team_skill_folder_cycle": "不能把文件夹移到它自己或子文件夹里。",
+    "team_skill_folder_name_taken": "同一级已有同名文件夹。",
+    "team_skill_folder_not_empty": "请先移出文件夹里的 Skill 和子文件夹。",
     "generic": "出了点问题，请重试。",
     "team_skill_name_taken": "本团队空间已经有同名 Skill。",
     "team_skill_manage_forbidden": "只有 Skill 创建者、空间所有者和管理员能修改它。",

@@ -10,7 +10,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { BookOpenText, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { BookOpenText, FolderPlus, FolderInput, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -57,6 +57,9 @@ import { skillKeys, skillListOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
 import { employeeListOptions, workspaceKeys } from '../query/queries';
 import { CreateSkillDialog, SKILL_CREATE_METHODS, type SkillCreateMethod } from '../skills/CreateSkillDialog';
+import { FolderPath, FolderToggle, SkillFolderDialog, skillFolderPath, useSkillFolders, useSkillTree,
+  type FolderAction, type SkillFolder } from '../skills/SkillFolders';
+import { useSpace } from '../spaces/useSpace';
 import { OriginLabel } from '../skills/OriginLabel';
 import { REFRESHABLE, skillErrorText, type TeamSkill } from '../skills/skills';
 
@@ -119,7 +122,14 @@ export function SkillsPage() {
   const tl = useTranslation('team').t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const [creating, setCreating] = useState<SkillCreateMethod | null>(null);
+  const { space } = useSpace(spaceId);
+  const canManageFolders = space?.role === 'owner' || space?.role === 'admin';
+  const folderQuery = useSkillFolders(spaceId);
+  const { folders } = folderQuery;
+  const [folderAction, setFolderAction] = useState<FolderAction | null>(null);
+  const [createIn, setCreateIn] = useState<string | null>(null);
+  const foldersUrl = `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/folders`;
+  const [creating, setCreating] = useState<SkillCreateMethod | 'chooser' | null>(null);
   const [q, setQ] = useState('');
   const [updating, setUpdating] = useState(false);
   const { confirm } = useConfirmDialog();
@@ -199,20 +209,27 @@ export function SkillsPage() {
   // 行高固定，只渲染可视区附近的行（Skill 多到几百个时不卡）
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollKey = `skills:${spaceId}`;
+  const searching = !!q.trim();
+  const tree = useSkillTree(folders, rows, { flat: searching, showEmpty: !Object.values(view.filters).some((v) => v.length) });
+  const displayedSkills = tree.rows.flatMap((row) => row.kind === 'skill' ? [row.skill] : []);
   const virtual = useVirtualizer({
-    count: rows.length,
+    count: tree.rows.length,
+    getItemKey: (index) => {
+      const row = tree.rows[index];
+      return row.kind === 'folder' ? `folder:${row.folder.id}` : row.skill.id;
+    },
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: (index) => tree.rows[index].kind === 'folder' ? 38 : ROW_HEIGHT,
     overscan: 10,
     initialOffset: () => savedScrollOffset(scrollKey),
   });
-  const attachScroll = useListScrollRestore(scrollKey, scrollRef, !loading && rows.length > 0);
+  const attachScroll = useListScrollRestore(scrollKey, scrollRef, !loading && tree.rows.length > 0);
   const virtualRows = virtual.getVirtualItems();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
   const padBottom = virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0);
   const colSpan = 3 + COLUMNS.filter((c) => list.visible(c)).length;
-  const sel = useSelection(rows.map((s) => s.id));
-  const picked = rows.filter((s) => sel.selected.has(s.id));
+  const sel = useSelection(displayedSkills.map((s) => s.id));
+  const picked = displayedSkills.filter((s) => sel.selected.has(s.id));
   const open = (id: string) => navigate(teamPath(spaceId, `skills/${encodeURIComponent(id)}`));
 
   /** Multica UpdateSkillsDialog：逐个刷新、单个失败不中断；全部成功才清空选择，方便重试 */
@@ -280,6 +297,61 @@ export function SkillsPage() {
     invalidateSkills();
   };
 
+  const moveSkills = (chosen: TeamSkill[]) => setFolderAction({
+    type: 'skills', ids: chosen.map((skill) => skill.id), folderId: chosen.length === 1 ? chosen[0].folder_id ?? null : null,
+  });
+  const saveFolderAction = async (targetId: string | null, name: string) => {
+    if (folderAction?.type === 'folder') {
+      const body = { name, parent_id: targetId };
+      if (folderAction.folder) await teamApi.put(`${foldersUrl}/${encodeURIComponent(folderAction.folder.id)}`, body);
+      else await teamApi.post(foldersUrl, body);
+    } else if (folderAction?.type === 'skills') {
+      await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/move`, {
+        skill_ids: folderAction.ids, folder_id: targetId,
+      });
+      sel.clear();
+    }
+    invalidateSkills();
+  };
+  const deleteFolder = async (folder: SkillFolder) => {
+    const approved = await confirm({
+      title: t('folders.deleteTitle', { name: folder.name }),
+      confirmText: t('folders.delete'),
+      confirmVariant: 'destructive',
+    });
+    if (!approved) return;
+    try {
+      await teamApi.del(`${foldersUrl}/${encodeURIComponent(folder.id)}`);
+      invalidateSkills();
+    } catch (cause) {
+      toast.error(skillErrorText(t, cause));
+    }
+  };
+  const folderMenu = (folder: SkillFolder) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('folders.actions', { name: folder.name })}
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+          <MoreHorizontal size={16} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => { setCreateIn(folder.id); setCreating('chooser'); }}>{t('new')}</DropdownMenuItem>
+        {canManageFolders && <>
+          <DropdownMenuItem onSelect={() => setFolderAction({ type: 'folder', parentId: folder.id })}>{t('folders.create')}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setFolderAction({ type: 'folder', folder })}>{t('folders.edit')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={folders.some((item) => item.parent_id === folder.id) || skills.some((skill) => skill.folder_id === folder.id)}
+            onSelect={() => void deleteFolder(folder)}>{t('folders.delete')}</DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const newFolder = canManageFolders && (
+    <Button variant="secondary" tone="quiet" size="sm" onClick={() => setFolderAction({ type: 'folder' })}>
+      <FolderPlus size={14} />{t('folders.create')}
+    </Button>
+  );
+
   /** 行菜单（悬停的「⋯」和右键共用）：和浮条同一套逻辑，对象是这一行 */
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -310,6 +382,9 @@ export function SkillsPage() {
       {s.can_manage && (
         <>
           <DropdownMenuSeparator />
+          <DropdownMenuItem className="gap-2" onSelect={() => moveSkills([s])}>
+            <FolderInput size={14} />{t('folders.move')}
+          </DropdownMenuItem>
           <DropdownMenuItem className="gap-2 text-[var(--error-fg)]" onSelect={() => void removePicked([s])}>
             <Trash2 size={14} />{t('detail.delete')}
           </DropdownMenuItem>
@@ -318,7 +393,7 @@ export function SkillsPage() {
     </>
   );
 
-  const empty = !loading && !error && (data ?? []).length === 0;
+  const empty = !loading && !error && (data ?? []).length === 0 && folders.length === 0;
   const createButton = (size: 'sm' | 'md') => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -329,7 +404,7 @@ export function SkillsPage() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
         {SKILL_CREATE_METHODS.map(({ key, icon: Icon }) => (
-          <DropdownMenuItem key={key} onSelect={() => setCreating(key)}>
+          <DropdownMenuItem key={key} onSelect={() => { setCreateIn(null); setCreating(key); }}>
             <Icon size={15} className="mr-2 mt-0.5 shrink-0 self-start" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block">{t('create.' + key + '.title')}</span>
@@ -357,13 +432,15 @@ export function SkillsPage() {
       title={t('title')}
       icon={BookOpenText}
       count={loading ? undefined : t('count', { count: (data ?? []).length })}
-      actions={!loading && !empty && createButton('md')}
+      actions={!loading && (empty ? newFolder : createButton('md'))}
     >
       <div className="flex h-full flex-col px-6 py-4">
-        {loading ? (
-          <SkeletonRows rows={6} />
-        ) : error && skills.length === 0 ? (
+        {error && skills.length === 0 ? (
           <LoadFailed title={t('loadFailedTitle')} message={skillErrorText(t, error)} onRetry={refresh} />
+        ) : folderQuery.isError && folderQuery.data === undefined ? (
+          <LoadFailed onRetry={() => void folderQuery.refetch()} />
+        ) : loading || folderQuery.isPending ? (
+          <SkeletonRows rows={6} />
         ) : empty ? (
           <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.description')} action={createButton('sm')} />
         ) : (
@@ -379,6 +456,7 @@ export function SkillsPage() {
                 </span>
               )}
               <div className="ml-auto flex items-center gap-1">
+                {newFolder}
                 <ListFilterMenu dims={filterDims} filters={view.filters} onToggle={list.toggleFilter} onClear={list.clearFilters} />
                 <ListDisplayMenu<SortField, Column>
                   sorts={(['name', 'usedBy', 'updated', 'created'] as SortField[]).map((f) => ({ value: f, label: f === 'name' ? t('table.name') : columnLabel[f] }))}
@@ -392,7 +470,7 @@ export function SkillsPage() {
                 />
               </div>
             </div>
-            {rows.length === 0 ? (
+            {tree.rows.length === 0 && (filtered || searching) ? (
               <NoMatches
                 title={t('noMatch')}
                 hasFilters={filtered}
@@ -423,7 +501,18 @@ export function SkillsPage() {
                   <tbody>
                     {padTop > 0 && <tr aria-hidden style={{ height: padTop }}><td colSpan={colSpan} /></tr>}
                     {virtualRows.map((v) => {
-                      const s = rows[v.index];
+                      const row = tree.rows[v.index];
+                      if (row.kind === 'folder') return (
+                        <tr key={v.key} className="group border-b border-[var(--border-default)]" style={{ height: 38 }}>
+                          <td colSpan={colSpan}>
+                            <div className="flex min-w-0 items-center gap-1 pr-2">
+                              <FolderToggle row={row} onToggle={tree.toggle} />
+                              {row.folder.id && folderMenu(row.folder)}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                      const s = row.skill;
                       return (
                       <tr key={s.id} tabIndex={0} style={{ height: ROW_HEIGHT }} onClick={() => open(s.id)}
                         onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.id)}
@@ -437,12 +526,14 @@ export function SkillsPage() {
                           <SelectBox checked={sel.selected.has(s.id)} label={t('table.select', { name: s.name })} onChange={() => sel.toggle(s.id)} />
                         </td>
                         <td className="w-full max-w-0 px-2 py-2">
-                          <div className="min-w-[240px]">
+                          <div className="min-w-[240px]" style={{ paddingInlineStart: Math.min(row.depth, 8) * 16 }}>
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="truncate font-medium text-[var(--text-primary)]" title={s.name}>{s.name}</span>
                               {(s.labels ?? []).length > 0 && <LabelChips labels={s.labels} />}
                             </div>
-                            {s.description && (
+                            {searching && <FolderPath description={s.description} path={skillFolderPath(folders, s.folder_id).map((folder) => folder.name).join(' / ')
+                              || t('folders.uncategorized')} />}
+                            {s.description && !searching && (
                               <div className="truncate text-12 text-[var(--text-secondary)]" title={s.description}>{s.description}</div>
                             )}
                           </div>
@@ -535,6 +626,10 @@ export function SkillsPage() {
             </Button>
           </span>
         </TeamTip>
+        <Button size="sm" variant="secondary" tone="quiet" disabled={!allDeletable}
+          onClick={() => moveSkills(picked)}>
+          <FolderInput size={14} />{t('folders.move')}
+        </Button>
         <TeamTip text={allDeletable ? null : t('batch.deleteNoPermission')}>
           <span className="inline-flex">
             <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={!allDeletable}
@@ -545,8 +640,10 @@ export function SkillsPage() {
           </span>
         </TeamTip>
       </ListBatchBar>
+      {folderAction && <SkillFolderDialog action={folderAction} folders={folders}
+        onClose={() => setFolderAction(null)} onSave={saveFolderAction} />}
       {creating && (
-        <CreateSkillDialog open initialMethod={creating} onOpenChange={(isOpen) => !isOpen && setCreating(null)} spaceId={spaceId}
+        <CreateSkillDialog open initialMethod={creating} onOpenChange={(isOpen) => !isOpen && setCreating(null)} spaceId={spaceId} initialFolderId={createIn}
           onCreated={(skill) => open(skill.id)} />
       )}
     </TeamPage>
