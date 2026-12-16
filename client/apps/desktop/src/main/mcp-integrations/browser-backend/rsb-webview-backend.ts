@@ -478,7 +478,7 @@ export class RsbWebviewBackend implements BrowserBackend {
 
   // ── individual action handlers ────────────────────────────────────────────
 
-  private handleStatus(req: BackendRequest): BrowserControlResult {
+  private handleStatus(req: ScopedRequest): BrowserControlResult {
     const sessionId = this.resolveSessionId(req);
     return actionOk(req.action, {
       ready: true,
@@ -522,7 +522,7 @@ export class RsbWebviewBackend implements BrowserBackend {
     });
   }
 
-  private handleTabs(req: BackendRequest): BrowserControlResult {
+  private handleTabs(req: ScopedRequest): BrowserControlResult {
     const sessionId = this.resolveSessionId(req);
     if (!sessionId) {
       return actionFailed(req.action, 'no active RSB session');
@@ -801,7 +801,7 @@ export class RsbWebviewBackend implements BrowserBackend {
         await this.tryObservePageSignals(wc, tabId);
         let value: unknown;
         try {
-          value = await this.automation.evaluate(tabId, wc, automationRequest);
+          value = await this.automation.evaluate(wc, automationRequest);
         } catch (err) {
           return actionFailed(
             req.action,
@@ -1300,7 +1300,7 @@ export class RsbWebviewBackend implements BrowserBackend {
    * live guests when its window closes.
    */
   private async resolveTabForDirectAction(
-    req: BackendRequest,
+    req: ScopedRequest,
     tabId: string,
   ): Promise<{ ok: true; wc: WebContents } | { ok: false; result: BrowserControlResult }> {
     const scope = req[tabScope];

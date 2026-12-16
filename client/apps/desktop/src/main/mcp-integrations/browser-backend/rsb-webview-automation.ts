@@ -1852,7 +1852,6 @@ export class RsbWebviewAutomation {
   }
 
   async evaluate(
-    tabId: string,
     wc: WebContents,
     request: Pick<BrowserActRequest, 'fn' | 'ref' | 'timeoutMs'>,
   ): Promise<unknown> {

@@ -56,13 +56,13 @@ describe('RsbWebviewAutomation lifecycle', () => {
     const oldGeneration = automation();
     const replacement = automation();
 
-    const oldCall = oldGeneration.evaluate('tab-1', harness.wc, {
+    const oldCall = oldGeneration.evaluate(harness.wc, {
       fn: '() => 1',
     });
     await vi.waitFor(() => expect(harness.sendCommand).toHaveBeenCalledTimes(1));
     oldGeneration.dispose();
 
-    const replacementCall = replacement.evaluate('tab-1', harness.wc, {
+    const replacementCall = replacement.evaluate(harness.wc, {
       fn: '() => 2',
     });
     await vi.waitFor(() => expect(harness.sendCommand).toHaveBeenCalledTimes(2));
