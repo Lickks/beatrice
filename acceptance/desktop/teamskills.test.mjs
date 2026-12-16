@@ -424,7 +424,7 @@ test(acc.case('D-2821', '技能库创建二级目录，员工挂载可从折叠�
   await dialog.getByRole('textbox', { name: '文件夹名称' }).fill(root.name);
   await press(dialog.getByRole('button', { name: '保存', exact: true }));
   await dialog.waitFor({ state: 'hidden' });
-  const rootToggle = page.getByRole('button', { name: /^开发\s/ });
+  const rootToggle = page.getByRole('button', { name: /^开发\s*\d+$/ });
   await rootToggle.waitFor();
   await press(page.getByRole('button', { name: '开发 的操作', exact: true }));
   await press(page.getByRole('menuitem', { name: '新建文件夹', exact: true }));
@@ -448,7 +448,7 @@ test(acc.case('D-2821', '技能库创建二级目录，员工挂载可从折叠�
   await until(async () => (await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token })).folder_id === childId,
     'Skill 不在目标文件夹');
   await press(rootToggle);
-  await press(page.getByRole('button', { name: /^RTL 审查\s/ }));
+  await press(page.getByRole('button', { name: /^RTL 审查\s*\d+$/ }));
   await page.getByText(skill.name, { exact: true }).waitFor();
 
   await go(page, `#/team/${space.id}/employees/${employee.id}`);
