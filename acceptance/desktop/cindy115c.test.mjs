@@ -559,10 +559,18 @@ for (const engine of ['Claude', 'Codex']) {
         if (engine === 'Codex') {
           const other = await startSession(engine, `${accName('browser-pin')}：只回复 OK，不调用工具。`);
           await waitTurnDone(other);
-          const newWindow = page.context().waitForEvent('page');
           await page.evaluate(() => window.electronAPI.rightSidebarWindow.setDetached(true));
-          sidebar = await newWindow;
-          await sidebar.waitForURL((url) => url.searchParams.get('sidebarWindow') === '1');
+          // CDP also reports the guests of <webview> as pages. Wait for the sidebar's own window.
+          const findSidebar = () => browser.contexts().flatMap((context) => context.pages())
+            .find((candidate) => !candidate.isClosed() && candidate.url().includes('sidebarWindow=1'));
+          let detachedSidebar = findSidebar();
+          for (const deadline = Date.now() + 30_000; !detachedSidebar && Date.now() < deadline;) {
+            await page.waitForTimeout(250);
+            detachedSidebar = findSidebar();
+          }
+          assert.ok(detachedSidebar, '应打开独立侧栏窗口');
+          sidebar = detachedSidebar;
+          await sidebar.getByText('打开文件浏览器', { exact: true }).first().waitFor({ timeout: 30_000 });
           await go(page, `#/cc-agent/${id}`);
           await page.waitForFunction(async (id) => (
             await window.electronAPI.rightSidebarWindow.getContext()
