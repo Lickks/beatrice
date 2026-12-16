@@ -192,7 +192,7 @@ export function SkillFolderSidebar({ catalog, current, onSelect, onCreate, rende
         const isFolder = folder.id !== UNCATEGORIZED;
         const draggable = canManage && isFolder;
         return (
-          <li key={folder.id} className="relative min-w-0">
+          <li key={folder.id} className="min-w-0">
             <div {...drag.targetProps(folder.id)}
               className={cn('min-w-0', over === folder.id && targetClass)}
               draggable={draggable} data-skill-drag-source={draggable || undefined} onDragEnd={drag.finish}

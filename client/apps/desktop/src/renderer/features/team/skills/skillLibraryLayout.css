@@ -40,31 +40,6 @@
   padding-inline-start: 16px;
 }
 
-.skill-folder-branch-indented > li::before,
-.skill-folder-branch-indented > li::after {
-  content: '';
-  position: absolute;
-  inset-inline-start: -6px;
-  background: var(--border-default);
-  pointer-events: none;
-}
-
-.skill-folder-branch-indented > li::before {
-  inset-block: 0;
-  inline-size: 1px;
-}
-
-.skill-folder-branch-indented > li:last-child::before {
-  inset-block-end: auto;
-  block-size: 14px;
-}
-
-.skill-folder-branch-indented > li::after {
-  inset-block-start: 14px;
-  inline-size: 8px;
-  block-size: 1px;
-}
-
 /* The desktop base stylesheet disables native element dragging, including
    labels inside draggable rows. Only opt in approved sources in this library. */
 .skill-library [data-skill-drag-source='true'],
