@@ -31,11 +31,11 @@ export function TreeRow({ label, title = label, icon: Icon, depth = 0, selected,
       </button>}
       <button type="button" onClick={onActivate} aria-current={selected || undefined}
         aria-expanded={onExpand ? undefined : expanded} title={title}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1 text-left text-[var(--msg-assistant-text)]">
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1 text-left leading-5 text-[var(--msg-assistant-text)]">
         {!onExpand && caret}
         <Icon size={13} className="shrink-0 text-[var(--settings-theme-icon)]" aria-hidden />
-        <span className={cn('min-w-0 flex-1 truncate text-13', mono && 'font-mono text-sm')}>{label}</span>
-        {trailing && <span className={cn('shrink-0', actions && 'group-focus-within:invisible group-hover:invisible')}>{trailing}</span>}
+        <span className={cn('min-w-0 flex-1 truncate', mono ? 'font-mono text-sm' : 'text-13', 'leading-5')}>{label}</span>
+        {trailing && <span className={cn('shrink-0', actions && 'group-hover:invisible')}>{trailing}</span>}
       </button>
       {actions}
     </div>
