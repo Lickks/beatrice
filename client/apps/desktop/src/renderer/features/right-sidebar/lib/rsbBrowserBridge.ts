@@ -495,7 +495,9 @@ async function handleTabOpRequest(
       // materialization attempt has finished (possibly via timeout).
       // userInitiated:false —— agent 自动化开的标签,不是用户点的:侧边栏该展开
       // 就展开,但 detached 子窗口不得抢走用户当前前台应用的焦点。
-      requestRightSidebarVisibility('open', { sessionId: req.sessionId, userInitiated: false });
+      requestRightSidebarVisibility('open', {
+        sessionId: req.sessionId, userInitiated: false, revealBrowserTab: true,
+      });
       result = { reqId, ok: true, tabId: newTab.id };
     } else if (req.op === 'focus') {
       // store.setActiveTab no-ops if the id is already active (returns void on
@@ -508,11 +510,13 @@ async function handleTabOpRequest(
         await setActiveTab(req.sessionId, req.tabId);
         // Same rationale as open: focus implies the user should see the tab —
         // but it's still the agent acting, so no OS-level focus steal.
-        requestRightSidebarVisibility('open', { sessionId: req.sessionId, userInitiated: false });
+        requestRightSidebarVisibility('open', {
+          sessionId: req.sessionId, userInitiated: false, revealBrowserTab: true,
+        });
         result = { reqId, ok: true, tabId: req.tabId };
       }
     } else if (req.op === 'ensure') {
-      // 直连动作(navigate / screenshot / pdf / console / act)的 detached 恢复
+      // 直连动作(navigate / screenshot / pdf / console / act)的页签恢复
       // 路径:把一个已存在的 web-browser tab 的 webview 在本 renderer 重新物化
       // 并 report 回 main 的 TabRegistry。与 focus 的区别:零用户可见副作用 ——
       // 不改 activeTab、不发 visibility 请求(agent 只是要继续操作这个 tab,

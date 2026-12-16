@@ -165,14 +165,20 @@ export async function getBrowserTabScope(sessionId: string, visibleSessionId: st
   const openSessionId = parentSessionId && (session.source === 'side-chat' || visibleAuxiliaryTab)
     ? parentSessionId
     : sessionId;
-  const owned = rows.filter((row) => row.kind === 'web-browser' &&
-    (browserTabAutomationSessionId(parseState(row.state)) ?? row.sessionId) === sessionId,
-  );
-  return {
-    openSessionId,
-    sessionByTabId: new Map(owned.map((row) => [row.id, row.sessionId])),
-    activeTabId: owned.find((row) => row.sessionId === openSessionId && row.isActive)?.id ?? null,
-  };
+  const tabsById = new Map<string, { sessionId: string; url: string; title: string }>();
+  let activeTabId: string | null = null;
+  for (const row of rows) {
+    if (row.kind !== 'web-browser') continue;
+    const state = parseState(row.state) as { url?: unknown; title?: unknown } | null;
+    if ((browserTabAutomationSessionId(state) ?? row.sessionId) !== sessionId) continue;
+    tabsById.set(row.id, {
+      sessionId: row.sessionId,
+      url: typeof state?.url === 'string' ? state.url : '',
+      title: typeof state?.title === 'string' ? state.title : '',
+    });
+    if (row.sessionId === openSessionId && row.isActive) activeTabId = row.id;
+  }
+  return { openSessionId, tabsById, activeTabId };
 }
 
 export function registerRightSidebarTabsIpc(): void {

@@ -20,7 +20,7 @@
 1. **遇到环境问题时查看状态**
    - `action: "status"` —— 浏览器是否可用、是否已启动;同时读结果里的 `data.backend` 认环境(见「两种浏览器模式」);不可用先看下面的「环境」。
    - 用户明确指定内置或外置浏览器时,模式不匹配就调用 `action: "setBackend", backend: "rsb-webview"`(内置)或 `"external"`(外置),成功后重新查询 `status`。`start` 只启动当前模式,不会切换模式;工具名 `beatrice_browser` 不代表内置浏览器。
-   - `action: "tabs"` —— 列已有标签页,**复用**已开的页而不是无脑开新页(否则一屏堆满窗口)。
+   - `action: "tabs"` —— 列出已有标签页。压缩后继续操作时，先用 `tabs` 找回原页，再对原 `targetId` 重新 `snapshot`。内置浏览器可以接回已保存的页签。
    - 怀疑环境异常时 `action: "doctor"` 自检。
 
 2. **用稳定的标签页句柄**

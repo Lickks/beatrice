@@ -19,8 +19,7 @@ import { useMacFullscreen } from '@/hooks/useMacFullscreen';
  *   - mount 后 invoke ready() 握手:main 的 ensureOpenForAutomation(agent tab-op
  *     先开窗)等这个信号才 dispatch。
  *   - 订阅 sidebarCommands 的 visibility 请求:本窗口内 rsbBrowserBridge 执行
- *     tab-op 后触发。'close'(agent 关掉最后一个 tab)→ 关窗;'open' → no-op
- *     (窗口本来就开着)。
+ *     tab-op 后触发。关闭最后一个页签时关窗；主窗正在查看发起会话时显示新打开的网页。
  *   - 订阅 main 命令推送(open-terminal:主窗终端快捷键转发)。
  *
  * 注:device-link 远程会话镜像是每个 renderer 进程一份,本窗口必须和主窗一样
@@ -39,7 +38,7 @@ import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLin
 import { onRequestRightSidebarVisibility } from '@/features/right-sidebar/lib/sidebarCommands';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
 import { mergeSidebarWindowBack } from '@/features/right-sidebar/lib/mergeSidebarWindowBack';
-import { pinSidebarWindowContext } from '@/features/right-sidebar/lib/sidebarWindowContextPin';
+import { pinSidebarWindowContext, revealSidebarBrowserContext } from '@/features/right-sidebar/lib/sidebarWindowContextPin';
 import { closeTab, getBucket, importTabSnapshot } from '@/features/right-sidebar/store';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
@@ -73,6 +72,7 @@ function WholeSidebarWindowLayout() {
   const isMac = window.electronAPI?.platform === 'darwin';
   const isFullscreen = useMacFullscreen();
   const [ctx, setCtx] = useState<RsbWindowContext | null>(null);
+  const mainContextRef = useRef<RsbWindowContext | null>(null);
 
   // mount:拉一次 context + 订阅跟随推送 + ready 握手。
   useEffect(() => {
@@ -80,11 +80,14 @@ function WholeSidebarWindowLayout() {
     void window.electronAPI.rightSidebarWindow
       .getContext()
       .then((initial) => {
-        // 订阅推送里可能先到更新 —— 已有值时不用 stale 的 getContext 结果覆盖
-        if (!cancelled) setCtx((prev) => prev ?? initial);
+        // A context push can arrive before the initial read completes.
+        if (cancelled || mainContextRef.current) return;
+        mainContextRef.current = initial;
+        setCtx(initial);
       })
       .catch((err) => log.warn('getContext failed', err));
     const offCtx = window.electronAPI.rightSidebarWindow.onContextChanged((next) => {
+      mainContextRef.current = next;
       // 同工作区内主窗切会话 → 钉住原 sessionId,本窗口的 tab / 文件浏览器不重建。
       setCtx((prev) => pinSidebarWindowContext(prev, next));
     });
@@ -108,20 +111,22 @@ function WholeSidebarWindowLayout() {
   const sessionIdRef = useRef<string | null>(sessionId);
   sessionIdRef.current = sessionId;
 
-  // agent tab-op 触发的可见性请求(本窗口内 rsbBrowserBridge 派发):
-  //  - 'close'(最后一个 tab 被关)且目标是当前会话 → 收起 = 关本窗口
-  //  - 'open' → no-op(窗口已开);异会话请求忽略(tab 已入库,切过去自然可见)
+  // Reveal an agent's tab for the chat currently open in main. Keep views
+  // pinned when an unrelated conversation opens a tab in the background.
   useEffect(() => {
     return onRequestRightSidebarVisibility((visibility, opts) => {
-      const target = opts.sessionId ?? sessionId;
-      if (!target || target !== sessionId) return;
-      if (visibility === 'close') {
+      const target = opts.sessionId ?? sessionIdRef.current;
+      if (!target) return;
+      if (visibility === 'open' && opts.revealBrowserTab) {
+        const main = mainContextRef.current;
+        setCtx((pinned) => revealSidebarBrowserContext(pinned, main, target));
+      } else if (visibility === 'close' && target === sessionIdRef.current) {
         void window.electronAPI.rightSidebarWindow.close().catch((err) => {
           log.warn('close via visibility request failed', err);
         });
       }
     });
-  }, [sessionId]);
+  }, []);
 
   // 主窗命令转发:
   // - open-terminal 快捷键:必须先 hydrate 再 add/focus,语义对齐 MainLayout。

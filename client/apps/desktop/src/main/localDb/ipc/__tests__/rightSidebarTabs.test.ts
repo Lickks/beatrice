@@ -131,17 +131,17 @@ describe('rightSidebarTabs IPC', () => {
     await invoke('local-db:right-sidebar-tabs:setActive', { sessionId: 's1', id: 'aux-tab' });
 
     expect(await getBrowserTabScope('s2', 'unrelated')).toEqual({
-      openSessionId: 's1', sessionByTabId: new Map([['aux-tab', 's1']]), activeTabId: 'aux-tab',
+      openSessionId: 's1', tabsById: new Map([['aux-tab', { sessionId: 's1', url: 'https://example.com', title: '' }]]), activeTabId: 'aux-tab',
     });
     expect(await getBrowserTabScope('s1', 's1')).toEqual({
-      openSessionId: 's1', sessionByTabId: new Map([['main-tab', 's1']]), activeTabId: null,
+      openSessionId: 's1', tabsById: new Map([['main-tab', { sessionId: 's1', url: 'https://example.com', title: '' }]]), activeTabId: null,
     });
     await db.update(sessions).set({ source: 'desktop' }).where(eq(sessions.id, 's2'));
     expect(await getBrowserTabScope('s2', 's2')).toEqual({
-      openSessionId: 's2', sessionByTabId: new Map([['aux-tab', 's1']]), activeTabId: null,
+      openSessionId: 's2', tabsById: new Map([['aux-tab', { sessionId: 's1', url: 'https://example.com', title: '' }]]), activeTabId: null,
     });
     expect(await getBrowserTabScope('s2', 's1')).toEqual({
-      openSessionId: 's1', sessionByTabId: new Map([['aux-tab', 's1']]), activeTabId: 'aux-tab',
+      openSessionId: 's1', tabsById: new Map([['aux-tab', { sessionId: 's1', url: 'https://example.com', title: '' }]]), activeTabId: 'aux-tab',
     });
     expect(await getBrowserTabScope('remote-s1', null)).toBeUndefined();
   });

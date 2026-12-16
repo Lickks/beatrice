@@ -31,3 +31,13 @@ export function pinSidebarWindowContext(
   if (!sameWorkspace(prev, next)) return next;
   return { ...next, sessionId: prev.sessionId };
 }
+
+/** Show the requesting conversation when it is also open in the main window. */
+export function revealSidebarBrowserContext(
+  pinned: RsbWindowContext | null,
+  main: RsbWindowContext | null,
+  sessionId: string,
+): RsbWindowContext | null {
+  if (pinned?.sessionId === sessionId) return pinned;
+  return main?.available && main.sessionId === sessionId ? main : pinned;
+}

@@ -128,7 +128,7 @@ describe('RsbWebviewBackend — auxiliary chat tabs', () => {
       getActiveSessionId: () => 'unrelated',
       getTabScope: async (sessionId) => ({
         openSessionId: sessionId === 'aux' ? 'host' : sessionId,
-        sessionByTabId: new Map(sessionId === 'aux' ? [['aux-tab', 'host']] : [['host-tab', 'host']]),
+        tabsById: new Map([[sessionId === 'aux' ? 'aux-tab' : 'host-tab', { sessionId: 'host', url: '', title: '' }]]),
         activeTabId: null,
       }),
       bridge: { getHostWebContents: () => null, logger: logger() },
@@ -153,6 +153,47 @@ describe('RsbWebviewBackend — auxiliary chat tabs', () => {
     expect((await backend.call({ ...aux, action: 'close', targetId: 'host-tab' })).ok).toBe(false);
     expect((await backend.call({ ...aux, action: 'focus', targetId: 'aux-tab' })).ok).toBe(true);
     expect(dispatchTabOpSpy.mock.calls[1][0]).toEqual({ op: 'focus', sessionId: 'host', tabId: 'aux-tab' });
+    await backend.dispose();
+  });
+});
+
+describe('RsbWebviewBackend — persisted browser tabs', () => {
+  it('lists and reconnects an owned embedded tab after its guest is released', async () => {
+    const wc = fakeWc();
+    const rows: TabRecord[] = [];
+    const guests = new Map<string, WebContents>();
+    const backend = new RsbWebviewBackend({
+      registry: fakeRegistry(rows, guests),
+      getActiveSessionId: () => 'another-chat',
+      getTabScope: async () => ({
+        openSessionId: 'chat',
+        tabsById: new Map([['old-tab', { sessionId: 'chat', url: 'https://example.com/original', title: 'Saved page' }]]),
+        activeTabId: 'old-tab',
+      }),
+      bridge: {
+        getHostWebContents: () => null,
+        ensureHost: async () => undefined,
+        isDetached: () => false,
+        logger: logger(),
+      },
+      logger: logger(),
+    });
+    dispatchTabOpSpy.mockImplementation(async (op) => {
+      expect(op).toEqual({ op: 'ensure', sessionId: 'chat', tabId: 'old-tab' });
+      rows.push({ tabId: 'old-tab', sessionId: 'chat', webContentsId: 2 });
+      guests.set('old-tab', wc);
+      return { reqId: 'ensure', ok: true, tabId: 'old-tab' };
+    });
+    const caller = { __mcpSessionId: 'chat' };
+    expect(await backend.call({ ...caller, action: 'tabs' })).toMatchObject({
+      ok: true, data: { tabs: [{ tabId: 'old-tab', targetId: 'old-tab', url: 'https://example.com/original', title: 'Saved page' }] },
+    });
+    expect(dispatchTabOpSpy).not.toHaveBeenCalled();
+    expect((await backend.call({ ...caller, action: 'navigate', targetId: 'foreign', url: 'https://example.com/' })).ok).toBe(false);
+    expect(dispatchTabOpSpy).not.toHaveBeenCalled();
+    expect((await backend.call({ ...caller, action: 'navigate', url: 'https://example.com/next' })).ok).toBe(true);
+    expect(wc.loadURLMock).toHaveBeenCalledWith('https://example.com/next');
+    expect(dispatchTabOpSpy).toHaveBeenCalledTimes(1);
     await backend.dispose();
   });
 });

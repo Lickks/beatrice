@@ -287,7 +287,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
       '【数字员工浏览网页】Team 的 beatrice_browser 在运行绑定的桌面上操作外置 Agent 专用浏览器。发起设备须在线且开启「浏览器」。用 call_tool 调用 browser 打开网页、点击、填表、读内容或截图；截图同时返回员工运行中的临时文件路径，可按需上传成 Team 附件。需要登录时可请用户先在 Agent 专用窗口登录。',
       '【数字员工】数字员工的 beatrice_host 调用回到运行绑定的桌面。同一发起人同一任务的正式工作流和小队交接可沿用原设备。同一员工的一次性自动续跑继续沿用原设备。该电脑须在线，员工能力和该电脑均须开启「本机命令执行」。员工以完全访问权限直接调用，员工开关默认开启，可用 employee_update 的 host_enabled 修改。host_upload / host_download 的 Server 路径以员工本次工位为基准、按员工身份读写。同一设备的 host_download 回传依次处理，可以和本机命令同时进行。',
-      '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。外置浏览器可在用户授权后将日常 Chrome 登录态复制到 Agent 专用窗口。',
+      '【三选一怎么选】纯命令行、文件和进程用 beatrice_host；原生窗口、应用和桌面截图用 beatrice_computer；网页结构、交互和登录态用 beatrice_browser。侧边栏内置浏览器和独立外置浏览器直连时都能访问用户电脑可达的内网 HTTP(S) 网站。辅助对话用内置浏览器打开的页签显示在主会话侧边栏。压缩后可用 tabs 找回内置浏览器的原页签，继续操作。外置浏览器可在用户授权后将日常 Chrome 登录态复制到 Agent 专用窗口。',
     ].join(' '),
   },
   {

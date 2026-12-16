@@ -56,7 +56,7 @@ interface BrowserActivity {
 
 interface BrowserTabScope {
   openSessionId: string;
-  sessionByTabId: ReadonlyMap<string, string>;
+  tabsById: ReadonlyMap<string, { sessionId: string; url: string; title: string }>;
   activeTabId: string | null;
 }
 
@@ -258,13 +258,13 @@ export class RsbWebviewBackend implements BrowserBackend {
     const scope = req[tabScope];
     if (!scope) return this.opts.registry.listBySession(sessionId);
     return this.opts.registry.listAll().filter(
-      (record) => scope.sessionByTabId.get(record.tabId) === record.sessionId,
+      (record) => scope.tabsById.get(record.tabId)?.sessionId === record.sessionId,
     );
   }
 
   private tabHostSessionId(req: ScopedRequest, sessionId: string, tabId: string): string | undefined {
     const scope = req[tabScope];
-    return scope ? scope.sessionByTabId.get(tabId) : sessionId;
+    return scope ? scope.tabsById.get(tabId)?.sessionId : sessionId;
   }
 
   async call(request: BackendRequest): Promise<BackendResult> {
@@ -484,7 +484,9 @@ export class RsbWebviewBackend implements BrowserBackend {
       ready: true,
       backend: 'rsb-webview',
       sessionId,
-      tabCount: sessionId ? this.listSessionTabs(req, sessionId).length : 0,
+      tabCount: sessionId
+        ? req[tabScope]?.tabsById.size ?? this.listSessionTabs(req, sessionId).length
+        : 0,
     });
   }
 
@@ -526,16 +528,20 @@ export class RsbWebviewBackend implements BrowserBackend {
       return actionFailed(req.action, 'no active RSB session');
     }
     const records = this.listSessionTabs(req, sessionId);
-    const tabs = records.map((record) => {
-      const wc = this.opts.registry.getWebContentsByTabId(record.tabId);
-      const meta = wc ? safeTabMeta(wc) : { url: '', title: '' };
+    const liveIds = new Set(records.map((record) => record.tabId));
+    const persisted = req[tabScope]?.tabsById;
+    const ids = persisted ? Array.from(persisted.keys()) : Array.from(liveIds);
+    const tabs = ids.map((tabId) => {
+      const wc = liveIds.has(tabId) ? this.opts.registry.getWebContentsByTabId(tabId) : null;
+      const live = wc ? safeTabMeta(wc) : undefined;
+      const saved = persisted?.get(tabId);
       return {
-        targetId: record.tabId,
-        suggestedTargetId: record.tabId,
-        tabId: record.tabId,
-        url: meta.url,
-        title: meta.title,
-        pinned: this.opts.registry.isPinned(record.tabId),
+        targetId: tabId,
+        suggestedTargetId: tabId,
+        tabId,
+        url: live?.url || saved?.url || '',
+        title: live?.title || saved?.title || '',
+        pinned: this.opts.registry.isPinned(tabId),
       };
     });
     return actionOk(req.action, { tabs });
@@ -1261,32 +1267,20 @@ export class RsbWebviewBackend implements BrowserBackend {
   }
 
   /**
-   * Target-id resolution for direct actions, detached-window aware.
-   *
-   * `extractTargetId` falls back to "most-recently-reported tab in the
-   * registry" for targetless requests — but when the detached sidebar window
-   * is closed the registry was pruned with it, so that fallback sees nothing
-   * and the action would die on 'targetId required' before the re-attach
-   * path ever runs. In that case dispatch a targetless 'ensure' op: the
-   * renderer hydrates the request session, picks its active (or last)
-   * web-browser tab from the persisted bucket, materializes it and acks with
-   * the tabId — which we adopt as the target.
+   * Use a saved tab when there is no live guest. Renderer-only sessions can
+   * still find their default tab in the renderer after the detached host reopens.
    */
   private async resolveDirectActionTarget(req: ScopedRequest): Promise<string | null> {
-    const explicit = this.extractTargetId(req);
-    if (explicit) return explicit;
+    const target = this.extractTargetId(req);
+    if (target) return target;
+    const scope = req[tabScope];
+    if (scope) return scope.activeTabId ?? Array.from(scope.tabsById.keys()).at(-1) ?? null;
     if (!this.opts.bridge.ensureHost || !this.opts.bridge.isDetached?.()) return null;
     const sessionId = this.resolveSessionId(req);
     if (!sessionId) return null;
-    const scope = req[tabScope];
-    const tabId = scope
-      ? scope.activeTabId ?? Array.from(scope.sessionByTabId.keys()).at(-1)
-      : undefined;
-    const hostSessionId = tabId ? this.tabHostSessionId(req, sessionId, tabId) : sessionId;
-    if ((scope && !tabId) || !hostSessionId) return null;
     try {
       const ensured = await dispatchTabOp(
-        { op: 'ensure', sessionId: hostSessionId, ...(tabId ? { tabId } : {}) },
+        { op: 'ensure', sessionId },
         this.opts.bridge,
         () => this.assertActive(),
       );
@@ -1302,32 +1296,16 @@ export class RsbWebviewBackend implements BrowserBackend {
   }
 
   /**
-   * Resolve a tab for a direct WebContents action (navigate / screenshot /
-   * pdf / console / act), detached-window aware. Mirrors the ensure/wait
-   * path `dispatchTabOp` already runs for open / focus / close:
-   *
-   *   1. `ensureHost` first — when the user prefers detached mode but has the
-   *      sidebar window closed, its `<webview>` guests were destroyed and the
-   *      TabRegistry pruned their records; without reopening the host there is
-   *      no renderer that could ever re-register the tab. No-op when embedded
-   *      or the window is already up.
-   *   2. Resolve; on miss — and ONLY in detached mode — dispatch an 'ensure'
-   *      tab-op so the renderer hydrates the request session and eagerly
-   *      re-materializes this tab's webview (report → registry), then
-   *      re-resolve with a bounded poll (`TAB_REATTACH_*`) as safety net.
-   *
-   * The poll is gated on `bridge.isDetached`: embedded mode's host is the
-   * always-alive main window, so a resolve miss there is genuinely stale
-   * (user closed the tab / cross-session access) and must fail fast — in
-   * production `ensureHost` is always wired (a no-op when embedded), so its
-   * presence alone can't justify waiting. In detached mode a genuinely stale
-   * tabId does pay the poll timeout before surfacing the same clear error —
-   * an accepted trade: automation favors eventual success over fast failure.
+   * Reconnect a saved tab if its guest was released. For renderer-only
+   * sessions, keep recovery scoped to the detached host, which can lose all
+   * live guests when its window closes.
    */
   private async resolveTabForDirectAction(
     req: BackendRequest,
     tabId: string,
   ): Promise<{ ok: true; wc: WebContents } | { ok: false; result: BrowserControlResult }> {
+    const scope = req[tabScope];
+    if (scope && !scope.tabsById.has(tabId)) return this.resolveTabInActiveSession(req, tabId);
     const ensureHost = this.opts.bridge.ensureHost;
     if (ensureHost) {
       try {
@@ -1344,33 +1322,26 @@ export class RsbWebviewBackend implements BrowserBackend {
       }
     }
     let resolved = this.resolveTabInActiveSession(req, tabId);
-    if (resolved.ok || !ensureHost || !this.opts.bridge.isDetached?.()) return resolved;
-    // Renderer-driven recovery. Passive polling alone is NOT enough: the
-    // reopened sidebar window only hydrates the main window's context session,
-    // so a cross-session agent tab would never re-register on its own. Ask
-    // the renderer to hydrate the REQUEST session and re-materialize this
-    // tab's webview ('ensure' op — report lands before the ack). A renderer
-    // `ok:false` means the tab is truly gone from the bucket — fail fast with
-    // the original clear error instead of burning the poll timeout.
+    if (resolved.ok) return resolved;
+    if (!scope && (!ensureHost || !this.opts.bridge.isDetached?.())) return resolved;
+
     const sessionId = this.resolveSessionId(req);
     const hostSessionId = sessionId ? this.tabHostSessionId(req, sessionId, tabId) : undefined;
-    if (hostSessionId) {
-      try {
-        const ensured = await dispatchTabOp(
-          { op: 'ensure', sessionId: hostSessionId, tabId },
-          this.opts.bridge,
-          () => this.assertActive(),
-        );
-        this.assertActive();
-        if (!ensured.ok) return resolved;
-      } catch (err) {
-        // Dispatch timeout / host teardown — the renderer may still be
-        // spawning; fall through to the bounded poll below.
-        this.opts.logger.warn('ensure tab-op failed before direct action', {
-          action: req.action,
-          err,
-        });
-      }
+    if (!hostSessionId) return resolved;
+    try {
+      const ensured = await dispatchTabOp(
+        { op: 'ensure', sessionId: hostSessionId, tabId },
+        this.opts.bridge,
+        () => this.assertActive(),
+      );
+      this.assertActive();
+      if (!ensured.ok) return resolved;
+    } catch (err) {
+      // The host may still register the guest after a dispatch timeout.
+      this.opts.logger.warn('ensure tab-op failed before direct action', {
+        action: req.action,
+        err,
+      });
     }
     resolved = this.resolveTabInActiveSession(req, tabId);
     if (resolved.ok) return resolved;

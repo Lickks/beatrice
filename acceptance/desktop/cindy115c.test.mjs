@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
+import { APP_CHECKOUT, WEEKLY, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fake, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
 /** lab 网关的 Claude 通道上能出字、能看图的另一个模型（deepseek-flash 不出字）。 */
@@ -524,6 +524,92 @@ for (const engine of ['Claude', 'Codex']) {
       });
     } finally {
       await site.close();
+    }
+  });
+}
+
+
+for (const engine of ['Claude', 'Codex']) {
+  test(acc.case('D-2360', `压缩后复用侧栏浏览器页签并显示新页面（${engine}）`), {
+    ...slow,
+    skip: !WEEKLY && '每周档',
+  }, async () => {
+    const token = `BROWSER-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+    const site = await serveHtml(`<title>浏览器压缩夹具</title><h1>${token}</h1>`);
+    const savedWindow = await page.evaluate(() => window.electronAPI.rightSidebarWindow.getState());
+    const listBrowserTabs = async (id) => {
+      const result = await page.evaluate(
+        (sessionId) => window.electronAPI.localDb.rightSidebarTabs.list({ sessionId }),
+        id,
+      );
+      return result.tabs.filter((tab) => tab.kind === 'web-browser');
+    };
+    try {
+      await page.evaluate(() => window.electronAPI.rightSidebarWindow.setDetached(false));
+      await withEmbeddedBrowser(async () => {
+        const id = await startSession(engine,
+          `${accName('browser-compact')}：只用两次 beatrice_browser 的 browser action=open，分别打开 `
+          + `${site.url}?page=first 和 ${site.url}?page=second。不要调用 snapshot、read 或其他工具读取这两页。只回复 OK。`);
+        await waitTurnDone(id);
+        const original = await listBrowserTabs(id);
+        assert.deepEqual(original.map((tab) => tab.state.url).sort(),
+          [`${site.url}?page=first`, `${site.url}?page=second`]);
+
+        let sidebar = page;
+        if (engine === 'Codex') {
+          const other = await startSession(engine, `${accName('browser-pin')}：只回复 OK，不调用工具。`);
+          await waitTurnDone(other);
+          const newWindow = page.context().waitForEvent('page');
+          await page.evaluate(() => window.electronAPI.rightSidebarWindow.setDetached(true));
+          sidebar = await newWindow;
+          await sidebar.waitForURL((url) => url.searchParams.get('sidebarWindow') === '1');
+          await go(page, `#/cc-agent/${id}`);
+          await page.waitForFunction(async (id) => (
+            await window.electronAPI.rightSidebarWindow.getContext()
+          )?.sessionId === id, id);
+        } else {
+          await collapseRightPanel(page);
+        }
+
+        await sendChatMessage(page, '/compact');
+        await stream().getByRole('separator', { name: '对话已压缩' }).filter({ hasText: '手动压缩' })
+          .waitFor({ timeout: 120_000 });
+        await waitSessionIdle(page, id);
+
+        // Simulate guest registration loss between turns while keeping the real sidebar rows.
+        await page.evaluate(async (ids) => {
+          for (const tabId of ids) await window.electronAPI.rsbBrowserBridge.release({ tabId });
+        }, original.map((tab) => tab.id));
+        const first = original.find((tab) => tab.state.url === `${site.url}?page=first`);
+        await sendChatMessage(page,
+          `先用浏览器工具 action=tabs 找到已有的 ${site.url}?page=first，然后用 action=snapshot 读取原页签 `
+          + `${first.id}。不要打开新页、切换模式或使用其他工具。只回复页面标题下方的暗号。`);
+        await stream().getByText(token, { exact: true }).last().waitFor({ timeout: 90_000 });
+        await waitTurnDone(id);
+        assert.deepEqual((await listBrowserTabs(id)).map((tab) => tab.id), original.map((tab) => tab.id));
+        if (engine === 'Claude') assert.ok((await rightPanelWidth(page)) < 1, '读取原页不展开侧栏');
+
+        await sendChatMessage(page,
+          `只调用一次 beatrice_browser 的 browser action=open 打开 ${site.url}?page=third，然后回复 OK。`);
+        await waitTurnDone(id);
+        const current = await listBrowserTabs(id);
+        assert.deepEqual(current.slice(0, 2).map((tab) => tab.id), original.map((tab) => tab.id));
+        assert.equal(current.length, 3);
+        assert.equal(current[2].state.url, `${site.url}?page=third`);
+        const strip = sidebar.getByTestId('right-sidebar-tab-strip');
+        await strip.waitFor({ state: 'visible', timeout: 15_000 });
+        await strip.locator('.right-sidebar-tab-sortable-row').nth(2).waitFor({ state: 'visible' });
+      });
+    } finally {
+      try {
+        await page.evaluate(async (saved) => {
+          const api = window.electronAPI.rightSidebarWindow;
+          await api.setDetached(saved.detached);
+          if (saved.detached && !saved.open) await api.close();
+        }, savedWindow);
+      } finally {
+        await site.close();
+      }
     }
   });
 }

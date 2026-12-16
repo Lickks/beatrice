@@ -483,7 +483,7 @@ describe('rsbBrowserBridge — initialization & teardown', () => {
         { kind: 'web-browser', state: { automationSessionId: 'aux' } },
       ]);
       expect(getBucket('aux').tabs).toEqual([]);
-      expect(onVisibility).toHaveBeenCalledWith('open', { sessionId: 's-A', userInitiated: false });
+      expect(onVisibility).toHaveBeenCalledWith('open', { sessionId: 's-A', userInitiated: false, revealBrowserTab: true });
     } finally {
       unsubscribe();
     }

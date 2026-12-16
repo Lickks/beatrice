@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { pinSidebarWindowContext } from '../sidebarWindowContextPin';
+import { pinSidebarWindowContext, revealSidebarBrowserContext } from '../sidebarWindowContextPin';
 
 const base = {
   sessionId: 's1',
@@ -34,5 +34,16 @@ describe('pinSidebarWindowContext', () => {
     expect(pinSidebarWindowContext(null, base)).toBe(base);
     expect(pinSidebarWindowContext(blank, base)).toBe(base);
     expect(pinSidebarWindowContext(base, blank)).toBe(blank);
+  });
+});
+
+describe('revealSidebarBrowserContext', () => {
+  it('shows a new browser tab for the chat open in main without following background chats', () => {
+    const currentMain = { ...base, sessionId: 's2' };
+    expect(pinSidebarWindowContext(base, currentMain).sessionId).toBe('s1');
+    expect(revealSidebarBrowserContext(base, currentMain, 's2')).toBe(currentMain);
+    expect(revealSidebarBrowserContext(base, currentMain, 's3')).toBe(base);
+    expect(revealSidebarBrowserContext(base, currentMain, 's1')).toBe(base);
+    expect(revealSidebarBrowserContext(base, null, 's2')).toBe(base);
   });
 });

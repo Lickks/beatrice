@@ -55,6 +55,8 @@ export type SidebarVisibilityRequest = 'open' | 'close';
 export interface SidebarVisibilityRequestOptions {
   sessionId?: string;
   animate?: boolean;
+  /** Show the browser tab in a detached sidebar when main is viewing its session. */
+  revealBrowserTab?: boolean;
   /**
    * 这次请求是不是用户当次手势直接要求的。缺省 true —— 既有调用点几乎全是
    * 用户手势(点链接 / 菜单 / 按钮),观感不变。
