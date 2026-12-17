@@ -125,6 +125,7 @@ for (const [engine, backend] of [['Claude', 'rsb-webview'], ['Codex', 'external'
           await fetch('/uploaded?' + query);
           const result = document.createElement('p');
           result.id = 'read';
+          result.textContent = '已读取';
           document.body.append(result);
         });
       </script>`, {
@@ -148,7 +149,8 @@ for (const [engine, backend] of [['Claude', 'rsb-webview'], ['Codex', 'external'
         search: 'beatrice_browser call_tool',
         input: { name: 'browser', args },
       });
-      const targetId = '{{recall:"(?:tabId|targetId)"\\s*:\\s*"([A-Za-z0-9_-]+)"}}';
+      const idField = backend === 'rsb-webview' ? 'tabId' : 'targetId';
+      const targetId = `{{recall:"${idField}"\\s*:\\s*"([A-Za-z0-9_-]+)"}}`;
       await sendChatMessage(page, fake(
         browser({ action: 'open', url: site.url }),
         browser({ action: 'upload', targetId, element: '#files', workspacePaths: [name] }),
