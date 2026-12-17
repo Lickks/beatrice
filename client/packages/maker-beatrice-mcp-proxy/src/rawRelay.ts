@@ -8,6 +8,7 @@
  * 对 Claude 来说,这个壳表现得和它直接 spawn 了用户的本机命令一模一样。
  */
 
+import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 
@@ -43,12 +44,20 @@ export async function runRawStdioRelay(deps: StreamForwardDeps, opts: RawStdioRe
   const stdin = opts.stdin ?? process.stdin;
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
-  const forward = opts.forward ?? ((op, line) => forwardMcpStream(deps, op, line));
+  const connection = { ...deps, connectionId: randomUUID() };
+  const forward = opts.forward ?? ((op, line) => forwardMcpStream(connection, op, line));
   const retryDelayMs = opts.retryDelayMs ?? RETRY_DELAY_MS;
-  let closed = false;
+  const opened = await forward('open');
+  if (!opened.ok) {
+    stderr.write(`[beatrice_mcp_proxy] open failed: ${opened.message}\n`);
+    // The desktop may have opened the stream just before the RPC timed out.
+    await forward('close').catch(() => {});
+    return 1;
+  }
 
+  let closed = false;
+  const rl = readline.createInterface({ input: stdin, terminal: false });
   const pushLoop = (async (): Promise<void> => {
-    const rl = readline.createInterface({ input: stdin, terminal: false });
     for await (const line of rl) {
       if (closed) break;
       const result = await forward('push', line);
@@ -65,6 +74,7 @@ export async function runRawStdioRelay(deps: StreamForwardDeps, opts: RawStdioRe
   const pullLoop = (async (): Promise<void> => {
     while (!closed) {
       const result = await forward('pull');
+      if (closed) break;
       if (!result.ok) {
         if (result.errorCode === 'STREAM_CLOSED') {
           closed = true;
@@ -82,8 +92,14 @@ export async function runRawStdioRelay(deps: StreamForwardDeps, opts: RawStdioRe
     }
   })();
 
-  await Promise.race([pushLoop, pullLoop]);
-  return closed ? 0 : 1;
+  try {
+    await Promise.race([pushLoop, pullLoop]);
+    return closed ? 0 : 1;
+  } finally {
+    closed = true;
+    rl.close();
+    await forward('close').catch(() => {});
+  }
 }
 
 export type { StreamForwardDeps };

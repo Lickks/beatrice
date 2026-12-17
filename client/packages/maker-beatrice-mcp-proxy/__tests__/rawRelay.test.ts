@@ -25,6 +25,7 @@ describe('runRawStdioRelay', () => {
   it('stdin 的每一行都原样 push 出去', async () => {
     const { stdin, stdout, stderr } = makeStdio();
     const pushed: Array<string | undefined> = [];
+    const lifecycle: string[] = [];
     const relay = runRawStdioRelay(
       { sockPath: '', sessionId: 's1', server: 'blender' },
       {
@@ -34,6 +35,10 @@ describe('runRawStdioRelay', () => {
         // pull 侧故意永远不 settle —— 这个用例只关心 push 循环, race 应该由
         // stdin 结束(push 循环自然跑完)驱动, 不该被 pull 提前抢跑。
         forward: async (op, line) => {
+          if (op === 'open' || op === 'close') {
+            lifecycle.push(op);
+            return { ok: true, op };
+          }
           if (op === 'push') {
             pushed.push(line);
             return { ok: true, op: 'push' };
@@ -45,6 +50,7 @@ describe('runRawStdioRelay', () => {
     stdin.end('{"a":1}\n{"b":2}\n');
     const code = await relay;
     expect(pushed).toEqual(['{"a":1}', '{"b":2}']);
+    expect(lifecycle).toEqual(['open', 'close']);
     // pull 从没结束过, closed 恒为 false —— 这是 push 侧先跑完的正常收尾。
     expect(code).toBe(1);
   });
@@ -60,6 +66,7 @@ describe('runRawStdioRelay', () => {
         stdout,
         stderr,
         forward: async (op) => {
+          if (op === 'open' || op === 'close') return { ok: true, op };
           if (op === 'push') return { ok: true, op: 'push' };
           const line = lines[i++];
           if (line === undefined) return { ok: false, errorCode: 'STREAM_CLOSED', message: 'done' };
@@ -67,7 +74,6 @@ describe('runRawStdioRelay', () => {
         },
       },
     );
-    stdin.end();
     const code = await relay;
     expect(readAll(stdout)).toBe('line-one\nline-two\n');
     expect(code).toBe(0);
@@ -83,6 +89,7 @@ describe('runRawStdioRelay', () => {
         stdout,
         stderr,
         forward: async (op) => {
+          if (op === 'open' || op === 'close') return { ok: true, op };
           if (op === 'push') return { ok: true, op: 'push' };
           pullCount += 1;
           if (pullCount >= 3) return { ok: false, errorCode: 'STREAM_CLOSED', message: 'done' };
@@ -90,7 +97,6 @@ describe('runRawStdioRelay', () => {
         },
       },
     );
-    stdin.end();
     const code = await relay;
     expect(pullCount).toBe(3);
     expect(readAll(stdout)).toBe('');
@@ -105,10 +111,11 @@ describe('runRawStdioRelay', () => {
         stdin,
         stdout,
         stderr,
-        forward: async () => ({ ok: false, errorCode: 'STREAM_CLOSED', message: '本机进程已退出' }),
+        forward: async (op) => op === 'open' || op === 'close'
+          ? { ok: true, op }
+          : { ok: false, errorCode: 'STREAM_CLOSED', message: '本机进程已退出' },
       },
     );
-    stdin.end();
     expect(await relay).toBe(0);
   });
 
@@ -122,6 +129,7 @@ describe('runRawStdioRelay', () => {
         stdout,
         stderr,
         forward: async (op, line) => {
+          if (op === 'open' || op === 'close') return { ok: true, op };
           if (op === 'push') {
             pushed.push(line);
             if (line === '{"first":true}') {
@@ -153,6 +161,7 @@ describe('runRawStdioRelay', () => {
         // push 侧同理不 settle —— stdin 故意不 end, 让 race 只由 pull 的
         // 最终 STREAM_CLOSED 驱动, 不被"空 stdin 秒收尾"的 push 循环抢跑。
         forward: async (op) => {
+          if (op === 'open' || op === 'close') return { ok: true, op };
           if (op === 'push') return new Promise<McpStreamResult>(() => undefined);
           attempts += 1;
           if (attempts < 3) return { ok: false, errorCode: 'HOST_NOT_READY', message: '暂时连不上' };

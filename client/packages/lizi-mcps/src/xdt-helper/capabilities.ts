@@ -52,6 +52,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'Codex 忙时，新添加的 MCP 等空闲后自动加载，期间可以继续对话。',
       '配置跟随本机账号，个人 AWB 与 SSH 项目均可用；数字员工使用各自配置或团队空间分配的 MCP，不继承个人外部工具。',
       '本机命令型 MCP 可以在个人会话中显示交互卡片。应用主动保存的草稿和筛选状态在重新打开同一张卡片时恢复。应用通过 cindy/composer-attachment 提供的文件可用卡片按钮、键盘或拖拽添加到当前会话输入框，由用户决定何时发送。',
+      '本机命令随会话连接启动和回收。会话重新建立连接时会启动该命令。',
       'HTTP 从 Server 直连，stdio 在用户本机执行；SSE 仅 Claude 可用，Codex 需使用服务提供的 Streamable HTTP 端点。',
       '保存后新建或重启会话使用新配置；codexMcpRefreshed=false 表示刷新已排队，当前任务结束后自动生效。',
     ].join('\n'),

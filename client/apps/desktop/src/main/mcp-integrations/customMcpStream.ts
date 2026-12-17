@@ -37,11 +37,14 @@ import { readAppServer } from '../mcp-apps/runtime.js';
 import { createAppServerProxy } from '../mcp-apps/serverProxy.js';
 
 import { createLogger } from '../logger.js';
+import { terminateWindowsMcpTree } from './localMcpProcess.js';
 
 const log = createLogger('mcp/customMcpStream');
 
 /** 内部长轮询等待上限:必须小于 daemon 那侧给 pull 的转发超时,才能优雅返回而不是被上游判超时。 */
 const PULL_WAIT_MS = Math.max(MCP_STREAM_PULL_TIMEOUT_MS - 5_000, 5_000);
+// A healthy relay renews the lease on every pull, even during a long tool call.
+const LEASE_MS = 3 * MCP_STREAM_PULL_TIMEOUT_MS;
 
 export interface CustomStdioMcpConfig {
   command: string;
@@ -70,20 +73,46 @@ interface StreamEntry {
   /** 把纯壳转来的一行交给另一端(子进程 stdin 或进程内 facade)。 */
   write(line: string): void;
   /** 会话结束时收掉另一端(杀子进程 / 关 facade)。 */
-  kill(): void;
+  kill(): Promise<void>;
   /** 子进程已经吐出、还没被 pull 走的行(FIFO)。纯壳是串行 pull 的,正常不会攒多条。 */
   pending: string[];
   /** 当前正等待"下一行"的 pull 请求,同一时刻至多一个。 */
   waiter: PendingPull | null;
   closed: boolean;
   closeReason: string;
+  lease?: NodeJS.Timeout;
 }
 
-/** key = `${sessionId}::${server}`。会话结束时按 sessionId 前缀清理。 */
-const entries = new Map<string, StreamEntry>();
+interface ActiveStream {
+  sessionId: string;
+  connectionId: string;
+  entry: StreamEntry;
+}
+
+const entries = new Map<string, ActiveStream>();
+const closingEntries = new Set<Promise<void>>();
+let shuttingDown = false;
 
 function entryKey(sessionId: string, server: string): string {
-  return `${sessionId}::${server}`;
+  return JSON.stringify([sessionId, server]);
+}
+
+function retire(key: string, active: ActiveStream, reason: string): Promise<void> {
+  if (entries.get(key) === active) entries.delete(key);
+  clearTimeout(active.entry.lease);
+  closeEntry(active.entry, reason);
+  const closing = active.entry.kill().catch(() => {});
+  closingEntries.add(closing);
+  void closing.finally(() => closingEntries.delete(closing));
+  return closing;
+}
+
+function renewLease(key: string, active: ActiveStream, leaseMs: number): void {
+  clearTimeout(active.entry.lease);
+  active.entry.lease = setTimeout(() => {
+    if (entries.get(key) === active) void retire(key, active, 'MCP relay disconnected');
+  }, leaseMs);
+  active.entry.lease.unref();
 }
 
 function resolveWaiter(entry: StreamEntry, line: string | null): void {
@@ -96,6 +125,7 @@ function resolveWaiter(entry: StreamEntry, line: string | null): void {
 function closeEntry(entry: StreamEntry, reason: string): void {
   if (entry.closed) return;
   entry.closed = true;
+  entry.pending.length = 0;
   entry.closeReason = reason;
   resolveWaiter(entry, null);
 }
@@ -104,13 +134,16 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
   const child = spawn(config.command, config.args ?? [], {
     env: { ...process.env, ...(config.env ?? {}) },
     stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   }) as ChildProcessWithoutNullStreams;
   const entry: StreamEntry = {
     write: (line) => {
       child.stdin.write(line + '\n');
     },
-    kill: () => {
-      child.kill();
+    kill: async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (process.platform === 'win32') await terminateWindowsMcpTree(child.pid);
+      if (child.exitCode === null && child.signalCode === null) child.kill();
     },
     pending: [],
     waiter: null,
@@ -120,6 +153,7 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
 
   const rl = readline.createInterface({ input: child.stdout });
   rl.on('line', (line) => {
+    if (entry.closed) return;
     if (entry.waiter) {
       resolveWaiter(entry, line);
     } else {
@@ -137,6 +171,11 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
     });
   });
 
+  child.stdin.on('error', (err) => {
+    if (entry.closed) return;
+    closeEntry(entry, err.message);
+    void entry.kill().catch(() => {});
+  });
   child.on('exit', (code, signal) => {
     if (!entry.closed) log.info('custom stdio mcp exited', { sessionId, server, code, signal });
     closeEntry(entry, `本机进程已退出(code=${code ?? 'null'}, signal=${signal ?? 'null'})`);
@@ -180,7 +219,7 @@ function appEntry(server: string, context: McpProviderContext): StreamEntry | nu
   if (!readAppServer(server)) return null;
   const entry: StreamEntry = {
     write: () => {},
-    kill: () => {},
+    kill: async () => {},
     pending: [],
     waiter: null,
     closed: false,
@@ -211,10 +250,7 @@ function appEntry(server: string, context: McpProviderContext): StreamEntry | nu
     closeEntry(entry, `MCP 连接失败: ${err instanceof Error ? err.message : String(err)}`);
   });
   entry.write = (line) => transport.receive(line);
-  entry.kill = () => {
-    closeEntry(entry, 'session closed');
-    void facade.close().catch(() => {});
-  };
+  entry.kill = () => facade.close();
   return entry;
 }
 
@@ -225,23 +261,6 @@ function appEntry(server: string, context: McpProviderContext): StreamEntry | nu
 export interface DesktopMcpStreamIdentity {
   agentKind: AgentKind;
   workingDir: string;
-}
-
-/** 取(或建)一个会话+server 对应的条目。找不到配置时返回 null。 */
-function ensureEntry(
-  sessionId: string,
-  server: string,
-  identity: DesktopMcpStreamIdentity,
-): StreamEntry | null {
-  const key = entryKey(sessionId, server);
-  const existing = entries.get(key);
-  if (existing) return existing;
-  const config = resolveStdioConfig(server);
-  if (!config) return null;
-  const entry =
-    appEntry(server, { ...identity, sessionId }) ?? spawnEntry(sessionId, server, config);
-  entries.set(key, entry);
-  return entry;
 }
 
 function failure(errorCode: Extract<McpStreamResult, { ok: false }>['errorCode'], message: string): McpStreamResult {
@@ -258,16 +277,37 @@ function failure(errorCode: Extract<McpStreamResult, { ok: false }>['errorCode']
 export async function handleDesktopMcpStream(
   params: McpStreamParams,
   identity: DesktopMcpStreamIdentity,
-  opts: { pullWaitMs?: number } = {},
+  opts: { pullWaitMs?: number; leaseMs?: number } = {},
 ): Promise<McpStreamResult> {
-  const { sessionId, server, op } = params;
-  const entry = ensureEntry(sessionId, server, identity);
-  if (!entry) {
-    return failure('HOST_NOT_READY', `本机未配置名为 "${server}" 的 MCP,或已被删除。`);
+  const { sessionId, server, connectionId, op } = params;
+  if (!connectionId) return failure('CALL_FAILED', '缺少本机 MCP 连接 ID');
+  const key = entryKey(sessionId, server);
+  let active = entries.get(key);
+
+  if (op === 'close') {
+    if (active?.connectionId === connectionId) await retire(key, active, 'MCP relay closed');
+    return { ok: true, op };
   }
+  if (shuttingDown) return failure('STREAM_CLOSED', '桌面正在退出');
+  if (op === 'open') {
+    if (active?.connectionId !== connectionId) {
+      const config = resolveStdioConfig(server);
+      if (!config) return failure('HOST_NOT_READY', `本机未配置名为 "${server}" 的 MCP，或已被删除。`);
+      if (active) void retire(key, active, 'MCP relay replaced');
+      const entry = appEntry(server, { ...identity, sessionId }) ?? spawnEntry(sessionId, server, config);
+      active = { sessionId, connectionId, entry };
+      entries.set(key, active);
+    }
+    if (!active.entry.closed) renewLease(key, active, opts.leaseMs ?? LEASE_MS);
+    return active.entry.closed ? failure('STREAM_CLOSED', active.entry.closeReason) : { ok: true, op };
+  }
+  if (active?.connectionId !== connectionId) return failure('STREAM_CLOSED', '本机 MCP 连接已关闭');
+  const { entry } = active;
   if (entry.closed) {
+    void retire(key, active, entry.closeReason);
     return failure('STREAM_CLOSED', entry.closeReason);
   }
+  renewLease(key, active, opts.leaseMs ?? LEASE_MS);
 
   if (op === 'push') {
     if (typeof params.line !== 'string') {
@@ -287,15 +327,16 @@ export async function handleDesktopMcpStream(
   }
   const pullWaitMs = opts.pullWaitMs ?? PULL_WAIT_MS;
   const line = await new Promise<string | null>((resolve) => {
-    entry.waiter = { resolve };
-    const timer = setTimeout(() => {
-      if (entry.waiter?.resolve === resolve) {
-        entry.waiter = null;
-        resolve(null);
-      }
-    }, pullWaitMs);
-    // 定时器不该独自撑着进程不退出(桌面主进程本来就有别的活要干)。
-    if (typeof timer.unref === 'function') timer.unref();
+    // A retried pull can reach Main before the previous request has timed out.
+    resolveWaiter(entry, null);
+    const timer = setTimeout(() => resolveWaiter(entry, null), pullWaitMs);
+    entry.waiter = {
+      resolve: (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+    };
+    timer.unref();
   });
   if (entry.closed) {
     return failure('STREAM_CLOSED', entry.closeReason);
@@ -303,16 +344,14 @@ export async function handleDesktopMcpStream(
   return { ok: true, op: 'pull', line };
 }
 
-/** 会话结束时收掉这个 session 名下所有真实子进程,不留孤儿。 */
 export function disposeCustomMcpStreamSession(sessionId: string): void {
-  const prefix = `${sessionId}::`;
-  for (const [key, entry] of entries) {
-    if (!key.startsWith(prefix)) continue;
-    entries.delete(key);
-    try {
-      entry.kill();
-    } catch {
-      /* best effort */
-    }
+  for (const [key, active] of entries) {
+    if (active.sessionId === sessionId) void retire(key, active, 'session closed');
   }
+}
+
+export async function shutdownCustomMcpStreams(): Promise<void> {
+  shuttingDown = true;
+  for (const [key, active] of entries) void retire(key, active, 'desktop quitting');
+  await Promise.allSettled(closingEntries);
 }

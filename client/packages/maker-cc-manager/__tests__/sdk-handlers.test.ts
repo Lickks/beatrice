@@ -22,7 +22,7 @@ import {
   type SdkQueryLike,
 } from '../src/session-registry.js';
 import { wireSdkHandlers, createAttachedNotify, MAX_NOTIFICATION_BACKLOG_BYTES } from '../src/sdk-handlers.js';
-import { NOTIFICATIONS, type QueryEventNotification } from '../src/protocol.js';
+import { NOTIFICATIONS, SERVER_METHODS, type QueryEventNotification } from '../src/protocol.js';
 
 interface Ctx {
   server: ManagerServer;
@@ -117,7 +117,7 @@ beforeEach(async () => {
   latestFactoryOptions = null;
   rewindCalls.length = 0;
   const socketPath = makeIpcPath();
-  const registry = new SessionRegistry({ sdkQueryFactory: buildFakeFactory(), bufferCapacity: 2 });
+  const registry = new SessionRegistry({ sdkQueryFactory: buildFakeFactory(), bufferCapacity: 2, ccMgrSocketPath: socketPath });
   const server = new ManagerServer({
     socketPath,
     managerVersion: 'test-0.0.0',
@@ -544,12 +544,28 @@ describe('sdk-handlers end-to-end', () => {
   });
 
   describe('mcpStream/call', () => {
-    it('rejects a request missing sessionId / server / op with a structured error', async () => {
-      expect(await ctx!.client.request('mcpStream/call', { sessionId: 's1', server: 'blender' })).toEqual({
+    it('rejects a request missing the connection ID with a structured error', async () => {
+      expect(await ctx!.client.request('mcpStream/call', { sessionId: 's1', server: 'blender', op: 'open' })).toEqual({
         ok: false,
         errorCode: 'HOST_NOT_READY',
         message: expect.stringContaining('missing'),
       });
+    });
+
+    it.each(['query/start', 'callback/attach'] as const)('forwards relay lifecycle through %s', async (attach) => {
+      const { client } = ctx!;
+      const received: unknown[] = [];
+      client.setRequestHandler(SERVER_METHODS.MCP_STREAM, async (params) => {
+        received.push(params);
+        return { ok: true };
+      });
+      await client.request(attach, { sessionId: 's1', cwd: '/tmp', model: 'm', env: {} });
+
+      const scope = { sessionId: 's1', server: 'custom_tool', connectionId: 'relay' };
+      for (const op of ['open', 'close']) {
+        await expect(client.request('mcpStream/call', { ...scope, op })).resolves.toEqual({ ok: true });
+      }
+      expect(received).toEqual([{ ...scope, op: 'open' }, { ...scope, op: 'close' }]);
     });
 
     // 本测试文件没有第二条"desktop"连接去 session/attach, 所以 forwardToDesktop
@@ -559,6 +575,7 @@ describe('sdk-handlers end-to-end', () => {
       const result = await ctx!.client.request('mcpStream/call', {
         sessionId: 's1',
         server: 'blender',
+        connectionId: 'relay',
         op: 'pull',
       });
       expect(result).toEqual({

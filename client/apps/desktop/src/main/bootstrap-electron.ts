@@ -4,6 +4,9 @@ import { disposeMacRegionRecording, recordMacRegion, stopMacRegionRecording } fr
 import { MAC_LOCAL_NETWORK_SETTINGS_URL } from '../shared/macLocalNetwork';
 import { hasActiveLegacyMigrationWorker, stopLegacyMigrationWorkers } from './awb/legacyConversationMigrationClient.js';
 import { registerAccessibilitySupportIpc } from './accessibility-support-ipc.js';
+import { shutdownCustomMcpStreams } from './mcp-integrations/customMcpStream.js';
+import { waitForWindowsMcpTrees } from './mcp-integrations/localMcpProcess.js';
+import { shutdownMcpApps } from './mcp-apps/runtime.js';
 import { mcpAppSchemePrivilege, registerMcpAppProtocol } from './mcp-apps/sandboxProtocol.js';
 import {
   installWindowFullscreenStateBroadcast,
@@ -8090,6 +8093,10 @@ onQuit(
 //  recovery 兜底, 详见 localDb/index.ts 文件头 ADR-FE7 修订说明。)
 onQuit('mac-region-recording', disposeMacRegionRecording, 'sync');
 onQuit('shutdown-maker', shutdownMaker, 'async');
+onQuit('local-mcp-processes', async () => {
+  await Promise.allSettled([shutdownCustomMcpStreams(), shutdownMcpApps()]);
+  await waitForWindowsMcpTrees();
+}, 'async');
 onQuit('review-artifact-snapshots', cleanupActiveReviewArtifactSnapshots, 'async');
 onQuit('orca-idle-watcher', () => stopOrcaIdleWatcher(), 'sync');
 onQuit('im', () => stopImConnection('quit'), 'async');

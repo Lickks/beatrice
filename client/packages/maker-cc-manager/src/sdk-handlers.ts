@@ -631,18 +631,19 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     const p = (params ?? {}) as Partial<McpStreamParams>;
     const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
     const mcpServer = typeof p.server === 'string' ? p.server : '';
-    const op = p.op === 'push' || p.op === 'pull' ? p.op : null;
-    if (!sessionId || !mcpServer || !op) {
+    const connectionId = typeof p.connectionId === 'string' ? p.connectionId : '';
+    const op = p.op === 'open' || p.op === 'push' || p.op === 'pull' || p.op === 'close' ? p.op : null;
+    if (!sessionId || !mcpServer || !connectionId || !op) {
       return {
         ok: false,
         errorCode: 'HOST_NOT_READY',
-        message: 'mcpStream/call missing sessionId / server / op',
+        message: 'mcpStream/call missing sessionId / server / connectionId / op',
       };
     }
     return (await forwardToDesktop<McpStreamResult>(
       sessionId,
       SERVER_METHODS.MCP_STREAM,
-      { sessionId, server: mcpServer, op, ...(p.line !== undefined ? { line: p.line } : {}) } satisfies McpStreamParams,
+      { sessionId, server: mcpServer, connectionId, op, ...(p.line !== undefined ? { line: p.line } : {}) } satisfies McpStreamParams,
       mcpStreamDesktopTimeoutMs(op),
       'Beatrice 桌面端未连接到本会话,无法操作你配置的本机 MCP。',
     )) as McpStreamResult;

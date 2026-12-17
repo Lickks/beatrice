@@ -31,7 +31,7 @@ const D_ADD =
   '新增一个自定义 MCP 配置,与用户在设置页「自定义 MCP」里手动填表是同一份存储。' +
   '**transport=stdio 时 command 会在用户自己的电脑上被真实执行**(不是沙箱、不是远端)—— ' +
   '添加前必须先向用户确认命令内容,不要在未经用户确认的情况下擅自添加会执行任意本机命令的配置。' +
-  'transport=http/sse 是远程 MCP 服务,通过 url 访问。' +
+  '本机命令随会话连接启动和回收。transport=http/sse 是远程 MCP 服务,通过 url 访问。' +
   '保存结果返回 codexMcpRefreshed 和 note；false 表示 Codex 刷新已排队，等待 Codex 空闲后生效，期间可以继续对话。SSE 仅 Claude 可用，Codex 不支持。' +
   '错误码:`ALREADY_EXISTS` = id 已被占用(换个 id,或用 update_custom_mcp 改现有配置);' +
   '`INVALID_PARAMS` = 配置没通过校验,message 里有具体原因,按提示修正后重试。';

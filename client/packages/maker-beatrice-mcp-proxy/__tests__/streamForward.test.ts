@@ -81,14 +81,14 @@ describe.skipIf(!hasUnixSockets)('forwardMcpStream unix socket', () => {
     });
 
     const result = await forwardMcpStream(
-      { sockPath: sock, sessionId: 's-1', server: 'blender' },
+      { sockPath: sock, sessionId: 's-1', server: 'blender', connectionId: 'relay' },
       'push',
       '{"jsonrpc":"2.0","method":"initialize"}',
     );
 
     expect(result).toEqual({ ok: true, op: 'push' });
     expect(seen).toEqual([
-      { sessionId: 's-1', server: 'blender', op: 'push', line: '{"jsonrpc":"2.0","method":"initialize"}' },
+      { sessionId: 's-1', server: 'blender', connectionId: 'relay', op: 'push', line: '{"jsonrpc":"2.0","method":"initialize"}' },
     ]);
   });
 
@@ -100,7 +100,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpStream unix socket', () => {
       return { ok: true, op: 'pull', line: 'result-line' };
     });
 
-    const result = await forwardMcpStream({ sockPath: sock, sessionId: 's-1', server: 'blender' }, 'pull');
+    const result = await forwardMcpStream({ sockPath: sock, sessionId: 's-1', server: 'blender', connectionId: 'relay' }, 'pull');
 
     expect(result).toEqual({ ok: true, op: 'pull', line: 'result-line' });
     expect(seen[0]).not.toHaveProperty('line');
@@ -112,7 +112,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpStream unix socket', () => {
 
     const started = Date.now();
     const result = await forwardMcpStream(
-      { sockPath: sock, sessionId: 's-hang', server: 'blender' },
+      { sockPath: sock, sessionId: 's-hang', server: 'blender', connectionId: 'relay' },
       'pull',
       undefined,
       40,
@@ -127,7 +127,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpStream unix socket', () => {
 describe('forwardMcpStream', () => {
   it('daemon 不在时立刻返回 HOST_NOT_READY,不挂起', async () => {
     const result = await forwardMcpStream(
-      { sockPath: tmpSock('missing'), sessionId: 's-2', server: 'blender' },
+      { sockPath: tmpSock('missing'), sessionId: 's-2', server: 'blender', connectionId: 'relay' },
       'pull',
     );
 

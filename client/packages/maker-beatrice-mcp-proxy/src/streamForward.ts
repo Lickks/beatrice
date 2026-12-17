@@ -46,7 +46,7 @@ export interface StreamForwardDeps {
 
 /** 转一次 push 或 pull。结果原样回传,daemon 与本壳都不解释 line 的内容。 */
 export async function forwardMcpStream(
-  deps: StreamForwardDeps,
+  deps: StreamForwardDeps & { connectionId: string },
   op: McpStreamOp,
   line?: string,
   timeoutMs: number = mcpStreamForwardTimeoutMs(op),
@@ -69,6 +69,7 @@ export async function forwardMcpStream(
       {
         sessionId: deps.sessionId,
         server: deps.server,
+        connectionId: deps.connectionId,
         op,
         ...(line !== undefined ? { line } : {}),
       } satisfies McpStreamParams,

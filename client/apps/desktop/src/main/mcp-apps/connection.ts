@@ -21,6 +21,18 @@ type AppServerNotification = Notification;
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { MCP_APPS_EXTENSION } from './protocol.js';
 
+import { terminateWindowsMcpTree } from '../mcp-integrations/localMcpProcess.js';
+
+class LocalMcpTransport extends StdioClientTransport {
+  private closing?: Promise<void>;
+
+  override close(): Promise<void> {
+    // Terminate while the .cmd launcher still exists, before the SDK closes stdin.
+    this.closing ??= terminateWindowsMcpTree(this.pid).then(() => super.close());
+    return this.closing;
+  }
+}
+
 export type AppServerConfig =
   | { id: string; transport: 'http' | 'sse'; url: string; headers?: Record<string, string> }
   /** Local command MCP; Main spawns it on the user's computer. */
@@ -28,7 +40,7 @@ export type AppServerConfig =
 
 function createTransport(config: AppServerConfig) {
   if (config.transport === 'stdio') {
-    const transport = new StdioClientTransport({
+    const transport = new LocalMcpTransport({
       command: config.command,
       args: config.args,
       env: { ...process.env, ...config.env } as Record<string, string>,

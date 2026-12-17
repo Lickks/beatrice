@@ -25,9 +25,13 @@ export function appServerIds(): string[] {
   return [...configs.keys()];
 }
 export function resetAppServers(): void {
+  void shutdownMcpApps();
+}
+
+export async function shutdownMcpApps(): Promise<void> {
   configs.clear();
   clearMcpAppDocuments();
-  void host?.reset();
+  await host?.reset();
 }
 
 /** Keep the snapshot pending until the send or steer carrying it is accepted. */

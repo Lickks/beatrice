@@ -131,12 +131,13 @@ export const MIN_COMPATIBLE_PROTOCOL_VERSION = 5 as const;
 
 /**
  * cc-mgr bundle 版本号 — 手动 bump。
+ * 0.0.35 为本机 MCP 转发新增 open/close，按 connectionId 管理每次连接。
  *
  * 只在 cc-mgr 功能/协议有实质变化时递增。不随 SDK patch / esbuild 版本 /
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.34' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.35' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -945,19 +946,21 @@ export type McpProxyResult =
  * pull:纯壳长轮询式地问"子进程的 stdout 有新的一行吗",没有就等到超时——
  * 超时不算错误, 纯壳立刻重新 pull, 对上层看起来就是持续在线的推送。
  */
-export type McpStreamOp = 'push' | 'pull';
+export type McpStreamOp = 'open' | 'push' | 'pull' | 'close';
 
 export interface McpStreamParams {
   sessionId: string;
   /** 用户自定义本机 MCP 的 id。 */
   server: string;
+  /** One ID per relay lifetime, so an old close cannot affect a replacement. */
+  connectionId: string;
   op: McpStreamOp;
   /** push 专属:一整行 MCP JSON-RPC 消息(不含末尾换行符)。 */
   line?: string;
 }
 
 export type McpStreamResult =
-  | { ok: true; op: 'push' }
+  | { ok: true; op: 'open' | 'push' | 'close' }
   /** line === null 表示长轮询超时、没有新数据 —— 不是错误,调用方应立即重新 pull。 */
   | { ok: true; op: 'pull'; line: string | null }
   | {
@@ -986,11 +989,11 @@ export const MCP_STREAM_PUSH_FORWARD_TIMEOUT_MS = 15_000;
 export const MCP_STREAM_PULL_FORWARD_TIMEOUT_MS = 65_000;
 
 export function mcpStreamDesktopTimeoutMs(op: McpStreamOp): number {
-  return op === 'push' ? MCP_STREAM_PUSH_TIMEOUT_MS : MCP_STREAM_PULL_TIMEOUT_MS;
+  return op === 'pull' ? MCP_STREAM_PULL_TIMEOUT_MS : MCP_STREAM_PUSH_TIMEOUT_MS;
 }
 
 export function mcpStreamForwardTimeoutMs(op: McpStreamOp): number {
-  return op === 'push' ? MCP_STREAM_PUSH_FORWARD_TIMEOUT_MS : MCP_STREAM_PULL_FORWARD_TIMEOUT_MS;
+  return op === 'pull' ? MCP_STREAM_PULL_FORWARD_TIMEOUT_MS : MCP_STREAM_PUSH_FORWARD_TIMEOUT_MS;
 }
 
 export interface IssueSubmitParams {

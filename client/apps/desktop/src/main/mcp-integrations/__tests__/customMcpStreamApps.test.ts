@@ -42,11 +42,11 @@ const ID = { agentKind: 'codex', workingDir: 'awb://default' } as const;
 
 async function roundTrip(sessionId: string, message: object): Promise<Record<string, unknown>> {
   const push = await handleDesktopMcpStream(
-    { sessionId, server: 'shop', op: 'push', line: JSON.stringify(message) },
+    { sessionId, connectionId: 'relay', server: 'shop', op: 'push', line: JSON.stringify(message) },
     ID,
   );
   expect(push).toEqual({ ok: true, op: 'push' });
-  const pulled = await handleDesktopMcpStream({ sessionId, server: 'shop', op: 'pull' }, ID, {
+  const pulled = await handleDesktopMcpStream({ sessionId, connectionId: 'relay', server: 'shop', op: 'pull' }, ID, {
     pullWaitMs: 2_000,
   });
   if (!pulled.ok || pulled.op !== 'pull' || pulled.line === null) throw new Error('no line');
@@ -69,6 +69,7 @@ beforeEach(() => {
 
 describe('handleDesktopMcpStream — stdio custom MCP via the Apps facade', () => {
   it('answers MCP over the tunnel and binds the facade to this session', async () => {
+    await handleDesktopMcpStream({ sessionId: 's-apps', connectionId: 'relay', server: 'shop', op: 'open' }, ID);
     const init = await roundTrip('s-apps', {
       jsonrpc: '2.0',
       id: 1,
@@ -77,7 +78,7 @@ describe('handleDesktopMcpStream — stdio custom MCP via the Apps facade', () =
     });
     expect(init).toMatchObject({ id: 1, result: { serverInfo: { name: 'shop' } } });
     await handleDesktopMcpStream(
-      { sessionId: 's-apps', server: 'shop', op: 'push', line: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) },
+      { sessionId: 's-apps', connectionId: 'relay', server: 'shop', op: 'push', line: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) },
       ID,
     );
     const called = await roundTrip('s-apps', {
@@ -89,23 +90,24 @@ describe('handleDesktopMcpStream — stdio custom MCP via the Apps facade', () =
     expect(called).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: 'pong' }] } });
     expect(state.contexts).toEqual([{ agentKind: 'codex', workingDir: 'awb://default', sessionId: 's-apps' }]);
     expect(state.configs).toEqual([STDIO]);
-    disposeCustomMcpStreamSession('s-apps');
-    expect(await handleDesktopMcpStream({ sessionId: 's-apps', server: 'shop', op: 'pull' }, ID, { pullWaitMs: 10 }))
-      .toEqual({ ok: true, op: 'pull', line: null });
-    disposeCustomMcpStreamSession('s-apps');
+    const stream = { sessionId: 's-apps', connectionId: 'relay', server: 'shop' };
+    await expect(handleDesktopMcpStream({ ...stream, op: 'close' }, ID)).resolves.toEqual({ ok: true, op: 'close' });
+    await expect(handleDesktopMcpStream({ ...stream, op: 'pull' }, ID)).resolves
+      .toMatchObject({ ok: false, errorCode: 'STREAM_CLOSED' });
   });
 
   it('falls back to spawning the command directly when the Apps Host is unavailable', async () => {
     state.hostReady = false;
-    expect(await handleDesktopMcpStream({ sessionId: 's-raw', server: 'shop', op: 'push', line: 'ping' }, ID))
+    await handleDesktopMcpStream({ sessionId: 's-raw', connectionId: 'relay', server: 'shop', op: 'open' }, ID);
+    expect(await handleDesktopMcpStream({ sessionId: 's-raw', connectionId: 'relay', server: 'shop', op: 'push', line: 'ping' }, ID))
       .toEqual({ ok: true, op: 'push' });
-    expect(await handleDesktopMcpStream({ sessionId: 's-raw', server: 'shop', op: 'pull' }, ID, { pullWaitMs: 5_000 }))
+    expect(await handleDesktopMcpStream({ sessionId: 's-raw', connectionId: 'relay', server: 'shop', op: 'pull' }, ID, { pullWaitMs: 5_000 }))
       .toEqual({ ok: true, op: 'pull', line: 'echo:ping' });
     disposeCustomMcpStreamSession('s-raw');
   });
 
   it('does not tunnel MCPs that are not local commands (remote ones are reached by the Server)', async () => {
-    const result = await handleDesktopMcpStream({ sessionId: 's-gone', server: 'remote-http', op: 'pull' }, ID);
+    const result = await handleDesktopMcpStream({ sessionId: 's-gone', connectionId: 'relay', server: 'remote-http', op: 'open' }, ID);
     expect(result).toMatchObject({ ok: false, errorCode: 'HOST_NOT_READY' });
   });
 });
