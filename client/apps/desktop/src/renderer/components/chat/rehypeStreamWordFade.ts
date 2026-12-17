@@ -212,6 +212,12 @@ export function getOrCreateWordFadeState(cacheKey?: string): WordFadeState {
   return state;
 }
 
+/** Time until the last scheduled segment can safely lose its wrapper. */
+export function wordFadeCleanupDelayMs(state: WordFadeState): number {
+  const now = (state.timeline.nowFn ?? (() => performance.now()))();
+  return Math.max(0, state.timeline.nextSegmentStartAtMs + FADE_DURATION_MS - now);
+}
+
 export function releaseWordFadeState(cacheKey?: string): void {
   if (cacheKey) wordFadeStateCache.delete(cacheKey);
 }

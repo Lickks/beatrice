@@ -27,7 +27,7 @@ import { ChatLoadingImage } from './ChatLoadingImage';
 import { useImageLoadFailure } from './useImageLoadFailure';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { CHAT_CODE_CLASS, CHAT_CODE_SURFACE_CLASS, CHAT_ICON_BUTTON_CLASS } from './chatChrome';
-import { createElement, memo, useId, useCallback, useEffect, useRef, useState, useMemo, isValidElement, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react';
+import { createContext, createElement, memo, useContext, useId, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, isValidElement, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import { COMPUTER_CONTROL_SETTINGS_LINK } from '@cindy/maker-shared/desktop-settings-links';
 import { SettingsLinkChip } from './SettingsLinkChip';
@@ -55,6 +55,8 @@ import { FENCED_CODE_PROP, rehypeFencedCodeMarker } from './rehypeFencedCodeMark
 import {
   getOrCreateWordFadeState,
   releaseWordFadeState,
+  wordFadeCleanupDelayMs,
+  type WordFadeState,
 } from './rehypeStreamWordFade';
 import { repairStreamingMarkdown, findUnterminatedFenceBody } from './repairStreamingMarkdown';
 import { StreamingMarkdownChunk } from './StreamingMarkdownChunk';
@@ -199,17 +201,28 @@ function isMermaidCodeChild(child: ReactNode): boolean {
   return /\b(language-)?mermaid\b/.test(className);
 }
 
+const MarkdownStreamingContext = createContext(false);
+const TrailingFenceContext = createContext<string | null>(null);
+
+function StreamingMarkdownPre(props: ComponentProps<'pre'> & { node?: unknown }) {
+  const streaming = useContext(MarkdownStreamingContext);
+  return renderMarkdownPre(props, streaming);
+}
+
+function StreamingMermaidBlock({ raw }: { raw: string }) {
+  const unterminatedSource = useContext(TrailingFenceContext);
+  return <MarkdownMermaidBlock raw={raw} streaming unterminatedSource={unterminatedSource} />;
+}
+
 /**
  * ```diff / ```mermaid 围栏分派。流式信息由实例层传入(模块级 components
  * 对象拿不到 isStreaming):
  * - `streaming`: 流式消息,diff 只渲染前 DIFF_MAX_PREVIEW_ROWS 行
- * - `unterminatedFenceBody`: 文末未闭合围栏正文,mermaid 块命中它就先不渲染
  * 其余围栏仍走默认 CodeBlockPre。
  */
 function renderMarkdownPre(
   props: HTMLAttributes<HTMLPreElement> & { children?: ReactNode; node?: unknown },
   streaming: boolean,
-  unterminatedFenceBody: string | null,
 ): ReactNode {
   const { children, ...rest } = props;
   const firstChild = Array.isArray(children) ? children[0] : children;
@@ -219,13 +232,8 @@ function renderMarkdownPre(
     return <MarkdownDiffBlock raw={nodeToText(codeChildren)} streaming={streaming} />;
   }
   if (isMermaidCodeChild(firstChild)) {
-    return (
-      <MarkdownMermaidBlock
-        raw={nodeToText(codeChildren)}
-        streaming={streaming}
-        unterminatedSource={unterminatedFenceBody}
-      />
-    );
+    const raw = nodeToText(codeChildren);
+    return streaming ? <StreamingMermaidBlock raw={raw} /> : <MarkdownMermaidBlock raw={raw} />;
   }
   return <CodeBlockPre {...rest}>{children}</CodeBlockPre>;
 }
@@ -634,7 +642,7 @@ const baseComponents: Components = {
     // Intercept ```diff / ```mermaid fenced blocks before they fall through to
     // highlight.js — see renderMarkdownPre. Static rendering passes
     // streaming=false: the full fenced diff is virtualized by MarkdownDiffBlock.
-    return renderMarkdownPre({ ...props, children }, false, null);
+    return renderMarkdownPre({ ...props, children }, false);
   },
 
   // 表格独立横向滚动，展开和复制工具栏固定在表格上方。
@@ -907,18 +915,17 @@ function LightboxImage({
   src,
   alt,
   onZoom,
-  streaming = false,
   missingRichImageAction,
   ...props
 }: {
   src?: string;
   alt?: string;
   onZoom: (src: string) => void;
-  streaming?: boolean;
   missingRichImageAction?: ReactNode;
   [key: string]: unknown;
 }) {
   const { t } = useTranslation();
+  const streaming = useContext(MarkdownStreamingContext);
   const { status: imageStatus, onError, canRetry, retry } = useImageLoadFailure(src, streaming);
   // Right-click → custom popover menu. We track cursor pos so a 0×0 virtual
   // trigger can anchor the Radix DropdownMenu wherever the user clicked.
@@ -1575,7 +1582,7 @@ function MarkdownTargetLink({
   href,
   children,
   workingDir,
-  isStreaming,
+  isStreaming: streamingOverride,
   localFileRefs,
   setLightboxSrc,
   setTextLightboxFile,
@@ -1590,7 +1597,7 @@ function MarkdownTargetLink({
   href?: string;
   children: ReactNode;
   workingDir: string;
-  isStreaming: boolean;
+  isStreaming?: boolean;
   localFileRefs?: readonly KnownLocalFileRef[];
   setLightboxSrc: (src: string) => void;
   setTextLightboxFile: (file: TextPreviewFile | null) => void;
@@ -1610,6 +1617,8 @@ function MarkdownTargetLink({
   /** 当前会话 id;就位时外链 / html 文件左键弹"打开方式"菜单。 */
   sessionId?: string;
 }) {
+  const contextStreaming = useContext(MarkdownStreamingContext);
+  const isStreaming = streamingOverride ?? contextStreaming;
   const { t } = useTranslation();
   const openWith = useOpenWithMenu({ sessionId });
   // 文件点击激活的来源上下文:remote 时激活动作(lightbox / 文本预览 / 打开)
@@ -1795,7 +1804,6 @@ function InlineCodeWithTarget({
   text,
   children,
   workingDir,
-  isStreaming,
   props,
   setLightboxSrc,
   setTextLightboxFile,
@@ -1805,7 +1813,6 @@ function InlineCodeWithTarget({
   text: string;
   children: ReactNode;
   workingDir: string;
-  isStreaming: boolean;
   props: Record<string, unknown>;
   setLightboxSrc: (src: string) => void;
   setTextLightboxFile: (file: TextPreviewFile | null) => void;
@@ -1814,6 +1821,7 @@ function InlineCodeWithTarget({
   sessionId?: string;
 }) {
   // remote 时激活动作走远程分流(同 MarkdownTargetLink)。
+  const isStreaming = useContext(MarkdownStreamingContext);
   const fileCtx = useChatSessionFile();
   const sidebarTargetSessionId = useSidebarTargetSessionId(sessionId ?? fileCtx.sessionId);
   const initialTarget = useMemo(() => classifyInlineCodeTarget(text), [text]);
@@ -1858,6 +1866,49 @@ function InlineCodeWithTarget({
   );
 }
 
+// Give recent text the animation budget. A large block renders immediately
+// instead of mounting a wrapper and an animation for every word in the burst.
+const WORD_FADE_WINDOW_CHARS = 512;
+
+function hasMarkdownSelection(element: HTMLElement | null): boolean {
+  if (!element) return false;
+  const selection = element.ownerDocument.getSelection();
+  return !!selection && !selection.isCollapsed && selection.rangeCount > 0 &&
+    selection.getRangeAt(0).intersectsNode(element);
+}
+
+function useWordFadeCleanup(
+  state: WordFadeState | null,
+  isStreaming: boolean,
+  elementRef: RefObject<HTMLDivElement | null>,
+): boolean {
+  const [finished, setFinished] = useState<WordFadeState | null>(null);
+
+  useEffect(() => {
+    if (!state || isStreaming) {
+      setFinished(null);
+      return;
+    }
+
+    const tryFinish = () => {
+      if (hasMarkdownSelection(elementRef.current)) return;
+      document.removeEventListener('selectionchange', tryFinish);
+      setFinished(state);
+    };
+    const timer = window.setTimeout(() => {
+      document.addEventListener('selectionchange', tryFinish);
+      tryFinish();
+    }, wordFadeCleanupDelayMs(state));
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', tryFinish);
+    };
+  }, [elementRef, isStreaming, state]);
+
+  return !isStreaming && !!state && finished === state;
+}
+
 const MarkdownRendererBase = memo(function MarkdownRendererBase({
   workingDir,
   content,
@@ -1897,9 +1948,10 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   const hasStreamed = useRef(isStreaming);
   if (isStreaming) hasStreamed.current = true;
   const progressive = hasStreamed.current;
+  const markdownRef = useRef<HTMLDivElement>(null);
   // 流式逐词淡入（DESIGN.md §14.4）：消息级 state 跨 parse / remount 保留，
   // 各稳定 Markdown 分片只维护自己的内容匹配状态，但共享同一条连续时间线。
-  // 完成后保留原分片与淡入时间线；重新打开的历史消息直接用静态 Markdown。
+  // 完成后沿用同一批分片，让最后的动画播完再回收包装节点。
   // 用户开关(Settings → 外观 → 回复动效,默认开)与 reduced-motion 取 AND:
   // 系统级减弱动效永远优先,开关只在 motion 允许的前提下再做个人选择。
   const reducedMotion = useReducedMotion();
@@ -1909,6 +1961,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
     if (!streamFade) return null;
     return getOrCreateWordFadeState(streamFadeKey);
   }, [streamFade, streamFadeKey]);
+  const fadeFinished = useWordFadeCleanup(wordFadeState, isStreaming, markdownRef);
   useEffect(() => {
     if (!isStreaming) releaseWordFadeState(streamFadeKey);
   }, [isStreaming, streamFadeKey]);
@@ -1939,6 +1992,13 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         : [{ start: 0, content: renderedContent }],
     [emitSourceLines, progressive, renderedContent],
   );
+  const previousFadeEnd = useRef(renderedContent.length);
+  const preserveSelection = !!wordFadeState && hasMarkdownSelection(markdownRef.current);
+  const fadeEnd = preserveSelection ? previousFadeEnd.current : renderedContent.length;
+  const fadeStart = Math.max(0, fadeEnd - WORD_FADE_WINDOW_CHARS);
+  useLayoutEffect(() => {
+    previousFadeEnd.current = fadeEnd;
+  }, [fadeEnd]);
   // 流式围栏闭合状态:文末未闭合围栏的正文。mermaid 块命中它说明源码还没吐完,
   // 先保持源码占位,避免半张图反复 parse / render。用 throttledContent(和真正
   // 喂给 react-markdown 的内容同源;renderedContent 已被 repair 补过闭栏)。
@@ -1975,17 +2035,15 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       // renderer 整体替换成带 data-source-line 注入的版本。chat 调用方不传 prop
       // → 默认 false → 整段是 falsy 短路, components 对象与之前完全一致。
       ...(emitSourceLines ? makeSourceLineWrappers() : {}),
-      ...(renderCodeBlock || (isStreaming && !emitSourceLines)
+      ...(renderCodeBlock || (progressive && !emitSourceLines)
         ? {
             pre: (props: ComponentProps<'pre'> & { node?: unknown }) => {
               if (renderCodeBlock) {
                 const custom = fencedCodeBlock(props.children, renderCodeBlock);
                 if (custom) return custom;
               }
-              // 流式聊天正文:把 streaming 状态透传给 diff / mermaid 块;非流式
-              // 或 doc 行锚点模式保持 baseComponents.pre 的原有行为。
-              return isStreaming && !emitSourceLines
-                ? renderMarkdownPre(props, true, unterminatedFenceBody)
+              return progressive && !emitSourceLines
+                ? <StreamingMarkdownPre {...props} />
                 : (baseComponents.pre as (p: typeof props) => ReactNode)(props);
             },
           }
@@ -2017,7 +2075,6 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         delete (imageProps as Record<string, unknown>)[RAW_LOCAL_IMAGE_SRC_PROP];
         return (
           <LightboxImage
-            streaming={isStreaming}
             missingRichImageAction={missingRichImageAction}
             src={normalized ? rewriteToRemoteMediaOrigin(normalized, remoteMediaOrigin) : normalized}
             alt={alt}
@@ -2060,7 +2117,6 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
           <InlineCodeWithTarget
             text={text}
             workingDir={workingDir}
-            isStreaming={isStreaming}
             props={safeProps}
             setLightboxSrc={setLightboxSrc}
             setTextLightboxFile={setTextLightboxFile}
@@ -2143,7 +2199,6 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
           <MarkdownTargetLink
             href={targetHref}
             workingDir={workingDir}
-            isStreaming={isStreaming}
             localFileRefs={localFileRefs}
             setLightboxSrc={setLightboxSrc}
             setTextLightboxFile={setTextLightboxFile}
@@ -2162,7 +2217,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
     [
       workingDir,
       localFileRefs,
-      isStreaming,
+      progressive,
       emitSourceLines,
       currentSessionId,
       currentSessionTitle,
@@ -2173,7 +2228,6 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       renderUnavailableImage,
       missingRichImageAction,
       renderCodeBlock,
-      unterminatedFenceBody,
     ],
   );
 
@@ -2182,35 +2236,48 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
     : { source: renderedContent, remarkPlugins, rehypePlugins: REHYPE_PLUGINS };
 
   return (
-    <div className="msg-markdown select-text">
-      {progressive ? (
-        streamingChunks.map((chunk) => (
-          <StreamingMarkdownChunk
-            key={chunk.start}
-            sourceKey={String(chunk.start)}
-            content={chunk.content}
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={REHYPE_PLUGINS}
+    <div ref={markdownRef} className="msg-markdown select-text">
+      <MarkdownStreamingContext.Provider value={isStreaming}>
+        {progressive ? (
+          streamingChunks.map((chunk, index) => {
+            const animate =
+              !fadeFinished &&
+              chunk.start < fadeEnd &&
+              chunk.start + chunk.content.length > fadeStart &&
+              Math.min(chunk.content.length, fadeEnd - chunk.start) <= WORD_FADE_WINDOW_CHARS;
+            return (
+              <TrailingFenceContext.Provider
+                key={chunk.start}
+                value={index === streamingChunks.length - 1 ? unterminatedFenceBody : null}
+              >
+                <StreamingMarkdownChunk
+                  sourceKey={String(chunk.start)}
+                  content={chunk.content}
+                  remarkPlugins={remarkPlugins}
+                  rehypePlugins={REHYPE_PLUGINS}
+                  components={components}
+                  urlTransform={
+                    allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform
+                  }
+                  wordFadeState={animate ? wordFadeState : null}
+                  emitSourceLines={emitSourceLines}
+                  wholeDocument={streamingChunks.length === 1}
+                />
+              </TrailingFenceContext.Provider>
+            );
+          })
+        ) : (
+          <ReactMarkdown
+            remarkPlugins={staticContent.remarkPlugins}
+            rehypePlugins={staticContent.rehypePlugins}
             components={components}
-            urlTransform={
-              allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform
-            }
-            wordFadeState={wordFadeState}
-            emitSourceLines={emitSourceLines}
-            wholeDocument={streamingChunks.length === 1}
-          />
-        ))
-      ) : (
-        <ReactMarkdown
-          remarkPlugins={staticContent.remarkPlugins}
-          rehypePlugins={staticContent.rehypePlugins}
-          components={components}
-          urlTransform={allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform}
-          skipHtml
-        >
-          {staticContent.source}
-        </ReactMarkdown>
-      )}
+            urlTransform={allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform}
+            skipHtml
+          >
+            {staticContent.source}
+          </ReactMarkdown>
+        )}
+      </MarkdownStreamingContext.Provider>
       {lightboxSrc &&
         (isVideoMediaUrl(lightboxSrc) ? (
           <VideoLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
