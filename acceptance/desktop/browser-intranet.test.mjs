@@ -131,7 +131,11 @@ for (const [engine, backend] of [['Claude', 'rsb-webview'], ['Codex', 'external'
       await chooseEngine(page, engine);
       if (engine === 'Claude') await chooseModel(page, 'glm-5.3-flash');
       await choosePermission(page, '完全访问');
-      const browser = (args) => ({ tool: 'beatrice_browser__call_tool', input: { name: 'browser', args } });
+      const browser = (args) => ({
+        tool: 'mcp__beatrice_browser__call_tool',
+        search: 'beatrice_browser call_tool',
+        input: { name: 'browser', args },
+      });
       const targetId = '{{recall:"(?:tabId|targetId)"\\s*:\\s*"([A-Za-z0-9_-]+)"}}';
       await sendChatMessage(page, fake(
         browser({ action: 'open', url: site.url }),

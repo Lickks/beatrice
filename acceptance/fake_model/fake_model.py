@@ -186,11 +186,16 @@ def route_tool(name: str, args: dict, tools: list[str], body: Any) -> tuple[str,
         pass
     hay = "\n".join(strings(body))
     if TOOL_SEARCH in tools:
-        hit = re.search(rf"\bmcp__\w+?__{re.escape(name)}\b", hay)
-        if hit:
-            return TOOL_SEARCH, {"query": f"select:{hit.group(0)}", "max_results": 1}
+        exact = name if name.startswith("mcp__") else None
+        if exact is None:
+            hit = re.search(rf"\bmcp__\w+?__{re.escape(name)}\b", hay)
+            exact = hit.group(0) if hit else None
+        if exact and not _claude_searched(body, f"select:{exact}"):
+            return TOOL_SEARCH, {"query": f"select:{exact}", "max_results": 1}
         if not _claude_searched(body, name):
             return TOOL_SEARCH, {"query": name, "max_results": 5}
+    if name.startswith("mcp__"):
+        return pick_tool(name, tools), args
     try:
         return pick_tool(TEAM_CALL, tools), {"name": name, "args": args}
     except ValueError:
@@ -386,11 +391,12 @@ def responses_reply(step: dict | None, body: dict) -> dict:
         try:
             name, args = route_tool(step["tool"], step.get("input") or {}, names, body)
         except ValueError:
-            if "tool_search" not in names or _searched(body, step["tool"]):
+            query = step.get("search") or step["tool"]
+            if "tool_search" not in names or _searched(body, query):
                 raise
             # MCP 工具被延迟加载：先搜出来，下一次请求里它就在 tool_search_output 里了（这一步不算脚本里的一次回话）
             return {"type": "tool_search_call", "id": f"tsc_acc{secrets.token_hex(8)}", "call_id": call_id,
-                    "status": "completed", "execution": "client", "arguments": {"query": step["tool"], "limit": 8}}
+                    "status": "completed", "execution": "client", "arguments": {"query": query, "limit": 8}}
         tool = next((t for t in tools if _tool_name(t) == name), {})
         if tool.get("type") == "custom":
             # Codex apply_patch accepts raw patch text over Responses.
