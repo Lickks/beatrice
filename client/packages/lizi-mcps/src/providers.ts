@@ -150,6 +150,11 @@ export function createLiziMcpProviders(
             recipeFiles: baseDeps.recipeFiles
               ? () => baseDeps.recipeFiles!(resolveLiziMcpSessionContext(ctx).sessionId)
               : undefined,
+            uploadWorkspaceFiles: baseDeps.uploadWorkspaceFiles
+              ? (paths, dispatch, signal) => baseDeps.uploadWorkspaceFiles!(
+                paths, dispatch, signal, resolveLiziMcpSessionContext(ctx),
+              )
+              : undefined,
             getRuntime: () => {
               const inner = baseDeps.getRuntime();
               return {

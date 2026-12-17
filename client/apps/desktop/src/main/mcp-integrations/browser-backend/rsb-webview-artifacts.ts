@@ -84,7 +84,7 @@ export function artifactSessionRoot(rootDir: string, sessionId: string): string 
   return path.join(processArtifactRoot(rootDir), safeSegment(sessionId));
 }
 
-async function reclaimStaleProcessRoots(rootDir: string): Promise<void> {
+export async function reclaimStaleProcessRoots(rootDir: string): Promise<void> {
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(rootDir, { withFileTypes: true });

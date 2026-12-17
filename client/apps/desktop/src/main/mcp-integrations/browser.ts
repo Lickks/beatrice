@@ -22,8 +22,11 @@ import { createBrowserMcpServer, type BrowserMcpDeps } from '@cindy/mcps';
 
 import { createLogger } from '../logger.js';
 import { genericOAuthSecretIo } from '../secrets/providerSecretStore.js';
+import { assertBoundAwbFsContextCurrent, awbDownloadFileWithContext, captureBoundAwbFsContext } from '../awb/fsBridge.js';
+import { awbAttachmentWorkdir, isAwbBackedSession, resolveAwbBackedWorkdir } from '../../shared/awbProfile.js';
+import { BrowserWorkspaceUploads } from './browser-backend/workspace-upload.js';
 import { createRecipeFileBroker } from './browser-backend/rsb-webview-upload-policy.js';
-import { artifactSessionRoot } from './browser-backend/rsb-webview-artifacts.js';
+import { artifactSessionRoot, reclaimStaleProcessRoots } from './browser-backend/rsb-webview-artifacts.js';
 import { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
 import { raiseAgentBrowserWindow } from './raise-agent-browser-window.js';
 import { loadUserBrowserRecipes, type UserRecipesResult } from '../browser-recipes/loader.js';
@@ -78,6 +81,10 @@ import { compressInlineImage } from './inlineImageCompressor.js';
 export { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
 
 const logger = createLogger('mcp/beatrice_browser');
+const workspaceUploads = new BrowserWorkspaceUploads(error => {
+  logger.warn('could not remove browser upload files', { error });
+});
+const preparedWorkspaceUploadRoots = new Set<string>();
 
 /** 翻转前(≤2026-07-17)创建的受管 profile 目录名,仅用于就地改名自愈。 */
 const LEGACY_MANAGED_PROFILE = 'XDMaker';
@@ -482,8 +489,40 @@ export function getBrowserMcpDeps(): {
   saveUserRecipe(input: Parameters<typeof writeUserRecipe>[0]): Promise<WriteUserRecipeResult>;
   recipeSecrets: { read(key: string): string | null; write(key: string, value: string): boolean };
   recipeFiles: NonNullable<BrowserMcpDeps['recipeFiles']>;
+  uploadWorkspaceFiles: NonNullable<BrowserMcpDeps['uploadWorkspaceFiles']>;
 } {
   return {
+    uploadWorkspaceFiles: async (paths, dispatch, signal, session) => {
+      if (!session?.sessionId || !session.workingDir
+        || !isAwbBackedSession(session.workingDir, session.remoteHostId)) {
+        throw new Error('此调用没有已绑定的 Beatrice 工作区，请在当前个人工作区会话里重试');
+      }
+      const workdir = awbAttachmentWorkdir(session.workingDir, session.remoteHostId)
+        ?? resolveAwbBackedWorkdir(session.workingDir);
+      const context = captureBoundAwbFsContext();
+      const revision = backendController.getRevision();
+      const root = backendController.kind === 'external'
+        ? browserUploadDirectory : nodePath.join(app.getPath('temp'), 'cindy-browser-artifacts');
+      if (!preparedWorkspaceUploadRoots.has(root)) {
+        preparedWorkspaceUploadRoots.add(root);
+        await reclaimStaleProcessRoots(root).catch(error => {
+          logger.warn('could not remove stale browser upload files', { error });
+        });
+      }
+      return workspaceUploads.upload(
+        artifactSessionRoot(root, session.sessionId),
+        paths,
+        (source, onChunk) => awbDownloadFileWithContext(context, workdir, source, onChunk, signal, true),
+        staged => {
+          assertBoundAwbFsContextCurrent(context);
+          if (backendController.getRevision() !== revision) {
+            throw new Error('浏览器模式已切换，请重新确认目标页签后上传');
+          }
+          return dispatch(staged);
+        },
+        signal,
+      );
+    },
     recipeFiles: async (sessionId) => {
       const sessionRoots = sessionId ? await resolveSessionUploadRoots(sessionId) : [];
       const roots = sessionId ? [
@@ -729,5 +768,5 @@ export function disposeBrowserRuntime(): Promise<void> {
   // would otherwise boot services during quit). If it was used, stop is
   // idempotent and safe even when the active backend is the embedded webview.
   externalChromeBackend.beginQuiescence();
-  return externalBackend.dispose();
+  return externalBackend.dispose().finally(() => workspaceUploads.dispose());
 }

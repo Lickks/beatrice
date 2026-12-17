@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import logging
 import os
@@ -1409,12 +1410,15 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         request: Request,
         path: str = Query(...),
         workspace: str | None = Query(None),
+        no_symlinks: bool = Query(False),
         ctx: AuthContext = Depends(download_auth),
     ) -> Any:
         try:
             if not path or path in (".", "/"):
                 raise fsmod.FsError("path required", "fs_path_invalid")
             chat_root = getattr(request.state, "chat_files_root", None)
+            if no_symlinks and (not workspace or chat_root is not None):
+                raise fsmod.FsError("workspace required for a download without symlinks", "fs_path_invalid")
             if chat_root is not None:
                 from awb_node.team.chat_files import open_chat_file
 
@@ -1443,7 +1447,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 raise RpcError("workspace required with a workspace ticket", "auth_workspace_scope", 403)
             elif workspace:
                 root = router._workspace_root(ctx, {"workspace": workspace})
-                target = fsmod.resolve_under(root, path)
+                target = root / path if no_symlinks else fsmod.resolve_under(root, path)
                 if ctx.operator:
                     fsmod.assert_not_operator_state(target, ctx.operator.personal_root)
             else:
@@ -1459,11 +1463,18 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 operator.unix_uid if operator else None, operator.unix_gid if operator else None
             ):
                 try:
-                    fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+                    fd = (
+                        fsmod.open_workspace_download_no_symlinks(root, path) if no_symlinks
+                        else os.open(target, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+                    )
                 except FileNotFoundError as error:
                     raise fsmod.FsError("path not found", "fs_not_found") from error
                 except PermissionError as error:
                     raise RpcError("permission denied", "fs_permission_denied", 403) from error
+                except OSError as error:
+                    if no_symlinks and error.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise fsmod.FsError("download path contains a symlink or invalid directory", "fs_path_escape") from error
+                    raise
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 os.close(fd)

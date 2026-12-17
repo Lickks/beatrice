@@ -683,8 +683,9 @@ export class AwbHttpClient {
     path: string,
     range?: string | null,
     signal?: AbortSignal,
+    noSymlinks = false,
   ): Promise<Response> {
-    return this.downloadFrom('/fs/download', workspace, path, signal, range);
+    return this.downloadFrom('/fs/download', workspace, path, signal, range, noSymlinks);
   }
 
   /**
@@ -706,9 +707,11 @@ export class AwbHttpClient {
     path: string,
     signal?: AbortSignal,
     range?: string | null,
+    noSymlinks = false,
   ): Promise<Response> {
     return this.withNodeRefresh(async () => {
       const query = new URLSearchParams(workspace ? { workspace, path } : { path });
+      if (noSymlinks) query.set('no_symlinks', 'true');
       const res = await nodeRequestRaw(`${joinUrl(this.serverUrl, endpoint)}?${query}`, {
         headers: range ? { ...this.authHeaders(), Range: range } : this.authHeaders(),
         signal,

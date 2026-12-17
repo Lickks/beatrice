@@ -135,6 +135,20 @@ def resolve_under(
     return target
 
 
+def open_workspace_download_no_symlinks(root: Path, rel: str) -> int:
+    """Open a plain workspace-relative file as the active operator."""
+    parts = tuple(rel.split("/"))
+    if not _is_relative_safe(rel) or "\\" in rel or "\x00" in rel or any(part in ("", ".", "..") for part in parts):
+        raise FsError("expected a workspace-relative file path", "fs_path_invalid")
+    parent_fd, name = open_operator_parent(
+        Path(root.anchor), (*root.parts[1:], *parts), uid=None, gid=None, create=False
+    )
+    try:
+        return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
 def _resolved_rel_parts(root: Path, target: Path) -> tuple[str, ...]:
     """``target``（已由 ``resolve_under`` 解析并验过）相对 ``root`` 的分量。
 

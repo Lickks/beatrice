@@ -280,7 +280,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: 'beatrice_browser / beatrice_computer / beatrice_host 的调用落回用户本机执行, 与 beatrice_ssh 的方向相反。',
     detail: [
       'macOS 上少了辅助功能或屏幕录制权限时，让用户通过工具返回的设置链接完成授权。电脑被使用时，前台鼠标键盘操作会返回 USER_INPUT_ACTIVE。先选择驱动明确支持的后台操作，或待空闲后重新观察。工具返回 settings_link 时，把链接显示给用户，方便打开本机电脑操作设置。',
-      '【落回本机】beatrice_browser(浏览器自动化)、beatrice_computer(桌面 GUI 操作)、beatrice_host(在用户本机执行命令)这三类工具, 调用会从 Server 透传回用户正在用的那台桌面机器执行。所以它们看到的路径是用户本机的路径（例如 Windows 或 macOS）, 和你自己的工作区路径完全不通: 不要把 awb:// 或 Server 上的绝对路径当成它们的参数。唯一的例外是 beatrice_host 的 host_upload / host_download: 它们专门在用户本机和 Server 之间搬文件(二进制安全), hostPath 写本机路径, serverPath 写 Server 路径(绝对路径不限工作区, 你账号能读写的位置都行; 相对路径按当前工作区解析)。',
+      '【落回本机】beatrice_browser(浏览器自动化)、beatrice_computer(桌面 GUI 操作)、beatrice_host(在用户本机执行命令)这三类工具, 调用会从 Server 透传回用户正在用的那台桌面机器执行。所以它们看到的路径是用户本机的路径（例如 Windows 或 macOS）, 和你自己的工作区路径完全不通: 不要把 awb:// 或 Server 上的绝对路径当成它们的参数。给网页上传当前个人会话工作区里的文件，直接用 beatrice_browser 的 upload + workspacePaths（相对路径）。其他跨机器传文件用 beatrice_host 的 host_upload / host_download: 它们专门在用户本机和 Server 之间搬文件(二进制安全), hostPath 写本机路径, serverPath 写 Server 路径(绝对路径不限工作区, 你账号能读写的位置都行; 相对路径按当前工作区解析)。',
       '【读网页】用 beatrice_browser 的 browser 工具 action=read 获取网页可见正文，支持现有标签、单个 URL 或最多四个临时地址。',
       '【连续操作】页面和定位条件已知时，beatrice_browser 的 browser action=batch 可串联最多八步，在同一标签页打开、筛选和读取。失败时查看已完成步骤，再从当前页面继续。',
       '【网页操作与登录】直接使用 beatrice_browser 的 call_tool 调用 browser。可填写用户提供的密码、验证码、设备码，处理二维码、授权页面和表单提交。配方按需用 siteguide 查询，编写配方时用 recipeHelp。',

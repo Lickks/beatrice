@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   acc, after, app, before, chooseEngine, chooseModel, choosePermission, currentEngine,
-  deleteSession, detach, ensureFixtureProject, fake, openNewDraftForProject, sendChatMessage,
+  deleteSession, detach, ensureFixtureProject, fake, node, openNewDraftForProject, sendChatMessage,
   serveHtml, test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -103,3 +103,62 @@ test(acc.case('D-2295', '一次浏览器调用打开页面、筛选并读取结�
     }
   }
 });
+
+for (const [engine, backend] of [['Claude', 'rsb-webview'], ['Codex', 'external']]) {
+  test(acc.case('D-2361', `${engine} 把工作区原件选入网页后，由网页延迟读取`), async () => {
+    const suffix = randomUUID();
+    const name = `acc-upload-${suffix}.txt`;
+    const marker = `acc-uploaded-${randomUUID()}`;
+    const n = await node();
+    const originalBackend = await page.evaluate(() => window.electronAPI.browserBackend.getState());
+    const site = await serveHtml(`
+      <input id="files" type="file"><button id="submit" type="button">读取原件</button>
+      <script>
+        document.querySelector('#submit').addEventListener('click', async () => {
+          const file = document.querySelector('#files').files[0];
+          if (!file || file.name !== '${name}') return;
+          const result = document.createElement('p');
+          result.id = 'read';
+          result.textContent = await file.text();
+          document.body.append(result);
+        });
+      </script>`);
+    let sessionId;
+    try {
+      await n.must('fs_write', { workspace: project, path: name, content: marker });
+      await page.evaluate((kind) => window.electronAPI.browserBackend.setKind(kind), backend);
+      await openNewDraftForProject(page, project);
+      await chooseEngine(page, engine);
+      if (engine === 'Claude') await chooseModel(page, 'glm-5.3-flash');
+      await choosePermission(page, '完全访问');
+      const browser = (args) => ({ tool: 'beatrice_browser__call_tool', input: { name: 'browser', args } });
+      const targetId = '{{recall:"(?:tabId|targetId)"\\s*:\\s*"([A-Za-z0-9_-]+)"}}';
+      await sendChatMessage(page, fake(
+        browser({ action: 'open', url: site.url }),
+        browser({ action: 'upload', targetId, element: '#files', workspacePaths: [name] }),
+        browser({ action: 'act', targetId, request: { kind: 'evaluate', fn: "() => document.querySelector('#submit').click()" } }),
+        browser({ action: 'act', targetId, request: { kind: 'wait', selector: '#read' } }),
+        browser({ action: 'snapshot', targetId }),
+        browser({ action: 'close', targetId }),
+        { recall: 'acc-uploaded-[0-9a-f-]{36}' },
+      ));
+      await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+      sessionId = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+      await page.locator('.msg-stream-items > :not([data-message-placeholder])').last()
+        .getByText(marker, { exact: true }).waitFor({ timeout: 110_000 });
+      await waitSessionIdle(page, sessionId, 20_000);
+    } finally {
+      try {
+        if (sessionId) await deleteSession(page, sessionId);
+      } finally {
+        await Promise.all([
+          site.close(),
+          n.must('fs_delete', { workspace: project, path: name }),
+          page.evaluate((state) => state.isOverride
+            ? window.electronAPI.browserBackend.setKind(state.active)
+            : window.electronAPI.browserBackend.reset(), originalBackend),
+        ]);
+      }
+    }
+  });
+}

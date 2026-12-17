@@ -213,6 +213,28 @@ describe('createBrowserMcpServer', () => {
     } finally { await h.cleanup(); }
   });
 
+  it('sends only staged file paths to the exact browser tab', async () => {
+    const h = await makeHarness({
+      uploadWorkspaceFiles: async (paths, dispatch) => {
+        expect(paths).toEqual(['docs/report.txt']);
+        return dispatch(['/staged/report.txt']);
+      },
+    });
+    try {
+      const run = (args: Record<string, unknown>) => h.client.callTool({
+        name: 'call_tool', arguments: { name: 'browser', args },
+      });
+      const upload = { action: 'upload', workspacePaths: ['docs/report.txt'], inputRef: 'e1' };
+      expect((await run(upload)).isError).toBe(true);
+      expect((await run({ ...upload, targetId: 'tab', paths: ['/local/report.txt'] })).isError).toBe(true);
+      expect(h.calls).toEqual([]);
+      expect((await run({ ...upload, targetId: 'tab' })).isError).toBe(false);
+      expect(h.calls).toEqual([{
+        action: 'upload', targetId: 'tab', paths: ['/staged/report.txt'], inputRef: 'e1', requireExactTarget: true,
+      }]);
+    } finally { await h.cleanup(); }
+  });
+
   it.each(['throw', 'error'] as const)('preserves a successful upload when the subsequent snapshot fails (%s)', async (failure) => {
     let uploads = 0;
     const runtime: BrowserControlRuntime = { async call(req) {

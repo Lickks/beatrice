@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MAX_FILE_COUNT = 20;
-const MAX_FILE_BYTES = 100 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+export const MAX_FILE_COUNT = 20;
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
 
 const BLOCKED_FILE_NAMES = new Set([
   '.env',
@@ -23,11 +23,10 @@ function isInside(parent: string, child: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-function isBlockedFile(filePath: string): boolean {
-  const name = path.basename(filePath).toLowerCase();
-  const sensitiveDirectory = filePath
-    .split(/[\\/]+/)
-    .some((segment) => ['.git', '.ssh'].includes(segment.toLowerCase()));
+export function isBlockedFile(filePath: string): boolean {
+  const segments = filePath.toLowerCase().split(/[\\/]+/);
+  const name = segments.at(-1) ?? '';
+  const sensitiveDirectory = segments.some((segment) => segment === '.git' || segment === '.ssh');
   return BLOCKED_FILE_NAMES.has(name)
     || name.startsWith('.env.')
     || name.endsWith('.key')

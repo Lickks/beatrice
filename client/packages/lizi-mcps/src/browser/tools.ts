@@ -608,7 +608,7 @@ async function screenshotToolResult(
 function toRuntimeRequest(args: Record<string, unknown>): BrowserControlRequest {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
-    if (value !== undefined && key !== 'afterSnapshot') out[key] = value;
+    if (value !== undefined && key !== 'afterSnapshot' && key !== 'workspacePaths') out[key] = value;
   }
   return out as unknown as BrowserControlRequest;
 }
@@ -694,7 +694,12 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
     element: z.string().optional(),
     type: z.enum(['png', 'jpeg']).optional(),
     level: z.string().optional(),
-    paths: z.array(z.string()).optional(),
+    paths: z.array(z.string()).optional()
+      .describe('action=upload 使用的本机文件路径，须在浏览器允许的目录内'),
+    ...(deps.uploadWorkspaceFiles ? {
+      workspacePaths: z.array(z.string().min(1)).min(1).max(20).optional()
+        .describe('action=upload 使用的当前会话工作区相对路径，和 paths 二选一'),
+    } : { workspacePaths: z.never().optional() }),
     inputRef: z.string().optional(),
     query: elementQuery
       .optional()
@@ -897,6 +902,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       'batch 在同一标签页顺序执行最多 8 个已知步骤，任一步失败即停止。' +
       'recipeHelp 返回配方编写说明。' +
       '优先使用 snapshot 返回的 ref 执行 click/type/press,不要猜测 CSS selector。' +
+      (deps.uploadWorkspaceFiles ? '上传当前工作区文件用 action=upload、targetId、inputRef（或 query）和 workspacePaths。' : '') +
       'act/open/navigate/upload 可带 afterSnapshot:{}，一次返回动作结果和精简快照；可用 selector 限定区域。' +
       '注意:直接调用本工具时,wait/evaluate/saveResource 不是顶层 action(会报 INVALID_ARGS),它们只能作为 act 的 request.kind 子操作(配方 steps 里仅 wait/evaluate 是合法 DSL action,saveResource 在配方中同样不可用)。',
     rules: [deps.teamDesktop ? 'team-browser-workflow' : 'browser-workflow'],
@@ -908,6 +914,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         }
         if (args.action === 'batch') return await runBatch(args, signal);
         if (args.steps !== undefined) return errorResult(args.action, 'steps 仅用于 batch');
+        if (args.workspacePaths && (args.action !== 'upload' || args.paths !== undefined || !args.targetId)) {
+          return errorResult(args.action, 'workspacePaths 仅用于 upload，须指定 targetId，且不能和 paths 同时提供');
+        }
         if (args.afterSnapshot && (!['act', 'open', 'navigate', 'upload'].includes(args.action)
           || (args.action === 'act' && args.request?.kind === 'close'))) {
           return errorResult(args.action, 'afterSnapshot 仅用于 act（不含 close）、open、navigate、upload');
@@ -962,7 +971,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         const runtime = getRuntime(deps, () => {
           assertBatchActive?.();
           onRecipeDispatch?.();
-        }, Boolean(assertBatchActive));
+        }, Boolean(assertBatchActive || args.workspacePaths));
         // Block non-web schemes at the boundary: navigate/open to file:// /
         // chrome:// / data: would let the agent reach local files or browser
         // internals. Only the scheme is constrained — localhost/private HTTP
@@ -1385,6 +1394,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
             },
           } as BrowserControlRequest);
+        } else if (args.action === 'upload' && args.workspacePaths && deps.uploadWorkspaceFiles) {
+          const request = toRuntimeRequest(args);
+          result = await deps.uploadWorkspaceFiles(args.workspacePaths, paths => runtime.call({ ...request, paths }), signal);
         } else {
           result = await runtime.call(toRuntimeRequest(args));
         }

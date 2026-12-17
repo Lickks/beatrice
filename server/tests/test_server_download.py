@@ -480,6 +480,32 @@ class DownloadTests(unittest.TestCase):
         other = self._download(self.bob_token, "private/secret.bin")
         self.assertEqual(other.status_code, 404, other.text)
 
+    def test_browser_download_rejects_symlinks_inside_the_workspace(self) -> None:
+        workspace = self._rpc(self.alice_token, "workspace_get", {"name": "proj"})
+        root = Path(workspace.json()["result"]["path"])
+        self.assertEqual(self._upload(self.alice_token, "report.txt", b"outside worktree").status_code, 200)
+        self.assertEqual(self._upload(self.alice_token, "tree/notes.txt", b"original").status_code, 200)
+        (root / "tree" / "link.txt").symlink_to("../report.txt")
+        (root / "tree" / "parent").symlink_to("..", target_is_directory=True)
+        (root / "link-tree").symlink_to("tree", target_is_directory=True)
+
+        plain = self._download(self.alice_token, "tree/link.txt")
+        self.assertEqual(plain.status_code, 200, plain.text)
+        self.assertEqual(plain.content, b"outside worktree")
+
+        def browser_download(path):
+            return self.client.get(
+                "/fs/download", headers=self._headers(self.alice_token),
+                params={"workspace": "proj", "path": path, "no_symlinks": "true"},
+            )
+
+        good = browser_download("tree/notes.txt")
+        self.assertEqual(good.status_code, 200, good.text)
+        self.assertEqual(good.content, b"original")
+        for path in ("tree/link.txt", "tree/parent/report.txt", "link-tree/notes.txt", "tree/../report.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(browser_download(path).status_code, 400)
+
     def test_download_honors_range_for_streamed_media(self) -> None:
         # 桌面播放工作区视频时按 Range 分段取，拖进度条不用整段下完。
         self.assertEqual(self._upload(self.alice_token, "clip.mp4", b"0123456789").status_code, 200)

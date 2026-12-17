@@ -571,6 +571,13 @@ export interface BrowserMcpDeps {
   /** Team runs use the desktop's external Agent browser and its existing settings. */
   teamDesktop?: boolean;
   getRuntime(): BrowserControlRuntime;
+  /** Transfer current-workspace files and dispatch a native browser upload. */
+  uploadWorkspaceFiles?(
+    paths: string[],
+    dispatch: (paths: string[]) => Promise<BrowserControlResult>,
+    signal?: AbortSignal,
+    session?: LiziMcpSessionContext,
+  ): Promise<BrowserControlResult>;
   /** Increments when the host replaces the active backend. */
   getBackendRevision?(): number;
   /**
