@@ -488,6 +488,8 @@ class DownloadTests(unittest.TestCase):
         (root / "tree" / "link.txt").symlink_to("../report.txt")
         (root / "tree" / "parent").symlink_to("..", target_is_directory=True)
         (root / "link-tree").symlink_to("tree", target_is_directory=True)
+        # The node user can traverse this directory and read a known file, but cannot list it.
+        (root / "tree").chmod(0o311)
 
         plain = self._download(self.alice_token, "tree/link.txt")
         self.assertEqual(plain.status_code, 200, plain.text)
