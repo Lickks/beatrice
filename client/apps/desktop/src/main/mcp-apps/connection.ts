@@ -2,7 +2,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
   ToolListChangedNotificationSchema,
   ResourceListChangedNotificationSchema,
@@ -21,17 +20,7 @@ type AppServerNotification = Notification;
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { MCP_APPS_EXTENSION } from './protocol.js';
 
-import { terminateWindowsMcpTree } from '../mcp-integrations/localMcpProcess.js';
-
-class LocalMcpTransport extends StdioClientTransport {
-  private closing?: Promise<void>;
-
-  override close(): Promise<void> {
-    // Terminate while the .cmd launcher still exists, before the SDK closes stdin.
-    this.closing ??= terminateWindowsMcpTree(this.pid).then(() => super.close());
-    return this.closing;
-  }
-}
+import { LocalMcpTransport } from './localMcpTransport.js';
 
 export type AppServerConfig =
   | { id: string; transport: 'http' | 'sse'; url: string; headers?: Record<string, string> }
@@ -40,15 +29,7 @@ export type AppServerConfig =
 
 function createTransport(config: AppServerConfig) {
   if (config.transport === 'stdio') {
-    const transport = new LocalMcpTransport({
-      command: config.command,
-      args: config.args,
-      env: { ...process.env, ...config.env } as Record<string, string>,
-      stderr: 'pipe',
-    });
-    // stderr is the server's own debug log, not MCP traffic; drain it so the child never blocks.
-    transport.stderr?.on('data', () => {});
-    return transport;
+    return new LocalMcpTransport(config.command, config.args ?? [], config.env);
   }
   const requestInit = { headers: config.headers };
   const url = new URL(config.url);

@@ -19,13 +19,7 @@
  * 直接 spawn。远程(http/sse)MCP 在 AWB 下由 Server 直连,不走这条隧道。
  */
 
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
-
-// 和官方 MCP SDK 的 StdioClientTransport 一样用 cross-spawn:Windows 上用户照文档
-// 写的 `npx` / `pnpm` 其实是 .cmd 包装,裸 spawn 找不到(ENOENT)、写成 npx.cmd 又被
-// Node 拒绝(EINVAL),cross-spawn 按 PATHEXT 解析并经 cmd.exe 转义参数去起。
-import spawn from 'cross-spawn';
 
 import { MCP_STREAM_PULL_TIMEOUT_MS, type McpStreamParams, type McpStreamResult } from '@cindy/maker-cc-manager';
 import type { AgentKind, McpProviderContext } from '@cindy/maker-core';
@@ -37,7 +31,7 @@ import { readAppServer } from '../mcp-apps/runtime.js';
 import { createAppServerProxy } from '../mcp-apps/serverProxy.js';
 
 import { createLogger } from '../logger.js';
-import { terminateWindowsMcpTree } from './localMcpProcess.js';
+import { spawnLocalMcpProcess } from './localMcpProcess.js';
 
 const log = createLogger('mcp/customMcpStream');
 
@@ -131,20 +125,12 @@ function closeEntry(entry: StreamEntry, reason: string): void {
 }
 
 function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpConfig): StreamEntry {
-  const child = spawn(config.command, config.args ?? [], {
-    env: { ...process.env, ...(config.env ?? {}) },
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  }) as ChildProcessWithoutNullStreams;
+  const { child, terminate } = spawnLocalMcpProcess(config.command, config.args ?? [], { ...process.env, ...config.env });
   const entry: StreamEntry = {
     write: (line) => {
       child.stdin.write(line + '\n');
     },
-    kill: async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      if (process.platform === 'win32') await terminateWindowsMcpTree(child.pid);
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-    },
+    kill: terminate,
     pending: [],
     waiter: null,
     closed: false,
