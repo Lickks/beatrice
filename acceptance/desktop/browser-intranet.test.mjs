@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import {
   acc, after, app, before, chooseEngine, chooseModel, choosePermission, currentEngine,
@@ -111,18 +113,28 @@ for (const [engine, backend] of [['Claude', 'rsb-webview'], ['Codex', 'external'
     const marker = `acc-uploaded-${randomUUID()}`;
     const n = await node();
     const originalBackend = await page.evaluate(() => window.electronAPI.browserBackend.getState());
+    let readback;
+    const reads = new EventEmitter();
     const site = await serveHtml(`
       <input id="files" type="file"><button id="submit" type="button">读取原件</button>
       <script>
         document.querySelector('#submit').addEventListener('click', async () => {
           const file = document.querySelector('#files').files[0];
-          if (!file || file.name !== '${name}') return;
+          if (!file) return;
+          const query = new URLSearchParams({ name: file.name, content: await file.text() });
+          await fetch('/uploaded?' + query);
           const result = document.createElement('p');
           result.id = 'read';
-          result.textContent = await file.text();
           document.body.append(result);
         });
-      </script>`);
+      </script>`, {
+      onRequest(request) {
+        const url = new URL(request.url, 'http://localhost');
+        if (url.pathname !== '/uploaded') return;
+        readback = { name: url.searchParams.get('name'), content: url.searchParams.get('content') };
+        reads.emit('uploaded');
+      },
+    });
     let sessionId;
     try {
       await n.must('fs_write', { workspace: project, path: name, content: marker });
@@ -142,14 +154,13 @@ for (const [engine, backend] of [['Claude', 'rsb-webview'], ['Codex', 'external'
         browser({ action: 'upload', targetId, element: '#files', workspacePaths: [name] }),
         browser({ action: 'act', targetId, request: { kind: 'evaluate', fn: "() => document.querySelector('#submit').click()" } }),
         browser({ action: 'act', targetId, request: { kind: 'wait', selector: '#read' } }),
-        browser({ action: 'snapshot', targetId }),
         browser({ action: 'close', targetId }),
-        { recall: 'acc-uploaded-[0-9a-f-]{36}' },
+        { text: 'OK' },
       ));
       await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
       sessionId = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-      await page.locator('.msg-stream-items > :not([data-message-placeholder])').last()
-        .getByText(marker, { exact: true }).waitFor({ timeout: 110_000 });
+      if (!readback) await once(reads, 'uploaded', { signal: AbortSignal.timeout(90_000) });
+      assert.deepEqual(readback, { name, content: marker });
       await waitSessionIdle(page, sessionId, 20_000);
     } finally {
       try {

@@ -704,8 +704,9 @@ export function presetSaveDialog(filePath) {
 }
 
 /** 在 dev 实例所在的电脑启动一个回环 HTTP 服务，供浏览器工具读取测试页面。用完调 close()。 */
-export async function serveHtml(html) {
+export async function serveHtml(html, { onRequest } = {}) {
   const server = createServer((req, res) => {
+    onRequest?.(req);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
   });
