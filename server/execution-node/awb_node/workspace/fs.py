@@ -140,11 +140,16 @@ def open_workspace_download_no_symlinks(root: Path, rel: str) -> int:
     parts = tuple(rel.split("/"))
     if not _is_relative_safe(rel) or "\\" in rel or "\x00" in rel or any(part in ("", ".", "..") for part in parts):
         raise FsError("expected a workspace-relative file path", "fs_path_invalid")
-    parent_fd, name = open_operator_parent(
-        Path(root.anchor), (*root.parts[1:], *parts), uid=None, gid=None, create=False
-    )
+    # An operator may traverse service-owned parent directories without being
+    # allowed to list them. O_PATH keeps the usual search-permission semantics.
+    directory_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent_fd = os.open(root.anchor, directory_flags)
     try:
-        return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        for part in (*root.parts[1:], *parts[:-1]):
+            child_fd = os.open(part, directory_flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = child_fd
+        return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
     finally:
         os.close(parent_fd)
 
