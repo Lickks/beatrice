@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
 
@@ -92,13 +93,19 @@ def infer_catalog_engine(catalog: Any) -> str | None:
     return engine if engine in VALID_ENGINES else None
 
 
+@dataclass(frozen=True)
+class CatalogSource:
+    node_id: str
+    engine_version: str | None = None
+
+
 class ModelCatalogSnapshotManager:
     """Persist last-success catalogs per auth mode; never serve the other mode."""
 
     def __init__(
         self,
         store: SnapshotStore,
-        fetch_catalog: Callable[[], tuple[Any, str]],
+        fetch_catalog: Callable[[], tuple[Any, CatalogSource]],
         *,
         ttl_seconds: int = MODEL_CATALOG_SNAPSHOT_TTL_SECONDS,
         now: Callable[[], datetime] | None = None,
@@ -124,6 +131,12 @@ class ModelCatalogSnapshotManager:
         self._loading = False
         self._started_at: float | None = None
         self._idle = threading.Event()
+
+    def source(self, mode: str) -> CatalogSource | None:
+        snapshot = self._bucket(self._load_state(), mode, self.engine)
+        if node_id := snapshot.get("node_id"):
+            return CatalogSource(node_id, snapshot.get("engine_version"))
+        return None
 
     def get(self, *, refresh: bool = True) -> dict[str, Any]:
         mode = self._mode()
@@ -224,7 +237,7 @@ class ModelCatalogSnapshotManager:
     def _refresh_once(self) -> None:
         mode = self._mode()
         try:
-            catalog, node_id = self.fetch_catalog()
+            catalog, source = self.fetch_catalog()
             catalog = self._without_secrets(catalog)
             fetched_mode = infer_catalog_mode(catalog)
             # 缺失 engine 标注按"这就是我这个实例要的引擎"解释(与历史数据 /
@@ -295,7 +308,8 @@ class ModelCatalogSnapshotManager:
                     "auth_mode": fetched_mode,
                     "fetched_at": now.isoformat(timespec="seconds"),
                     "expires_at": (now + timedelta(seconds=self.ttl_seconds)).isoformat(timespec="seconds"),
-                    "node_id": node_id,
+                    "node_id": source.node_id,
+                    "engine_version": source.engine_version,
                     "stale": False,
                     "last_error": None,
                     "last_error_at": None,

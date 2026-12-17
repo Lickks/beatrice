@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
-from awb_cp.model_catalog import ModelCatalogSnapshotManager
+from awb_cp.model_catalog import CatalogSource, ModelCatalogSnapshotManager
 from test_control_plane import sqlite_control_store
 
 
@@ -21,7 +21,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
     def manager(self, fetch=None) -> ModelCatalogSnapshotManager:
         def default_fetch():
             self.calls += 1
-            return {"source": "gateway", "models": [{"id": "model-a"}]}, "node_a"
+            return {"source": "gateway", "models": [{"id": "model-a"}]}, CatalogSource("node_a")
 
         return ModelCatalogSnapshotManager(
             self.store,
@@ -73,7 +73,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         def slow_fetch():
             self.calls += 1
             time.sleep(0.05)
-            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "model-a"}]}, "node_a"
+            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "model-a"}]}, CatalogSource("node_a")
 
         manager = self.manager(slow_fetch)
         self.assertTrue(manager.refresh_background())
@@ -111,8 +111,8 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
                     "source": "anthropic",
                     "auth_mode": "claude_subscription",
                     "models": [{"id": "claude-sonnet-4-5"}],
-                }, "node_a"
-            return {"models": [{"id": "claude-sonnet-4-5"}]}, "node_a"
+                }, CatalogSource("node_a")
+            return {"models": [{"id": "claude-sonnet-4-5"}]}, CatalogSource("node_a")
 
         manager = ModelCatalogSnapshotManager(
             self.store,
@@ -148,7 +148,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
             "api_key": "secret",
             "source": "gateway",
             "auth_mode": "gateway",
-        }, "node_a"))
+        }, CatalogSource("node_a")))
         result = self._refresh(manager)
         self.assertNotIn("api_key", result["catalog"])
         self.assertNotIn("token", result["catalog"]["models"][0])
@@ -159,8 +159,8 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         def fetch():
             self.calls += 1
             if mode["value"] == "gateway":
-                return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "deepseek-v4-flash"}]}, "node_a"
-            return {"source": "anthropic", "auth_mode": "claude_subscription", "models": [{"id": "claude-sonnet-4-5"}]}, "node_a"
+                return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "deepseek-v4-flash"}]}, CatalogSource("node_a")
+            return {"source": "anthropic", "auth_mode": "claude_subscription", "models": [{"id": "claude-sonnet-4-5"}]}, CatalogSource("node_a")
 
         manager = ModelCatalogSnapshotManager(
             self.store,
@@ -216,14 +216,14 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
         claude_mgr = self._manager(
             lambda: (
                 {"source": "gateway", "auth_mode": "gateway", "engine": "claude", "models": [{"id": "claude-x"}]},
-                "node_a",
+                CatalogSource("node_a"),
             ),
             engine=ENGINE_CLAUDE,
         )
         codex_mgr = self._manager(
             lambda: (
                 {"source": "gateway", "auth_mode": "gateway", "engine": "codex", "models": [{"id": "codex-y"}]},
-                "node_a",
+                CatalogSource("node_a"),
             ),
             engine=ENGINE_CODEX,
         )
@@ -249,7 +249,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
         claude_mgr = self._manager(
             lambda: (
                 {"source": "gateway", "auth_mode": "gateway", "engine": "codex", "models": [{"id": "codex-y"}]},
-                "node_a",
+                CatalogSource("node_a"),
             ),
             engine=ENGINE_CLAUDE,
         )
@@ -264,7 +264,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
         # 向后兼容:engine 维度上线前写入的数据没有 "engine" 键,按本实例的引擎解释,
         # 不当成"取不到就退回 claude"的运行时兜底 —— codex 实例照样能正常收进自己的桶。
         codex_mgr = self._manager(
-            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "legacy-model"}]}, "node_a"),
+            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "legacy-model"}]}, CatalogSource("node_a")),
             engine=ENGINE_CODEX,
         )
         self._refresh(codex_mgr)
@@ -277,7 +277,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
         # engine kwarg 不传时行为与加入这个维度之前完全一致。
         manager = ModelCatalogSnapshotManager(
             self.store,
-            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "model-a"}]}, "node_a"),
+            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "model-a"}]}, CatalogSource("node_a")),
             ttl_seconds=300,
             now=lambda: self.now,
         )
@@ -324,13 +324,13 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
                     "engine": "claude",
                     "models": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
                 },
-                "n",
+                CatalogSource("n"),
             )
         )
         self._refresh(good)
 
     def _refresh_with(self, payload: dict) -> dict:
-        return self._refresh(self._manager(lambda: (payload, "n")))
+        return self._refresh(self._manager(lambda: (payload, CatalogSource("n"))))
 
     def test_gateway_unavailable_keeps_last_success_catalog(self) -> None:
         """网关不可达时目录保持上一次成功那份，并标 stale + 记原因。"""
@@ -381,7 +381,7 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
                     "engine": "claude",
                     "models": [{"id": "claude-sonnet-4-5"}, {"id": "claude-opus-4-1"}],
                 },
-                "n",
+                CatalogSource("n"),
             ),
             ttl_seconds=300,
             now=lambda: now,
@@ -398,7 +398,7 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
                     "engine": "claude",
                     "models": [{"id": "claude-sonnet-4-5"}],
                 },
-                "n",
+                CatalogSource("n"),
             ),
             ttl_seconds=300,
             now=lambda: now,
@@ -420,7 +420,7 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
                         "engine": "codex",
                         "models": [{"id": i} for i in ids],
                     },
-                    "n",
+                    CatalogSource("n"),
                 ),
                 ttl_seconds=300,
                 now=lambda: self.now,
@@ -466,14 +466,14 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
                     "auth_mode": "gateway",
                     "engine": "claude",
                     "models": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
-                }, "n"
+                }, CatalogSource("n")
             return {
                 "source": "unavailable",
                 "auth_mode": "gateway",
                 "engine": "claude",
                 "error": "connection refused",
                 "models": [],
-            }, "n"
+            }, CatalogSource("n")
 
         mgr = ModelCatalogSnapshotManager(
             store,

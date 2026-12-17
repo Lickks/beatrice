@@ -17,6 +17,7 @@ from typing import Any
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_cp.model_catalog import (
     MODEL_CATALOG_SNAPSHOT_KEY_PREFIX,
+    CatalogSource,
     ModelCatalogSnapshotManager,
 )
 from test_control_plane import sqlite_control_store
@@ -39,10 +40,10 @@ class _KeyedStore:
         self.store.set_platform_setting(key, value, updated_by=updated_by)
 
 
-def _catalog(engine: str, model_id: str) -> tuple[dict, str]:
+def _catalog(engine: str, model_id: str) -> tuple[dict, CatalogSource]:
     return (
         {"source": "gateway", "auth_mode": "gateway", "engine": engine, "models": [{"id": model_id}]},
-        "node_a",
+        CatalogSource("node_a"),
     )
 
 

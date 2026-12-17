@@ -356,6 +356,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
     from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, VALID_ENGINES
     from awb_cp.model_catalog import (
+        MODE_SUBSCRIPTION,
+        CatalogSource,
         ModelCatalogSnapshotManager,
         catalog_read_is_authoritative,
         infer_catalog_engine,
@@ -367,6 +369,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         content_type,
         json_etag,
         parse_single_range,
+        semver_key,
     )
     from awb_cp.node_upgrade import NodeUpgradeError, NodeUpgradeService
 
@@ -1075,7 +1078,49 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
         )
 
-    def _fetch_engine_model_catalog_snapshot(engine: str) -> tuple[Any, str]:
+    def _node_running_engine_versions(node_id: str) -> dict[str, Any]:
+        result = _node_admin_call(node_id, "engine_update_status", {}, timeout=15)
+        return dict(result.get("running_versions") or {})
+
+    def _codex_subscription_catalog_sources(
+        nodes: list[dict[str, Any]], failures: list[str],
+    ) -> list[CatalogSource]:
+        node_ids = [str(node["id"]) for node in nodes]
+        versions = {}
+        sources = []
+        for node_id, (running, error) in zip(node_ids, call_nodes(node_ids, _node_running_engine_versions)):
+            if error is not None:
+                failures.append(f"{node_id}: could not read Codex version: {error}")
+                continue
+            version = running.get(ENGINE_CODEX)
+            try:
+                versions[node_id] = semver_key(version)
+            except ClientReleaseError:
+                failures.append(f"{node_id}: invalid or unavailable Codex version ({version!r})")
+                continue
+            sources.append(CatalogSource(node_id, version))
+        if not versions:
+            return []
+
+        latest = max(versions.values())
+        previous = codex_model_catalog_snapshots.source(MODE_SUBSCRIPTION)
+        if (
+            previous is not None
+            and previous.engine_version is not None
+            and previous.node_id not in versions
+            and latest < semver_key(previous.engine_version)
+            and any(
+                node["id"] == previous.node_id and node["status"] != "disabled"
+                for node in service.list_nodes()
+            )
+        ):
+            failures.append(f"{previous.node_id}: no available Codex catalog source at version {previous.engine_version} or newer")
+            return []
+
+        # Codex model/list 随版本变化，同版本之间才允许切换目录来源。
+        return [source for source in sources if versions[source.node_id] == latest]
+
+    def _fetch_engine_model_catalog_snapshot(engine: str) -> tuple[Any, CatalogSource]:
         failures: list[str] = []
         nodes = _runtime_applied_model_nodes()
         if not nodes:
@@ -1084,8 +1129,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         params = {} if engine == ENGINE_CLAUDE else {"engine": engine}
         expected_mode = _catalog_mode_for(engine)
-        for node in nodes:
-            node_id = str(node.get("id") or "")
+        if engine == ENGINE_CODEX and expected_mode == MODE_SUBSCRIPTION:
+            sources = _codex_subscription_catalog_sources(nodes, failures)
+        else:
+            sources = [CatalogSource(str(node["id"])) for node in nodes]
+        for source in sources:
+            node_id = source.node_id
             try:
                 result = _node_admin_call(node_id, "model_catalog_refresh", params)
                 catalog = result.get("catalog", result) if isinstance(result, dict) else result
@@ -1094,17 +1143,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 continue
 
             if not catalog_read_is_authoritative(catalog):
-                source = (
+                catalog_source = (
                     str(catalog.get("source") or "unknown")
                     if isinstance(catalog, dict)
                     else "invalid"
                 )
                 reason = (
-                    str(catalog.get("error") or source)
+                    str(catalog.get("error") or catalog_source)
                     if isinstance(catalog, dict)
                     else "invalid catalog"
                 )
-                failures.append(f"{node_id}: degraded catalog ({source}): {reason}")
+                failures.append(f"{node_id}: degraded catalog ({catalog_source}): {reason}")
                 continue
 
             fetched_mode = infer_catalog_mode(catalog)
@@ -1122,7 +1171,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 )
                 continue
 
-            return catalog, node_id
+            return catalog, source
 
         engine_name = "codex " if engine == ENGINE_CODEX else ""
         raise ControlPlaneError(
@@ -1130,10 +1179,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             + (": " + "; ".join(failures) if failures else "")
         )
 
-    def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
+    def _fetch_model_catalog_snapshot() -> tuple[Any, CatalogSource]:
         return _fetch_engine_model_catalog_snapshot(ENGINE_CLAUDE)
 
-    def _fetch_codex_model_catalog_snapshot() -> tuple[Any, str]:
+    def _fetch_codex_model_catalog_snapshot() -> tuple[Any, CatalogSource]:
         return _fetch_engine_model_catalog_snapshot(ENGINE_CODEX)
 
     def _catalog_mode_for(engine: str) -> str:
@@ -1860,8 +1909,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _engine_node_versions(params: dict[str, Any]) -> dict[str, Any]:
         def probe(node_id: str) -> dict[str, Any]:
             try:
-                result = _node_admin_call(node_id, "engine_update_status", {}, timeout=15)
-                return dict(result.get("running_versions") or {})
+                return _node_running_engine_versions(node_id)
             except Exception as error:  # noqa: BLE001
                 return {"error": str(error)[:500]}
         node_ids = [str(node["id"]) for node in service.list_nodes_with_user_counts() if node.get("status") == "online"]

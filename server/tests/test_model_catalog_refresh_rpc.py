@@ -349,6 +349,95 @@ class ModelCatalogRefreshRpcTests(unittest.TestCase):
             self.assertEqual(settings["codex_catalog_meta"]["node_id"], expected_node_id)
             self.assertFalse(settings["codex_catalog_meta"]["stale"])
 
+    def test_codex_subscription_refresh_uses_latest_node_version(self) -> None:
+        store = sqlite_control_store()
+        new_url = ""
+        old_version = "0.99.0"
+        new_version = "0.100.0"
+        failure = None
+        catalog_nodes: list[str] = []
+
+        def urlopen(request, timeout=None):
+            body = json.loads(request.data)
+            is_new_node = request.full_url.startswith(new_url)
+            version = new_version if is_new_node else old_version
+            if body["method"] == "engine_update_status":
+                if (is_new_node and failure == "version") or (not is_new_node and failure == "old-version"):
+                    raise TimeoutError
+                return _NodeResponse({"result": {"running_versions": {"codex": version}}})
+            if body["params"].get("engine") != "codex":
+                return _NodeResponse(_catalog_result())
+            catalog_nodes.append(request.full_url)
+            if is_new_node and failure == "catalog":
+                raise TimeoutError
+            model = "new-codex-model" if version == "0.100.0" else "old-codex-model"
+            return _NodeResponse(_catalog_result(
+                model, source="chatgpt", auth_mode="claude_subscription", engine="codex",
+            ))
+
+        with self._app_client(store, urlopen) as (client, service):
+            service.update_runtime_settings({"codex_auth_mode": "claude_subscription"})
+            nodes = [
+                self._applied_node(service, store, "catalog-old-or-new-a"),
+                self._applied_node(service, store, "catalog-old-or-new-b"),
+            ]
+            older, newer = sorted(nodes, key=lambda node: node["id"])
+            new_url = newer["public_url"]
+            snapshots = client.app.state.codex_model_catalog_snapshots
+
+            def refresh():
+                catalog_nodes.clear()
+                response = client.post(
+                    "/rpc", headers={"Authorization": "Bearer admin-test"},
+                    json={"method": "admin_global_codex_model_catalog_refresh", "params": {}},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                snapshots.wait_for_idle(5)
+                snapshot = snapshots.get(refresh=False)
+                self.assertFalse(snapshot["catalog_meta"]["loading"])
+                return snapshot
+
+            # 先从旧节点取目录，再让新版节点接管，即使旧目录来源此刻读不到版本。
+            store.update_node(newer["id"], config_sync_status="pending")
+            self.assertEqual(refresh()["catalog_meta"]["node_id"], older["id"])
+            store.update_node(newer["id"], config_sync_status="applied")
+            failure = "old-version"
+            snapshot = refresh()
+            self.assertEqual(snapshot["catalog"]["models"], [{"id": "new-codex-model"}])
+            self.assertEqual(snapshot["catalog_meta"]["node_id"], newer["id"])
+            self.assertFalse(snapshot["catalog_meta"]["stale"])
+            snapshot = refresh()
+            self.assertEqual(snapshot["catalog_meta"]["node_id"], newer["id"])
+            failure = None
+            self.assertEqual(refresh()["catalog_meta"]["node_id"], newer["id"])
+            self.assertEqual(catalog_nodes, [new_url + "/internal/admin"])
+
+            for failure in ("catalog", "version"):
+                with self.subTest(failure=failure):
+                    snapshot = refresh()
+                    self.assertEqual(snapshot["catalog"]["models"], [{"id": "new-codex-model"}])
+                    self.assertTrue(snapshot["catalog_meta"]["stale"])
+                    self.assertNotIn(older["public_url"] + "/internal/admin", catalog_nodes)
+
+            failure = None
+            store.update_node(newer["id"], config_sync_status="pending")
+            snapshot = refresh()
+            self.assertEqual(snapshot["catalog"]["models"], [{"id": "new-codex-model"}])
+            self.assertTrue(snapshot["catalog_meta"]["stale"])
+
+            store.update_node(newer["id"], config_sync_status="applied")
+            old_version = "0.100.0"
+            failure = "version"
+            snapshot = refresh()
+            self.assertEqual(snapshot["catalog_meta"]["node_id"], older["id"])
+            self.assertFalse(snapshot["catalog_meta"]["stale"])
+
+            failure = None
+            old_version = new_version = "0.99.0"
+            snapshot = refresh()
+            self.assertEqual(snapshot["catalog"]["models"], [{"id": "old-codex-model"}])
+            self.assertFalse(snapshot["catalog_meta"]["stale"])
+
     def test_all_degraded_nodes_keep_last_good_catalog(self) -> None:
         store = sqlite_control_store()
         phase = "seed"
