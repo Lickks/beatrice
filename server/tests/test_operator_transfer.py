@@ -14,6 +14,7 @@ import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock
 
 import pytest
@@ -173,7 +174,17 @@ def test_target_plan_rechecks_inodes_after_building_need_list(tmp_path: Path, mo
         dst.plan(target, io.BytesIO(_manifest(src, source)))
 
 
-def test_employee_transfer_preserves_private_runtime_in_platform_storage(tmp_path):
+@pytest.fixture
+def traversable_node_root():
+    # The node entrypoint lets operators traverse the data root. Pytest's
+    # tmp_path has a root-only ancestor in the release test container.
+    with TemporaryDirectory(prefix="awb-transfer-", dir="/tmp") as directory:
+        root = Path(directory)
+        root.chmod(0o711)
+        yield root
+
+
+def test_employee_transfer_preserves_private_runtime_in_platform_storage(traversable_node_root):
     import sqlite3
     from contextlib import closing
 
@@ -181,7 +192,7 @@ def test_employee_transfer_preserves_private_runtime_in_platform_storage(tmp_pat
     from awb_node.session.codex_host import codex_home_dir
     from awb_node.team.turn_patches import TurnPatchStore
 
-    src, source, dst, target = _pair(tmp_path)
+    src, source, dst, target = _pair(traversable_node_root)
     source.kind = target.kind = "ai"
     tree = employee_runtime_root(src.settings.data_dir, source.id)
     scope = "a" * 64
