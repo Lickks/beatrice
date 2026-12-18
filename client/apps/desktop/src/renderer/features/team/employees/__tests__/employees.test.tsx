@@ -412,6 +412,7 @@ describe('EmployeesPage', () => {
       '/team/v1/spaces/s1/employees': [],
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills/folders': [],
       '/team/v1/spaces/s1/skills': [{ id: 'sk1', name: 'review', description: 'Review code' }],
     });
     api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));

@@ -43,8 +43,12 @@ afterEach(() => {
 
 async function clickDelete() {
   // 行上的删除按钮用 aria-label 标识,去掉同名的「测试连接」按钮。
-  const button = await screen.findByLabelText('settings.remote.button.remove');
-  fireEvent.click(button);
+  const button = await waitFor(() => {
+    const remove = screen.getByLabelText<HTMLButtonElement>('settings.remote.button.remove');
+    expect(remove.disabled).toBe(false);
+    return remove;
+  });
+  await act(async () => { fireEvent.click(button); });
 }
 
 describe('AwbRemoteHostsSection 删除主机', () => {
@@ -61,12 +65,13 @@ describe('AwbRemoteHostsSection 删除主机', () => {
   });
 
   it('删除失败只弹错误提示,不误报成功', async () => {
-    installRpc(new Error('network down'));
+    const rpc = installRpc(new Error('network down'));
     render(<AwbRemoteHostsSection />);
 
     await clickDelete();
 
-    await waitFor(() => expect(toastMocks.error).toHaveBeenCalled());
+    expect(rpc).toHaveBeenCalledWith('ssh_host_remove', { id: 'web-1' });
+    expect(toastMocks.error).toHaveBeenCalledWith('network down');
     expect(toastMocks.success).not.toHaveBeenCalled();
   });
 });

@@ -252,8 +252,8 @@ describe('ChatPage', () => {
     serve({ '/team/v1/chats/c1': new TeamApiError('Unavailable', 'unavailable', status) });
     renderAt('/team/s1/chat?session=c1', 'c1');
 
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/chats/c1'));
     await waitFor(() => expect(location).toBe('/team/s1/chat'));
-    expect(api.get).toHaveBeenCalledWith('/team/v1/chats/c1');
     expect(screen.queryByText(archived.title)).toBeNull();
   });
 
