@@ -1341,8 +1341,9 @@ class NodeOperations:
         elif "ledger" in scopes:
             deleted.update(self.store.clear_operator_session_rows(operator))
         if "files" in scopes:
-            failed = wipe_personal_files(Path(operator.personal_root))
-            if getattr(operator, "kind", None) == "ai":
+            employee = getattr(operator, "kind", None) == "ai"
+            failed = wipe_personal_files(Path(operator.personal_root), employee=employee)
+            if employee:
                 from awb_common.team_runtime import employee_published_root, employee_runtime_root
                 for runtime in (employee_runtime_root(self.settings.data_dir, operator.id),
                                 employee_published_root(self.settings.data_dir, operator.id)):

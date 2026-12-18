@@ -24,7 +24,8 @@
 最后一轮没人再写，两边一致。
 
 搬什么：``personal_root`` 下的 ``home/``、``workspaces/``，以及 ``state/`` 里的用户数据
-（``_STATE_KEEP`` 列的那几项）。**不搬**运行态（``state/{ccmgr,tmux-logs}``、codex 的
+（``_STATE_KEEP`` 列的那几项）。数字员工还搬共享 HOME、私聊发布文件、
+隔离运行目录和已发布的 Git 快照。**不搬**运行态（``state/{ccmgr,tmux-logs}``、codex 的
 socket、``home/tmp/``）、套接字/管道这类特殊文件，和派生凭据（``codex-home/auth.json``）——后者由目标节点按平台订阅
 重新派生；搬过去等于复制认证目录，违反隔离不变量第 13 条。硬链按普通文件各传一份。
 
@@ -61,13 +62,22 @@ from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Iterator
 
 from awb_common import json_codec
-from awb_common.ownership import chown_fd_to_operator, chown_path_to_operator
+from awb_common.ownership import (
+    chown_fd_to_operator, chown_path_to_operator, open_operator_dir, remove_operator_entry,
+)
 from awb_common.store.transfer import TransferError
-from awb_common.team_runtime import employee_published_root, employee_runtime_root
+from awb_common.team_runtime import (
+    CHAT_FILES_ROOT, EMPLOYEE_SHARED_HOME, employee_published_root, employee_runtime_root,
+)
 
 log = logging.getLogger("awb.node-ops.transfer")
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
+
+# 独立放进暂存树，落位时只替换 tmp/chats，保留 tmp 下其余运行态。
+_CHAT_FILES = "team-chat-files"
+_TEAM_PERSONAL_TOPS = frozenset({EMPLOYEE_SHARED_HOME, _CHAT_FILES})
+_TRANSFER_TOPS = _TEAM_PERSONAL_TOPS | {"home", "workspaces", "state", "team-runtime", "team-git-published"}
 
 #: 暂存根目录名，放在 operators_root 下（与账号目录同盘，落位靠改名）。
 STAGING_DIRNAME = ".awb-migrate"
@@ -116,17 +126,19 @@ def _excluded(rel_posix: str) -> bool:
         parts = rel_posix.split("/", 2)
         if len(parts) == 3:
             rel_posix = parts[2]
+    if rel_posix.startswith(f"{EMPLOYEE_SHARED_HOME}/"):
+        rel_posix = "home/" + rel_posix.split("/", 1)[1]
     if rel_posix in _HOME_EXCLUDES:
         return True
     return any(rel_posix.startswith(item + "/") for item in _HOME_EXCLUDES)
 
 
 def _safe_rel(rel: Any) -> str:
-    """清单 / need / 帧里的路径只认 ``home``、``workspaces``、``state`` 下的相对路径。"""
+    """清单、need 和数据帧只接受迁移范围内的相对路径。"""
     if not isinstance(rel, str) or not rel or "\x00" in rel or rel.startswith("/"):
         raise TransferError(f"unsafe path: {rel!r}", "transfer_unsafe_member")
     parts = rel.split("/")
-    if any(part in ("", ".", "..") for part in parts) or parts[0] not in ("home", "workspaces", "state", "team-runtime", "team-git-published"):
+    if any(part in ("", ".", "..") for part in parts) or parts[0] not in _TRANSFER_TOPS:
         raise TransferError(f"unsafe path: {rel!r}", "transfer_unsafe_member")
     return rel
 
@@ -148,16 +160,16 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
     只收目录、普通文件、软链。套接字、管道、设备是运行态，搬过去也用不了。
     """
 
-    def walk(top_rel: str, top: Path | None = None) -> Iterator[list[Any]]:
+    def walk(top_rel: str, top: Path | None = None, *, parent_fd: int | None = None) -> Iterator[list[Any]]:
         top = top if top is not None else personal_root / top_rel
         try:
-            top_st = os.lstat(top)
+            top_st = os.lstat(top, dir_fd=parent_fd)
         except OSError:
             return
         if not stat.S_ISDIR(top_st.st_mode):
             return
         yield _entry(top_rel, top_st)
-        for dirpath, dirnames, filenames, dirfd in os.fwalk(top, follow_symlinks=False):
+        for dirpath, dirnames, filenames, dirfd in os.fwalk(top, follow_symlinks=False, dir_fd=parent_fd):
             rel_dir = (Path(top_rel) / Path(dirpath).relative_to(top)).as_posix()
             keep: list[str] = []
             for name in sorted(dirnames + filenames):
@@ -185,6 +197,16 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
     yield from walk("home")
     yield from walk("workspaces")
     if team_root is not None:
+        yield from walk(EMPLOYEE_SHARED_HOME)
+        try:
+            tmp_fd = open_operator_dir(personal_root, CHAT_FILES_ROOT.parts[:-1], uid=None, gid=None, create=False)
+        except FileNotFoundError:
+            pass
+        else:
+            try:
+                yield from walk(_CHAT_FILES, Path(CHAT_FILES_ROOT.name), parent_fd=tmp_fd)
+            finally:
+                os.close(tmp_fd)
         yield from walk("team-runtime", team_root)
     if published is not None:
         yield from walk("team-git-published", published)
@@ -248,25 +270,44 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
-def wipe_personal_files(personal_root: Path) -> list[str]:
-    """清空 ``home/``、``workspaces/`` 的内容和 ``_STATE_KEEP`` 列的用户数据，保留顶层目录。
-
-    迁移搬走的就是这些；其余 ``state/`` 是节点运行态，不属于用户数据。返回删不掉的条目
-    （相对路径加原因），空表示全部清掉。
-    """
+def wipe_personal_files(personal_root: Path, *, employee: bool = False) -> list[str]:
+    """清空个人目录中参与迁移的用户数据，返回删不掉的条目和原因。"""
     targets: list[Path] = []
     for top in ("home", "workspaces"):
         directory = personal_root / top
         if directory.is_dir() and not directory.is_symlink():
             targets.extend(sorted(directory.iterdir()))
     targets.extend(personal_root / rel for rel in _STATE_KEEP)
+    if employee:
+        targets.append(personal_root / EMPLOYEE_SHARED_HOME)
     failed: list[str] = []
     for path in targets:
         try:
             _remove(path)
         except OSError as error:
             failed.append(f"{path.relative_to(personal_root).as_posix()}: {error}")
+    if employee:
+        try:
+            _replace_chat_files(personal_root, None)
+        except OSError as error:
+            failed.append(f"{CHAT_FILES_ROOT}: {error}")
     return failed
+
+
+def _replace_chat_files(root: Path, source: Path | None, *, uid: int | None = None, gid: int | None = None) -> None:
+    try:
+        tmp_fd = open_operator_dir(root, CHAT_FILES_ROOT.parts[:-1], uid=uid, gid=gid, mode=0o700,
+                                   create=source is not None)
+    except FileNotFoundError:
+        if source is None:
+            return
+        raise
+    try:
+        remove_operator_entry(tmp_fd, CHAT_FILES_ROOT.name)
+        if source is not None:
+            os.replace(source, CHAT_FILES_ROOT.name, dst_dir_fd=tmp_fd)
+    finally:
+        os.close(tmp_fd)
 
 
 def _read_header(stream: BinaryIO) -> dict[str, Any] | None:
@@ -367,9 +408,13 @@ class OperatorTransfer:
             if not line.strip():
                 continue
             rel = _safe_rel(json_codec.loads(line)[0])
+            top, _, remainder = rel.partition("/")
+            if top in _TEAM_PERSONAL_TOPS and (self._team_root(operator) is None or _excluded(rel)):
+                raise TransferError("unexpected employee files", "transfer_unsafe_member")
             try:
-                if rel.startswith(("team-runtime/", "team-git-published/")):
-                    top, remainder = rel.split("/", 1)
+                if top == _CHAT_FILES:
+                    fd = _open_nofollow(personal_root, f"{CHAT_FILES_ROOT}/{remainder}")
+                elif top in {"team-runtime", "team-git-published"}:
                     team_root = self._team_root(operator) if top == "team-runtime" else self._published_root(operator)
                     if team_root is None or _excluded(rel):
                         raise TransferError("unexpected runtime data", "transfer_unsafe_member")
@@ -460,6 +505,11 @@ class OperatorTransfer:
                 except (ValueError, TypeError) as error:
                     raise TransferError(f"bad manifest line: {error}", "transfer_bad_stream") from error
                 rel = _safe_rel(rel)
+                top = rel.split("/", 1)[0]
+                if top in _TEAM_PERSONAL_TOPS and (
+                    getattr(operator, "kind", None) != "ai" or _excluded(rel) or (top == rel and kind != "d")
+                ):
+                    raise TransferError("unexpected employee files", "transfer_unsafe_member")
                 seen.add(rel)
                 path = tree / rel
                 if "/" in rel:
@@ -662,6 +712,23 @@ class OperatorTransfer:
             placed[top] = _count_entries(destination)
         runtime = self._team_root(operator)
         if runtime is not None:
+            shared = tree / EMPLOYEE_SHARED_HOME
+            if shared.is_symlink():
+                raise TransferError("invalid employee shared HOME", "transfer_unsafe_member")
+            destination = target_root / EMPLOYEE_SHARED_HOME
+            _remove(destination)
+            if shared.is_dir():
+                os.replace(shared, destination)
+                placed[EMPLOYEE_SHARED_HOME] = _count_entries(destination)
+            chat_files = tree / _CHAT_FILES
+            if chat_files.is_symlink():
+                raise TransferError("invalid employee chat files", "transfer_unsafe_member")
+            if chat_files.is_dir():
+                placed[_CHAT_FILES] = _count_entries(chat_files)
+                uid, gid = self._identity(operator)
+                _replace_chat_files(target_root, chat_files, uid=uid, gid=gid)
+            else:
+                _replace_chat_files(target_root, None)
             source = tree / "team-runtime"
             if source.is_symlink():
                 raise TransferError("invalid runtime root", "transfer_unsafe_member")

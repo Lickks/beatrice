@@ -15,7 +15,7 @@ from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_common import json_codec
-from awb_cp.models import Node, OperatorMigration
+from awb_cp.models import Node, OperatorMigration, UserNodeAssignment
 from awb_cp.team import desktop_host, models as tm, project_access as access
 from awb_cp.team.usage import TOKEN_FIELDS
 from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamForbidden, TeamNotFound, after_commit,
@@ -772,8 +772,14 @@ class NativeChatService:
                 raise TeamError("anchor does not belong to this native session", "team_chat_invalid_anchor")
             run = anchor_run
             normalized_anchor = resolve_anchor(session, history, body)
-        if (run is None or not run.node_id or not (run.context_json or {}).get("chat_dispatch")
-                or session.get(Node, run.node_id) is None):
+        if run is None or not (run.context_json or {}).get("chat_dispatch"):
+            raise TeamConflict("chat runtime is not available", "team_chat_runtime_unavailable")
+        if kind == "reply":
+            node_id = run.node_id
+        else:
+            assignment = session.get(UserNodeAssignment, chat.employee_id)
+            node_id = assignment.node_id if assignment else None
+        if not node_id or session.get(Node, node_id) is None:
             raise TeamConflict("chat runtime is not available", "team_chat_runtime_unavailable")
         dispatch = (run.context_json or {})["chat_dispatch"]
         if (run.chat_id != chat.id or run.employee_id != chat.employee_id
@@ -801,7 +807,7 @@ class NativeChatService:
         stored_body = dict(body)
         if kind == "edit_resend" and (device := desktop_host.device_for(chat.user_id)):
             stored_body["_desktop_host"] = device
-        row = tm.TeamChatCommand(id=new_id("tcc"), chat_id=chat.id, run_id=run.id, node_id=run.node_id,
+        row = tm.TeamChatCommand(id=new_id("tcc"), chat_id=chat.id, run_id=run.id, node_id=node_id,
             request_id=request_id, generation=chat.generation, revision=chat.revision, type=kind,
             body_json=stored_body, status="pending", created_at=iso())
         if target_id_for_node:
@@ -817,6 +823,10 @@ class NativeChatService:
         if (row.generation != chat.generation or row.revision != chat.revision
                 or run is None or run.chat_id != chat.id or run.employee_id != chat.employee_id):
             return False
+        if row.type != "reply":
+            assignment = session.get(UserNodeAssignment, chat.employee_id)
+            if assignment is None or assignment.node_id != row.node_id:
+                return False
         try:
             own_chat(session, chat.id, chat.user_id)
             require_chat_writable(session, chat, chat.user_id, allow_archived_chat=row.type == "fork")

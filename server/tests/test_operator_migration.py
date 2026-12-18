@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 from awb_common.config import Settings
 from awb_common.node_tokens import NodeTokenSigner
 from awb_cp.control_store import ConflictError, ControlStore, SCHEMA_VERSION
-from awb_cp.operator_migration import MigrationError, _verify_counts, build_plan, run_migration
+from awb_cp.operator_migration import MIGRATION_PROTOCOL, MigrationError, _verify_counts, build_plan, run_migration
 from awb_cp.service import ControlPlaneError, ControlPlaneService
 
 
@@ -65,7 +65,7 @@ class FakeTransport:
         }
         self.free_bytes: int | None = 100 * 1024**3
         self.user_bytes = 1024**3
-        self.protocol = 2
+        self.protocol = MIGRATION_PROTOCOL
         self.files = 9
         self.committed_files = 9
         self.need_bytes: list[int] = []
@@ -590,7 +590,7 @@ def test_http_transport_relays_a_real_sync_through_real_app(tmp_path: Path) -> N
             return result(transfer.stage(operator, io.BytesIO(drain(request.data))))
         method = json.loads(request.data)["method"]
         if method == "node_status":
-            return result({"operators_root": "/data", "operators_root_free_bytes": 10**12, "migration_protocol": 2})
+            return result({"operators_root": "/data", "operators_root_free_bytes": 10**12, "migration_protocol": MIGRATION_PROTOCOL})
         if method == "user_data_size":
             return result({"bytes": 10})
         if method == "user_data_commit":
@@ -776,15 +776,15 @@ def test_build_plan_only_warns_when_disk_cannot_be_checked(tmp_path: Path) -> No
     assert plan["blockers"] == [] and plan["warnings"] == ["disk_check_unavailable"]
 
 
-def test_build_plan_blocks_nodes_without_incremental_sync(tmp_path: Path) -> None:
-    """老节点只会整包导出（大账号必然超时），两边都得先升级。"""
+def test_build_plan_blocks_nodes_with_older_transfer_protocol(tmp_path: Path) -> None:
+    """旧节点没搬数字员工的完整数据，两端都要支持当前协议。"""
     transport = FakeTransport()
     service = _service(transport, data_dir=tmp_path)
     ctx = _seed(service)
     transport.node_status = lambda node_id: {  # type: ignore[assignment]
         "operators_root": "/data",
         "operators_root_free_bytes": 100 * 1024**3,
-        **({"migration_protocol": 2} if node_id == ctx["nodes"]["a"] else {}),
+        "migration_protocol": MIGRATION_PROTOCOL if node_id == ctx["nodes"]["a"] else MIGRATION_PROTOCOL - 1,
     }
     plan = build_plan(service, {"user_id": ctx["user"]["id"], "node_id": ctx["nodes"]["b"]})
     assert plan["blockers"] == ["target_node_outdated"]

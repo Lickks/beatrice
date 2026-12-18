@@ -271,3 +271,90 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
     cp.must("admin_operator_migrate_cleanup_source", {"name": acct.username, "migration_id": migration_id})
     assert _node_tokens(cp, acct.username) == expected, "清理源节点数据不能带走旧节点的历史用量"
     assert personal_history() == before_cleanup, "清理源账号后个人历史仍完整"
+
+
+@pytest.mark.case("C-28")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_employee_migration_keeps_worksite_and_native_chat_after_source_cleanup(cp: Cp, tmp_account, engine: str) -> None:
+    import shlex
+
+    from lab import HAND_IN
+    from test_isolation import _open_term, _run_shell
+    from test_team_chat import new_chat
+    from test_team_employee_workspace import open_workspace, ticket
+    from test_team_employees import on_node
+    from test_team_native_completion import chat_file, chat_file_access, command, scripted_turn
+    from test_team_native_conversation import anchor_from, eventually, replay, tool_outputs
+    from test_team_tools import must, new_issue, team, team_space, wait_run
+
+    owner = tmp_account("node_a").login()
+    with team_space(cp, owner, engine, fake=True) as (space_id, employee):
+        cid = new_chat(owner, space_id, employee)["id"]
+        scripted_turn(owner, cid, {"text": "acc-migration-ready"})
+        path = f"/chats/{cid}"
+        preview = chat_file_access(owner, cid, "before.txt")
+        assert preview["node"]["id"] == "node_a"
+
+        terminal, _ = _open_term(ticket(open_workspace(owner, employee)), "default")
+        try:
+            setup = (
+                "printf '#!/bin/sh\\necho employee-migration-tool\\n' > \"$HOME/bin/acc-migration-tool\""
+                ' && chmod 750 "$HOME/bin/acc-migration-tool"'
+                ' && acc-migration-tool'
+            )
+            assert "\r\nemployee-migration-tool" in _run_shell(terminal, setup, wait_s=3)
+        finally:
+            terminal.close()
+
+        first = scripted_turn(owner, cid, {
+            "bash": "acc-migration-tool > " + shlex.quote(preview["path"])},
+            {"text": "acc-migration-before"})
+        assert chat_file(owner, cid, "before.txt") == b"employee-migration-tool\n"
+        before, _ = replay(owner, cid)
+        anchor = anchor_from([row for row in before if row["run_id"] == first], engine, "assistant")
+        eventually(lambda: must(team("GET", f"/runs/{first}", owner), "读迁移前运行"),
+                   lambda run: run["status"] == "completed", "等待迁移前运行退出")
+
+        migration_id = _start(cp, employee["username"])
+        migration = _wait(cp, migration_id)
+        assert migration["state"] == "succeeded" and migration["phase"] == "done", migration
+        cp.must("admin_operator_migrate_cleanup_source", {"migration_id": migration_id})
+        root = shlex.quote(f"/data/operators/{employee['username']}")
+        assert on_node("node_a", f"test ! -e {root} && echo cleaned") == "cleaned"
+        target_ownership = on_node(_TARGET, f"stat -c '%u:%g %a' {root}/team-home/bin/acc-migration-tool")
+        target_identity = on_node(_TARGET, f"stat -c '%u:%g' {root}/workspaces")
+        assert target_identity != "0:0" and target_ownership == f"{target_identity} 750"
+
+        access = open_workspace(owner, employee)
+        assert access["node"]["id"] == _TARGET
+        terminal, _ = _open_term(ticket(access), "default")
+        try:
+            # 命令回显只有命令名，输出中才有工具内容。
+            assert "\r\nemployee-migration-tool" in _run_shell(terminal, "acc-migration-tool", wait_s=3)
+        finally:
+            terminal.close()
+        assert chat_file_access(owner, cid, "before.txt")["node"]["id"] == _TARGET
+        assert chat_file(owner, cid, "before.txt") == b"employee-migration-tool\n"
+
+        continued = scripted_turn(owner, cid, {"bash": "acc-migration-tool"}, {"text": "acc-migration-continued"})
+        rows, view = replay(owner, cid)
+        resumed = [row for row in rows if row["run_id"] == continued]
+        assert anchor_from(resumed, engine, "assistant")["session_id"] == anchor["session_id"]
+        assert any("employee-migration-tool" in output for output in tool_outputs(resumed, engine))
+
+        # 选择的是迁移前的运行。源节点账号已删除，目标节点必须能独立完成分支。
+        fork = command(owner, cid, {"type": "fork", "request_id": acc_name("fork"),
+                                    "expected_revision": view["revision"], "anchor": anchor})
+        target_chat = fork["result"]["target_chat_id"]
+        branch_rows, _ = replay(owner, target_chat)
+        assert branch_rows
+
+        issue = new_issue(owner, space_id, assignee_type="employee", assignee_id=employee["id"],
+                          description=fake({"bash": "acc-migration-tool > migrated-task.txt"}, HAND_IN, {"text": "done"}))
+        run = wait_run(owner, issue["id"])
+        assert run["status"] == "completed", run
+        task_site = open_workspace(owner, employee, run_id=run["id"])
+        assert task_site["node"]["id"] == _TARGET
+        evidence = ticket(task_site).must("fs_read", {"workspace": task_site["focus"]["workspace"],
+                                                    "path": "migrated-task.txt"})
+        assert evidence["content"] == "employee-migration-tool\n"

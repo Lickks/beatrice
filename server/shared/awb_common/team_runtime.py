@@ -9,6 +9,9 @@ from pathlib import Path
 from awb_common.ownership import open_operator_dir
 
 
+CHAT_FILES_ROOT = Path("tmp/chats")
+EMPLOYEE_SHARED_HOME = "team-home"
+
 TEAM_PRIVATE_HOME_DIRS = (".agents", ".claude", ".codex", ".m2", ".xdt-server")
 TEAM_LEGACY_PUBLIC_TOOL_PATHS = (
     "bin", "opt", "jdk", "maven", ".local/bin", ".local/lib", ".local/share/pipx",
@@ -30,7 +33,7 @@ def chat_temp_path(personal_root: Path, chat_id: str) -> Path:
         raise ValueError("invalid chat id")
     if not personal_root.is_absolute() or ".." in personal_root.parts:
         raise ValueError("invalid operator path")
-    return personal_root / "tmp" / "chats" / chat_id
+    return personal_root / CHAT_FILES_ROOT / chat_id
 
 
 def prepare_chat_temp_path(personal_root: Path, chat_id: str, *, uid: int, gid: int) -> Path:
@@ -52,7 +55,7 @@ def prepare_chat_temp_path(personal_root: Path, chat_id: str, *, uid: int, gid: 
 
 def employee_shared_home(personal_root: Path) -> Path:
     """Employee-wide files managed using the authorized worksite terminal."""
-    return personal_root / "team-home"
+    return personal_root / EMPLOYEE_SHARED_HOME
 
 
 def prepare_employee_shared_home(operator) -> Path:

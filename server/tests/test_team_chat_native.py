@@ -673,6 +673,31 @@ def test_native_boundary_prior_never_crosses_engine_or_thread(source_engine):
     assert sent["file_restore_available"] is False
 
 
+@pytest.mark.parametrize("kind", ["fork", "rollback", "edit_resend"])
+def test_historical_command_routes_to_employee_node_after_migration(kind):
+    h, x, chat, rid, dispatch = native_setup("codex")
+    multi_turn_history(h, chat, rid, dispatch)
+    report(h, rid, "complete", {"generation": dispatch["generation"], "session_id": "root"})
+    target = h.add_node("node-target")
+    migration = h.store.create_migration(x.emp, h.default_node["id"], target["id"])
+    h.store.assign_user(x.emp, target["id"], migration_id=migration["id"])
+    h.store.update_migration(migration["id"], state="succeeded", phase="done")
+
+    body = {"type": kind, "request_id": "migrated-control", "expected_revision": 1,
+            "anchor": {"kind": "assistant", "seq": 10, "session_id": "root", "run_id": rid, "turn_id": "t2"}}
+    if kind == "edit_resend":
+        body.update(text="revised", anchor={"kind": "user", "seq": 7, "session_id": "root", "run_id": rid, "turn_id": "t1"})
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, body)
+    service = h.ctx.services["chat_native"]
+    with h.ctx.session() as session:
+        assert session.get(tm.TeamRun, rid).node_id == h.default_node["id"]
+        assert service.commands(session, h.default_node["id"]) == []
+        sent, = service.commands(session, target["id"])
+        assert sent["command_id"] == command["command_id"]
+        assert sent["command"]["anchor"]["session_id"] == "root"
+    assert service.command_permission(target["id"], command["command_id"]) == {"allowed": True}
+
+
 def test_native_boundary_fork_preserves_target_snapshots_and_can_fork_again():
     h, x, chat, rid, dispatch = native_setup("codex")
     multi_turn_history(h, chat, rid, dispatch)

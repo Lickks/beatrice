@@ -28,6 +28,7 @@ import logging
 import time
 from typing import Any, Callable, Protocol
 
+from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
 from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, MIGRATION_TARGET_WRITE_PHASES
 
 log = logging.getLogger("awb.cp.migration")
@@ -41,9 +42,6 @@ STOP_TIMEOUT = 60.0
 STATUS_TIMEOUT = 20.0
 #: 预检算账号体积要遍历整个个人目录，GB 级工作区比普通状态查询慢得多。
 SIZE_TIMEOUT = 120.0
-
-#: 节点至少要会这一版迁移协议（按清单增量同步）。
-MIGRATION_PROTOCOL = 2
 
 #: 预拷贝最多跑几轮；一轮要传的少于这个数就去冻结，剩下的交给冻结后那一轮。
 PRECOPY_MAX_ROUNDS = 3

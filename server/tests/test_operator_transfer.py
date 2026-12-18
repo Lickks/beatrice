@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.pool import StaticPool
 
-from awb_common.admin.operator_transfer import OperatorTransfer, frame_header
+from awb_common.admin.operator_transfer import PROTOCOL_VERSION, OperatorTransfer, frame_header
 from awb_common.node_ops import UserProjectionStore
 from awb_common.store.base import Store
 from awb_common.store.models import NodeBase, SessionRow, TurnRow, WorkspaceRow
@@ -150,6 +150,60 @@ def test_employee_transfer_preserves_private_runtime_in_platform_storage(tmp_pat
     dest = employee_runtime_root(dst.settings.data_dir, target.id)
     assert (dest / history).read_text() == "fixture history"
     assert not (Path(target.personal_root) / "team-runtime").exists()
+
+
+def test_employee_transfer_keeps_shared_home_and_chat_files_on_a_return_move(tmp_path):
+    from awb_common.team_runtime import chat_temp_path, employee_shared_home
+
+    src, source, dst, target = _pair(tmp_path)
+    source.kind = target.kind = "ai"
+    source_root, target_root = Path(source.personal_root), Path(target.personal_root)
+    tool = employee_shared_home(source_root) / "bin" / "custom-tool"
+    preview = chat_temp_path(source_root, "tchat_new") / "preview.txt"
+    stale = chat_temp_path(target_root, "tchat_stale") / "preview.txt"
+    target_scratch = target_root / "tmp" / "local-scratch"
+    source_scratch = source_root / "tmp" / "local-scratch"
+    fixtures = ((tool, "custom tool"), (preview, "preview"), (stale, "old preview"),
+                (target_scratch, "target runtime"), (source_scratch, "source runtime"))
+    for path, data in fixtures:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+    tool.chmod(0o750)
+    preview.chmod(0o600)
+    (employee_shared_home(target_root) / "stale").mkdir(parents=True)
+
+    result = _migrate(src, source, dst, target)
+    assert result["ok"]
+    for path, data in fixtures[:2]:
+        moved = target_root / path.relative_to(source_root)
+        assert moved.read_text() == data
+        assert moved.stat().st_mode == path.stat().st_mode
+        if os.geteuid() == 0:
+            assert (moved.stat().st_uid, moved.stat().st_gid) == (target.unix_uid, target.unix_gid)
+    assert not stale.exists()
+    assert not (employee_shared_home(target_root) / "stale").exists()
+    assert target_scratch.read_text() == "target runtime"
+
+    from awb_common.admin.operator_transfer import wipe_personal_files
+    assert wipe_personal_files(target_root, employee=True) == []
+    assert not employee_shared_home(target_root).exists()
+    assert not (target_root / "tmp/chats").exists()
+    assert target_scratch.exists()
+
+
+def test_employee_transfer_refuses_a_symlinked_chat_parent_at_destination(tmp_path):
+    src, source, dst, target = _pair(tmp_path)
+    source.kind = target.kind = "ai"
+    (Path(source.personal_root) / "tmp/chats").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "chats").mkdir(parents=True)
+    preview = outside / "chats/preview.txt"
+    preview.write_text("untouched")
+    (Path(target.personal_root) / "tmp").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(NotADirectoryError):
+        _migrate(src, source, dst, target)
+    assert preview.read_text() == "untouched"
 
 
 def _manifest_names(data: bytes) -> set[str]:
@@ -312,7 +366,7 @@ def test_plan_requires_target_unix_identity(tmp_path: Path) -> None:
 
 
 def _evil_manifest(*entries: list) -> io.BytesIO:
-    body = frame_header({"v": 2, "root": "/data/operators/eve"})
+    body = frame_header({"v": PROTOCOL_VERSION, "root": "/data/operators/eve"})
     for entry in entries:
         body += json.dumps(entry).encode() + b"\n"
     return io.BytesIO(body + frame_header({"end": True, "count": len(entries)}))
