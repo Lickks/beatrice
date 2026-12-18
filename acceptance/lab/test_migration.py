@@ -302,7 +302,7 @@ def test_employee_migration_keeps_worksite_and_native_chat_after_source_cleanup(
                 ' && chmod 750 "$HOME/bin/acc-migration-tool"'
                 ' && acc-migration-tool'
             )
-            assert "\r\nemployee-migration-tool" in _run_shell(terminal, setup, wait_s=3)
+            assert "employee-migration-tool" in _run_shell(terminal, setup, wait_s=3).splitlines()
         finally:
             terminal.close()
 
@@ -330,7 +330,7 @@ def test_employee_migration_keeps_worksite_and_native_chat_after_source_cleanup(
         terminal, _ = _open_term(ticket(access), "default")
         try:
             # 命令回显只有命令名，输出中才有工具内容。
-            assert "\r\nemployee-migration-tool" in _run_shell(terminal, "acc-migration-tool", wait_s=3)
+            assert "employee-migration-tool" in _run_shell(terminal, "acc-migration-tool", wait_s=3).splitlines()
         finally:
             terminal.close()
         assert chat_file_access(owner, cid, "before.txt")["node"]["id"] == _TARGET
