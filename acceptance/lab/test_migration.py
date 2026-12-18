@@ -28,7 +28,7 @@ def _wait(cp: Cp, migration_id: str, timeout: float = 300) -> dict:
     deadline = time.time() + timeout
     while True:
         migration = cp.must("admin_operator_migration_status", {"migration_id": migration_id})["migration"]
-        if migration["state"] in {"succeeded", "failed"} or time.time() > deadline:
+        if migration["state"] in {"succeeded", "failed", "cancelled"} or time.time() > deadline:
             return migration
         time.sleep(2)
 
@@ -402,15 +402,19 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
             "request_id": str(uuid4()), "target_node_id": _TARGET, "items": items,
         })["batch"]
         peak = 0
+        peak_switching = 0
         while batch["state"] == "running" and time.monotonic() - start < 900:
             active = [item["migration"] for item in batch["items"] if item["state"] == "running"]
             peak = max(peak, len(active))
+            switching = sum(job["phase"] in {"freeze", "final", "commit", "verify", "flip", "evict"} for job in active)
+            peak_switching = max(peak_switching, switching)
             time.sleep(0.25)
             batch = cp.must("admin_operator_migration_batch_status", {"batch_id": batch["id"]})["batch"]
         elapsed = time.monotonic() - start
         assert batch["state"] == "finished", batch["id"]
         print(f"20 accounts: {elapsed:.2f}s, peak active: {peak}", flush=True)
         try:
+            assert peak <= 2 and peak_switching <= 1
             assert [item["user_id"] for item in batch["items"]] == [item["user_id"] for item in items]
             failures = [(item["user_id"], item["reason"], item["migration"]) for item in batch["items"]
                         if item["state"] != "succeeded" or item["migration"]["phase"] != "done"]
