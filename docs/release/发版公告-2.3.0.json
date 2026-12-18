@@ -55,6 +55,21 @@
           "title": "可管理员工的成员可以查看员工归属节点的共享订阅额度"
         },
         {
+          "id": "team-skill-folders",
+          "category": "feature",
+          "title": "团队 Skills 支持多级文件夹、拖拽归类和模板保留目录"
+        },
+        {
+          "id": "team-automation-desktop",
+          "category": "feature",
+          "title": "团队自动化可使用创建人的指定电脑，离线期间的运行会在电脑上线后补跑"
+        },
+        {
+          "id": "browser-workspace-upload",
+          "category": "feature",
+          "title": "浏览器工具可以直接把当前工作区的文件上传到网页"
+        },
+        {
           "id": "project-activity",
           "category": "improvement",
           "title": "项目活动可查看设置变更和操作者"
@@ -180,6 +195,16 @@
           "title": "执行节点升级后复用隔离账号身份，减少恢复时的扫描"
         },
         {
+          "id": "team-wide-content",
+          "category": "improvement",
+          "title": "团队对话和支持宽屏的工作区页面会跟随内容布局设置"
+        },
+        {
+          "id": "streaming-memory",
+          "category": "improvement",
+          "title": "降低长回复流式显示时的内存占用"
+        },
+        {
           "id": "compaction-label",
           "category": "fix",
           "title": "上下文压缩从第一条状态起使用当前界面语言"
@@ -278,6 +303,26 @@
           "id": "folder-zip-error",
           "category": "fix",
           "title": "导入项目时若本机文件在打包过程中消失，会提示导入失败"
+        },
+        {
+          "id": "browser-tab-after-compaction",
+          "category": "fix",
+          "title": "会话压缩后可以继续操作原来的侧栏网页"
+        },
+        {
+          "id": "codex-mcp-pending",
+          "category": "fix",
+          "title": "新增 MCP 等待加载时仍可继续向 Codex 发送消息"
+        },
+        {
+          "id": "team-employee-ssh",
+          "category": "fix",
+          "title": "有权调用数字员工的成员可以使用该员工登记的 SSH 主机"
+        },
+        {
+          "id": "local-tool-cleanup",
+          "category": "fix",
+          "title": "会话结束后会清理仍在运行的本机工具进程"
         }
       ]
     },
@@ -333,6 +378,21 @@
           "id": "employee-quota",
           "category": "feature",
           "title": "Members who can manage an employee can see the shared subscription quota for that employee’s node"
+        },
+        {
+          "id": "team-skill-folders",
+          "category": "feature",
+          "title": "Organize team Skills in nested folders by dragging them into place, and preserve folders in team templates"
+        },
+        {
+          "id": "team-automation-desktop",
+          "category": "feature",
+          "title": "Team automations can use the creator’s designated computer and catch up when it comes back online"
+        },
+        {
+          "id": "browser-workspace-upload",
+          "category": "feature",
+          "title": "Upload files directly from the current workspace using the browser tool"
         },
         {
           "id": "project-activity",
@@ -460,6 +520,16 @@
           "title": "Execution node upgrades reuse isolated account identities to reduce scanning during recovery"
         },
         {
+          "id": "team-wide-content",
+          "category": "improvement",
+          "title": "Team chats and supported workspace pages follow your wide layout setting"
+        },
+        {
+          "id": "streaming-memory",
+          "category": "improvement",
+          "title": "Long responses use less memory while streaming"
+        },
+        {
           "id": "compaction-label",
           "category": "fix",
           "title": "Context compaction uses the current interface language from the first status message"
@@ -558,6 +628,26 @@
           "id": "folder-zip-error",
           "category": "fix",
           "title": "Project import reports an error if a local file disappears while the folder is being packed"
+        },
+        {
+          "id": "browser-tab-after-compaction",
+          "category": "fix",
+          "title": "Keep working with the same sidebar browser tab after conversation compaction"
+        },
+        {
+          "id": "codex-mcp-pending",
+          "category": "fix",
+          "title": "Keep sending messages to Codex while a new MCP server waits to load"
+        },
+        {
+          "id": "team-employee-ssh",
+          "category": "fix",
+          "title": "Members can use SSH hosts registered to digital employees they are allowed to invoke"
+        },
+        {
+          "id": "local-tool-cleanup",
+          "category": "fix",
+          "title": "Local tool processes are cleaned up when a conversation ends"
         }
       ]
     }
