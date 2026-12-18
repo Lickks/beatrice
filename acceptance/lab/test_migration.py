@@ -278,7 +278,7 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
 def test_employee_migration_keeps_worksite_and_native_chat_after_source_cleanup(cp: Cp, tmp_account, engine: str) -> None:
     import shlex
 
-    from lab import HAND_IN
+    from lab import HAND_IN, fake
     from test_isolation import _open_term, _run_shell
     from test_team_chat import new_chat
     from test_team_employee_workspace import open_workspace, ticket
