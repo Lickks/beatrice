@@ -12,7 +12,7 @@ import { message, operatorPath, type OperatorRow } from "../operatorShared";
 import { bytes, fmtTime } from "./data";
 import { blockerText, MIGRATE_NOTICE, MIGRATION_PHASES, MigrationProgress, migrationErrorText, nodeLabelOf } from "./migrationParts";
 
-const PREVIEW_CONCURRENCY = 2;
+const PREVIEW_CONCURRENCY = 4;
 const BATCH_REASONS: Record<string, string> = {
   user_missing: "账号已删除",
   source_node_required: "未分配节点",
@@ -148,7 +148,7 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
         setTarget(nodeId);
       }} />
       <p className="resource-warning">{MIGRATE_NOTICE}</p>
-      <p className="muted">最多同时预拷贝两个账号，按顺序逐个切换。关闭页面后仍会继续，每个账号迁移时会重新检查容量。</p>
+      <p className="muted">最多同时切换两个账号，大账号单独切换。关闭页面后仍会继续，每个账号迁移时会重新检查容量。</p>
       {checked && ready > 0 && (
         <p>预计迁移 {ready} 个账号 · 占用约 {bytes(allocated)} · {entries.toLocaleString("zh-CN")} 个文件和目录</p>
       )}

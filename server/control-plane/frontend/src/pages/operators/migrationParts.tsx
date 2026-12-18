@@ -29,6 +29,7 @@ export const MIGRATION_BLOCKERS: Record<string, string> = {
   already_on_target_node: "目标节点与当前节点相同",
   source_node_offline: "源节点离线",
   target_node_offline: "目标节点离线",
+  target_node_unreachable: "目标节点无法连接，请在恢复后重新预检",
   source_config_not_applied: "源节点配置未同步完成",
   target_config_not_applied: "目标节点配置未同步完成",
   source_node_missing: "源节点不存在",

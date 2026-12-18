@@ -11,7 +11,7 @@ from uuid import UUID
 
 from awb_common.admin.operator_transfer import DISK_HEADROOM_BYTES, MIGRATION_RESERVE_ENTRIES
 from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, ControlStoreError, NotFoundError
-from awb_cp.service import ControlPlaneError, ControlPlaneService, ValidationError
+from awb_cp.service import ControlPlaneError, ControlPlaneService, MigrationTargetUnavailable, ValidationError
 from awb_cp.team.core import TeamError
 
 log = logging.getLogger("awb.cp.migration_batches")
@@ -136,6 +136,7 @@ class OperatorMigrationBatches:
         return {"batches": self.store.list_migration_batches()}
 
     def run(self, batch_id: str) -> None:
+        reason = "批次提前结束，排队中的迁移未启动，请重新预检后提交"
         try:
             batch = self.store.get_migration_batch(batch_id)
             if batch is None or batch["state"] != "running":
@@ -154,6 +155,9 @@ class OperatorMigrationBatches:
                             batch_workers=workers if len(queued) > 1 else None,
                             batch_item=(batch_id, item["source_node_id"], item["source_revision"]),
                         )
+                    except MigrationTargetUnavailable as error:
+                        reason = str(error)
+                        break
                     except (ControlPlaneError, ControlStoreError, TeamError) as error:
                         self.store.skip_migration_batch_item(batch_id, user_id, str(error))
                     except Exception:
@@ -166,4 +170,4 @@ class OperatorMigrationBatches:
         except Exception:
             log.exception("migration batch %s crashed", batch_id)
         finally:
-            self.store.finish_migration_batch(batch_id, "批次提前结束，排队中的迁移未启动，请重新预检后提交")
+            self.store.finish_migration_batch(batch_id, reason)

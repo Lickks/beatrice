@@ -414,9 +414,9 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
             batch = cp.must("admin_operator_migration_batch_status", {"batch_id": batch["id"]})["batch"]
         elapsed = time.monotonic() - start
         assert batch["state"] == "finished", batch["id"]
-        print(f"20 accounts: {elapsed:.2f}s, peak active: {peak}", flush=True)
+        print(f"20 accounts: {elapsed:.2f}s, peak active: {peak}, peak switching: {peak_switching}", flush=True)
         try:
-            assert peak <= 2 and peak_switching <= 1
+            assert peak <= 4 and peak_switching <= 2
             assert [item["user_id"] for item in batch["items"]] == [item["user_id"] for item in items]
             failures = [(item["user_id"], item["reason"], item["migration"]) for item in batch["items"]
                         if item["state"] != "succeeded" or item["migration"]["phase"] != "done"]

@@ -1252,6 +1252,8 @@ def test_scheduler_overlap_order_and_busy_target() -> None:
     scheduler = MigrationScheduler()
     first = scheduler.admit("b", batch=False, busy=False)
     second = scheduler.admit("b", batch=True, busy=False)
+    third = scheduler.admit("b", batch=False, busy=False)
+    fourth = scheduler.admit("b", batch=True, busy=False)
     with pytest.raises(ConflictError):
         scheduler.admit("b", batch=False, busy=False)
     transport = FakeTransport()
@@ -1264,11 +1266,14 @@ def test_scheduler_overlap_order_and_busy_target() -> None:
     def cancelled():
         raise MigrationCancelled()
 
-    with pytest.raises(MigrationCancelled):
-        second.wait_turn(cancelled, switching=True)
-    first.close()
     second.wait_turn(cancelled, switching=True)
+    with pytest.raises(MigrationCancelled):
+        third.wait_turn(cancelled, switching=True)
+    first.close()
+    third.wait_turn(cancelled, switching=True)
     second.close()
+    third.close()
+    fourth.close()
     busy = scheduler.admit("b", batch=False, busy=True)
     with pytest.raises(ConflictError):
         scheduler.admit("b", batch=False, busy=False)
@@ -1300,3 +1305,64 @@ def test_scheduler_does_not_spend_another_jobs_reservation(low: str) -> None:
     second.reserve(transport, 10, 10, frozen=False, check_cancel=cancel_wait)
     second.close()
     assert not scheduler.targets
+
+
+@pytest.mark.parametrize("low", ["bytes", "entries"])
+def test_all_outstanding_reservations_count_and_cancel_frees_budget(low):
+    from awb_cp.operator_migration import MigrationCancelled, MigrationScheduler
+
+    scheduler = MigrationScheduler()
+    slots = [scheduler.admit("b", batch=True, busy=False) for _ in range(4)]
+    transport = FakeTransport()
+    if low == "bytes":
+        transport.free_bytes = 1024**3 + 35
+    else:
+        transport.free_entries = 35
+    for slot in slots[:3]:
+        slot.reserve(transport, 10, 10, frozen=False, check_cancel=lambda: None)
+
+    def cancel():
+        raise MigrationCancelled()
+
+    with pytest.raises(MigrationCancelled):
+        slots[3].reserve(transport, 10, 10, frozen=False, check_cancel=cancel)
+    slots[1].close()
+    slots[3].reserve(transport, 10, 10, frozen=False, check_cancel=cancel)
+    assert slots[3].reserved == (10, 10)
+
+
+def test_large_switch_is_exclusive_in_both_directions():
+    from awb_cp.operator_migration import MigrationCancelled, MigrationScheduler
+
+    scheduler = MigrationScheduler()
+    first, large, third = [scheduler.admit("b", batch=True, busy=False) for _ in range(3)]
+    large.large = True
+
+    def cancel():
+        raise MigrationCancelled()
+
+    first.wait_turn(cancel, switching=True)
+    with pytest.raises(MigrationCancelled):
+        large.wait_turn(cancel, switching=True)
+    first.close()
+    large.wait_turn(cancel, switching=True)
+    with pytest.raises(MigrationCancelled):
+        third.wait_turn(cancel, switching=True)
+    large.close()
+    third.wait_turn(cancel, switching=True)
+
+
+def test_offline_target_stops_pending_batch_items(tmp_path):
+    from awb_cp.operator_migration_batches import OperatorMigrationBatches
+
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    items = [{"user_id": uid, "source_node_id": source, "source_revision": 1, "state": "queued"}
+             for uid in (ctx["user"]["id"], "not-yet-started")]
+    service.store.submit_migration_batch("mb_offline", target, "hash", items)
+    service.store.update_node(target, status="offline")
+    OperatorMigrationBatches(service, lambda _: None).run("mb_offline")
+    batch = service.store.get_migration_batch("mb_offline")
+    assert batch["state"] == "finished"
+    assert all(item["state"] == "not_run" and "目标节点离线" in item["reason"] for item in batch["items"])

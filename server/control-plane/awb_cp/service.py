@@ -188,6 +188,10 @@ class ControlPlaneError(RuntimeError):
     code = "control_plane_error"
 
 
+class MigrationTargetUnavailable(ControlPlaneError):
+    code = "migration_target_unavailable"
+
+
 class ValidationError(ControlPlaneError):
     code = "validation_error"
 
@@ -1463,10 +1467,14 @@ class ControlPlaneService:
                 raise ControlPlaneError("a migration is already running for this user")
         # 正式迁移按第一轮增量清单核对容量，复用批量与单笔的目标盘预算。
         plan = build_plan(self, {"user_id": user_id, "node_id": target}, estimate=False)
+        if {"target_node_offline", "target_node_unreachable"}.intersection(plan["blockers"]):
+            raise MigrationTargetUnavailable("目标节点离线或无法连接，请在节点恢复后重新预检")
         if plan["blockers"]:
             raise ControlPlaneError("migration blocked: " + ", ".join(plan["blockers"]))
         slot = self.migration_scheduler.admit(target, batch=batch_item is not None, busy=plan["io_busy"])
         try:
+            if batch_item and self.get_node(target)["status"] != "online":
+                raise MigrationTargetUnavailable("目标节点离线，请在节点恢复后重新预检")
             with self.store.operator_guard(user_id):
                 assignment = self.store.get_user_assignment(user_id)
                 actual = (assignment["node_id"], assignment["revision"]) if assignment else ("", None)

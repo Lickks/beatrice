@@ -83,8 +83,12 @@ class MigrationCancelled(MigrationError):
         super().__init__("迁移已取消", "cancelled")
 
 
+MAX_ACTIVE_MIGRATIONS = 4
+MAX_SWITCHING_MIGRATIONS = 2
+
+
 class MigrationScheduler:
-    """单笔和批次共用目标盘预算。按准入顺序切换，切换或回滚完成才释放。"""
+    """单笔和批次共用目标盘预算。大账号独占切换，切换或回滚完成才释放。"""
 
     def __init__(self) -> None:
         self.changed = Condition()
@@ -96,7 +100,12 @@ class MigrationScheduler:
         with self.changed:
             def available() -> bool:
                 active = self.targets.get(target, [])
-                return not active or (not busy and len(active) < 2 and not active[0].busy)
+                if not active:
+                    return True
+                if busy or any(job.busy for job in active):
+                    return False
+                limit = 2 if any(job.large for job in active) else MAX_ACTIVE_MIGRATIONS
+                return len(active) < limit
 
             if batch:
                 self.changed.wait_for(available)
@@ -114,6 +123,8 @@ class MigrationSlot:
         self.busy = busy
         self.reserved: tuple[int, int] | None = None
         self.planned = False
+        self.large = False
+        self.switching = False
         self.generation = 0
 
     def close(self) -> None:
@@ -127,42 +138,56 @@ class MigrationSlot:
     def wait_turn(self, check_cancel: Callable[[], None], *, switching: bool) -> None:
         while True:
             with self.scheduler.changed:
-                first = self.scheduler.targets[self.target][0]
-                if first is self or (not switching and first.planned):
+                active = self.scheduler.targets[self.target]
+                earlier = active[:active.index(self)]
+                if switching:
+                    # 准入和标记持同一把锁，后面的任务不能抢在未完成预拷贝的账号前切换。
+                    if not earlier or (
+                        len(earlier) < MAX_SWITCHING_MIGRATIONS
+                        and not self.large and not self.busy
+                        and all(job.switching and not job.large and not job.busy for job in earlier)
+                    ):
+                        self.switching = True
+                        self.scheduler.changed.notify_all()
+                        return
+                elif self.planned or (
+                    all(job.planned for job in earlier)
+                    and (not self.large or not any(job.large for job in earlier))
+                ):
                     return
                 self.scheduler.changed.wait(timeout=1)
             check_cancel()
+
+    def _peers(self) -> list[tuple[MigrationSlot, int]]:
+        return [(job, job.generation) for job in self.scheduler.targets[self.target] if job is not self]
 
     def reserve(
         self, transport: MigrationTransport, size: int, entries: int, *,
         frozen: bool, check_cancel: Callable[[], None],
     ) -> None:
-        # 节点请求不占调度锁。期间另一笔可能完成一整轮写入，读数过期时必须重新取。
+        # 节点请求不占调度锁。期间可能有多笔写入和释放，版本变化后重新读容量。
         while True:
             with self.scheduler.changed:
-                active = self.scheduler.targets[self.target]
-                other = next((item for item in active if item is not self), None)
-                generation = other.generation if other else None
+                peers = self._peers()
             status = transport.node_status(self.target)
             capacity = status.get("capacity")
             if capacity is None:
                 raise MigrationError("migration_capacity_unavailable")
             with self.scheduler.changed:
-                active = self.scheduler.targets[self.target]
-                if other is not next((item for item in active if item is not self), None):
+                if peers != self._peers():
                     continue
-                if other and generation != other.generation:
-                    continue
-                self.busy = bool(status.get("io_busy"))
-                other_size, other_entries = other.reserved if other and other.reserved else (0, 0)
-                blockers = capacity_blockers(capacity, size + other_size, entries + other_entries)
+                self.busy = self.busy or bool(status.get("io_busy"))
+                reservations = [job.reserved for job, _ in peers if job.reserved is not None]
+                required_bytes = size + sum(amount for amount, _ in reservations)
+                required_entries = entries + sum(count for _, count in reservations)
+                blockers = capacity_blockers(capacity, required_bytes, required_entries)
                 if not blockers:
                     self.reserved = (size, entries)
                     self.generation += 1
                     self.planned = True
                     self.scheduler.changed.notify_all()
                     return
-                if frozen or not (other_size or other_entries):
+                if frozen or not reservations:
                     raise MigrationError(blockers[0], blockers[0])
                 self.scheduler.changed.wait(timeout=1)
             check_cancel()
@@ -264,9 +289,13 @@ def build_plan(service: Any, params: dict[str, Any], *, estimate: bool = True) -
     # 续聊静默断掉。路径一致是「用户无感知」的硬前提。
     try:
         source_status = service.migration_transport.node_status(source_node_id)
-        target_status = service.migration_transport.node_status(target_node_id)
     except ControlPlaneError as error:
         plan["blockers"] = blockers + [f"node_status_unreachable:{error}"]
+        return plan
+    try:
+        target_status = service.migration_transport.node_status(target_node_id)
+    except ControlPlaneError:
+        plan["blockers"] = ["target_node_unreachable"]
         return plan
     for status, prefix in ((source_status, "source"), (target_status, "target")):
         if int(status.get("migration_protocol") or 0) < MIGRATION_PROTOCOL:
@@ -344,6 +373,12 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any], *, slot: 
 
         def on_plan(planned: dict[str, Any]) -> None:
             if slot is not None:
+                if not slot.planned:
+                    with slot.scheduler.changed:
+                        slot.large = (
+                            planned.get("total_files", 0) >= LARGE_ENTRY_COUNT
+                            or planned.get("total_bytes", 0) >= PRECOPY_SETTLE_BYTES
+                        )
                 slot.wait_turn(check_cancel, switching=False)
                 slot.reserve(transport, planned.get("need_disk_bytes", 0),
                              planned.get("need_entries", 0) + MIGRATION_RESERVE_ENTRIES, frozen=frozen, check_cancel=check_cancel)

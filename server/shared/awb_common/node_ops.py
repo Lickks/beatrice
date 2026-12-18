@@ -398,7 +398,7 @@ class NodeOperations:
         self._migration_locks = WeakValueDictionary()
         self._migration_locks_guard = Lock()
         self._migration_rollbacks: dict[tuple[str, str], bool] = {}
-        self._migration_estimates = BoundedSemaphore(2)
+        self._migration_estimates = BoundedSemaphore(4)
         self.extra_handlers: dict[str, Any] = {}
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
