@@ -75,6 +75,31 @@ class _TeamDownloadResponse(StreamingResponse):
             self.source.close()
 
 
+class _MigrationResponse(StreamingResponse):
+    """断开连接时主动关闭同步生成器，源端锁和预读 fd 的生命周期与响应一致。"""
+
+    def __init__(self, node_ops: NodeOperations, operator: Any, chunks: Any, media_type: str, *, need=None):
+        super().__init__(chunks, media_type=media_type)
+        self.node_ops = node_ops
+        self.operator = operator
+        self.chunks = chunks
+        self.need = need
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            with self.node_ops.migration_write_guard(self.operator):
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    self.chunks.close()
+        except NodeOpsError as error:
+            response = JSONResponse(status_code=409, content={"error": str(error), "code": error.code})
+            await response(scope, receive, send)
+        finally:
+            if self.need is not None:
+                self.need.close()
+
+
 class RpcBody(BaseModel):
     method: str
     params: dict[str, Any] | None = Field(default=None)
@@ -1959,11 +1984,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             chunks = transfer.manifest_chunks(operator)
         except (NodeOpsError, TransferError) as error:
             return _transfer_error(error, user_id)
-        def guarded_chunks() -> Any:
-            with node_ops.migration_write_guard(operator):
-                yield from chunks
-
-        return StreamingResponse(guarded_chunks(), media_type="application/x-ndjson")
+        return _MigrationResponse(node_ops, operator, chunks, "application/x-ndjson")
 
     @app.get("/internal/admin/transfer/log")
     def transfer_log(
@@ -2048,14 +2069,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         except (NodeOpsError, OSError, ClientDisconnect) as error:
             return _transfer_error(error, user_id)
 
-        def chunks() -> Any:
-            try:
-                with node_ops.migration_write_guard(operator):
-                    yield from transfer.export_chunks(operator, need, rows=rows)
-            finally:
-                need.close()
-
-        return StreamingResponse(chunks(), media_type="application/octet-stream")
+        chunks = transfer.export_chunks(operator, need, rows=rows)
+        return _MigrationResponse(node_ops, operator, chunks, "application/octet-stream", need=need)
 
     @app.post("/internal/admin/transfer/stage")
     async def transfer_stage(

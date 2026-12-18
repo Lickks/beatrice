@@ -169,3 +169,50 @@ def test_transfer_opener_reports_disconnect_when_node_drops_without_reply() -> N
             raise AssertionError("dropped connection was not surfaced")
     finally:
         server.shutdown()
+
+
+def test_disconnect_releases_source_before_next_migration() -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from awb_node.app import _MigrationResponse
+
+    held = threading.Lock()
+    closed = []
+
+    @contextmanager
+    def guard(_operator):
+        assert held.acquire(blocking=False)
+        try:
+            yield
+        finally:
+            held.release()
+
+    def chunks():
+        try:
+            yield b"first"
+            yield b"second"
+        finally:
+            closed.append(True)
+
+    async def main():
+        disconnected = asyncio.Event()
+
+        async def receive():
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                disconnected.set()
+                await asyncio.Event().wait()
+
+        need = io.BytesIO()
+        response = _MigrationResponse(SimpleNamespace(migration_write_guard=guard), None, chunks(),
+                                      "application/octet-stream", need=need)
+        await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send), 5)
+        assert need.closed and closed == [True]
+        with guard(None):
+            assert held.locked()
+
+    asyncio.run(main())
