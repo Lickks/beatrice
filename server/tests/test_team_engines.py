@@ -339,7 +339,7 @@ def test_codex_does_not_replay_work_when_socket_closes_after_peer_receives_turn(
         worker.start()
         try:
             result = run_once()
-            run = SimpleNamespace(issue_id="task-1", chat_id=None, kind="task", attempt=1, max_attempts=2)
+            run = SimpleNamespace(issue_id="task-1", chat_id=None, kind="task", attempt=1, max_attempts=2, context_json={})
             if retry_wanted(run, result.failure_reason):
                 run_once()
         finally:
