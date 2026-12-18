@@ -364,7 +364,7 @@ def test_employee_migration_keeps_worksite_and_native_chat_after_source_cleanup(
 @pytest.mark.weekly
 @pytest.mark.slow(1200)
 def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
-    """20 个不同账号走同一批次，检查目标节点的身份、原文件和写权限。"""
+    """大小账号混在同一批次，检查目标节点的身份、原文件和写权限。"""
     from uuid import uuid4
 
     from test_team_employee_workspace import open_workspace, ticket
@@ -375,6 +375,7 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
     with space_with_employees(cp, owner) as (sid, employees):
         people = {}
         items = []
+        large_user = large_digest = ""
         for i in range(10):
             person = tmp_account("node_a")
             people[person.user_id] = person
@@ -394,6 +395,13 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
                         uid, response.status, code,
                     )
                     time.sleep(1)
+                if i == 0 and uid == person.user_id:
+                    source_file = node.must("workspace_exec", {
+                        "workspace": marker["workspace"],
+                        "cmd": "head -c 1073741824 /dev/urandom > acc-bulk-large.bin && sha256sum acc-bulk-large.bin",
+                    }, timeout=180)
+                    assert source_file["exitCode"] == 0, source_file
+                    large_user, large_digest = uid, source_file["stdout"].strip()
                 plan = cp.must("admin_operator_migration_batch_preview", {"user_id": uid, "target_node_id": _TARGET})
                 assert not plan["blockers"], plan
                 items.append({k: plan[k] for k in ("user_id", "source_node_id", "source_revision")})
@@ -405,16 +413,22 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
         })["batch"]
         peak = 0
         peak_switching = 0
+        light_switched_during_large_precopy = False
+        switch_phases = {"freeze", "final", "commit", "verify", "flip", "evict"}
         while batch["state"] == "running" and time.monotonic() - start < 900:
             active = [item["migration"] for item in batch["items"] if item["state"] == "running"]
             peak = max(peak, len(active))
-            switching = sum(job["phase"] in {"freeze", "final", "commit", "verify", "flip", "evict"} for job in active)
+            switching = sum(job["phase"] in switch_phases for job in active)
             peak_switching = max(peak_switching, switching)
+            large_phase = next((job["phase"] for job in active if job["user_id"] == large_user), None)
+            if large_phase == "precopy" and switching:
+                light_switched_during_large_precopy = True
             time.sleep(0.25)
             batch = cp.must("admin_operator_migration_batch_status", {"batch_id": batch["id"]})["batch"]
         elapsed = time.monotonic() - start
         assert batch["state"] == "finished", batch["id"]
-        print(f"20 accounts: {elapsed:.2f}s, peak active: {peak}, peak switching: {peak_switching}", flush=True)
+        print(f"20 accounts: {elapsed:.2f}s, peak active: {peak}, peak switching: {peak_switching}, "
+              f"light switched during large precopy: {light_switched_during_large_precopy}", flush=True)
         try:
             assert peak <= 4 and peak_switching <= 2
             assert [item["user_id"] for item in batch["items"]] == [item["user_id"] for item in items]
@@ -426,6 +440,11 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
                 assert moved.login["node"]["id"] == _TARGET
                 assert moved.must("fs_read", marker)["content"] == uid
                 moved.must("fs_write", {**marker, "content": "verified-" + uid})
+                if uid == large_user:
+                    target_file = moved.must("workspace_exec", {
+                        "workspace": marker["workspace"], "cmd": "sha256sum acc-bulk-large.bin",
+                    }, timeout=180)
+                    assert target_file["exitCode"] == 0 and target_file["stdout"].strip() == large_digest, target_file
             for employee in employees:
                 access = open_workspace(owner, employee)
                 assert access["node"]["id"] == _TARGET

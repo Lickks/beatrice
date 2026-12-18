@@ -1471,7 +1471,7 @@ class ControlPlaneService:
             raise MigrationTargetUnavailable("目标节点离线或无法连接，请在节点恢复后重新预检")
         if plan["blockers"]:
             raise ControlPlaneError("migration blocked: " + ", ".join(plan["blockers"]))
-        slot = self.migration_scheduler.admit(target, batch=batch_item is not None, busy=plan["io_busy"])
+        slot = self.migration_scheduler.admit(target, batch=batch_item is not None)
         try:
             if batch_item and self.get_node(target)["status"] != "online":
                 raise MigrationTargetUnavailable("目标节点离线，请在节点恢复后重新预检")

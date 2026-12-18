@@ -477,7 +477,7 @@ def _read_exact(stream: BinaryIO, size: int) -> Iterator[bytes]:
 
 
 def migration_io_busy() -> bool:
-    """Linux PSI 过去 10 秒有至少 10% 的时间在等磁盘时，限制新并发。"""
+    """Linux PSI 过去 10 秒有至少 10% 的时间在等磁盘时，小文件改为顺序写盘。"""
     try:
         with open("/proc/pressure/io", encoding="ascii") as handle:
             return float(handle.readline().split()[1].split("=")[1]) >= 10

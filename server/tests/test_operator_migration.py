@@ -10,6 +10,7 @@ L1 层：真 ControlStore（SQLite 内存库）+ 真 ControlPlaneService，只�
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Event, Thread
 from typing import Any
 
 import pytest
@@ -69,6 +70,7 @@ class FakeTransport:
         self.user_bytes = 1024**3
         self.protocol = MIGRATION_PROTOCOL
         self.files = 9
+        self.manifest_bytes = 0
         self.committed_files = 9
         self.need_bytes: list[int] = []
         self.during_round: Any = None
@@ -99,7 +101,8 @@ class FakeTransport:
         index = sum(1 for c in self.calls if c in ("precopy", "final"))
         self.calls.append(kind)
         need = self.need_bytes[index] if index < len(self.need_bytes) else 0
-        plan = {"total_files": self.files, "need_files": 1, "need_bytes": need, "stream_bytes": need + 100}
+        plan = {"total_files": self.files, "total_bytes": self.manifest_bytes,
+                "need_files": 1, "need_bytes": need, "need_disk_bytes": need, "stream_bytes": need + 100}
         on_plan(plan)
         if self.during_round:
             self.during_round(kind, on_progress)
@@ -1246,39 +1249,67 @@ def test_restart_fences_target_if_interrupted_during_commit(tmp_path: Path) -> N
     assert service.store.get_user_assignment(user_id)["node_id"] == source
 
 
-def test_scheduler_overlap_order_and_busy_target() -> None:
+def test_scheduler_limits_active_jobs_and_switches_in_ready_order() -> None:
     from awb_cp.operator_migration import MigrationScheduler, MigrationCancelled
 
     scheduler = MigrationScheduler()
-    first = scheduler.admit("b", batch=False, busy=False)
-    second = scheduler.admit("b", batch=True, busy=False)
-    third = scheduler.admit("b", batch=False, busy=False)
-    fourth = scheduler.admit("b", batch=True, busy=False)
+    first = scheduler.admit("b", batch=False)
+    second = scheduler.admit("b", batch=True)
+    third = scheduler.admit("b", batch=False)
+    fourth = scheduler.admit("b", batch=True)
     with pytest.raises(ConflictError):
-        scheduler.admit("b", batch=False, busy=False)
-    transport = FakeTransport()
-    first.reserve(transport, 10, 2, frozen=False, check_cancel=lambda: None)
-    second.wait_turn(lambda: None, switching=False)
-    second.reserve(transport, 20, 3, frozen=False, check_cancel=lambda: None)
-    first.release_capacity()
-    first.wait_turn(lambda: None, switching=True)
+        scheduler.admit("b", batch=False)
 
-    def cancelled():
-        raise MigrationCancelled()
+    second.wait_to_switch(lambda: None)
+    fourth.wait_to_switch(lambda: None)
+    assert not first.switching
 
-    second.wait_turn(cancelled, switching=True)
+    waiting = Event()
+    def cancel_after_wait():
+        if waiting.is_set():
+            raise MigrationCancelled()
+        waiting.set()
+
     with pytest.raises(MigrationCancelled):
-        third.wait_turn(cancelled, switching=True)
-    first.close()
-    third.wait_turn(cancelled, switching=True)
+        third.wait_to_switch(cancel_after_wait)
+    assert not scheduler.switch_queue
     second.close()
+    third.wait_to_switch(lambda: None)
+    first.close()
     third.close()
     fourth.close()
-    busy = scheduler.admit("b", batch=False, busy=True)
-    with pytest.raises(ConflictError):
-        scheduler.admit("b", batch=False, busy=False)
-    busy.close()
     assert not scheduler.targets
+
+
+def test_50_gib_account_can_share_the_switch_limit(tmp_path, monkeypatch):
+    transport = FakeTransport()
+    transport.manifest_bytes = 50 * 1024**3
+    transport.need_bytes = [transport.manifest_bytes, 0, 0]
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    job = service.store.create_migration(ctx["user"]["id"], source, target)
+    other = service.migration_scheduler.admit(target, batch=False)
+    other.wait_to_switch(lambda: None)
+    slot = service.migration_scheduler.admit(target, batch=False)
+    check = slot.wait_to_switch
+
+    def verify_shared_switch(check_cancel):
+        # Fail the test promptly if this migration cannot use the free switching slot.
+        attempts = iter(range(2))
+        def check_once():
+            check_cancel()
+            assert next(attempts) == 0, "50 GiB migration waited despite an available switching slot"
+        check(check_once)
+
+    monkeypatch.setattr(slot, "wait_to_switch", verify_shared_switch)
+    try:
+        run_migration(service, service.store, job, slot=slot)
+        assert service.store.get_migration(job["id"])["state"] == "succeeded"
+        assert slot.switching and other.switching
+    finally:
+        slot.close()
+        other.close()
 
 
 @pytest.mark.parametrize("low", ["bytes", "inodes"])
@@ -1287,8 +1318,8 @@ def test_scheduler_does_not_spend_another_jobs_reservation(low: str) -> None:
 
     transport = FakeTransport()
     scheduler = MigrationScheduler()
-    first = scheduler.admit("b", batch=True, busy=False)
-    second = scheduler.admit("b", batch=True, busy=False)
+    first = scheduler.admit("b", batch=True)
+    second = scheduler.admit("b", batch=True)
     if low == "bytes":
         transport.free_bytes = 1024**3 + 15
     else:
@@ -1312,7 +1343,7 @@ def test_all_outstanding_reservations_count_and_cancel_frees_budget(low):
     from awb_cp.operator_migration import MigrationCancelled, MigrationScheduler
 
     scheduler = MigrationScheduler()
-    slots = [scheduler.admit("b", batch=True, busy=False) for _ in range(4)]
+    slots = [scheduler.admit("b", batch=True) for _ in range(4)]
     transport = FakeTransport()
     if low == "bytes":
         transport.free_bytes = 1024**3 + 35
@@ -1331,25 +1362,44 @@ def test_all_outstanding_reservations_count_and_cancel_frees_budget(low):
     assert slots[3].reserved == (10, 10)
 
 
-def test_large_switch_is_exclusive_in_both_directions():
-    from awb_cp.operator_migration import MigrationCancelled, MigrationScheduler
+def test_switch_queue_serves_waiters_in_ready_order():
+    from awb_cp.operator_migration import MigrationScheduler
 
     scheduler = MigrationScheduler()
-    first, large, third = [scheduler.admit("b", batch=True, busy=False) for _ in range(3)]
-    large.large = True
+    active_one, active_two, last_ready, first_ready = [scheduler.admit("b", batch=True) for _ in range(4)]
+    active_one.wait_to_switch(lambda: None)
+    active_two.wait_to_switch(lambda: None)
+    first_queued, last_queued, first_switched, last_switched = (Event() for _ in range(4))
 
-    def cancel():
-        raise MigrationCancelled()
+    def switch(slot, queued, switched):
+        slot.wait_to_switch(queued.set)
+        switched.set()
 
-    first.wait_turn(cancel, switching=True)
-    with pytest.raises(MigrationCancelled):
-        large.wait_turn(cancel, switching=True)
-    first.close()
-    large.wait_turn(cancel, switching=True)
-    with pytest.raises(MigrationCancelled):
-        third.wait_turn(cancel, switching=True)
-    large.close()
-    third.wait_turn(cancel, switching=True)
+    first_worker = Thread(target=switch, args=(first_ready, first_queued, first_switched), daemon=True)
+    last_worker = Thread(target=switch, args=(last_ready, last_queued, last_switched), daemon=True)
+    first_worker.start()
+    started_last = False
+    closed_active_one = False
+    try:
+        assert first_queued.wait(5)
+        last_worker.start()
+        started_last = True
+        assert last_queued.wait(5)
+        active_one.close()
+        closed_active_one = True
+        assert first_switched.wait(5)
+        assert not last_switched.is_set()
+    finally:
+        if not closed_active_one:
+            active_one.close()
+        active_two.close()
+        first_worker.join(5)
+        if started_last:
+            last_worker.join(5)
+    assert last_switched.is_set()
+    first_ready.close()
+    last_ready.close()
+    assert not scheduler.switch_queue
 
 
 def test_offline_target_stops_pending_batch_items(tmp_path):

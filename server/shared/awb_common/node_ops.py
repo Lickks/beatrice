@@ -15,7 +15,7 @@ from weakref import WeakValueDictionary
 from awb_common import json_codec
 from awb_common.admin.admin_service import AdminService
 from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
-from awb_common.admin.operator_transfer import migration_capacity, migration_io_busy, wipe_personal_files
+from awb_common.admin.operator_transfer import migration_capacity, wipe_personal_files
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
@@ -667,8 +667,7 @@ class NodeOperations:
                 capacity = migration_capacity(root)
             except OSError:  # 预检要能区分节点离线和文件系统读不到容量
                 capacity = None
-            return {"operators_root": str(root), "migration_protocol": MIGRATION_PROTOCOL, "capacity": capacity,
-                    "io_busy": migration_io_busy()}
+            return {"operators_root": str(root), "migration_protocol": MIGRATION_PROTOCOL, "capacity": capacity}
         return {
             "ok": True,
             "role": "execution-node",
