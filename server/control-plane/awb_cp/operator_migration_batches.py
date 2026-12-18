@@ -140,23 +140,29 @@ class OperatorMigrationBatches:
             batch = self.store.get_migration_batch(batch_id)
             if batch is None or batch["state"] != "running":
                 return
-            for item in batch["items"]:
-                if item["state"] != "queued" or item.get("migration_id"):
-                    continue
-                user_id = item["user_id"]
-                try:
-                    if self.store.get_user(user_id) is None:
-                        raise NotFoundError("账号已删除")
-                    self.service.start_operator_migration(
-                        {"user_id": user_id, "node_id": batch["target_node_id"]},
-                        check_available=self.check_available,
-                        batch_item=(batch_id, item["source_node_id"], item["source_revision"]),
-                    )
-                except (ControlPlaneError, ControlStoreError, TeamError) as error:
-                    self.store.skip_migration_batch_item(batch_id, user_id, str(error))
-                except Exception:
-                    log.exception("batch %s could not migrate user %s", batch_id, user_id)
-                    self.store.skip_migration_batch_item(batch_id, user_id, "启动迁移失败，详情见控制面日志")
+            queued = [item for item in batch["items"] if item["state"] == "queued" and not item.get("migration_id")]
+            workers: list[Thread] = []
+            try:
+                for item in queued:
+                    user_id = item["user_id"]
+                    try:
+                        if self.store.get_user(user_id) is None:
+                            raise NotFoundError("账号已删除")
+                        self.service.start_operator_migration(
+                            {"user_id": user_id, "node_id": batch["target_node_id"]},
+                            check_available=self.check_available,
+                            batch_workers=workers if len(queued) > 1 else None,
+                            batch_item=(batch_id, item["source_node_id"], item["source_revision"]),
+                        )
+                    except (ControlPlaneError, ControlStoreError, TeamError) as error:
+                        self.store.skip_migration_batch_item(batch_id, user_id, str(error))
+                    except Exception:
+                        log.exception("batch %s could not migrate user %s", batch_id, user_id)
+                        self.store.skip_migration_batch_item(batch_id, user_id, "启动迁移失败，详情见控制面日志")
+            finally:
+                # 调度器限制在途数。即使中途停止派发，也要等已派发项收尾再关闭批次。
+                for worker in workers:
+                    worker.join()
         except Exception:
             log.exception("migration batch %s crashed", batch_id)
         finally:

@@ -1244,3 +1244,59 @@ def test_restart_fences_target_if_interrupted_during_commit(tmp_path: Path) -> N
 
     assert service.store.active_migration_for_user(user_id)["phase"] == "rollback_pending"
     assert service.store.get_user_assignment(user_id)["node_id"] == source
+
+
+def test_scheduler_overlap_order_and_busy_target() -> None:
+    from awb_cp.operator_migration import MigrationScheduler, MigrationCancelled
+
+    scheduler = MigrationScheduler()
+    first = scheduler.admit("b", batch=False, busy=False)
+    second = scheduler.admit("b", batch=True, busy=False)
+    with pytest.raises(ConflictError):
+        scheduler.admit("b", batch=False, busy=False)
+    transport = FakeTransport()
+    first.reserve(transport, 10, 2, frozen=False, check_cancel=lambda: None)
+    second.wait_turn(lambda: None, switching=False)
+    second.reserve(transport, 20, 3, frozen=False, check_cancel=lambda: None)
+    first.release_capacity()
+    first.wait_turn(lambda: None, switching=True)
+
+    def cancelled():
+        raise MigrationCancelled()
+
+    with pytest.raises(MigrationCancelled):
+        second.wait_turn(cancelled, switching=True)
+    first.close()
+    second.wait_turn(cancelled, switching=True)
+    second.close()
+    busy = scheduler.admit("b", batch=False, busy=True)
+    with pytest.raises(ConflictError):
+        scheduler.admit("b", batch=False, busy=False)
+    busy.close()
+    assert not scheduler.targets
+
+
+@pytest.mark.parametrize("low", ["bytes", "inodes"])
+def test_scheduler_does_not_spend_another_jobs_reservation(low: str) -> None:
+    from awb_cp.operator_migration import MigrationScheduler, MigrationCancelled
+
+    transport = FakeTransport()
+    scheduler = MigrationScheduler()
+    first = scheduler.admit("b", batch=True, busy=False)
+    second = scheduler.admit("b", batch=True, busy=False)
+    if low == "bytes":
+        transport.free_bytes = 1024**3 + 15
+    else:
+        transport.free_entries = 15
+    first.reserve(transport, 10, 10, frozen=False, check_cancel=lambda: None)
+
+    def cancel_wait():
+        raise MigrationCancelled()
+
+    with pytest.raises(MigrationCancelled):
+        second.reserve(transport, 10, 10, frozen=False, check_cancel=cancel_wait)
+    assert second.reserved is None
+    first.close()
+    second.reserve(transport, 10, 10, frozen=False, check_cancel=cancel_wait)
+    second.close()
+    assert not scheduler.targets

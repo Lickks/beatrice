@@ -7,13 +7,14 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from threading import Condition, Thread
+from threading import Thread
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, ContextManager
 from urllib.parse import urlparse
 
 from awb_cp import ldap_auth
+from awb_cp.operator_migration import MigrationScheduler
 from awb_cp.control_store import (
     AuthenticationError,
     ConflictError,
@@ -227,9 +228,7 @@ class ControlPlaneService:
     notify_user_revoked: Callable[[str], None] | None = None
 
     migration_dispatch_guard: Callable[[], ContextManager[Any]] = field(default=nullcontext, repr=False)
-    _migration_targets_changed: Condition = field(default_factory=Condition, init=False, repr=False)
-    _single_migration_targets: dict[str, int] = field(default_factory=dict, init=False, repr=False)
-    _batch_migration_targets: set[str] = field(default_factory=set, init=False, repr=False)
+    migration_scheduler: MigrationScheduler = field(default_factory=MigrationScheduler, init=False, repr=False)
 
     def ping(self) -> bool:
         return self.store.ping()
@@ -1440,6 +1439,7 @@ class ControlPlaneService:
         *,
         check_available: Callable[[dict[str, Any]], None] | None = None,
         batch_item: tuple[str, str, int] | None = None,
+        batch_workers: list[Thread] | None = None,
     ) -> dict[str, Any]:
         """Queue a single job, or execute a persisted batch item in its batch worker."""
         from awb_cp.operator_migration import build_plan, run_migration
@@ -1458,15 +1458,15 @@ class ControlPlaneService:
         expected_source = (assignment["node_id"], assignment["revision"]) if assignment else ("", None)
         if batch_item is not None and expected_source != batch_item[1:]:
             raise ConflictError("账号归属已变化，请重新预检")
-        self._reserve_migration_target(target, batch=batch_item is not None)
+        with self.store.operator_guard(user_id):
+            if self.store.active_migration_for_user(user_id) is not None:
+                raise ControlPlaneError("a migration is already running for this user")
+        # 正式迁移按第一轮增量清单核对容量，复用批量与单笔的目标盘预算。
+        plan = build_plan(self, {"user_id": user_id, "node_id": target}, estimate=False)
+        if plan["blockers"]:
+            raise ControlPlaneError("migration blocked: " + ", ".join(plan["blockers"]))
+        slot = self.migration_scheduler.admit(target, batch=batch_item is not None, busy=plan["io_busy"])
         try:
-            with self.store.operator_guard(user_id):
-                if self.store.active_migration_for_user(user_id) is not None:
-                    raise ControlPlaneError("a migration is already running for this user")
-            # 实际迁移直接使用第一轮增量清单核对容量，无需再跑一遍预览统计。
-            plan = build_plan(self, {"user_id": user_id, "node_id": target}, estimate=False)
-            if plan["blockers"]:
-                raise ControlPlaneError("migration blocked: " + ", ".join(plan["blockers"]))
             with self.store.operator_guard(user_id):
                 assignment = self.store.get_user_assignment(user_id)
                 actual = (assignment["node_id"], assignment["revision"]) if assignment else ("", None)
@@ -1485,7 +1485,7 @@ class ControlPlaneService:
                         batch_id=batch_item[0] if batch_item is not None else None,
                     )
         except BaseException:
-            self._release_migration_target(target, batch=batch_item is not None)
+            slot.close()
             raise
 
         def run() -> None:
@@ -1496,50 +1496,30 @@ class ControlPlaneService:
                         self.migration_transport.clear_staging(previous["target_node_id"], user_id)
                     except Exception:
                         log.warning("clearing stale staging on %s failed", previous["target_node_id"], exc_info=True)
-                run_migration(self, self.store, migration)
+                run_migration(self, self.store, migration, slot=slot)
             except Exception:
                 log.exception("migration worker crashed: %s", migration["id"])
                 self.store.update_migration(
                     migration["id"], state="failed", error_text="migration worker crashed", finished_at=iso_utc(),
                 )
             finally:
-                self._release_migration_target(target, batch=batch_item is not None)
+                slot.close()
 
-        if batch_item is not None:
+        if batch_item is not None and batch_workers is None:
             run()
         else:
             try:
-                Thread(target=run, name=f"migration-{migration['id']}", daemon=True).start()
+                worker = Thread(target=run, name=f"migration-{migration['id']}", daemon=True)
+                worker.start()
+                if batch_workers is not None:
+                    batch_workers.append(worker)
             except Exception:
-                self._release_migration_target(target, batch=False)
+                slot.close()
                 self.store.update_migration(
                     migration["id"], state="failed", error_text="migration worker failed to start", finished_at=iso_utc(),
                 )
                 raise
         return {"migration": migration, "plan": plan}
-
-    def _reserve_migration_target(self, target: str, *, batch: bool) -> None:
-        with self._migration_targets_changed:
-            if batch:
-                # Reserve before waiting so new single jobs cannot indefinitely overtake a batch.
-                self._batch_migration_targets.add(target)
-                self._migration_targets_changed.wait_for(lambda: not self._single_migration_targets.get(target))
-            else:
-                if target in self._batch_migration_targets:
-                    raise ConflictError("该目标节点正在处理批量迁移，请稍后重试")
-                self._single_migration_targets[target] = self._single_migration_targets.get(target, 0) + 1
-
-    def _release_migration_target(self, target: str, *, batch: bool) -> None:
-        with self._migration_targets_changed:
-            if batch:
-                self._batch_migration_targets.remove(target)
-            else:
-                count = self._single_migration_targets[target] - 1
-                if count:
-                    self._single_migration_targets[target] = count
-                else:
-                    del self._single_migration_targets[target]
-            self._migration_targets_changed.notify_all()
 
     def cancel_operator_migration(self, params: dict[str, Any]) -> dict[str, Any]:
         """请求取消一个还没冻结的迁移；编排在一秒内看到并收手、删掉目标暂存。"""

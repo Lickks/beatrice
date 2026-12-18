@@ -148,7 +148,7 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
         setTarget(nodeId);
       }} />
       <p className="resource-warning">{MIGRATE_NOTICE}</p>
-      <p className="muted">账号会依次迁移，关闭页面后仍会继续。磁盘估算按账号显示，开始每项迁移时会重新检查。</p>
+      <p className="muted">最多同时预拷贝两个账号，按顺序逐个切换。关闭页面后仍会继续，每个账号迁移时会重新检查容量。</p>
       {checked && ready > 0 && (
         <p>预计迁移 {ready} 个账号 · 占用约 {bytes(allocated)} · {entries.toLocaleString("zh-CN")} 个文件和目录</p>
       )}

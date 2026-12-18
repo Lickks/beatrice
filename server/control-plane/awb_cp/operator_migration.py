@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import time
+from threading import Condition
 from typing import Any, Callable, Protocol
 
 from awb_common.admin.operator_transfer import (
@@ -80,6 +81,97 @@ class MigrationError(RuntimeError):
 class MigrationCancelled(MigrationError):
     def __init__(self) -> None:
         super().__init__("迁移已取消", "cancelled")
+
+
+class MigrationScheduler:
+    """单笔和批次共用目标盘预算。按准入顺序切换，切换或回滚完成才释放。"""
+
+    def __init__(self) -> None:
+        self.changed = Condition()
+        self.targets: dict[str, list[MigrationSlot]] = {}
+
+    def admit(self, target: str, *, batch: bool, busy: bool) -> MigrationSlot:
+        from awb_cp.control_store import ConflictError
+
+        with self.changed:
+            def available() -> bool:
+                active = self.targets.get(target, [])
+                return not active or (not busy and len(active) < 2 and not active[0].busy)
+
+            if batch:
+                self.changed.wait_for(available)
+            elif not available():
+                raise ConflictError("该目标节点正在处理迁移，请稍后重试")
+            slot = MigrationSlot(self, target, busy)
+            self.targets.setdefault(target, []).append(slot)
+            return slot
+
+
+class MigrationSlot:
+    def __init__(self, scheduler: MigrationScheduler, target: str, busy: bool):
+        self.scheduler = scheduler
+        self.target = target
+        self.busy = busy
+        self.reserved: tuple[int, int] | None = None
+        self.planned = False
+        self.generation = 0
+
+    def close(self) -> None:
+        with self.scheduler.changed:
+            active = self.scheduler.targets[self.target]
+            active.remove(self)
+            if not active:
+                del self.scheduler.targets[self.target]
+            self.scheduler.changed.notify_all()
+
+    def wait_turn(self, check_cancel: Callable[[], None], *, switching: bool) -> None:
+        while True:
+            with self.scheduler.changed:
+                first = self.scheduler.targets[self.target][0]
+                if first is self or (not switching and first.planned):
+                    return
+                self.scheduler.changed.wait(timeout=1)
+            check_cancel()
+
+    def reserve(
+        self, transport: MigrationTransport, size: int, entries: int, *,
+        frozen: bool, check_cancel: Callable[[], None],
+    ) -> None:
+        # 节点请求不占调度锁。期间另一笔可能完成一整轮写入，读数过期时必须重新取。
+        while True:
+            with self.scheduler.changed:
+                active = self.scheduler.targets[self.target]
+                other = next((item for item in active if item is not self), None)
+                generation = other.generation if other else None
+            status = transport.node_status(self.target)
+            capacity = status.get("capacity")
+            if capacity is None:
+                raise MigrationError("migration_capacity_unavailable")
+            with self.scheduler.changed:
+                active = self.scheduler.targets[self.target]
+                if other is not next((item for item in active if item is not self), None):
+                    continue
+                if other and generation != other.generation:
+                    continue
+                self.busy = bool(status.get("io_busy"))
+                other_size, other_entries = other.reserved if other and other.reserved else (0, 0)
+                blockers = capacity_blockers(capacity, size + other_size, entries + other_entries)
+                if not blockers:
+                    self.reserved = (size, entries)
+                    self.generation += 1
+                    self.planned = True
+                    self.scheduler.changed.notify_all()
+                    return
+                if frozen or not (other_size or other_entries):
+                    raise MigrationError(blockers[0], blockers[0])
+                self.scheduler.changed.wait(timeout=1)
+            check_cancel()
+
+    def release_capacity(self) -> None:
+        with self.scheduler.changed:
+            self.reserved = None
+            self.generation += 1
+            self.scheduler.changed.notify_all()
 
 
 class MigrationTransport(Protocol):
@@ -183,6 +275,7 @@ def build_plan(service: Any, params: dict[str, Any], *, estimate: bool = True) -
     dst_root = str(target_status.get("operators_root") or "")
     if src_root and dst_root and src_root != dst_root:
         blockers.append("operators_root_mismatch")
+    plan["io_busy"] = bool(source_status.get("io_busy") or target_status.get("io_busy"))
     plan["source_operators_root"] = src_root
     plan["target_operators_root"] = dst_root
     if not blockers:
@@ -223,7 +316,7 @@ def _estimate_capacity(service: Any, plan: dict[str, Any], capacity: dict[str, A
             plan["blockers"].extend(blockers)
 
 
-def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
+def run_migration(service: Any, store: Any, migration: dict[str, Any], *, slot: MigrationSlot | None = None) -> None:
     """跑一次迁移，按阶段推进并把进度写回 store。异常一律落成 failed / cancelled + 回滚。"""
     migration_id = migration["id"]
     user_id = migration["user_id"]
@@ -232,7 +325,14 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
     transport = service.migration_transport
     frozen = False
 
+    started = previous = time.monotonic()
+    current_phase = "preflight"
+
     def phase(name: str) -> None:
+        nonlocal previous, current_phase
+        now = time.monotonic()
+        log.info("migration %s: %s took %.3fs", migration_id, current_phase, now - previous)
+        previous, current_phase = now, name
         store.update_migration(migration_id, phase=name, bytes_total=None, bytes_done=None)
 
     def check_cancel() -> None:
@@ -243,6 +343,10 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         last = [0.0]
 
         def on_plan(planned: dict[str, Any]) -> None:
+            if slot is not None:
+                slot.wait_turn(check_cancel, switching=False)
+                slot.reserve(transport, planned.get("need_disk_bytes", 0),
+                             planned.get("need_entries", 0) + MIGRATION_RESERVE_ENTRIES, frozen=frozen, check_cancel=check_cancel)
             store.update_migration(
                 migration_id,
                 bytes_total=int(planned.get("stream_bytes") or 0),
@@ -267,6 +371,8 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
             on_plan=on_plan,
             on_progress=on_progress,
         )
+        if slot is not None:
+            slot.release_capacity()
         planned = result.get("plan") or {}
         store.update_migration(migration_id, bytes_done=int(planned.get("stream_bytes") or 0))
         return result
@@ -302,12 +408,17 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
 
         # 3) 冻结：停源节点运行时并撤掉投影，旧票当场失效，客户端连不回源节点接着写
         #    （心跳对账在冻结后也不会把它下发回去）。最后一轮因此是一致快照。
-        capacity = transport.node_status(target_node_id).get("capacity")
-        if capacity is None:
-            raise MigrationError("migration_capacity_unavailable")
-        blockers = capacity_blockers(capacity, freeze_bytes, freeze_entries + MIGRATION_RESERVE_ENTRIES)
-        if blockers:
-            raise MigrationError(blockers[0], blockers[0])
+        if slot is not None:
+            slot.wait_turn(check_cancel, switching=True)
+            slot.reserve(transport, freeze_bytes, freeze_entries + MIGRATION_RESERVE_ENTRIES,
+                         frozen=False, check_cancel=check_cancel)
+        else:
+            capacity = transport.node_status(target_node_id).get("capacity")
+            if capacity is None:
+                raise MigrationError("migration_capacity_unavailable")
+            blockers = capacity_blockers(capacity, freeze_bytes, freeze_entries + MIGRATION_RESERVE_ENTRIES)
+            if blockers:
+                raise MigrationError(blockers[0], blockers[0])
         check_cancel()
         phase("freeze")
         frozen = True
@@ -350,6 +461,7 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
             state="succeeded",
             finished_at=_now(store),
         )
+        log.info("migration %s: total %.3fs", migration_id, time.monotonic() - started)
         log.info("migration %s succeeded: user=%s %s -> %s",
                  migration_id, user_id, source_node_id, target_node_id)
     except Exception as error:  # noqa: BLE001 — 任何失败都要回收 + 记账

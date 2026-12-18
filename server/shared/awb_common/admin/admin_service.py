@@ -6,6 +6,7 @@ import logging
 import os
 import stat
 import tempfile
+from threading import Lock
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,6 +30,9 @@ from awb_common.store.types import UNCHANGED, Operator
 REPAIR_MARKER_OWNER = (0, 0)
 
 log = logging.getLogger("awb.admin")
+
+# 并行迁入账号时，选择空闲 UID、创建系统用户和写入绑定必须串行，整树修复在锁外执行。
+_PROVISION_IDENTITY = Lock()
 
 #: 停用 / 删号 / 清数据前，先让节点上还在替这个账号干活的组件收尾（如 Team 运行线程），
 #: 再停引擎、删目录；否则收尾时会按旧账号把个人目录建回来。节点启动时注册。
@@ -366,24 +370,25 @@ class AdminService:
             return {"ok": False, "code": "isolation_error", "error": str(error)}
         if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
             try:
-                user, uid, gid = ensure_unix_user(
-                    op.name,
-                    prefix=settings.isolation_user_prefix,
-                    unix_user=op.unix_user,
-                    unix_uid=op.unix_uid,
-                    reserved_uids=self.store.used_unix_uids(exclude_operator_id=op.id),
-                    uid_min=settings.isolation_uid_min,
-                    uid_max=settings.isolation_uid_max,
-                )
-                home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
-                op = self.store.set_operator_os_binding(
-                    op.id,
-                    unix_user=user,
-                    unix_uid=uid,
-                    unix_gid=gid,
-                    home_dir=home,
-                    created_unix=True,
-                ) or op
+                with _PROVISION_IDENTITY:
+                    user, uid, gid = ensure_unix_user(
+                        op.name,
+                        prefix=settings.isolation_user_prefix,
+                        unix_user=op.unix_user,
+                        unix_uid=op.unix_uid,
+                        reserved_uids=self.store.used_unix_uids(exclude_operator_id=op.id),
+                        uid_min=settings.isolation_uid_min,
+                        uid_max=settings.isolation_uid_max,
+                    )
+                    home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
+                    op = self.store.set_operator_os_binding(
+                        op.id,
+                        unix_user=user,
+                        unix_uid=uid,
+                        unix_gid=gid,
+                        home_dir=home,
+                        created_unix=True,
+                    ) or op
             except Exception as e:  # noqa: BLE001
                 return {
                     "ok": False,
