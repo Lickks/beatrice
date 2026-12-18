@@ -64,6 +64,8 @@ class FakeTransport:
             "sessions": 2,
         }
         self.free_bytes: int | None = 100 * 1024**3
+        self.free_entries: int | None = 50_000
+        self.entries = 10
         self.user_bytes = 1024**3
         self.protocol = MIGRATION_PROTOCOL
         self.files = 9
@@ -78,12 +80,14 @@ class FakeTransport:
     def node_status(self, node_id: str) -> dict[str, Any]:
         return {
             "operators_root": self.operators_root,
-            "operators_root_free_bytes": self.free_bytes,
+            "capacity": None if self.free_bytes is None else {
+                "free_bytes": self.free_bytes, "free_entries": self.free_entries, "block_size": 4096,
+            },
             "migration_protocol": self.protocol,
         }
 
-    def user_data_size(self, node_id: str, user_id: str) -> dict[str, Any]:
-        return {"ok": True, "bytes": self.user_bytes}
+    def estimate(self, node_id: str, user_id: str, block_size: int) -> dict[str, Any]:
+        return {"bytes": self.user_bytes, "allocated_bytes": self.user_bytes, "entries": self.entries}
 
     def evict_source(self, node_id: str, user_id: str) -> Any:
         self.calls.append(f"evict:{node_id}")
@@ -590,9 +594,11 @@ def test_http_transport_relays_a_real_sync_through_real_app(tmp_path: Path) -> N
             return result(transfer.stage(operator, io.BytesIO(drain(request.data))))
         method = json.loads(request.data)["method"]
         if method == "node_status":
-            return result({"operators_root": "/data", "operators_root_free_bytes": 10**12, "migration_protocol": MIGRATION_PROTOCOL})
-        if method == "user_data_size":
-            return result({"bytes": 10})
+            return result({"operators_root": "/data", "capacity": {
+                "free_bytes": 10**12, "free_entries": 10**6, "block_size": 4096,
+            }, "migration_protocol": MIGRATION_PROTOCOL})
+        if method == "migration_estimate":
+            return result(transfer.estimate(operator, 4096))
         if method == "user_data_commit":
             return result(transfer.commit(operator))
         return result({"ok": True})
@@ -759,21 +765,59 @@ def test_build_plan_blocks_when_target_disk_too_small(tmp_path: Path) -> None:
     assert build_plan(service, params)["blockers"] == []
 
 
-def test_build_plan_only_warns_when_disk_cannot_be_checked(tmp_path: Path) -> None:
+def test_build_plan_requires_capacity_and_estimate(tmp_path: Path) -> None:
     transport = FakeTransport()
     transport.free_bytes = None
     service = _service(transport, data_dir=tmp_path)
     ctx = _seed(service)
     params = {"user_id": ctx["user"]["id"], "node_id": ctx["nodes"]["b"]}
     plan = build_plan(service, params)
-    assert plan["blockers"] == [] and "disk_check_unavailable" in plan["warnings"]
+    assert plan["blockers"] == ["migration_capacity_unavailable"]
+    transport.free_bytes = 100 * 1024**3
 
-    def slow(node_id: str, user_id: str) -> dict[str, Any]:
+    def slow(node_id: str, user_id: str, block_size: int) -> dict[str, Any]:
         raise ControlPlaneError("execution node unavailable: timed out")
 
-    transport.user_data_size = slow  # type: ignore[assignment]
+    transport.estimate = slow  # type: ignore[assignment]
     plan = build_plan(service, params)
-    assert plan["blockers"] == [] and plan["warnings"] == ["disk_check_unavailable"]
+    assert plan["blockers"] == ["migration_estimate_unavailable"]
+
+
+def test_build_plan_blocks_inode_shortage_even_when_bytes_fit(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    transport.free_entries = 12
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    params = {"user_id": ctx["user"]["id"], "node_id": ctx["nodes"]["b"]}
+    assert build_plan(service, params)["blockers"] == ["target_inodes_insufficient"]
+    transport.free_entries = None
+    plan = build_plan(service, params)
+    assert plan["blockers"] == []
+    assert plan["warnings"] == ["migration_inode_check_unavailable"]
+
+
+def test_capacity_loss_after_precopy_leaves_source_connected(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    user_id = ctx["user"]["id"]
+    transport.during_round = lambda *_: setattr(transport, "free_entries", 0)
+    migration = service.start_operator_migration(
+        {"user_id": user_id, "node_id": target}, check_available=lambda _: None
+    )["migration"]
+    from time import monotonic, sleep
+
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        status = service.store.get_migration(migration["id"])
+        if status["state"] != "running":
+            break
+        sleep(0.01)
+    assert status["state"] == "failed" and status["error"] == "target_inodes_insufficient"
+    assert status["phase"] == "precopy"
+    assert f"evict:{source}" not in transport.calls
+    assert service.store.get_user_assignment(user_id)["node_id"] == source
 
 
 def test_build_plan_blocks_nodes_with_older_transfer_protocol(tmp_path: Path) -> None:

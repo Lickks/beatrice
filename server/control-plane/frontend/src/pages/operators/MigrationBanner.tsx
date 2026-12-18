@@ -3,7 +3,7 @@ import { useState } from "react";
 import { cancelOperatorMigration, cleanupMigratedSource, discardMigrationStaging } from "../../api";
 import { Field, Fields, ProgressBanner, usePersistedState } from "../../components/ui";
 import { fmtTime, migrationElapsed } from "./data";
-import { MIGRATION_CANCELLABLE, MIGRATION_PHASES, MigrationProgress, nodeLabelOf } from "./migrationParts";
+import { MIGRATION_CANCELLABLE, MIGRATION_PHASES, MigrationProgress, migrationErrorText, nodeLabelOf } from "./migrationParts";
 import type { DetailCtx } from "./types";
 
 export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
@@ -71,7 +71,7 @@ export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
             <Field label="结束">{migration.finished_at ? fmtTime(migration.finished_at) : migration.state === "running" ? "进行中" : "-"}</Field>
             <Field label="用时">{migrationElapsed(migration.created_at, migration.finished_at)}</Field>
           </Fields>
-          {migration.error && <p className="err acc-empty">失败原因：{migration.error}</p>}
+          {migration.error && <p className="err acc-empty">失败原因：{migrationErrorText(migration.error)}</p>}
           {resumable && !cleanupPending && <p className="muted acc-empty">已传到目标节点的部分保留着，再次「迁移到其它节点…」选同一个目标会接着传；不打算再迁就放弃续传，释放目标节点磁盘。</p>}
         </div>
       )}

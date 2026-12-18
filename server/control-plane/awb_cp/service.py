@@ -1463,7 +1463,8 @@ class ControlPlaneService:
             with self.store.operator_guard(user_id):
                 if self.store.active_migration_for_user(user_id) is not None:
                     raise ControlPlaneError("a migration is already running for this user")
-            plan = build_plan(self, {"user_id": user_id, "node_id": target})
+            # 实际迁移直接使用第一轮增量清单核对容量，无需再跑一遍预览统计。
+            plan = build_plan(self, {"user_id": user_id, "node_id": target}, estimate=False)
             if plan["blockers"]:
                 raise ControlPlaneError("migration blocked: " + ", ".join(plan["blockers"]))
             with self.store.operator_guard(user_id):

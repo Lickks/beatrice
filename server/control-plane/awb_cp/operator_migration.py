@@ -28,8 +28,12 @@ import logging
 import time
 from typing import Any, Callable, Protocol
 
-from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
-from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, MIGRATION_ROLLBACK_FAILED, MIGRATION_TARGET_WRITE_PHASES
+from awb_common.admin.operator_transfer import (
+    LARGE_ENTRY_COUNT, MIGRATION_RESERVE_ENTRIES, PROTOCOL_VERSION as MIGRATION_PROTOCOL, capacity_blockers,
+)
+from awb_cp.control_store import (
+    MIGRATION_CLEANUP_PENDING, MIGRATION_ROLLBACK_FAILED, MIGRATION_TARGET_WRITE_PHASES, MIGRATION_UNFROZEN_PHASES,
+)
 
 log = logging.getLogger("awb.cp.migration")
 
@@ -40,8 +44,8 @@ STALL_TIMEOUT = 300.0
 COMMIT_TIMEOUT = 1800.0
 STOP_TIMEOUT = 60.0
 STATUS_TIMEOUT = 20.0
-#: 预检算账号体积要遍历整个个人目录，GB 级工作区比普通状态查询慢得多。
-SIZE_TIMEOUT = 120.0
+# 节点在 40 秒的扫描预算内返回，控制面为网络和调度留出余量。
+SIZE_TIMEOUT = 50.0
 
 #: 预拷贝最多跑几轮；一轮要传的少于这个数就去冻结，剩下的交给冻结后那一轮。
 PRECOPY_MAX_ROUNDS = 3
@@ -49,9 +53,6 @@ PRECOPY_SETTLE_BYTES = 256 * 1024 * 1024
 
 #: 进度最多每秒写一次库。
 PROGRESS_INTERVAL_SEC = 1.0
-
-#: 迁移跑完后目标盘至少还要剩这么多：节点盘是所有账号共用的，迁移不能把它吃满。
-DISK_HEADROOM_BYTES = 1024 * 1024 * 1024
 
 PHASES = (
     "preflight",
@@ -86,7 +87,7 @@ class MigrationTransport(Protocol):
 
     def node_status(self, node_id: str) -> dict[str, Any]: ...
 
-    def user_data_size(self, node_id: str, user_id: str) -> dict[str, Any]: ...
+    def estimate(self, node_id: str, user_id: str, block_size: int) -> dict[str, Any]: ...
 
     def evict_source(self, node_id: str, user_id: str) -> Any: ...
 
@@ -118,7 +119,7 @@ class MigrationTransport(Protocol):
     def remove_user(self, node_id: str, user_id: str) -> Any: ...
 
 
-def build_plan(service: Any, params: dict[str, Any]) -> dict[str, Any]:
+def build_plan(service: Any, params: dict[str, Any], *, estimate: bool = True) -> dict[str, Any]:
     """预检：只读校验，不落任何改动。返回带 ``warnings`` / ``blockers`` 的计划。
 
     出现 ``blockers`` 时调用方应拒绝启动迁移。``warnings`` 不阻断。
@@ -184,32 +185,42 @@ def build_plan(service: Any, params: dict[str, Any]) -> dict[str, Any]:
         blockers.append("operators_root_mismatch")
     plan["source_operators_root"] = src_root
     plan["target_operators_root"] = dst_root
-    _check_disk(service, plan, current["id"], target_status)
+    if not blockers:
+        capacity = target_status.get("capacity")
+        if capacity is None:
+            blockers.append("migration_capacity_unavailable")
+        elif estimate:
+            _estimate_capacity(service, plan, capacity)
+        else:
+            blockers.extend(capacity_blockers(capacity, 0, MIGRATION_RESERVE_ENTRIES))
     return plan
 
 
-def _check_disk(
-    service: Any,
-    plan: dict[str, Any],
-    user_id: str,
-    target_status: dict[str, Any],
-) -> None:
-    """按账号体积查目标盘够不够，迁完至少还剩 ``DISK_HEADROOM_BYTES``。
+def _estimate_capacity(service: Any, plan: dict[str, Any], capacity: dict[str, Any]) -> None:
+    from awb_cp.service import ControlPlaneError
 
-    数据只在目标节点 operators_root 那块盘上多一份（暂存树落位靠改名），源节点和
-    控制面只做流式转发，不占盘。节点没报可用空间、或算不出账号体积时只给警告，不拦。
-    """
+    user_id = plan["user_id"]
     try:
-        size = int(service.migration_transport.user_data_size(plan["source_node_id"], user_id).get("bytes") or 0)
-    except Exception:  # noqa: BLE001 — 遍历超时之类，不拦
-        plan["warnings"].append("disk_check_unavailable")
+        size = service.migration_transport.estimate(plan["source_node_id"], user_id, capacity["block_size"])
+    except ControlPlaneError:
+        plan["blockers"].append("migration_estimate_unavailable")
         return
-    plan["user_bytes"] = size
-    free = target_status.get("operators_root_free_bytes")
-    if free is None:
-        plan["warnings"].append("disk_check_unavailable")
-    elif int(free) - size < DISK_HEADROOM_BYTES:
-        plan["blockers"].append("target_disk_insufficient")
+    plan.update(user_bytes=size["bytes"], allocated_bytes=size["allocated_bytes"], entries=size["entries"],
+                target_capacity=capacity)
+    if capacity["free_entries"] is None:
+        plan["warnings"].append("migration_inode_check_unavailable")
+    if size["entries"] >= LARGE_ENTRY_COUNT:
+        plan["warnings"].append("migration_many_entries")
+    blockers = capacity_blockers(capacity, size["allocated_bytes"], size["entries"] + MIGRATION_RESERVE_ENTRIES)
+    if blockers:
+        previous = service.store.latest_migration_for_user(user_id)
+        if previous and previous["state"] == "failed" and not previous["flipped"] and (
+            previous["target_node_id"] == plan["target_node_id"]
+            and previous["phase"] in MIGRATION_UNFROZEN_PHASES + ("freeze", "final")
+        ):
+            plan["warnings"].append("migration_staging_recheck")
+        else:
+            plan["blockers"].extend(blockers)
 
 
 def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
@@ -275,15 +286,29 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
 
         # 2) 预拷贝：用户照常在用，大头在这里搬完。一轮要传的已经不多就收手。
         phase("precopy")
-        for _ in range(PRECOPY_MAX_ROUNDS):
+        freeze_bytes = freeze_entries = 0
+        for round_index in range(PRECOPY_MAX_ROUNDS):
             check_cancel()
-            planned = sync(with_rows=False)["plan"]
+            copied = sync(with_rows=False)
+            planned = copied["plan"]
+            # 首轮包括全量搬运，后续轮次才反映用户近期的写入。冻结前用最近的增量
+            # 预留余量；冻结后的清单会再次按实际差额检查。
+            if round_index:
+                freeze_bytes = planned.get("need_disk_bytes", 0)
+                freeze_entries = planned.get("need_entries", 0)
             if int(planned.get("need_bytes") or 0) <= PRECOPY_SETTLE_BYTES:
                 break
         check_cancel()
 
         # 3) 冻结：停源节点运行时并撤掉投影，旧票当场失效，客户端连不回源节点接着写
         #    （心跳对账在冻结后也不会把它下发回去）。最后一轮因此是一致快照。
+        capacity = transport.node_status(target_node_id).get("capacity")
+        if capacity is None:
+            raise MigrationError("migration_capacity_unavailable")
+        blockers = capacity_blockers(capacity, freeze_bytes, freeze_entries + MIGRATION_RESERVE_ENTRIES)
+        if blockers:
+            raise MigrationError(blockers[0], blockers[0])
+        check_cancel()
         phase("freeze")
         frozen = True
         transport.evict_source(source_node_id, user_id)

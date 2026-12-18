@@ -37,11 +37,29 @@ export const MIGRATION_BLOCKERS: Record<string, string> = {
   target_node_outdated: "目标节点版本过旧，请先在「引擎与升级」里升级",
   operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）",
   target_node_required: "请选择目标节点",
-  target_disk_insufficient: "目标节点磁盘不够（要放一份账号数据，迁完还得剩 1 GB）",
+  target_disk_insufficient: "目标盘空间不足，请清理空间或选择其他节点",
+  target_inodes_insufficient: "目标盘可创建的文件和目录数量不足，请清理小文件或选择其他节点",
+  migration_capacity_unavailable: "无法读取目标盘容量，请检查节点后重新预检",
+  migration_estimate_unavailable: "账号文件估算未完成，请重新预检",
+  migration_inode_check_unavailable: "目标文件系统未报告可创建的文件和目录数量",
+  migration_many_entries: "文件和目录较多，扫描和切换可能较慢",
+  migration_staging_recheck: "目标盘已有续传暂存，执行时按实际剩余数据复核容量",
+  transfer_inventory_failed: "目标节点没能完成文件清单比对，请检查目标盘后重试",
 };
 
 export function blockerText(code: string): string {
   return MIGRATION_BLOCKERS[code] || code;
+}
+
+export function migrationErrorText(error: string): string {
+  const known = ["target_disk_insufficient", "target_inodes_insufficient",
+    "migration_capacity_unavailable", "transfer_inventory_failed"]
+    .filter((code) => error.includes(code));
+  if (known.length) return known.map(blockerText).join("；");
+  if (error.includes("No space left on device")) return "写入失败。请检查相关节点的剩余磁盘空间和 inode";
+  if (error.includes("Disk quota exceeded")) return "节点文件系统拒绝写入。请核对系统磁盘配额后重试";
+  if (/timed out|timeout/i.test(error)) return "迁移等待节点响应超时。请检查节点负载和连接后重试";
+  return error;
 }
 
 type Check = { label: string; tone: Tone; text: string };
@@ -67,9 +85,12 @@ export function planChecks(plan: MigrationPlan, operator: OperatorRow): Check[] 
         : { label: "账号目录", tone: "ok", text: "两节点账号目录一致，续聊不受影响" },
     );
     const size = typeof plan.user_bytes === "number" ? `账号数据约 ${bytes(plan.user_bytes)}` : "";
-    if (plan.blockers.includes("target_disk_insufficient")) checks.push({ label: "目标磁盘", tone: "bad", text: `${size ? size + "，" : ""}${blockerText("target_disk_insufficient")}` });
-    else if (plan.warnings.includes("disk_check_unavailable")) checks.push({ label: "目标磁盘", tone: "warn", text: `没能检查磁盘空间，请自行确认目标节点空间充足${size ? "（" + size + "）" : ""}` });
-    else checks.push({ label: "目标磁盘", tone: "ok", text: `${size ? size + "，" : ""}空间充足` });
+    const diskBlockers = plan.blockers.filter((code) => code.startsWith("target_disk_") || code.startsWith("target_inodes_") || code.startsWith("migration_"));
+    checks.push({
+      label: "目标磁盘",
+      tone: diskBlockers.length ? "bad" : plan.warnings.length ? "warn" : "ok",
+      text: [size, ...diskBlockers.map(blockerText), ...plan.warnings.map(blockerText)].filter(Boolean).join("；") || "预检通过",
+    });
   }
   const sessions = sessionCountOf(operator);
   checks.push(

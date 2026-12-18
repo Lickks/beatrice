@@ -958,11 +958,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         """
 
         def node_status(self, node_id: str) -> dict[str, Any]:
-            return _node_admin_call(node_id, "node_status", {}, timeout=STATUS_TIMEOUT)
+            return _node_admin_call(node_id, "node_status", {"migration": True}, timeout=STATUS_TIMEOUT)
 
-        def user_data_size(self, node_id: str, user_id: str) -> dict[str, Any]:
+        def estimate(self, node_id: str, user_id: str, block_size: int) -> dict[str, Any]:
             return _node_admin_call(
-                node_id, "user_data_size", {"user_id": user_id}, timeout=SIZE_TIMEOUT
+                node_id, "migration_estimate", {"user_id": user_id, "block_size": block_size}, timeout=SIZE_TIMEOUT
             )
 
         def evict_source(self, node_id: str, user_id: str) -> Any:

@@ -8,14 +8,14 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Lock, RLock, local
+from threading import BoundedSemaphore, Lock, RLock, local
 from typing import Any
 from weakref import WeakValueDictionary
 
 from awb_common import json_codec
 from awb_common.admin.admin_service import AdminService
 from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
-from awb_common.admin.operator_transfer import wipe_personal_files
+from awb_common.admin.operator_transfer import migration_capacity, wipe_personal_files
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
@@ -398,6 +398,7 @@ class NodeOperations:
         self._migration_locks = WeakValueDictionary()
         self._migration_locks_guard = Lock()
         self._migration_rollbacks: dict[tuple[str, str], bool] = {}
+        self._migration_estimates = BoundedSemaphore(2)
         self.extra_handlers: dict[str, Any] = {}
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -405,6 +406,7 @@ class NodeOperations:
         handlers = {
             "user_projection_upsert": self.user_projection_upsert,
             "node_status": self.node_status,
+            "migration_estimate": self.migration_estimate,
             "claude_status": self.claude_status,
             "session_list": self.session_list,
             "session_stop": lambda p: self.session_stop(str(p.get("session_id") or "")),
@@ -641,6 +643,13 @@ class NodeOperations:
         }
 
     def node_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        if params.get("migration") is True:
+            root = self.store.operators_root
+            try:
+                capacity = migration_capacity(root)
+            except OSError:  # 预检要能区分节点离线和文件系统读不到容量
+                capacity = None
+            return {"operators_root": str(root), "migration_protocol": MIGRATION_PROTOCOL, "capacity": capacity}
         return {
             "ok": True,
             "role": "execution-node",
@@ -1410,6 +1419,18 @@ class NodeOperations:
 
         operator = self._operator(params)
         return {"ok": True, "bytes": usage_bytes(operator.personal_root)}
+
+    def migration_estimate(self, params: dict[str, Any]) -> dict[str, Any]:
+        block_size = params.get("block_size")
+        if type(block_size) is not int or block_size < 1:
+            raise NodeOpsError("block_size must be a positive integer", "bad_params")
+        operator = self._operator(params)
+        if not self._migration_estimates.acquire(blocking=False):
+            raise NodeOpsError("migration estimates are busy, retry shortly", "migration_estimate_busy")
+        try:
+            return self._transfer_call(lambda transfer: transfer.estimate(operator, block_size))
+        finally:
+            self._migration_estimates.release()
 
     def user_data_commit(self, params: dict[str, Any]) -> dict[str, Any]:
         """迁移收尾：把暂存树落位到本节点上的这个 operator，导入账本行。

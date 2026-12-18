@@ -2030,15 +2030,19 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             # 先把 need 清单整份收完再开始回包：边收边回，控制面那头还在发请求体、
             # 不读响应，双方缓冲区一满就互相卡死。
             spooled = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
-            shutil.copyfileobj(_request_reader(request, loop), spooled, 1024 * 1024)
-            spooled.seek(0)
+            try:
+                shutil.copyfileobj(_request_reader(request, loop), spooled, 1024 * 1024)
+                spooled.seek(0)
+            except BaseException:
+                spooled.close()
+                raise
             return spooled
 
         try:
             transfer, operator = _transfer_target(user_id)
-        except NodeOpsError as error:
+            need = await asyncio.to_thread(spool)
+        except (NodeOpsError, OSError) as error:
             return _transfer_error(error, user_id)
-        need = await asyncio.to_thread(spool)
 
         def chunks() -> Any:
             try:

@@ -10,21 +10,59 @@ import Modal from "../../components/Modal";
 import NodeSelect from "../../components/NodeSelect";
 import { message, operatorPath, type OperatorRow } from "../operatorShared";
 import { bytes, fmtTime } from "./data";
-import { blockerText, MIGRATE_NOTICE, MIGRATION_PHASES, MigrationProgress, nodeLabelOf } from "./migrationParts";
+import { blockerText, MIGRATE_NOTICE, MIGRATION_PHASES, MigrationProgress, migrationErrorText, nodeLabelOf } from "./migrationParts";
 
-const PREVIEW_CONCURRENCY = 4;
+const PREVIEW_CONCURRENCY = 2;
 const BATCH_REASONS: Record<string, string> = {
   user_missing: "账号已删除",
   source_node_required: "未分配节点",
   migration_running: "已有迁移在进行",
   rollback_pending: "目标节点清理待确认，请到账号详情重试清理",
   source_changed: "账号归属已变化，请重新预检",
-  disk_check_unavailable: "未能估算磁盘空间",
+  batch_disk_insufficient: "按当前顺序，目标盘剩余空间不足",
+  batch_inodes_insufficient: "按当前顺序，目标盘可创建的文件和目录数量不足",
 };
-const reasonText = (code: string) => BATCH_REASONS[code] || blockerText(code);
+const reasonText = (code: string) => BATCH_REASONS[code] || migrationErrorText(blockerText(code));
 
 type Preview = { plan: MigrationBatchPreview } | { error: string };
 type Props = { token: string; nodes: ControlPlaneNode[]; onClose: () => void };
+
+function canRetryPreview(result: Preview | undefined): boolean {
+  return !result || "error" in result || result.plan.blockers.some((reason) =>
+    reason === "migration_estimate_unavailable" || reason === "migration_capacity_unavailable");
+}
+
+function budgetBatch(accounts: OperatorRow[], results: Record<string, Preview>) {
+  const plans = accounts.flatMap((account) => {
+    const result = results[account.id];
+    return result && "plan" in result ? [result.plan] : [];
+  });
+  // 每项读的是同一目标盘，取预检期间最低的读数，执行时服务端再读实际余量。
+  let freeBytes = Math.min(...plans.map((plan) => plan.available_bytes ?? Infinity));
+  let freeEntries = Math.min(...plans.map((plan) => plan.available_entries ?? Infinity));
+  let ready = 0;
+  let allocated = 0;
+  let entries = 0;
+  const blocked = new Map<string, string[]>();
+  for (const plan of plans) {
+    const blockers = [...plan.blockers];
+    const size = plan.allocated_bytes ?? 0;
+    const count = plan.entries ?? 0;
+    if (!blockers.length && !plan.warnings.includes("migration_staging_recheck")) {
+      if (size > freeBytes) blockers.push("batch_disk_insufficient");
+      if (count > freeEntries) blockers.push("batch_inodes_insufficient");
+    }
+    blocked.set(plan.user_id, blockers);
+    if (!blockers.length) {
+      ready += 1;
+      allocated += size;
+      entries += count;
+      freeBytes -= size;
+      freeEntries -= count;
+    }
+  }
+  return { ready, allocated, entries, blocked };
+}
 
 export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStarted }: Props & {
   accounts: OperatorRow[];
@@ -38,14 +76,16 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
   const inFlight = useRef(false);
   const requestId = useRef("");
   const previewEpoch = useRef(0);
+  const retryIds = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     if (!target) return;
     const epoch = ++previewEpoch.current;
+    const pending = retryIds.current ? accounts.filter((account) => retryIds.current?.has(account.id)) : accounts;
     let next = 0;
     const preview = async () => {
-      while (epoch === previewEpoch.current && next < accounts.length) {
-        const account = accounts[next++];
+      while (epoch === previewEpoch.current && next < pending.length) {
+        const account = pending[next++];
         let result: Preview;
         try {
           result = { plan: await previewMigrationBatchItem(token, account.id, target) };
@@ -55,12 +95,13 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
         if (epoch === previewEpoch.current) setResults((current) => ({ ...current, [account.id]: result }));
       }
     };
-    for (let worker = 0; worker < Math.min(PREVIEW_CONCURRENCY, accounts.length); worker++) void preview();
+    for (let worker = 0; worker < Math.min(PREVIEW_CONCURRENCY, pending.length); worker++) void preview();
     return () => { ++previewEpoch.current; };
   }, [accounts, target, token, retry]);
 
-  const ready = Object.values(results).filter((result) => "plan" in result && !result.plan.blockers.length).length;
+  const { ready, allocated, entries, blocked } = budgetBatch(accounts, results);
   const hasErrors = Object.values(results).some((result) => "error" in result);
+  const canRecheck = Object.values(results).some(canRetryPreview);
   const checked = Object.keys(results).length === accounts.length;
   const allowed = target && checked && !hasErrors && ready > 0 && !submitting;
 
@@ -77,8 +118,8 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
       const items = accounts.flatMap((account) => {
         const result = results[account.id];
         if (!result || !("plan" in result)) return [];
-        const { user_id, source_node_id, source_revision, blockers } = result.plan;
-        return [{ user_id, source_node_id, source_revision, skip_reason: blockers.length ? blockers.slice(0, 1)[0] : null }];
+        const { user_id, source_node_id, source_revision } = result.plan;
+        return [{ user_id, source_node_id, source_revision, skip_reason: blocked.get(user_id)?.[0] ?? null }];
       });
       onStarted((await startMigrationBatch(token, target, requestId.current, items)).batch);
     } catch (error) {
@@ -100,6 +141,7 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
     }>
       <NodeSelect label="目标节点" nodes={nodes} value={target} disabled={submitting} required onChange={(nodeId) => {
         ++previewEpoch.current;
+        retryIds.current = null;
         setResults({});
         setSubmitError("");
         requestId.current = "";
@@ -107,6 +149,9 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
       }} />
       <p className="resource-warning">{MIGRATE_NOTICE}</p>
       <p className="muted">账号会依次迁移，关闭页面后仍会继续。磁盘估算按账号显示，开始每项迁移时会重新检查。</p>
+      {checked && ready > 0 && (
+        <p>预计迁移 {ready} 个账号 · 占用约 {bytes(allocated)} · {entries.toLocaleString("zh-CN")} 个文件和目录</p>
+      )}
       <div className="ltable acc-batch-table" tabIndex={0}>
         <table role="table">
           <thead role="rowgroup"><tr role="row"><th role="columnheader">账号</th><th role="columnheader">归属节点</th><th role="columnheader">预检结果</th></tr></thead>
@@ -114,13 +159,14 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
             const result = results[account.id];
             const plan = result && "plan" in result ? result.plan : undefined;
             const source = plan ? plan.source_node_id : account.home_node_id;
+            const blockers = plan ? blocked.get(plan.user_id) ?? [] : [];
             return (
               <tr role="row" key={account.id}>
                 <td role="cell">{accountName(account)}</td>
                 <td role="cell">{source ? nodeLabelOf(nodes, source) : "未分配"}</td>
                 <td role="cell">{result && "error" in result ? <span className="err">{result.error}</span>
                   : !plan ? (target ? "正在预检…" : "—")
-                  : plan.blockers.length ? <span className="muted">跳过 · {plan.blockers.map(reasonText).join("；")}</span>
+                  : blockers.length ? <span className="muted">跳过 · {blockers.map(reasonText).join("；")}</span>
                   : <>可迁移{plan.user_bytes != null && ` · 约 ${bytes(plan.user_bytes)}`}{plan.warnings.length > 0 && <div className="muted">{plan.warnings.map(reasonText).join("；")}</div>}</>}
                 </td>
               </tr>
@@ -128,9 +174,13 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
           })}</tbody>
         </table>
       </div>
-      {hasErrors && <button type="button" className="secondary sm" onClick={() => {
+      {canRecheck && <button type="button" className="secondary sm" disabled={submitting} onClick={() => {
         ++previewEpoch.current;
-        setResults({});
+        const pending = new Set(accounts.filter((account) => canRetryPreview(results[account.id])).map((account) => account.id));
+        retryIds.current = pending;
+        setResults((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !pending.has(id))));
+        setSubmitError("");
+        requestId.current = "";
         setRetry((attempt) => attempt + 1);
       }}>重新预检</button>}
       {submitError && <p className="err" role="alert">{submitError}</p>}

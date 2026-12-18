@@ -137,6 +137,42 @@ def _migrate(src, source, dst, target) -> dict:
     return dst.commit(target)
 
 
+def test_estimate_matches_manifest_scope_and_destination_blocks(tmp_path: Path) -> None:
+    source_transfer, source, _, _ = _pair(tmp_path)
+    entries = [json.loads(line) for line in _manifest(source_transfer, source).splitlines()[1:-1]]
+    estimate = source_transfer.estimate(source, 4096)
+    assert estimate["entries"] == len(entries)
+    assert estimate["bytes"] == sum(entry[2] for entry in entries)
+    assert estimate["allocated_bytes"] == sum(
+        ((entry[2] + 4095) // 4096 * 4096) if entry[1] == "f" else 4096 for entry in entries
+    )
+
+
+def test_spilled_manifest_prunes_stale_entries_and_removes_index(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("awb_common.admin.operator_transfer._INVENTORY_LIMIT", 3)
+    src, source, dst, target = _pair(tmp_path)
+    _sync(src, source, dst, target)
+    old = Path(source.personal_root) / "workspaces/default/README.md"
+    old.unlink()
+    plan, _ = _sync(src, source, dst, target)
+    stage = dst.need_path(target).parent
+    assert plan["need_files"] == 0
+    assert not (stage / "tree/workspaces/default/README.md").exists()
+    assert not (stage / "manifest-index.sqlite").exists()
+    assert (stage / "tree/workspaces/default/uploads/attach.png").is_file()
+
+
+def test_target_plan_rechecks_inodes_after_building_need_list(tmp_path: Path, monkeypatch) -> None:
+    src, source, dst, target = _pair(tmp_path)
+    readings = iter([
+        {"free_bytes": 20 * 1024**3, "free_entries": 10_000, "block_size": 4096},
+        {"free_bytes": 20 * 1024**3, "free_entries": 1, "block_size": 4096},
+    ])
+    monkeypatch.setattr("awb_common.admin.operator_transfer.migration_capacity", lambda _path: next(readings))
+    with pytest.raises(TransferError, match="target_inodes_insufficient"):
+        dst.plan(target, io.BytesIO(_manifest(src, source)))
+
+
 def test_employee_transfer_preserves_private_runtime_in_platform_storage(tmp_path):
     import sqlite3
     from contextlib import closing

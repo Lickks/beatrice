@@ -58,7 +58,10 @@ import os
 import re
 import shutil
 import stat
+import sqlite3
+import time
 import uuid
+from itertools import chain
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Iterator
 
@@ -73,7 +76,10 @@ from awb_common.team_runtime import (
 
 log = logging.getLogger("awb.node-ops.transfer")
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
+DISK_HEADROOM_BYTES = 1024**3
+LARGE_ENTRY_COUNT = 100_000
+MIGRATION_RESERVE_ENTRIES = 3
 
 # 独立放进暂存树，落位时只替换 tmp/chats，保留 tmp 下其余运行态。
 _CHAT_FILES = "team-chat-files"
@@ -111,6 +117,83 @@ _CHUNK = 1024 * 1024
 #: 头行上限：路径再长也到不了这个数，超了说明流坏了。
 _MAX_HEADER = 64 * 1024
 _TMP_PREFIX = ".awb-tmp-"
+_INVENTORY_LIMIT = 65_536
+_INVENTORY_BATCH = 2048
+_CAPACITY_RECHECK_BYTES = 64 * 1024**2
+_CAPACITY_RECHECK_FILES = 2048
+
+
+def migration_capacity(path: str | Path) -> dict[str, int | None]:
+    statfs = os.statvfs(path)
+    return {
+        "free_bytes": statfs.f_bavail * statfs.f_frsize,
+        "free_entries": statfs.f_favail if statfs.f_files > 0 and statfs.f_favail >= 0 else None,
+        "block_size": statfs.f_frsize,
+    }
+
+
+def capacity_blockers(capacity: dict[str, Any], allocated_bytes: int, entries: int) -> list[str]:
+    blockers = []
+    if capacity["free_bytes"] < allocated_bytes + DISK_HEADROOM_BYTES:
+        blockers.append("target_disk_insufficient")
+    if capacity["free_entries"] is not None and capacity["free_entries"] < entries:
+        blockers.append("target_inodes_insufficient")
+    return blockers
+
+
+def _allocated(size: int, block_size: int) -> int:
+    return (size + block_size - 1) // block_size * block_size
+
+
+def _require_capacity(capacity: dict[str, Any], allocated_bytes: int, entries: int) -> None:
+    blockers = capacity_blockers(capacity, allocated_bytes, entries)
+    if blockers:
+        raise TransferError(blockers[0], blockers[0])
+
+
+class _ManifestInventory:
+    """迁移小目录时用内存，大目录把精确路径索引移到暂存盘。"""
+
+    def __init__(self, stage: Path) -> None:
+        self.path = stage / "manifest-index.sqlite"
+        self.pending: set[str] = set()
+        self.db: sqlite3.Connection | None = None
+
+    def __enter__(self):
+        self.path.unlink(missing_ok=True)
+        return self
+
+    def __exit__(self, *_error):
+        if self.db is not None:
+            self.db.close()
+        self.path.unlink(missing_ok=True)
+
+    def add(self, path: str) -> None:
+        self.pending.add(path)
+        if self.db is None and len(self.pending) >= _INVENTORY_LIMIT:
+            self.db = sqlite3.connect(self.path)
+            # 索引仅用于本轮，不需要日志或崩溃恢复。
+            self.db.execute("PRAGMA journal_mode=OFF")
+            self.db.execute("PRAGMA synchronous=OFF")
+            self.db.execute("CREATE TABLE paths (name BLOB PRIMARY KEY) WITHOUT ROWID")
+        if self.db is not None and len(self.pending) >= _INVENTORY_BATCH:
+            self._flush()
+
+    def _flush(self) -> None:
+        assert self.db is not None
+        self.db.executemany("INSERT OR IGNORE INTO paths VALUES (?)", ((os.fsencode(path),) for path in self.pending))
+        self.pending.clear()
+
+    def __len__(self) -> int:
+        if self.db is None:
+            return len(self.pending)
+        self._flush()
+        return self.db.total_changes
+
+    def __contains__(self, path: str) -> bool:
+        if self.db is None:
+            return path in self.pending
+        return self.db.execute("SELECT 1 FROM paths WHERE name=?", (os.fsencode(path),)).fetchone() is not None
 
 
 def frame_header(obj: dict[str, Any]) -> bytes:
@@ -158,7 +241,7 @@ def _entry(rel: str, st: os.stat_result, link: str = "") -> list[Any]:
 
 
 def iter_entries(personal_root: Path, *, team_root: Path | None = None, published: Path | None = None,
-                 patches: Path | None = None) -> Iterator[list[Any]]:
+                 patches: Path | None = None, ordered: bool = True) -> Iterator[list[Any]]:
     """按「父目录先于内容、同级按名字排序」列出要搬的条目（不跟软链）。
 
     只收目录、普通文件、软链。套接字、管道、设备是运行态，搬过去也用不了。
@@ -176,18 +259,19 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
         for dirpath, dirnames, filenames, dirfd in os.fwalk(top, follow_symlinks=False, dir_fd=parent_fd):
             rel_dir = (Path(top_rel) / Path(dirpath).relative_to(top)).as_posix()
             keep: list[str] = []
-            for name in sorted(dirnames + filenames):
+            names = chain(dirnames, filenames)
+            for name in (sorted(names) if ordered else names):
                 rel = f"{rel_dir}/{name}"
                 if _excluded(rel):
                     continue
                 try:
                     st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
-                except OSError:
+                except FileNotFoundError:
                     continue
                 if stat.S_ISLNK(st.st_mode):
                     try:
                         link = os.readlink(name, dir_fd=dirfd)
-                    except OSError:
+                    except FileNotFoundError:
                         continue
                     yield _entry(rel, st, link)
                 elif stat.S_ISDIR(st.st_mode):
@@ -196,7 +280,7 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
                 elif stat.S_ISREG(st.st_mode):
                     yield _entry(rel, st)
             # fwalk 只按这里留下的名字往下走；软链目录不在 dirnames 之外的分支里。
-            dirnames[:] = sorted(name for name in dirnames if name in keep)
+            dirnames[:] = keep
 
     yield from walk("home")
     yield from walk("workspaces")
@@ -217,7 +301,7 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
 
     if patches is not None and patches.is_dir() and not patches.is_symlink():
         yield _entry(_TURN_PATCHES, patches.lstat())
-        for path in sorted(patches.iterdir()):
+        for path in (sorted(patches.iterdir()) if ordered else patches.iterdir()):
             if _PATCH_FILENAME.fullmatch(path.name):
                 info = path.lstat()
                 if stat.S_ISREG(info.st_mode):
@@ -380,12 +464,37 @@ class OperatorTransfer:
     # ── 源节点 ─────────────────────────────────────────────────────────
     def manifest_chunks(self, operator: Any) -> Iterator[bytes]:
         """先校验再返回生成器：错误要在响应开始前抛出，而不是流到一半断掉。"""
+        personal_root = self._personal_root(operator)
+        return self._manifest_gen(personal_root, self._entries(operator, personal_root))
+
+    def _personal_root(self, operator: Any) -> Path:
         personal_root = Path(operator.personal_root).resolve()
         if not personal_root.is_dir():
             raise TransferError(f"personal root missing: {personal_root}", "transfer_root_missing")
+        return personal_root
+
+    def _entries(self, operator: Any, personal_root: Path, *, ordered: bool = True) -> Iterator[list[Any]]:
         team_root = self._team_root(operator)
         patches = employee_turn_patches_root(self.settings.data_dir, operator.name) if team_root is not None else None
-        return self._manifest_gen(personal_root, team_root, self._published_root(operator), patches)
+        return iter_entries(personal_root, team_root=team_root, published=self._published_root(operator),
+                            patches=patches, ordered=ordered)
+
+    def estimate(self, operator: Any, block_size: int, *, timeout: float = 40) -> dict[str, int]:
+        """只读文件元数据，和清单共用迁移范围；无内容读取、排序或清单落盘。"""
+        deadline = time.monotonic() + timeout
+        total_bytes = allocated_bytes = entries = 0
+        for _, kind, size, *_ in self._entries(operator, self._personal_root(operator), ordered=False):
+            entries += 1
+            if kind == "f":
+                total_bytes += size
+                allocated_bytes += _allocated(size, block_size)
+            else:
+                allocated_bytes += block_size
+            if entries % 1024 == 0 and time.monotonic() >= deadline:
+                raise TransferError("migration estimate timed out", "migration_estimate_unavailable")
+        if time.monotonic() >= deadline:
+            raise TransferError("migration estimate timed out", "migration_estimate_unavailable")
+        return {"bytes": total_bytes, "allocated_bytes": allocated_bytes, "entries": entries}
 
     def _team_root(self, operator):
         if getattr(operator, "kind", None) == "ai":
@@ -397,11 +506,10 @@ class OperatorTransfer:
             return employee_published_root(self.settings.data_dir, operator.id)
         return None
 
-    def _manifest_gen(self, personal_root: Path, team_root: Path | None, published: Path | None,
-                      patches: Path | None) -> Iterator[bytes]:
+    def _manifest_gen(self, personal_root: Path, entries: Iterable[list[Any]]) -> Iterator[bytes]:
         buf = bytearray(frame_header({"v": PROTOCOL_VERSION, "root": str(personal_root)}))
         count = 0
-        for entry in iter_entries(personal_root, team_root=team_root, published=published, patches=patches):
+        for entry in entries:
             buf += json.dumps(entry, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
             count += 1
             if len(buf) >= _CHUNK:
@@ -422,7 +530,8 @@ class OperatorTransfer:
         for line in need_lines:
             if not line.strip():
                 continue
-            rel = _safe_rel(json_codec.loads(line)[0])
+            need = json_codec.loads(line)
+            rel = _safe_rel(need[0])
             top, _, remainder = rel.partition("/")
             if top in _TEAM_PERSONAL_TOPS and (self._team_root(operator) is None or _excluded(rel)):
                 raise TransferError("unexpected employee files", "transfer_unsafe_member")
@@ -441,17 +550,25 @@ class OperatorTransfer:
                 else:
                     fd = _open_nofollow(personal_root, rel)
             except OSError:
+                if rows:
+                    raise
                 continue
             try:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode):
+                    if rows:
+                        raise TransferError(f"final source entry changed type: {rel}", "transfer_source_changed")
                     continue
                 size = st.st_size
+                if rows and (size != need[1] or st.st_mtime_ns != need[2]):
+                    raise TransferError(f"final source file changed: {rel}", "transfer_source_changed")
                 buf += frame_header({"f": rel, "n": size})
                 remaining = size
                 while remaining:
                     data = os.read(fd, min(remaining, _CHUNK))
                     if not data:
+                        if rows:
+                            raise TransferError(f"final source file was truncated: {rel}", "transfer_source_changed")
                         # 读的途中文件被截短：补零凑够声明的长度。清单里的修改时间
                         # 对不上现状，下一轮会重传；冻结后的最后一轮不会遇到。
                         data = bytes(min(remaining, _CHUNK))
@@ -461,6 +578,10 @@ class OperatorTransfer:
                     if len(buf) >= _CHUNK:
                         yield bytes(buf)
                         buf.clear()
+                if rows:
+                    last = os.fstat(fd)
+                    if last.st_mtime_ns != st.st_mtime_ns or last.st_size != size:
+                        raise TransferError(f"final source file changed while reading: {rel}", "transfer_source_changed")
             finally:
                 os.close(fd)
             files += 1
@@ -488,7 +609,28 @@ class OperatorTransfer:
         """拿源清单比对暂存树，把暂存树修到「只差普通文件内容」，need 清单落盘。"""
         uid, gid = self._identity(operator)
         stage = self._stage_dir(operator)
+        capacity = migration_capacity(stage.parent)
+        _require_capacity(capacity, 0, MIGRATION_RESERVE_ENTRIES)
+        block_size = capacity["block_size"]
+        stage.mkdir(parents=True, exist_ok=True)
+        try:
+            with _ManifestInventory(stage) as seen:
+                stats = self._plan(operator, manifest, stage, uid, gid, block_size, seen)
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                raise TransferError("target_disk_insufficient", "target_disk_insufficient") from error
+            raise TransferError("transfer_inventory_failed", "transfer_inventory_failed") from error
+        # 清掉本轮的临时索引和过期暂存后，核对真正要写的数据和瞬时 inode。
+        _require_capacity(migration_capacity(stage), stats["need_disk_bytes"], stats["need_entries"] + 2)
+        log.info("operator plan: user=%s %s", operator.username, stats)
+        return {"ok": True, **stats}
+
+    def _plan(
+        self, operator: Any, manifest: BinaryIO, stage: Path, uid: int, gid: int,
+        block_size: int, seen: _ManifestInventory,
+    ) -> dict[str, int]:
         tree = stage / "tree"
+        had_tree = tree.is_dir()
         tree.mkdir(parents=True, exist_ok=True)
         # 本轮之前的账本行作废：只有冻结后那一轮带的行才算数。
         (stage / "rows.json").unlink(missing_ok=True)
@@ -496,15 +638,14 @@ class OperatorTransfer:
         if not head or head.get("v") != PROTOCOL_VERSION:
             raise TransferError("unsupported manifest", "transfer_bad_stream")
 
-        # ponytail: 源条目集合整个放内存（百万条目约 150MB），用来删目标上多出来的；
-        # 真遇到千万级文件再换成两边同序归并。
-        seen: set[str] = set()
-        stats = {"total_files": 0, "total_bytes": 0, "need_files": 0, "need_bytes": 0, "stream_bytes": 0}
+        stats = {"total_files": 0, "total_bytes": 0, "need_files": 0, "need_bytes": 0, "stream_bytes": 0,
+                 "need_disk_bytes": 0, "need_entries": 0}
         need_tmp = stage / "need.jsonl.tmp"
         # 暂存期间目录一律保留属主可写（Go 模块缓存那种只读目录也要能往里放文件），
         # 真实权限记下来，落位前才改回去。
         dirmodes_tmp = stage / "dirmodes.jsonl.tmp"
         ended = False
+        last_parent = ""
         with need_tmp.open("wb") as need, dirmodes_tmp.open("wb") as dirmodes:
             while True:
                 line = manifest.readline(_MAX_HEADER)
@@ -538,10 +679,13 @@ class OperatorTransfer:
                     raise TransferError("unexpected employee files", "transfer_unsafe_member")
                 seen.add(rel)
                 path = tree / rel
-                if "/" in rel:
+                parent_rel = rel.rpartition("/")[0]
+                if parent_rel and parent_rel != last_parent:
                     parent = os.lstat(path.parent)  # 清单父目录先于内容，这里必须已是真目录
                     if not stat.S_ISDIR(parent.st_mode):
                         raise TransferError(f"parent is not a directory: {rel}", "transfer_unsafe_member")
+                # 暂存树只由本轮写入；同一父目录下的连续条目无法替换父目录本身。
+                last_parent = parent_rel
                 try:
                     st: os.stat_result | None = os.lstat(path)
                 except FileNotFoundError:
@@ -582,6 +726,8 @@ class OperatorTransfer:
                         _remove(path)
                     need.write(json.dumps([rel, size, mtime_ns, mode], ensure_ascii=True).encode("ascii") + b"\n")
                     stats["need_files"] += 1
+                    stats["need_disk_bytes"] += _allocated(size, block_size)
+                    stats["need_entries"] += int(st is None or not stat.S_ISREG(st.st_mode))
                     stats["need_bytes"] += size
                     stats["stream_bytes"] += len(frame_header({"f": rel, "n": size})) + size
                 else:
@@ -592,20 +738,23 @@ class OperatorTransfer:
             raise TransferError("manifest truncated", "transfer_truncated")
 
         # 暂存树里源上已没有的条目（含上一轮中断留下的临时文件）一律删掉。
-        for dirpath, dirnames, filenames in os.walk(tree):
-            rel_dir = Path(dirpath).relative_to(tree).as_posix()
-            prefix = "" if rel_dir == "." else rel_dir + "/"
-            for name in list(dirnames):
-                if prefix + name not in seen:
-                    _remove(Path(dirpath) / name)
-                    dirnames.remove(name)
-            for name in filenames:
-                if prefix + name not in seen:
-                    _remove(Path(dirpath) / name)
+        if had_tree:
+            for dirpath, dirnames, filenames in os.walk(tree):
+                rel_dir = Path(dirpath).relative_to(tree).as_posix()
+                prefix = "" if rel_dir == "." else rel_dir + "/"
+                keep = []
+                for name in dirnames:
+                    if prefix + name in seen:
+                        keep.append(name)
+                    else:
+                        _remove(Path(dirpath) / name)
+                dirnames[:] = keep
+                for name in filenames:
+                    if prefix + name not in seen:
+                        _remove(Path(dirpath) / name)
         os.replace(need_tmp, stage / "need.jsonl")
         os.replace(dirmodes_tmp, stage / "dirmodes.jsonl")
-        log.info("operator plan: user=%s %s", operator.username, stats)
-        return {"ok": True, **stats}
+        return stats
 
     def stage(self, operator: Any, frames: BinaryIO) -> dict[str, Any]:
         """收 export 的帧流写进暂存树。每个文件先写临时名，落完属主/权限/时间再改名。"""
@@ -615,6 +764,10 @@ class OperatorTransfer:
         need_file = self.need_path(operator)
         if not need_file.is_file():
             raise TransferError("no transfer plan for this user", "transfer_no_plan")
+        capacity = migration_capacity(stage)
+        _require_capacity(capacity, 0, 2)
+        block_size = capacity["block_size"]
+        unchecked_bytes = unchecked_files = 0
         digest = hashlib.sha256()
         files = 0
         total = 0
@@ -640,6 +793,9 @@ class OperatorTransfer:
                     rel = _safe_rel(header["f"])
                     size = int(header["n"])
                     _, _, mtime_ns, mode = next_need(rel)
+                    if unchecked_files >= _CAPACITY_RECHECK_FILES or unchecked_bytes + size >= _CAPACITY_RECHECK_BYTES:
+                        _require_capacity(migration_capacity(stage), _allocated(size, block_size), 1)
+                        unchecked_bytes = unchecked_files = 0
                     path = tree / rel
                     tmp = path.parent / f"{_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
                     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -659,12 +815,16 @@ class OperatorTransfer:
                     os.replace(tmp, path)
                     files += 1
                     total += size
+                    unchecked_bytes += size
+                    unchecked_files += 1
                 elif "rows" in header:
                     counts = dict(header.get("counts") or {})
+                    rows_size = int(header["rows"])
+                    _require_capacity(migration_capacity(stage), _allocated(rows_size, block_size), 1)
                     with rows_tmp.open("wb") as handle:
                         handle.write(frame_header({"root": header.get("root"), "counts": counts,
                                                    "team_runtime_root": header.get("team_runtime_root")}))
-                        for data in _read_exact(frames, int(header["rows"])):
+                        for data in _read_exact(frames, rows_size):
                             handle.write(data)
                 elif header.get("end"):
                     break

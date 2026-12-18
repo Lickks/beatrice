@@ -425,6 +425,10 @@ export type MigrationBatchPreview = {
   blockers: string[];
   warnings: string[];
   user_bytes?: number | null;
+  allocated_bytes?: number;
+  entries?: number;
+  available_bytes?: number;
+  available_entries?: number | null;
 };
 
 export type MigrationBatchSelection = {

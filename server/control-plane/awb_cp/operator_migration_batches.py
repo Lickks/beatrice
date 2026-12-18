@@ -9,6 +9,7 @@ from threading import Lock, Thread
 from typing import Any, Callable
 from uuid import UUID
 
+from awb_common.admin.operator_transfer import DISK_HEADROOM_BYTES, MIGRATION_RESERVE_ENTRIES
 from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, ControlStoreError, NotFoundError
 from awb_cp.service import ControlPlaneError, ControlPlaneService, ValidationError
 from awb_cp.team.core import TeamError
@@ -61,6 +62,13 @@ class OperatorMigrationBatches:
                     result["blockers"] = ["source_changed"]
                 else:
                     result.update(blockers=plan["blockers"], warnings=plan["warnings"], user_bytes=plan.get("user_bytes"))
+                    if capacity := plan.get("target_capacity"):
+                        free_entries = capacity["free_entries"]
+                        result.update(
+                            allocated_bytes=plan["allocated_bytes"], entries=plan["entries"],
+                            available_bytes=max(0, capacity["free_bytes"] - DISK_HEADROOM_BYTES),
+                            available_entries=None if free_entries is None else max(0, free_entries - MIGRATION_RESERVE_ENTRIES),
+                        )
             except (ControlPlaneError, ControlStoreError, TeamError) as error:
                 result["blockers"].append(str(error)[:500])
         return result
