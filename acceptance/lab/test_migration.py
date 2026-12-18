@@ -358,3 +358,70 @@ def test_employee_migration_keeps_worksite_and_native_chat_after_source_cleanup(
         evidence = ticket(task_site).must("fs_read", {"workspace": task_site["focus"]["workspace"],
                                                     "path": "migrated-task.txt"})
         assert evidence["content"] == "employee-migration-tool\n"
+
+
+@pytest.mark.case("C-29")
+@pytest.mark.weekly
+@pytest.mark.slow(1200)
+def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
+    """20 个不同账号走同一批次，检查目标节点的身份、原文件和写权限。"""
+    from uuid import uuid4
+
+    from test_team_employee_workspace import open_workspace, ticket
+    from test_team_employees import new_employee, space_with_employees
+
+    owner = tmp_account("node_a").login()
+    marker = {"workspace": "default", "path": "acc-migration-marker.txt"}
+    with space_with_employees(cp, owner) as (sid, employees):
+        people = {}
+        items = []
+        for i in range(10):
+            person = tmp_account("node_a")
+            people[person.user_id] = person
+            employee = new_employee(owner, sid, employees, engine="codex" if i % 2 else "claude")
+            access = open_workspace(owner, employee)
+            assert access["node"]["id"] == "node_a"
+            for uid, node in [(person.user_id, person.login()), (employee["id"], ticket(access))]:
+                node.must("fs_write", {**marker, "content": uid})
+                plan = cp.must("admin_operator_migration_batch_preview", {"user_id": uid, "target_node_id": _TARGET})
+                assert not plan["blockers"], plan
+                items.append({k: plan[k] for k in ("user_id", "source_node_id", "source_revision")})
+
+        assert len({item["user_id"] for item in items}) == 20
+        start = time.monotonic()
+        batch = cp.must("admin_operator_migration_batch_start", {
+            "request_id": str(uuid4()), "target_node_id": _TARGET, "items": items,
+        })["batch"]
+        peak = 0
+        while batch["state"] == "running" and time.monotonic() - start < 900:
+            active = [item["migration"] for item in batch["items"] if item["state"] == "running"]
+            peak = max(peak, len(active))
+            time.sleep(0.25)
+            batch = cp.must("admin_operator_migration_batch_status", {"batch_id": batch["id"]})["batch"]
+        elapsed = time.monotonic() - start
+        assert batch["state"] == "finished", batch["id"]
+        print(f"20 accounts: {elapsed:.2f}s, peak active: {peak}", flush=True)
+        try:
+            assert [item["user_id"] for item in batch["items"]] == [item["user_id"] for item in items]
+            failures = [(item["user_id"], item["reason"], item["migration"]) for item in batch["items"]
+                        if item["state"] != "succeeded" or item["migration"]["phase"] != "done"]
+            assert not failures, failures
+            for uid, person in people.items():
+                moved = person.login()
+                assert moved.login["node"]["id"] == _TARGET
+                assert moved.must("fs_read", marker)["content"] == uid
+                moved.must("fs_write", {**marker, "content": "verified-" + uid})
+            for employee in employees:
+                access = open_workspace(owner, employee)
+                assert access["node"]["id"] == _TARGET
+                moved = ticket(access)
+                assert moved.must("fs_read", marker)["content"] == employee["id"]
+                moved.must("fs_write", {**marker, "content": "verified-" + employee["id"]})
+            print("Verified 10 human logins and 10 employee workspaces", flush=True)
+        finally:
+            for item in batch["items"]:
+                job = item["migration"]
+                if item["state"] == "succeeded":
+                    cp.must("admin_operator_migrate_cleanup_source", {"migration_id": job["id"]})
+                elif job and item["state"] == "failed" and not job["flipped"]:
+                    cp.must("admin_operator_migrate_discard", {"migration_id": job["id"]})
