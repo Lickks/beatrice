@@ -56,7 +56,7 @@ class TurnPatchRecoveryTests(unittest.TestCase):
         self.assertTrue(injected[0])
         self.assertEqual(path.read_bytes(), b"new\n")
         self.assertEqual(path.stat().st_uid, self.op.unix_uid)
-        record = self.store.load(event["record_id"], event["digest"])
+        record = self.store.load(self.op.name, event["record_id"], event["digest"])
         self.assertEqual(record["workspace_state"], "applied")
         self.assertIsNone(record["pending"])
         reopened = TurnPatchStore(self.base / "node")
@@ -179,7 +179,7 @@ class TurnPatchRecoveryTests(unittest.TestCase):
         self.assertFalse(event["is_reversible"])
         self.assertEqual(read_names, ["first.txt"])
         self.assertNotIn("third.txt", opened_for_content)
-        record = self.store.load(event["record_id"], event["digest"])
+        record = self.store.load(self.op.name, event["record_id"], event["digest"])
         self.assertEqual(record["immutable"]["before"], {})
         self.assertEqual(record["immutable"]["after"], {})
 

@@ -1344,9 +1344,10 @@ class NodeOperations:
             employee = getattr(operator, "kind", None) == "ai"
             failed = wipe_personal_files(Path(operator.personal_root), employee=employee)
             if employee:
-                from awb_common.team_runtime import employee_published_root, employee_runtime_root
+                from awb_common.team_runtime import employee_published_root, employee_runtime_root, employee_turn_patches_root
                 for runtime in (employee_runtime_root(self.settings.data_dir, operator.id),
-                                employee_published_root(self.settings.data_dir, operator.id)):
+                                employee_published_root(self.settings.data_dir, operator.id),
+                                employee_turn_patches_root(self.settings.data_dir, operator.name)):
                     if not runtime.exists():
                         continue
                     try:

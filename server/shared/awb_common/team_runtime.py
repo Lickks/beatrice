@@ -24,6 +24,10 @@ def employee_runtime_root(data_dir, operator_id: str) -> Path:
     return Path(data_dir).resolve() / "team-runtime" / digest
 
 
+def employee_turn_patches_root(data_dir, user_id: str) -> Path:
+    return Path(data_dir) / "team-turn-patches" / hashlib.sha256(user_id.encode()).hexdigest()
+
+
 def employee_published_root(data_dir, operator_id: str) -> Path:
     return Path(data_dir).resolve() / "team-git-published" / hashlib.sha256(operator_id.encode()).hexdigest()
 

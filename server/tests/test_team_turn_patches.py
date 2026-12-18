@@ -50,13 +50,26 @@ class TurnPatchTests(unittest.TestCase):
         self.assertFalse(event["is_reversible"])
         self.assertEqual(len(event["record_id"]), 64)
         reopened = TurnPatchStore(self.base / "node-data")
-        record = reopened.load(event["record_id"], event["digest"])
+        record = reopened.load(self.op.name, event["record_id"], event["digest"])
         self.assertEqual(record["immutable"]["chat_id"], "chat-one")
-        target = reopened._path(event["record_id"])
+        target = reopened._path(self.op.name, event["record_id"])
         record["immutable"]["patch"] = PATCH
         target.write_text(json.dumps(record))
         with self.assertRaises(TurnPatchError):
-            reopened.load(event["record_id"], event["digest"])
+            reopened.load(self.op.name, event["record_id"], event["digest"])
+
+    def test_existing_records_are_partitioned_by_employee(self):
+        event = self.store.register(self.op, str(self.cwd), self.payload, "turn-one", "", [])
+        record_path = self.store._path(self.op.name, event["record_id"])
+        legacy = self.store.root / record_path.name
+        record_path.rename(legacy)
+
+        reopened = TurnPatchStore(self.base / "node-data")
+        self.assertFalse(legacy.exists())
+        record = reopened.load(self.op.name, event["record_id"], event["digest"])
+        self.assertEqual(record["immutable"]["employee_id"], self.op.name)
+        with self.assertRaises(TurnPatchError):
+            reopened.load("other-employee", event["record_id"], event["digest"])
 
     def test_identity_cannot_be_rebound_to_a_different_patch(self):
         self.store.register(self.op, str(self.cwd), self.payload, "turn-one", "", [])

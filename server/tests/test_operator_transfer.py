@@ -138,17 +138,45 @@ def _migrate(src, source, dst, target) -> dict:
 
 
 def test_employee_transfer_preserves_private_runtime_in_platform_storage(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
     from awb_common.team_runtime import employee_runtime_root
+    from awb_node.session.codex_host import codex_home_dir
+    from awb_node.team.turn_patches import TurnPatchStore
 
     src, source, dst, target = _pair(tmp_path)
     source.kind = target.kind = "ai"
     tree = employee_runtime_root(src.settings.data_dir, source.id)
-    history = Path("a" * 64) / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "test.jsonl"
+    scope = "a" * 64
+    history = Path(scope) / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "test.jsonl"
     (tree / history).parent.mkdir(parents=True)
     (tree / history).write_text("fixture history")
+    codex = codex_home_dir(tree / scope)
+    rollout = codex / "sessions" / "2026" / "12" / "18" / "rollout-test.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text("codex fixture history")
+    with closing(sqlite3.connect(codex / "state_5.sqlite")) as db, db:
+        db.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT)")
+        db.execute("INSERT INTO threads VALUES ('old-thread', ?)", (str(rollout),))
+
+    patches = TurnPatchStore(src.settings.data_dir)
+    payload = {"employee": {"user_id": source.name}, "chat_id": "tchat_migration", "run_id": "trn_migration"}
+    event = patches.register(source, str(Path(source.personal_root) / "workspaces/default"), payload, "turn", "", [])
+    other = patches.register(target, str(Path(target.personal_root) / "workspaces/default"),
+                             {**payload, "employee": {"user_id": "other-employee"}}, "turn", "", [])
+
     _migrate(src, source, dst, target)
     dest = employee_runtime_root(dst.settings.data_dir, target.id)
     assert (dest / history).read_text() == "fixture history"
+    new_codex = codex_home_dir(dest / scope)
+    with closing(sqlite3.connect(new_codex / "state_5.sqlite")) as db:
+        stored, = db.execute("SELECT rollout_path FROM threads WHERE id = 'old-thread'").fetchone()
+    assert stored == str(dest / rollout.relative_to(tree))
+    assert Path(stored).read_text() == "codex fixture history"
+    restored = TurnPatchStore(dst.settings.data_dir)
+    assert restored.load(target.name, event["record_id"], event["digest"])["immutable"]["chat_id"] == "tchat_migration"
+    assert not restored._path("other-employee", other["record_id"]).exists()
     assert not (Path(target.personal_root) / "team-runtime").exists()
 
 

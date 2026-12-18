@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from awb_common import json_codec
+from awb_common.team_runtime import employee_turn_patches_root
 from awb_node.team.turn_changes import _sensitive
 
 MAX_BYTES = 12 * 1024 * 1024
@@ -119,21 +120,42 @@ def patch_paths(patch: str, staging_root: Path | None = None) -> list[str]:
 class TurnPatchStore:
     def __init__(self, data_dir: Path):
         # Outside operator HOME/state: employees must never be able to forge records.
-        self.root = Path(data_dir) / "team-turn-patches"
+        self.data_dir = Path(data_dir)
+        self.root = self.data_dir / "team-turn-patches"
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
         if self.root.is_symlink():
             raise TurnPatchError("patch store must not be a symlink")
         self._lock = threading.RLock()
+        self._partition_existing_records()
 
-    def _path(self, record_id: str) -> Path:
+    def _partition_existing_records(self) -> None:
+        for path in self.root.glob("*.json"):
+            if not _ID.fullmatch(path.stem):
+                continue
+            try:
+                record = json_codec.loads(path.read_bytes())
+                owner = record["immutable"]["employee_id"]
+                if record["record_id"] != path.stem or not isinstance(owner, str) or not owner:
+                    raise ValueError("invalid stored patch identity")
+            except (FileNotFoundError, ValueError, KeyError, TypeError):
+                continue
+            target = self._path(owner, path.stem)
+            target.parent.mkdir(mode=0o700, exist_ok=True)
+            if not target.exists():
+                os.replace(path, target)
+            else:
+                path.unlink()
+
+    def _path(self, employee_id: str, record_id: str) -> Path:
         if not isinstance(record_id, str) or not _ID.fullmatch(record_id):
             raise TurnPatchError("invalid patch record", "team_turn_change_not_found")
-        return self.root / (record_id + ".json")
+        return employee_turn_patches_root(self.data_dir, employee_id) / (record_id + ".json")
 
     def _save(self, record: dict) -> None:
-        target = self._path(record["record_id"])
-        fd, tmp = tempfile.mkstemp(dir=self.root, prefix="pending-")
+        target = self._path(record["immutable"]["employee_id"], record["record_id"])
+        target.parent.mkdir(mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix="pending-")
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(_canonical(record))
@@ -141,7 +163,7 @@ class TurnPatchStore:
                 os.fsync(stream.fileno())
             os.replace(tmp, target)
             if os.name == "posix":
-                directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+                directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
                 try:
                     os.fsync(directory)
                 finally:
@@ -149,12 +171,13 @@ class TurnPatchStore:
         finally:
             Path(tmp).unlink(missing_ok=True)
 
-    def load(self, record_id: str, digest: str) -> dict:
+    def load(self, employee_id: str, record_id: str, digest: str) -> dict:
         try:
-            record = json_codec.loads(self._path(record_id).read_bytes())
+            record = json_codec.loads(self._path(employee_id, record_id).read_bytes())
         except (FileNotFoundError, ValueError) as error:
             raise TurnPatchError("registered patch unavailable", "team_turn_change_not_found") from error
-        if record.get("digest") != digest or _digest(record["immutable"]) != digest:
+        if (record["immutable"].get("employee_id") != employee_id or record.get("digest") != digest
+                or _digest(record["immutable"]) != digest):
             raise TurnPatchError("registered patch identity mismatch", "team_turn_change_invalid_identity")
         return record
 
@@ -282,8 +305,9 @@ class TurnPatchStore:
                      "employee_id": str((payload.get("employee") or {}).get("user_id") or op.name)}
         record_id = _digest({k: immutable[k] for k in ("chat_id", "run_id", "native_turn_id", "employee_id")})
         with self._lock:
-            if self._path(record_id).exists():
-                existing = json_codec.loads(self._path(record_id).read_bytes())
+            path = self._path(immutable["employee_id"], record_id)
+            if path.exists():
+                existing = json_codec.loads(path.read_bytes())
                 if existing["immutable"]["patch"] != patch or existing["immutable"]["cwd"] != cwd:
                     raise TurnPatchError("native turn was registered with different contents")
                 return self.state(existing)
@@ -345,7 +369,7 @@ class TurnPatchStore:
     def apply(self, op: Any, cwd: str, payload: dict, identity: dict, action: str,
               expected_state: str, command_id: str) -> dict:
         with workspace_lock(cwd), self._lock:
-            record = self.load(identity["record_id"], identity["digest"])
+            record = self.load(op.name, identity["record_id"], identity["digest"])
             value = record["immutable"]
             if (value["chat_id"] != payload["chat_id"] or value["cwd"] != cwd or
                     value["native_turn_id"] != identity["native_turn_id"]):
@@ -445,7 +469,7 @@ class TurnPatchStore:
         # the target worktree is read to determine the inherited patch state.
         with workspace_lock(target_cwd), self._lock:
             for identity in identities:
-                source = self.load(identity["record_id"], identity["digest"])
+                source = self.load(op.name, identity["record_id"], identity["digest"])
                 original = source["immutable"]
                 if original["chat_id"] != source_payload["chat_id"] or original["cwd"] != source_cwd:
                     raise TurnPatchError("inherited patch does not belong to source chat")

@@ -55,6 +55,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import uuid
@@ -67,7 +68,7 @@ from awb_common.ownership import (
 )
 from awb_common.store.transfer import TransferError
 from awb_common.team_runtime import (
-    CHAT_FILES_ROOT, EMPLOYEE_SHARED_HOME, employee_published_root, employee_runtime_root,
+    CHAT_FILES_ROOT, EMPLOYEE_SHARED_HOME, employee_published_root, employee_runtime_root, employee_turn_patches_root,
 )
 
 log = logging.getLogger("awb.node-ops.transfer")
@@ -76,8 +77,10 @@ PROTOCOL_VERSION = 3
 
 # 独立放进暂存树，落位时只替换 tmp/chats，保留 tmp 下其余运行态。
 _CHAT_FILES = "team-chat-files"
+_TURN_PATCHES = "team-turn-patches"
+_PATCH_FILENAME = re.compile(r"[a-f0-9]{64}\.json")
 _TEAM_PERSONAL_TOPS = frozenset({EMPLOYEE_SHARED_HOME, _CHAT_FILES})
-_TRANSFER_TOPS = _TEAM_PERSONAL_TOPS | {"home", "workspaces", "state", "team-runtime", "team-git-published"}
+_TRANSFER_TOPS = _TEAM_PERSONAL_TOPS | {"home", "workspaces", "state", "team-runtime", "team-git-published", _TURN_PATCHES}
 
 #: 暂存根目录名，放在 operators_root 下（与账号目录同盘，落位靠改名）。
 STAGING_DIRNAME = ".awb-migrate"
@@ -154,7 +157,8 @@ def _entry(rel: str, st: os.stat_result, link: str = "") -> list[Any]:
     return [rel, kind, size, st.st_mtime_ns, stat.S_IMODE(st.st_mode) & 0o777, link]
 
 
-def iter_entries(personal_root: Path, *, team_root: Path | None = None, published: Path | None = None) -> Iterator[list[Any]]:
+def iter_entries(personal_root: Path, *, team_root: Path | None = None, published: Path | None = None,
+                 patches: Path | None = None) -> Iterator[list[Any]]:
     """按「父目录先于内容、同级按名字排序」列出要搬的条目（不跟软链）。
 
     只收目录、普通文件、软链。套接字、管道、设备是运行态，搬过去也用不了。
@@ -210,6 +214,14 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
         yield from walk("team-runtime", team_root)
     if published is not None:
         yield from walk("team-git-published", published)
+
+    if patches is not None and patches.is_dir() and not patches.is_symlink():
+        yield _entry(_TURN_PATCHES, patches.lstat())
+        for path in sorted(patches.iterdir()):
+            if _PATCH_FILENAME.fullmatch(path.name):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode):
+                    yield _entry(f"{_TURN_PATCHES}/{path.name}", info)
 
     emitted: set[str] = set()
     for rel in _STATE_KEEP:
@@ -371,7 +383,9 @@ class OperatorTransfer:
         personal_root = Path(operator.personal_root).resolve()
         if not personal_root.is_dir():
             raise TransferError(f"personal root missing: {personal_root}", "transfer_root_missing")
-        return self._manifest_gen(personal_root, self._team_root(operator), self._published_root(operator))
+        team_root = self._team_root(operator)
+        patches = employee_turn_patches_root(self.settings.data_dir, operator.name) if team_root is not None else None
+        return self._manifest_gen(personal_root, team_root, self._published_root(operator), patches)
 
     def _team_root(self, operator):
         if getattr(operator, "kind", None) == "ai":
@@ -383,10 +397,11 @@ class OperatorTransfer:
             return employee_published_root(self.settings.data_dir, operator.id)
         return None
 
-    def _manifest_gen(self, personal_root: Path, team_root: Path | None = None, published: Path | None = None) -> Iterator[bytes]:
+    def _manifest_gen(self, personal_root: Path, team_root: Path | None, published: Path | None,
+                      patches: Path | None) -> Iterator[bytes]:
         buf = bytearray(frame_header({"v": PROTOCOL_VERSION, "root": str(personal_root)}))
         count = 0
-        for entry in iter_entries(personal_root, team_root=team_root, published=published):
+        for entry in iter_entries(personal_root, team_root=team_root, published=published, patches=patches):
             buf += json.dumps(entry, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
             count += 1
             if len(buf) >= _CHUNK:
@@ -414,6 +429,10 @@ class OperatorTransfer:
             try:
                 if top == _CHAT_FILES:
                     fd = _open_nofollow(personal_root, f"{CHAT_FILES_ROOT}/{remainder}")
+                elif top == _TURN_PATCHES:
+                    if getattr(operator, "kind", None) != "ai" or not _PATCH_FILENAME.fullmatch(remainder):
+                        raise TransferError("invalid turn patch", "transfer_unsafe_member")
+                    fd = _open_nofollow(employee_turn_patches_root(self.settings.data_dir, operator.name), remainder)
                 elif top in {"team-runtime", "team-git-published"}:
                     team_root = self._team_root(operator) if top == "team-runtime" else self._published_root(operator)
                     if team_root is None or _excluded(rel):
@@ -450,7 +469,9 @@ class OperatorTransfer:
             payload = self.store.export_operator_rows(operator)
             data = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
             counts = {k: len(v) if isinstance(v, list) else 1 for k, v in payload.items()}
-            buf += frame_header({"rows": len(data), "counts": counts, "root": str(personal_root)})
+            runtime = self._team_root(operator)
+            buf += frame_header({"rows": len(data), "counts": counts, "root": str(personal_root),
+                                 "team_runtime_root": str(runtime) if runtime is not None else None})
             buf += data
         buf += frame_header({"end": True, "files": files, "bytes": total, "sha256": digest.hexdigest()})
         yield bytes(buf)
@@ -505,7 +526,12 @@ class OperatorTransfer:
                 except (ValueError, TypeError) as error:
                     raise TransferError(f"bad manifest line: {error}", "transfer_bad_stream") from error
                 rel = _safe_rel(rel)
-                top = rel.split("/", 1)[0]
+                top, _, remainder = rel.partition("/")
+                if top == _TURN_PATCHES:
+                    valid_patch = kind == "f" and _PATCH_FILENAME.fullmatch(remainder) or kind == "d" and not remainder
+                    if getattr(operator, "kind", None) != "ai" or not valid_patch:
+                        raise TransferError("invalid turn patch", "transfer_unsafe_member")
+                    mode = 0o700 if kind == "d" else 0o600
                 if top in _TEAM_PERSONAL_TOPS and (
                     getattr(operator, "kind", None) != "ai" or _excluded(rel) or (top == rel and kind != "d")
                 ):
@@ -526,7 +552,8 @@ class OperatorTransfer:
                         st = None
                     if st is None:
                         os.mkdir(path, 0o700)
-                        chown_path_to_operator(path, uid=uid, gid=gid)
+                        if top != _TURN_PATCHES:
+                            chown_path_to_operator(path, uid=uid, gid=gid)
                     staged_mode = mode | 0o700
                     if st is None or stat.S_IMODE(st.st_mode) != staged_mode:
                         os.chmod(path, staged_mode)
@@ -620,7 +647,8 @@ class OperatorTransfer:
                         for data in _read_exact(frames, size):
                             digest.update(data)
                             _write_all(fd, data)
-                        chown_fd_to_operator(fd, uid=uid, gid=gid)
+                        if not rel.startswith(f"{_TURN_PATCHES}/"):
+                            chown_fd_to_operator(fd, uid=uid, gid=gid)
                         os.fchmod(fd, mode)
                         os.utime(fd, ns=(mtime_ns, mtime_ns))
                     except BaseException:
@@ -634,7 +662,8 @@ class OperatorTransfer:
                 elif "rows" in header:
                     counts = dict(header.get("counts") or {})
                     with rows_tmp.open("wb") as handle:
-                        handle.write(frame_header({"root": header.get("root"), "counts": counts}))
+                        handle.write(frame_header({"root": header.get("root"), "counts": counts,
+                                                   "team_runtime_root": header.get("team_runtime_root")}))
                         for data in _read_exact(frames, int(header["rows"])):
                             handle.write(data)
                 elif header.get("end"):
@@ -684,7 +713,7 @@ class OperatorTransfer:
         replaced = self.store.replace_operator_rows(
             operator, rows, source_root=source_root, target_root=str(target_root)
         )
-        placed = self._place_files(tree, target_root, operator)
+        placed = self._place_files(tree, target_root, operator, meta.get("team_runtime_root"))
         shutil.rmtree(stage, ignore_errors=True)
         return {
             "ok": True,
@@ -697,7 +726,8 @@ class OperatorTransfer:
             "files_total": files_total,
         }
 
-    def _place_files(self, tree: Path, target_root: Path, operator: Any) -> dict[str, int]:
+    def _place_files(self, tree: Path, target_root: Path, operator: Any,
+                     source_runtime: str | None) -> dict[str, int]:
         # 替换固定目录会改变 inode；落位失败也不能继续信任旧修复标记。
         self.admin._invalidate_repair_marker(operator, self.settings)
         placed: dict[str, int] = {}
@@ -745,6 +775,19 @@ class OperatorTransfer:
             if source.is_dir():
                 os.replace(source, runtime)
                 placed["team-runtime"] = _count_entries(runtime)
+                if source_runtime != str(runtime):
+                    from awb_node.team.codex_migration import relocate_rollout_index
+
+                    relocate_rollout_index(operator, source_runtime, runtime)
+            records = tree / _TURN_PATCHES
+            record_root = employee_turn_patches_root(self.settings.data_dir, operator.name)
+            if record_root.parent.is_symlink() or records.is_symlink():
+                raise TransferError("invalid turn patch directory", "transfer_unsafe_member")
+            _remove(record_root)
+            if records.is_dir():
+                record_root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                os.replace(records, record_root)
+                placed[_TURN_PATCHES] = _count_entries(record_root)
         published = tree / "team-git-published"
         if published.exists():
             if self._published_root(operator) is None or published.is_symlink():
