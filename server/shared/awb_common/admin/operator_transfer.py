@@ -51,6 +51,7 @@ socket、``home/tmp/``）、套接字/管道这类特殊文件，和派生凭据
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -61,9 +62,14 @@ import stat
 import sqlite3
 import time
 import uuid
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from itertools import chain
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Iterator
+
+import orjson
 
 from awb_common import json_codec
 from awb_common.ownership import (
@@ -181,7 +187,8 @@ class _ManifestInventory:
 
     def _flush(self) -> None:
         assert self.db is not None
-        self.db.executemany("INSERT OR IGNORE INTO paths VALUES (?)", ((os.fsencode(path),) for path in self.pending))
+        rows = ((os.fsencode(path),) for path in sorted(self.pending))
+        self.db.executemany("INSERT OR IGNORE INTO paths VALUES (?)", rows)
         self.pending.clear()
 
     def __len__(self) -> int:
@@ -190,14 +197,23 @@ class _ManifestInventory:
         self._flush()
         return self.db.total_changes
 
-    def __contains__(self, path: str) -> bool:
+    def stale(self, prefix: str, names: list[str]) -> Iterator[str]:
         if self.db is None:
-            return path in self.pending
-        return self.db.execute("SELECT 1 FROM paths WHERE name=?", (os.fsencode(path),)).fetchone() is not None
+            yield from (name for name in names if prefix + name not in self.pending)
+            return
+        # 分块查询，避免每个文件一次 SQL 调用，超大目录也只保留当前块的结果。
+        for start in range(0, len(names), 256):
+            batch = names[start:start + 256]
+            paths = [os.fsencode(prefix + name) for name in batch]
+            marks = ",".join("?" for _ in paths)
+            found = {row[0] for row in self.db.execute(f"SELECT name FROM paths WHERE name IN ({marks})", paths)}
+            for name, path in zip(batch, paths):
+                if path not in found:
+                    yield name
 
 
 def frame_header(obj: dict[str, Any]) -> bytes:
-    return json.dumps(obj, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+    return json_codec.dump_bytes(obj) + b"\n"
 
 
 def _excluded(rel_posix: str) -> bool:
@@ -340,19 +356,48 @@ def iter_entries(personal_root: Path, *, team_root: Path | None = None, publishe
                     pass
 
 
-def _open_nofollow(root: Path, rel: str) -> int:
-    """逐级 ``O_NOFOLLOW`` 打开 ``root/rel``，路上任何一级是软链都打不开。"""
-    parts = rel.split("/")
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+class _DirectoryHandle:
+    """仅在同一批连续的兄弟文件间复用目录，换目录或退出时关闭。"""
+
+    def __init__(self) -> None:
+        self.fd = -1
+        self.root: Path | None = None
+        self.parent: str | None = None
+
+    def close(self) -> None:
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+    def open_parent(self, root: Path, rel: str) -> tuple[int, str]:
+        parent, _, name = rel.rpartition("/")
+        if self.fd < 0 or root != self.root or parent != self.parent:
+            self.close()
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            fd = os.open(root, flags)
+            try:
+                if parent:
+                    for part in parent.split("/"):
+                        child = os.open(part, flags, dir_fd=fd)
+                        os.close(fd)
+                        fd = child
+            except BaseException:
+                os.close(fd)
+                raise
+            self.fd, self.root, self.parent = fd, root, parent
+        return self.fd, name
+
+    def open_file(self, root: Path, rel: str) -> int:
+        parent, name = self.open_parent(root, rel)
+        return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+
+
+def _decode_line(line: bytes) -> Any:
+    # 清单只有 64 位大小和纳秒时间。非 UTF-8 的 Linux 文件名需要保留转义后的代理码。
     try:
-        for part in parts[:-1]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        # O_NONBLOCK：中途被换成管道时 open 不会卡住，下面按类型拒掉。
-        return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-    finally:
-        os.close(fd)
+        return orjson.loads(line)
+    except orjson.JSONDecodeError:
+        return json.loads(line)
 
 
 def _remove(path: Path) -> None:
@@ -413,7 +458,7 @@ def _read_header(stream: BinaryIO) -> dict[str, Any] | None:
     if not line.endswith(b"\n"):
         raise TransferError("transfer stream truncated or header too long", "transfer_truncated")
     try:
-        header = json_codec.loads(line)
+        header = _decode_line(line)
     except ValueError as error:
         raise TransferError(f"bad frame header: {error}", "transfer_bad_stream") from error
     if not isinstance(header, dict):
@@ -429,6 +474,98 @@ def _read_exact(stream: BinaryIO, size: int) -> Iterator[bytes]:
             raise TransferError("transfer stream truncated", "transfer_truncated")
         remaining -= len(data)
         yield data
+
+
+def migration_io_busy() -> bool:
+    """Linux PSI 过去 10 秒有至少 10% 的时间在等磁盘时，限制新并发。"""
+    try:
+        with open("/proc/pressure/io", encoding="ascii") as handle:
+            return float(handle.readline().split()[1].split("=")[1]) >= 10
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def _write_member(directory: _DirectoryHandle, tree: Path, uid: int, gid: int, rel: str,
+                  mode: int, mtime_ns: int, chunks: Iterable[bytes]) -> None:
+    parent, name = directory.open_parent(tree, rel)
+    tmp = _TMP_PREFIX + uuid.uuid4().hex[:12]
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+    try:
+        try:
+            for data in chunks:
+                _write_all(fd, data)
+            if not rel.startswith(f"{_TURN_PATCHES}/"):
+                chown_fd_to_operator(fd, uid=uid, gid=gid)
+            os.fchmod(fd, mode)
+            os.utime(fd, ns=(mtime_ns, mtime_ns))
+        finally:
+            os.close(fd)
+        os.replace(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
+    except BaseException:
+        os.unlink(tmp, dir_fd=parent)
+        raise
+
+
+class _StageWriter:
+    """按清单顺序接收，同一时刻最多两个小文件块写盘。大文件直接流式写入。"""
+
+    def __init__(self, tree: Path, uid: int, gid: int):
+        self.tree = tree
+        self.uid = uid
+        self.gid = gid
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="migration-write")
+        self.pending = deque()
+        self.batch: list[tuple[str, int, int, bytes]] = []
+        self.buffered = 0
+        self.next_check = 0.0
+        self.parallel = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, *_):
+        try:
+            if exc_type is None or exc_type is TransferError:
+                self.flush()
+        finally:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+
+    def _write_batch(self, batch: list) -> None:
+        with closing(_DirectoryHandle()) as directory:
+            for rel, mode, mtime, data in batch:
+                _write_member(directory, self.tree, self.uid, self.gid, rel, mode, mtime, (data,))
+
+    def flush(self) -> None:
+        while self.pending:
+            self.pending.popleft().result()
+        if self.batch:
+            self._write_batch(self.batch)
+            self.batch = []
+            self.buffered = 0
+
+    def write(self, rel: str, mode: int, mtime: int, size: int, chunks: Iterable[bytes]) -> None:
+        if size > 64 * 1024:
+            self.flush()
+            with closing(_DirectoryHandle()) as directory:
+                _write_member(directory, self.tree, self.uid, self.gid, rel, mode, mtime, chunks)
+            return
+        data = b"".join(chunks)
+        self.batch.append((rel, mode, mtime, data))
+        self.buffered += len(data)
+        if len(self.batch) < 128 and self.buffered < 512 * 1024:
+            return
+        now = time.monotonic()
+        if now >= self.next_check:
+            self.parallel = not migration_io_busy()
+            self.next_check = now + 2
+        if not self.parallel:
+            self.flush()
+            return
+        if len(self.pending) >= 2:
+            self.pending.popleft().result()
+        self.pending.append(self.pool.submit(self._write_batch, self.batch))
+        self.batch = []
+        self.buffered = 0
 
 
 class OperatorTransfer:
@@ -510,7 +647,7 @@ class OperatorTransfer:
         buf = bytearray(frame_header({"v": PROTOCOL_VERSION, "root": str(personal_root)}))
         count = 0
         for entry in entries:
-            buf += json.dumps(entry, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+            buf += json_codec.dump_bytes(entry) + b"\n"
             count += 1
             if len(buf) >= _CHUNK:
                 yield bytes(buf)
@@ -522,37 +659,66 @@ class OperatorTransfer:
         self, operator: Any, need_lines: Iterable[bytes], *, rows: bool
     ) -> Iterator[bytes]:
         """按 need 清单的顺序吐出文件内容帧。期间消失或变成非普通文件的条目跳过。"""
+        with closing(self._open_files(operator, need_lines, rows)) as opened:
+            yield from self._export_files(operator, opened, rows)
+
+    def _open_files(self, operator: Any, need_lines: Iterable[bytes], rows: bool) -> Iterator[tuple[int, str, list]]:
+        # 冷盘小文件提前发起少量异步读；只保留当前窗口内的 fd，内容仍按清单顺序消费。
+        personal_root = Path(operator.personal_root).resolve()
+        pending = deque()
+        directory = _DirectoryHandle()
+        try:
+            for line in need_lines:
+                if not line.strip():
+                    continue
+                need = _decode_line(line)
+                rel = _safe_rel(need[0])
+                top, _, remainder = rel.partition("/")
+                if top in _TEAM_PERSONAL_TOPS and (self._team_root(operator) is None or _excluded(rel)):
+                    raise TransferError("unexpected employee files", "transfer_unsafe_member")
+                try:
+                    if top == _CHAT_FILES:
+                        fd = directory.open_file(personal_root, f"{CHAT_FILES_ROOT}/{remainder}")
+                    elif top == _TURN_PATCHES:
+                        if getattr(operator, "kind", None) != "ai" or not _PATCH_FILENAME.fullmatch(remainder):
+                            raise TransferError("invalid turn patch", "transfer_unsafe_member")
+                        fd = directory.open_file(employee_turn_patches_root(self.settings.data_dir, operator.name), remainder)
+                    elif top in {"team-runtime", "team-git-published"}:
+                        team_root = self._team_root(operator) if top == "team-runtime" else self._published_root(operator)
+                        if team_root is None or _excluded(rel):
+                            raise TransferError("unexpected runtime data", "transfer_unsafe_member")
+                        fd = directory.open_file(team_root, remainder)
+                    else:
+                        fd = directory.open_file(personal_root, rel)
+                except (FileNotFoundError, NotADirectoryError):
+                    if rows:
+                        raise
+                    continue
+                except OSError as error:
+                    if rows or error.errno != errno.ELOOP:
+                        raise
+                    continue
+                pending.append((fd, rel, need))
+                if 0 < need[1] <= 64 * 1024 and hasattr(os, "posix_fadvise"):
+                    try:
+                        os.posix_fadvise(fd, 0, need[1], os.POSIX_FADV_WILLNEED)
+                    except OSError:
+                        pass  # 文件系统可以不支持预读
+                if len(pending) >= 24 or need[1] > 64 * 1024:
+                    yield pending.popleft()
+            while pending:
+                yield pending.popleft()
+        finally:
+            directory.close()
+            for fd, _, _ in pending:
+                os.close(fd)
+
+    def _export_files(self, operator: Any, opened: Iterable[tuple[int, str, list]], rows: bool) -> Iterator[bytes]:
         personal_root = Path(operator.personal_root).resolve()
         digest = hashlib.sha256()
-        files = 0
-        total = 0
+        files = total = 0
         buf = bytearray()
-        for line in need_lines:
-            if not line.strip():
-                continue
-            need = json_codec.loads(line)
-            rel = _safe_rel(need[0])
-            top, _, remainder = rel.partition("/")
-            if top in _TEAM_PERSONAL_TOPS and (self._team_root(operator) is None or _excluded(rel)):
-                raise TransferError("unexpected employee files", "transfer_unsafe_member")
-            try:
-                if top == _CHAT_FILES:
-                    fd = _open_nofollow(personal_root, f"{CHAT_FILES_ROOT}/{remainder}")
-                elif top == _TURN_PATCHES:
-                    if getattr(operator, "kind", None) != "ai" or not _PATCH_FILENAME.fullmatch(remainder):
-                        raise TransferError("invalid turn patch", "transfer_unsafe_member")
-                    fd = _open_nofollow(employee_turn_patches_root(self.settings.data_dir, operator.name), remainder)
-                elif top in {"team-runtime", "team-git-published"}:
-                    team_root = self._team_root(operator) if top == "team-runtime" else self._published_root(operator)
-                    if team_root is None or _excluded(rel):
-                        raise TransferError("unexpected runtime data", "transfer_unsafe_member")
-                    fd = _open_nofollow(team_root, remainder)
-                else:
-                    fd = _open_nofollow(personal_root, rel)
-            except OSError:
-                if rows:
-                    raise
-                continue
+        for fd, rel, need in opened:
             try:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode):
@@ -573,6 +739,13 @@ class OperatorTransfer:
                         # 对不上现状，下一轮会重传；冻结后的最后一轮不会遇到。
                         data = bytes(min(remaining, _CHUNK))
                     digest.update(data)
+                    if len(data) == _CHUNK:
+                        if buf:
+                            yield bytes(buf)
+                            buf.clear()
+                        yield data
+                        remaining -= len(data)
+                        continue
                     buf += data
                     remaining -= len(data)
                     if len(buf) >= _CHUNK:
@@ -654,7 +827,7 @@ class OperatorTransfer:
                 if not line.endswith(b"\n"):
                     raise TransferError("manifest truncated", "transfer_truncated")
                 try:
-                    item = json_codec.loads(line)
+                    item = _decode_line(line)
                     if isinstance(item, dict):
                         if item.get("end") and int(item.get("count", -1)) == len(seen):
                             ended = True
@@ -724,7 +897,7 @@ class OperatorTransfer:
                         continue
                     if st is not None and stat.S_ISDIR(st.st_mode):
                         _remove(path)
-                    need.write(json.dumps([rel, size, mtime_ns, mode], ensure_ascii=True).encode("ascii") + b"\n")
+                    need.write(json_codec.dump_bytes([rel, size, mtime_ns, mode]) + b"\n")
                     stats["need_files"] += 1
                     stats["need_disk_bytes"] += _allocated(size, block_size)
                     stats["need_entries"] += int(st is None or not stat.S_ISREG(st.st_mode))
@@ -742,16 +915,12 @@ class OperatorTransfer:
             for dirpath, dirnames, filenames in os.walk(tree):
                 rel_dir = Path(dirpath).relative_to(tree).as_posix()
                 prefix = "" if rel_dir == "." else rel_dir + "/"
-                keep = []
-                for name in dirnames:
-                    if prefix + name in seen:
-                        keep.append(name)
-                    else:
-                        _remove(Path(dirpath) / name)
-                dirnames[:] = keep
-                for name in filenames:
-                    if prefix + name not in seen:
-                        _remove(Path(dirpath) / name)
+                removed = set(seen.stale(prefix, dirnames))
+                for name in removed:
+                    _remove(Path(dirpath) / name)
+                dirnames[:] = [name for name in dirnames if name not in removed]
+                for name in seen.stale(prefix, filenames):
+                    _remove(Path(dirpath) / name)
         os.replace(need_tmp, stage / "need.jsonl")
         os.replace(dirmodes_tmp, stage / "dirmodes.jsonl")
         return stats
@@ -775,12 +944,17 @@ class OperatorTransfer:
         # 账本行收完、结尾校验也过了才改名成 rows.json：落位只认完整的那一份。
         rows_tmp = stage / "rows.json.tmp"
         rows_tmp.unlink(missing_ok=True)
-        with need_file.open("rb") as need:
+        def content(size: int) -> Iterator[bytes]:
+            for data in _read_exact(frames, size):
+                digest.update(data)
+                yield data
+
+        with need_file.open("rb") as need, _StageWriter(tree, uid, gid) as writer:
 
             def next_need(rel: str) -> list[Any]:
                 # 源节点按 need 顺序发，跳过的只会是期间消失的文件。
                 for line in need:
-                    entry = json_codec.loads(line)
+                    entry = _decode_line(line)
                     if entry[0] == rel:
                         return entry
                 raise TransferError(f"file not in transfer plan: {rel}", "transfer_bad_stream")
@@ -796,28 +970,13 @@ class OperatorTransfer:
                     if unchecked_files >= _CAPACITY_RECHECK_FILES or unchecked_bytes + size >= _CAPACITY_RECHECK_BYTES:
                         _require_capacity(migration_capacity(stage), _allocated(size, block_size), 1)
                         unchecked_bytes = unchecked_files = 0
-                    path = tree / rel
-                    tmp = path.parent / f"{_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
-                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                    try:
-                        for data in _read_exact(frames, size):
-                            digest.update(data)
-                            _write_all(fd, data)
-                        if not rel.startswith(f"{_TURN_PATCHES}/"):
-                            chown_fd_to_operator(fd, uid=uid, gid=gid)
-                        os.fchmod(fd, mode)
-                        os.utime(fd, ns=(mtime_ns, mtime_ns))
-                    except BaseException:
-                        os.close(fd)
-                        tmp.unlink(missing_ok=True)
-                        raise
-                    os.close(fd)
-                    os.replace(tmp, path)
+                    writer.write(rel, mode, mtime_ns, size, content(size))
                     files += 1
                     total += size
                     unchecked_bytes += size
                     unchecked_files += 1
                 elif "rows" in header:
+                    writer.flush()
                     counts = dict(header.get("counts") or {})
                     rows_size = int(header["rows"])
                     _require_capacity(migration_capacity(stage), _allocated(rows_size, block_size), 1)
@@ -857,23 +1016,18 @@ class OperatorTransfer:
         source_root = str(meta.get("root") or "").strip()
         if not source_root:
             raise TransferError("staging has no source root", "transfer_bad_manifest")
-        files_total = sum(
-            1
-            for dirpath, _dirs, names in os.walk(tree)
-            for name in names
-            if stat.S_ISREG(os.lstat(os.path.join(dirpath, name)).st_mode)
-        )
+        files_total, counts = _count_staging(tree)
         dirmodes = stage / "dirmodes.jsonl"
         if dirmodes.is_file():
             # 子先于父：父目录先变只读也不挡住子目录改权限（root 本就不受限，这里是保险）。
             for line in reversed(dirmodes.read_bytes().splitlines()):
-                rel, mode = json_codec.loads(line)
+                rel, mode = _decode_line(line)
                 os.chmod(tree / _safe_rel(rel), int(mode) & 0o777)
         target_root = Path(operator.personal_root).resolve()
         replaced = self.store.replace_operator_rows(
             operator, rows, source_root=source_root, target_root=str(target_root)
         )
-        placed = self._place_files(tree, target_root, operator, meta.get("team_runtime_root"))
+        placed = self._place_files(tree, target_root, operator, meta.get("team_runtime_root"), counts)
         shutil.rmtree(stage, ignore_errors=True)
         return {
             "ok": True,
@@ -887,7 +1041,7 @@ class OperatorTransfer:
         }
 
     def _place_files(self, tree: Path, target_root: Path, operator: Any,
-                     source_runtime: str | None) -> dict[str, int]:
+                     source_runtime: str | None, counts: Counter) -> dict[str, int]:
         # 替换固定目录会改变 inode；落位失败也不能继续信任旧修复标记。
         self.admin._invalidate_repair_marker(operator, self.settings)
         placed: dict[str, int] = {}
@@ -899,7 +1053,7 @@ class OperatorTransfer:
             destination = target_root / top
             _remove(destination)
             os.replace(source, destination)
-            placed[top] = _count_entries(destination)
+            placed[top] = counts[top]
         runtime = self._team_root(operator)
         if runtime is not None:
             shared = tree / EMPLOYEE_SHARED_HOME
@@ -909,12 +1063,12 @@ class OperatorTransfer:
             _remove(destination)
             if shared.is_dir():
                 os.replace(shared, destination)
-                placed[EMPLOYEE_SHARED_HOME] = _count_entries(destination)
+                placed[EMPLOYEE_SHARED_HOME] = counts[EMPLOYEE_SHARED_HOME]
             chat_files = tree / _CHAT_FILES
             if chat_files.is_symlink():
                 raise TransferError("invalid employee chat files", "transfer_unsafe_member")
             if chat_files.is_dir():
-                placed[_CHAT_FILES] = _count_entries(chat_files)
+                placed[_CHAT_FILES] = counts[_CHAT_FILES]
                 uid, gid = self._identity(operator)
                 _replace_chat_files(target_root, chat_files, uid=uid, gid=gid)
             else:
@@ -934,7 +1088,7 @@ class OperatorTransfer:
             _remove(runtime)
             if source.is_dir():
                 os.replace(source, runtime)
-                placed["team-runtime"] = _count_entries(runtime)
+                placed["team-runtime"] = counts["team-runtime"]
                 if source_runtime != str(runtime):
                     from awb_node.team.codex_migration import relocate_rollout_index
 
@@ -947,7 +1101,7 @@ class OperatorTransfer:
             if records.is_dir():
                 record_root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 os.replace(records, record_root)
-                placed[_TURN_PATCHES] = _count_entries(record_root)
+                placed[_TURN_PATCHES] = counts[_TURN_PATCHES]
         published = tree / "team-git-published"
         if published.exists():
             if self._published_root(operator) is None or published.is_symlink():
@@ -955,7 +1109,7 @@ class OperatorTransfer:
             from awb_node.team.repos import restore_published_views
 
             restore_published_views(self.settings, operator, published)
-            placed["team-git-published"] = _count_entries(published)
+            placed["team-git-published"] = counts["team-git-published"]
         # state 下逐项整体替换：归档里没有的那项也要删掉目标上的旧副本，否则迁回
         # 曾经待过的节点会捡回上次留下的旧绑定 / 旧开关。
         for rel in _STATE_KEEP:
@@ -965,10 +1119,7 @@ class OperatorTransfer:
             if source.exists() or source.is_symlink():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(source, destination)
-        placed["state"] = sum(
-            _count_entries(target_root / rel) if (target_root / rel).is_dir() else int((target_root / rel).exists())
-            for rel in _STATE_KEEP
-        )
+        placed["state"] = counts["state"]
         # 归位后跑一次隔离供给：补建缺失的固定目录、摆正 mode、重连 skills/plugins
         # 的软链桥。检查通过才记录新目录的修复标记，翻归属推投影不再重复遍历。
         self.admin._repair_operator_tree(operator)
@@ -985,8 +1136,19 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view):]
 
 
-def _count_entries(root: Path) -> int:
-    count = 0
-    for _dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
-        count += len(filenames)
-    return count
+def _count_staging(tree: Path) -> tuple[int, Counter]:
+    """独立核对落盘普通文件数，同时统计各目录条目。scandir 可复用目录项的类型。"""
+    counts = Counter()
+    regular = 0
+    pending = [(tree, "")]
+    while pending:
+        directory, top = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append((entry.path, top or entry.name))
+                else:
+                    counts[top or entry.name] += 1
+                    if entry.is_file(follow_symlinks=False):
+                        regular += 1
+    return regular, counts

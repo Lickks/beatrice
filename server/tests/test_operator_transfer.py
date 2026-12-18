@@ -1208,3 +1208,22 @@ def test_delayed_duplicate_rollback_never_cleans_new_target_files(tmp_path: Path
     with pytest.raises(NodeOpsError, match="already rolled back"):
         ops.user_data_commit({"user_id": operator.id, "migration_id": "mig_once"})
     assert fresh.read_text(encoding="utf-8") == "new"
+
+
+def test_many_siblings_preserve_bytes_modes_and_retry(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("awb_common.admin.operator_transfer.migration_io_busy", lambda: False)
+    src, source, dst, target = _pair(tmp_path)
+    base = Path(source.personal_root) / "workspaces/default"
+    for i in range(600):
+        member = base / f"示例-{i}"
+        member.write_bytes(bytes([i % 256]) * (i + 1))
+        member.chmod(0o750)
+    plan, result = _sync(src, source, dst, target)
+    assert result["files"] == plan["need_files"]
+    planned, _ = _sync(src, source, dst, target, rows=True)
+    assert planned["need_files"] == 0
+    dst.commit(target)
+    for i in range(600):
+        moved = Path(target.personal_root) / "workspaces/default" / f"示例-{i}"
+        assert moved.read_bytes() == bytes([i % 256]) * (i + 1)
+        assert stat.S_IMODE(moved.stat().st_mode) == 0o750

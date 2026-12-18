@@ -169,6 +169,13 @@ def _walk_chown_fd(
                     continue
                 finally:
                     os.close(leaf)
+        if (
+            file_mode is None and stat.S_ISREG(info.st_mode)
+            and not info.st_mode & (stat.S_ISUID | stat.S_ISGID)
+            and (info.st_uid, info.st_gid) == (uid, gid)
+        ):
+            count += 1
+            continue
         try:
             os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
             count += 1
