@@ -382,7 +382,16 @@ def test_mixed_batch_migrates_twenty_accounts(cp: Cp, tmp_account) -> None:
             access = open_workspace(owner, employee)
             assert access["node"]["id"] == "node_a"
             for uid, node in [(person.user_id, person.login()), (employee["id"], ticket(access))]:
-                node.must("fs_write", {**marker, "content": uid})
+                # 新账号落库后，正在应用的上一轮节点心跳可能尚未包含它。
+                deadline = time.monotonic() + 60
+                while True:
+                    response = node.rpc("fs_write", {**marker, "content": uid})
+                    if response.ok:
+                        break
+                    assert response.code == "auth_assignment_stale" and time.monotonic() < deadline, (
+                        uid, response.status, response.code,
+                    )
+                    time.sleep(1)
                 plan = cp.must("admin_operator_migration_batch_preview", {"user_id": uid, "target_node_id": _TARGET})
                 assert not plan["blockers"], plan
                 items.append({k: plan[k] for k in ("user_id", "source_node_id", "source_revision")})
