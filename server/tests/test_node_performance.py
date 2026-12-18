@@ -591,17 +591,17 @@ def test_cancellation_waits_for_worker_and_serializes_next_response():
     async def run():
         entered, release = threading.Event(), threading.Event()
         seen = []
-        def batch(projections):
+        def batch(projections, _started):
             seen.append(projections[0]["user_id"])
             if len(seen) == 1:
                 entered.set()
                 assert release.wait(3)
         settings = SimpleNamespace()
         agent = NodeAgent(settings, snapshot=lambda: {}, projection_batch=batch)
-        first = asyncio.create_task(agent._apply_response({"user_projections": [payload()]}))
+        first = asyncio.create_task(agent._apply_response({"user_projections": [payload()]}, 1))
         assert await asyncio.to_thread(entered.wait, 3)
         first.cancel()
-        second = asyncio.create_task(agent._apply_response({"user_projections": [payload("bob")]}))
+        second = asyncio.create_task(agent._apply_response({"user_projections": [payload("bob")]}, 2))
         await asyncio.sleep(0.05)
         try:
             assert not first.done()
@@ -711,3 +711,28 @@ def test_response_io_runs_offloop_serially_and_is_awaited():
             await asyncio.sleep(0.01)
         assert calls.count("engine") == 2
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("operation", ["register_once", "heartbeat_once"])
+def test_inflight_snapshot_cannot_undo_migration(tmp_path, workspace_repair_host, operation):
+    store, admin, projections, ops = services(tmp_path)
+    ops.user_projection_upsert(payload("leaving"))
+
+    def transport(*_):
+        # 快照生成后，账号刚刚迁入或已经冻结迁走。
+        ops.user_projection_upsert(payload("arriving", assignment_revision=3))
+        projections.remove("leaving")
+        return {"user_projections": [payload("leaving")]}
+
+    settings = SimpleNamespace(node_id="a", control_plane_url="http://example.test", node_credential="test")
+    agent = NodeAgent(settings, snapshot=lambda: {}, projection_batch=ops.user_projection_batch, transport=transport)
+    with mock.patch.object(admin, "_stop_operator_runtime") as stop:
+        asyncio.run(getattr(agent, operation)())
+        assert projections.revision("arriving") == 3
+        assert projections.revision("leaving") is None
+        assert store.get_operator_by_name("arriving").active
+        stop.assert_not_called()
+    # 下一轮仍以新的权威快照为准。
+    agent.transport = lambda *_: {"user_projections": []}
+    asyncio.run(agent.heartbeat_once())
+    assert not projections.user_ids()

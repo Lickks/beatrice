@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -68,7 +69,7 @@ class NodeAgent:
         apply_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
         projection_reconcile: Callable[[set[str]], Any] | None = None,
-        projection_batch: Callable[[list[dict[str, Any]]], Any] | None = None,
+        projection_batch: Callable[[list[dict[str, Any]], int], Any] | None = None,
         apply_engine_update: Callable[[dict[str, Any]], Any] | None = None,
         engine_update_progress: Callable[[], dict[str, Any]] | None = None,
         transport: Callable[[str, dict[str, Any], str], dict[str, Any]] = post_json,
@@ -123,7 +124,7 @@ class NodeAgent:
         """本机凭证。env 优先，没有就用（或生成）数据目录里那份。"""
         return resolve_credential(self.settings, log=log)
 
-    def _apply_projections(self, response: dict[str, Any]) -> None:
+    def _apply_projections(self, response: dict[str, Any], started: int) -> None:
         if self.projection_upsert is None and self.projection_batch is None:
             return
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
@@ -131,7 +132,7 @@ class NodeAgent:
         if not isinstance(projections, list):
             return
         if self.projection_batch is not None:
-            self.projection_batch(projections)
+            self.projection_batch(projections, started)
             return
         active_user_ids: set[str] = set()
         for projection in projections:
@@ -147,10 +148,10 @@ class NodeAgent:
         if self.projection_reconcile is not None:
             self.projection_reconcile(active_user_ids)
 
-    async def _apply_response(self, response: dict[str, Any]) -> None:
+    async def _apply_response(self, response: dict[str, Any], started: int) -> None:
         # Shield the entire serialized application: cancellation cannot release
         # the lock while a synchronous worker is still mutating local state.
-        application = asyncio.create_task(self._apply_response_serialized(response))
+        application = asyncio.create_task(self._apply_response_serialized(response, started))
         try:
             await asyncio.shield(application)
         except asyncio.CancelledError:
@@ -162,12 +163,12 @@ class NodeAgent:
             application.result()
             raise
 
-    async def _apply_response_serialized(self, response: dict[str, Any]) -> None:
+    async def _apply_response_serialized(self, response: dict[str, Any], started: int) -> None:
         async with self._response_lock:
-            await self._apply_response_locked(response)
+            await self._apply_response_locked(response, started)
 
-    async def _apply_response_locked(self, response: dict[str, Any]) -> None:
-        await asyncio.to_thread(self._apply_projections, response)
+    async def _apply_response_locked(self, response: dict[str, Any], started: int) -> None:
+        await asyncio.to_thread(self._apply_projections, response, started)
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
         desired_engine = payload.get("engine_update") if isinstance(payload, dict) else None
         if self.apply_engine_update is not None and isinstance(desired_engine, dict):
@@ -222,13 +223,14 @@ class NodeAgent:
                 asyncio.get_running_loop().call_later(node_ops.ENGINE_UPDATE_RETRY_SEC, self._engine_reconcile_keys.discard, key)
 
     async def register_once(self) -> dict[str, Any]:
+        started = time.monotonic_ns()
         response = await asyncio.to_thread(
             self.transport,
             self._url("/node/register"),
             self._identity(),
             self._credential(),
         )
-        await self._apply_response(response)
+        await self._apply_response(response, started)
         self.last_response = response
         return response
 
@@ -287,13 +289,14 @@ class NodeAgent:
         # 一个 task 上，而本节点所有 WebSocket（cc-mgr / codex / 终端 / 文件监视）
         # 都在同一个循环里，直接调就是每 15 秒把所有流式输出卡住一次。
         payload = await asyncio.to_thread(self._build_heartbeat_payload)
+        started = time.monotonic_ns()
         response = await asyncio.to_thread(
             self.transport,
             self._url("/node/heartbeat"),
             payload,
             self._credential(),
         )
-        await self._apply_response(response)
+        await self._apply_response(response, started)
         self.last_response = response
         return response
 

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore, Lock, RLock, local
-from typing import Any
+from typing import Any, Callable
 from weakref import WeakValueDictionary
 
 from awb_common import json_codec
@@ -69,6 +69,8 @@ class UserProjectionStore:
         self.path = path
         self._lock = Lock()
         self._mutation_lock = RLock()
+        # 只比较本节点单调时钟。注册或心跳在途时收到的管理推送优先于旧快照。
+        self._direct_updates: dict[str, int] = {}
         self._batch = local()
         self._dirty = False
         self.corrupt = False
@@ -176,15 +178,17 @@ class UserProjectionStore:
             return set(self._entries)
 
     @contextmanager
-    def batch(self):
+    def batch(self, started: int):
         """Defer this worker's writes, without locking readers during provisioning."""
-        previous = getattr(self._batch, "defer", False)
-        self._batch.defer = True
+        previous = getattr(self._batch, "started", None)
+        self._batch.started = started
+        with self._mutation_lock:
+            self._direct_updates = {uid: when for uid, when in self._direct_updates.items() if when >= started}
         try:
             yield
         finally:
-            self._batch.defer = previous
-            if not previous:
+            self._batch.started = previous
+            if previous is None:
                 with self._lock:
                     self._persist_locked()
 
@@ -195,12 +199,24 @@ class UserProjectionStore:
             self._dirty = False
 
     def _persist_if_immediate_locked(self) -> None:
-        if not getattr(self._batch, "defer", False):
+        if getattr(self._batch, "started", None) is None:
             self._persist_locked()
 
-    def reconcile(self, active_user_ids: set[str]) -> None:
+    def reconcile(self, active_user_ids: set[str], stop_runtime: Callable[[Operator], Any] | None = None) -> None:
         with self._mutation_lock:
-            self._reconcile_locked(active_user_ids)
+            started = getattr(self._batch, "started", None)
+            if started is not None:
+                active_user_ids = active_user_ids.union(
+                    uid for uid, when in self._direct_updates.items() if when >= started
+                )
+            try:
+                if stop_runtime is not None:
+                    for user_id in self.user_ids() - active_user_ids:
+                        operator = self.store.get_operator_by_name(user_id)
+                        if operator is not None and operator.active:
+                            stop_runtime(operator)
+            finally:
+                self._reconcile_locked(active_user_ids)
 
     def _reconcile_locked(self, active_user_ids: set[str]) -> None:
         with self._lock:
@@ -218,6 +234,7 @@ class UserProjectionStore:
 
     def remove(self, user_id: str) -> bool:
         with self._mutation_lock:
+            self._direct_updates[user_id] = time.monotonic_ns()
             return self._remove_locked(user_id)
 
     def _remove_locked(self, user_id: str) -> bool:
@@ -241,17 +258,23 @@ class UserProjectionStore:
                 self._persist_if_immediate_locked()
             return True
 
-    def upsert(self, payload: dict[str, Any]) -> Operator:
+    def upsert(self, payload: dict[str, Any]) -> Operator | None:
         # Serialize metadata and authorization mutations separately from readers.
         with self._mutation_lock:
             user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
+            started = getattr(self._batch, "started", None)
+            if started is not None and self._direct_updates.get(user_id, -1) >= started:
+                return None
             revision = int(payload.get("assignment_revision") or 0)
             epoch = int(payload.get("session_epoch") or 0)
             with self._lock:
                 current = self._entries.get(user_id)
                 if current and (revision < current["revision"] or epoch < current["epoch"]):
                     raise NodeOpsError("stale user projection", "auth_assignment_stale")
-            return self._upsert_locked(payload)
+            result = self._upsert_locked(payload)
+            if started is None:
+                self._direct_updates[user_id] = time.monotonic_ns()
+            return result
 
     def _upsert_locked(self, payload: dict[str, Any]) -> Operator:
         user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
@@ -571,9 +594,9 @@ class NodeOperations:
         except Exception as error:  # noqa: BLE001
             raise self._engine_update_error(error) from error
 
-    def user_projection_batch(self, projections: list[dict[str, Any]]) -> None:
+    def user_projection_batch(self, projections: list[dict[str, Any]], started: int | None = None) -> None:
         active_user_ids: set[str] = set()
-        with self.projections.batch():
+        with self.projections.batch(time.monotonic_ns() if started is None else started):
             for projection in projections:
                 if not isinstance(projection, dict):
                     continue
@@ -587,14 +610,7 @@ class NodeOperations:
             self.user_projection_reconcile(active_user_ids)
 
     def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
-        removed = set(self.projections.user_ids()) - active_user_ids
-        try:
-            for user_id in removed:
-                operator = self.store.get_operator_by_name(user_id)
-                if operator is not None and operator.active:
-                    self.admin._stop_operator_runtime(operator)
-        finally:
-            self.projections.reconcile(active_user_ids)
+        self.projections.reconcile(active_user_ids, self.admin._stop_operator_runtime)
 
     def _needs_os_provision(self, operator: Operator) -> bool:
         if operator.lifecycle == "archived":
@@ -619,6 +635,8 @@ class NodeOperations:
                 "default_workspace": None,
             }
         operator = self.projections.upsert(params)
+        if operator is None:
+            return {"skipped": "newer_projection"}
         provision: dict[str, Any] | None = None
         if os.name == "posix" and operator.lifecycle != "archived" and self._needs_os_provision(operator):
             provision = self.admin.provision_operator(operator.id)
