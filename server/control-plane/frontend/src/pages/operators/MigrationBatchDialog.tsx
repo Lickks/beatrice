@@ -166,7 +166,7 @@ export function MigrationBatchConfirm({ token, nodes, onClose, accounts, onStart
                 <td role="cell">{source ? nodeLabelOf(nodes, source) : "未分配"}</td>
                 <td role="cell">{result && "error" in result ? <span className="err">{result.error}</span>
                   : !plan ? (target ? "正在预检…" : "—")
-                  : blockers.length ? <span className="muted">跳过 · {blockers.map(reasonText).join("；")}</span>
+                  : blockers.length ? <span className="muted">{canRetryPreview(result) ? "待重新预检" : "跳过"} · {blockers.map(reasonText).join("；")}</span>
                   : <>可迁移{plan.user_bytes != null && ` · 约 ${bytes(plan.user_bytes)}`}{plan.warnings.length > 0 && <div className="muted">{plan.warnings.map(reasonText).join("；")}</div>}</>}
                 </td>
               </tr>
@@ -264,6 +264,9 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
                     {job?.phase === "rollback_pending" && <div className="muted">目标节点清理待确认，请到账号详情重试清理。</div>}
                     {job?.phase === "rollback_failed" && (
                       <div className="err">{MIGRATION_PHASES.rollback_failed}。当前归属 {job.current_node_id ? nodeLabelOf(nodes, job.current_node_id) : "未分配"}。</div>
+                    )}
+                    {job && item.state === "failed" && job.phase !== "rollback_pending" && job.phase !== "rollback_failed" && (
+                      <> · {MIGRATION_PHASES[job.phase] || job.phase}</>
                     )}
                     {job && item.state === "running" && <> · {MIGRATION_PHASES[job.phase] || job.phase}<MigrationProgress migration={job} /></>}
                     {reason && <div className="muted">{reasonText(reason)}</div>}

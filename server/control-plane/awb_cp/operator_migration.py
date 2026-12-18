@@ -189,10 +189,10 @@ def build_plan(service: Any, params: dict[str, Any], *, estimate: bool = True) -
         capacity = target_status.get("capacity")
         if capacity is None:
             blockers.append("migration_capacity_unavailable")
-        elif estimate:
-            _estimate_capacity(service, plan, capacity)
         else:
             blockers.extend(capacity_blockers(capacity, 0, MIGRATION_RESERVE_ENTRIES))
+            if estimate and not blockers:
+                _estimate_capacity(service, plan, capacity)
     return plan
 
 
