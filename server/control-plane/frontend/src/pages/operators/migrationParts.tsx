@@ -18,6 +18,7 @@ export const MIGRATION_PHASES: Record<string, string> = {
   rollback: "恢复源节点",
   rollback_target: "恢复源节点并清理目标节点",
   rollback_pending: "目标节点清理待确认",
+  rollback_failed: "归属回滚失败",
   projection_pending: "切换后需确认目标节点可用",
   done: "完成",
 };

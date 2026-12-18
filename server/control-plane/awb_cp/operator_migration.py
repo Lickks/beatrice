@@ -29,7 +29,7 @@ import time
 from typing import Any, Callable, Protocol
 
 from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
-from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, MIGRATION_TARGET_WRITE_PHASES
+from awb_cp.control_store import MIGRATION_CLEANUP_PENDING, MIGRATION_ROLLBACK_FAILED, MIGRATION_TARGET_WRITE_PHASES
 
 log = logging.getLogger("awb.cp.migration")
 
@@ -334,7 +334,7 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         touched_target = reached in _TOUCHED_TARGET_PHASES
         current = store.get_migration(migration_id) or {}
         phase("rollback_target" if touched_target and not current.get("flipped") else "rollback")
-        cleanup_confirmed = _rollback(
+        rollback_failure_phase = _rollback(
             service,
             store,
             migration_id,
@@ -346,7 +346,7 @@ def run_migration(service: Any, store: Any, migration: dict[str, Any]) -> None:
         )
         store.update_migration(
             migration_id,
-            phase=reached if cleanup_confirmed else MIGRATION_CLEANUP_PENDING,
+            phase=rollback_failure_phase or reached,
             state="cancelled" if cancelled else "failed",
             error_text=None if cancelled else str(error)[:2000],
             finished_at=_now(store),
@@ -392,8 +392,8 @@ def _rollback(
     *,
     touched_target: bool,
     drop_staging: bool,
-) -> bool:
-    """失败回收。
+) -> str | None:
+    """失败回收，返回需要管理员关注的阶段。
 
     - 翻归属之后：反向 flip 回源（源数据没动过）。
     - 翻之前、已落位：目标账号目录与账本行被换过，清掉；暂存随落位已消失。
@@ -403,21 +403,19 @@ def _rollback(
     """
     transport = service.migration_transport
     current = store.get_migration(migration_id) or {}
+    failure_phase = None
     if bool(current.get("flipped")):
         try:
             store.assign_user(user_id, source_node_id, migration_id=migration_id)
-            user = store.get_user(user_id)
-            if user is not None:
-                transport.push_projection(source_node_id, user)
         except Exception:  # noqa: BLE001
             log.exception("migration %s: rollback flip back to source failed", migration_id)
-        return True
-    cleanup_confirmed = True
-    if touched_target:
+            return MIGRATION_ROLLBACK_FAILED
+
+    elif touched_target:
         try:
             confirm_rollback_cleanup(transport, target_node_id, user_id, migration_id)
         except Exception:  # noqa: BLE001
-            cleanup_confirmed = False
+            failure_phase = MIGRATION_CLEANUP_PENDING
             log.warning("migration %s: rollback cleanup on target not confirmed", migration_id, exc_info=True)
     elif drop_staging:
         try:
@@ -430,7 +428,7 @@ def _rollback(
             transport.push_projection(source_node_id, user)
     except Exception:  # noqa: BLE001
         log.warning("migration %s: rollback re-projection on source failed", migration_id)
-    return cleanup_confirmed
+    return failure_phase
 
 
 def confirm_rollback_cleanup(transport: MigrationTransport, target: str, user_id: str, migration_id: str) -> None:

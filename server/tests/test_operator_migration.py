@@ -1055,6 +1055,87 @@ def test_recovery_reports_only_the_child_that_actually_started(tmp_path: Path) -
     assert [item["state"] for item in batch["items"]] == ["succeeded", "not_run"]
     assert batch["items"][0]["migration"]["id"] == migration["id"]
     assert batch["items"][1]["migration"] is None
+    assert "控制面重启" in batch["items"][1]["reason"]
+
+
+def test_batch_can_retry_the_same_confirmation_when_worker_fails_to_start(tmp_path: Path, monkeypatch) -> None:
+    from awb_cp.operator_migration_batches import OperatorMigrationBatches
+
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    user_id = ctx["user"]["id"]
+    batcher = OperatorMigrationBatches(service, lambda _user: None)
+    params = {
+        "request_id": "8abd6dbb-c76b-4d29-8dc3-9d0c57c1f40f", "target_node_id": target,
+        "items": [{"user_id": user_id, "source_node_id": source, "source_revision": 1}],
+    }
+    launched = []
+
+    def start(_thread):
+        if not launched:
+            launched.append(False)
+            raise RuntimeError("could not start thread")
+        launched.append(True)
+
+    monkeypatch.setattr("awb_cp.operator_migration_batches.Thread.start", start)
+    with pytest.raises(ControlPlaneError, match="后台任务未能启动，请重试"):
+        batcher.start(params)
+    entry, = batcher.list({})["batches"]
+    assert entry["state"] == "start_failed"
+    stopped = batcher.status({"batch_id": entry["id"]})["batch"]
+    assert stopped["items"][0]["state"] == "not_run"
+    assert "后台任务未能启动" in stopped["items"][0]["reason"]
+    assert stopped["items"][0]["migration"] is None
+
+    retried = batcher.start(params)["batch"]
+    assert retried["id"] == entry["id"]
+    assert retried["state"] == "running" and retried["finished_at"] is None
+    assert retried["items"][0]["state"] == "queued" and retried["items"][0]["reason"] is None
+    assert batcher.start(params)["batch"]["id"] == retried["id"]
+    assert launched == [False, True]
+    batcher.run(retried["id"])
+    assert batcher.status({"batch_id": retried["id"]})["batch"]["items"][0]["state"] == "succeeded"
+
+
+def test_batch_reports_failed_assignment_rollback_and_current_node(tmp_path: Path, monkeypatch) -> None:
+    from awb_cp.operator_migration_batches import OperatorMigrationBatches
+
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    source, target = ctx["nodes"]["a"], ctx["nodes"]["b"]
+    user_id = ctx["user"]["id"]
+    batcher = OperatorMigrationBatches(service, lambda _user: None)
+    monkeypatch.setattr("awb_cp.operator_migration_batches.Thread.start", lambda _thread: None)
+    batch = batcher.start({
+        "request_id": "8abd6dbb-c76b-4d29-8dc3-9d0c57c1f40f", "target_node_id": target,
+        "items": [{"user_id": user_id, "source_node_id": source, "source_revision": 1}],
+    })["batch"]
+    update = service.store.update_migration
+    assign = service.store.assign_user
+
+    def update_migration(migration_id, **changes):
+        if changes.get("state") == "succeeded":
+            raise RuntimeError("failed to save migration result")
+        return update(migration_id, **changes)
+
+    def assign_user(user_id, node_id, *, migration_id=None):
+        if node_id == source and migration_id is not None:
+            raise ConflictError("failed to restore source assignment")
+        return assign(user_id, node_id, migration_id=migration_id)
+
+    monkeypatch.setattr(service.store, "update_migration", update_migration)
+    monkeypatch.setattr(service.store, "assign_user", assign_user)
+    batcher.run(batch["id"])
+
+    item = batcher.status({"batch_id": batch["id"]})["batch"]["items"][0]
+    assert item["state"] == "failed"
+    assert item["migration"]["phase"] == "rollback_failed"
+    assert item["migration"]["error"] == "failed to save migration result"
+    assert item["migration"]["current_node_id"] == target
+    assert service.operator_migration_status({"user_id": user_id})["migration"]["current_node_id"] == target
+    service.store.assign_user(user_id, source)
+    assert service.operator_migration_status({"user_id": user_id})["migration"]["current_node_id"] == source
 
 
 def test_rollback_keeps_running_guard_until_cleaned(tmp_path: Path) -> None:

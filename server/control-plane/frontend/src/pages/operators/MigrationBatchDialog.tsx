@@ -143,6 +143,10 @@ const BATCH_STATES: Record<MigrationBatch["items"][number]["state"], string> = {
   failed: "失败", cancelled: "已取消", skipped: "跳过", not_run: "未执行",
 };
 
+const BATCH_STATUS: Record<MigrationBatchSummary["state"], string> = {
+  running: "进行中", finished: "已结束", start_failed: "启动失败",
+};
+
 export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props & {
   initial: MigrationBatch | null;
 }) {
@@ -208,6 +212,9 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
                   <td role="cell">
                     {job?.phase === "projection_pending" ? "已完成，请确认目标节点可用" : BATCH_STATES[item.state]}
                     {job?.phase === "rollback_pending" && <div className="muted">目标节点清理待确认，请到账号详情重试清理。</div>}
+                    {job?.phase === "rollback_failed" && (
+                      <div className="err">{MIGRATION_PHASES.rollback_failed}。当前归属 {job.current_node_id ? nodeLabelOf(nodes, job.current_node_id) : "未分配"}。</div>
+                    )}
                     {job && item.state === "running" && <> · {MIGRATION_PHASES[job.phase] || job.phase}<MigrationProgress migration={job} /></>}
                     {reason && <div className="muted">{reasonText(reason)}</div>}
                   </td>
@@ -222,7 +229,7 @@ export function MigrationBatchProgress({ token, nodes, onClose, initial }: Props
             <thead role="rowgroup"><tr role="row"><th role="columnheader">提交时间</th><th role="columnheader">目标节点</th><th role="columnheader">账号</th><th role="columnheader">状态</th><th role="columnheader">操作</th></tr></thead>
             <tbody role="rowgroup">{batches.map((entry) => <tr role="row" key={entry.id} data-batch-id={entry.id}>
               <td role="cell">{fmtTime(entry.created_at)}</td><td role="cell">{nodeLabelOf(nodes, entry.target_node_id)}</td><td role="cell">{entry.count}</td>
-              <td role="cell">{entry.state === "running" ? "进行中" : "已结束"}</td>
+              <td role="cell">{BATCH_STATUS[entry.state]}</td>
               <td role="cell"><button type="button" className="secondary sm" onClick={() => { setError(""); setSelected(entry.id); }}>查看进度</button></td>
             </tr>)}</tbody>
           </table>

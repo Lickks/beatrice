@@ -111,9 +111,11 @@ class OperatorMigrationBatches:
             if self.store.submit_migration_batch(batch_id, target, request_hash, items):
                 try:
                     Thread(target=self.run, args=(batch_id,), name=batch_id, daemon=True).start()
-                except Exception:
-                    self.store.finish_migration_batch(batch_id)
-                    raise
+                except Exception as error:
+                    log.exception("migration batch %s worker failed to start", batch_id)
+                    reason = "批量迁移后台任务未能启动，请重试"
+                    self.store.finish_migration_batch(batch_id, reason, start_failed=True)
+                    raise ControlPlaneError(reason) from error
         return self.status({"batch_id": batch_id})
 
     def status(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -150,4 +152,4 @@ class OperatorMigrationBatches:
         except Exception:
             log.exception("migration batch %s crashed", batch_id)
         finally:
-            self.store.finish_migration_batch(batch_id)
+            self.store.finish_migration_batch(batch_id, "批次提前结束，排队中的迁移未启动，请重新预检后提交")

@@ -342,6 +342,7 @@ export type OperatorMigration = {
   user_id: string;
   source_node_id: string;
   target_node_id: string;
+  current_node_id: string | null;
   state: "running" | "succeeded" | "failed" | "cancelled" | string;
   phase: string;
   flipped: boolean;
@@ -436,7 +437,7 @@ export type MigrationBatchSelection = {
 export type MigrationBatchSummary = {
   id: string;
   target_node_id: string;
-  state: "running" | "finished";
+  state: "running" | "finished" | "start_failed";
   created_at: string;
   count: number;
 };

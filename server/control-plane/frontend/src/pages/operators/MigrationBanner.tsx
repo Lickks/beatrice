@@ -28,12 +28,15 @@ export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
   const failed = migration.state === "failed";
   const resumable = failed && !migration.flipped;
   const cleanupPending = migration.phase === "rollback_pending";
+  const rollbackFailed = migration.phase === "rollback_failed";
+  const currentNode = migration.current_node_id;
   const shown = open ?? failed;
   const disabled = ctx.busy;
 
   const text =
     migration.state === "running" ? `正在迁移 ${route} · ${phase}${percent !== null ? ` · ${percent}%` : ""}${migration.cancel_requested ? " · 正在取消…" : ""}`
     : migration.state === "succeeded" ? `已迁移完成 ${route}，源节点数据待清理${migration.phase === "projection_pending" ? "，请先确认目标节点可用" : ""}`
+    : rollbackFailed ? `迁移失败 · ${phase} · 当前归属 ${currentNode ? nodeLabelOf(nodes, currentNode) : "未分配"}`
     : failed ? `迁移失败 ${route} · 停在「${phase}」`
     : `迁移已取消 ${route}`;
 
